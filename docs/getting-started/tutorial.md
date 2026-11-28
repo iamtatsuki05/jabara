@@ -12,7 +12,7 @@ If you created the environment with `uv sync`, run `uv pip install safetensors` 
 
 ## Make a checkpoint directory
 
-Save this script as `make_checkpoint.py`. It trains a small linear layer for one step and writes three files with the names that a Hugging Face `Trainer` checkpoint uses for the weights, the optimizer state, and the trainer state.
+Save this script as `make_checkpoint.py`. It trains a small model of two 256 by 256 linear layers for three AdamW steps with a fixed seed, and writes three files with the names that a Hugging Face `Trainer` checkpoint uses for the weights, the optimizer state, and the trainer state.
 
 ```{literalinclude} ../_snippets/make_checkpoint.py
 :language: python
@@ -34,7 +34,7 @@ checkpoint-1000/model.safetensors.jbr: ... -> ... bytes (...% of original)
 checkpoint-1000/optimizer.pt.jbr: ... -> ... bytes (...% of original)
 ```
 
-Each line names a new archive and gives the tensor bytes before and after compression, with the stored size as a percentage of the original. The tensors in this tutorial are small and random, so an archive can come out larger than its original.
+Each line names a new archive and gives the tensor bytes before and after compression, with the stored size as a percentage of the original.
 
 `model.safetensors` and `optimizer.pt` are gone. Jabara wrote and verified both archives before it deleted them. `trainer_state.json` is unchanged, because in a directory `jabara compress` takes only the `*.safetensors` files and `optimizer.pt`.
 
@@ -42,16 +42,24 @@ Each line names a new archive and gives the tensor bytes before and after compre
 
 ```console
 $ jabara ls checkpoint-1000
-checkpoint-1000/model.safetensors.jbr: 2 tensors, ... -> ... bytes (...% of original)
-  bias float32 [16] weight bytegroup-zstd/1 ... -> ... bytes (...% of original)
-  weight float32 [16, 16] weight bytegroup-zstd/1 ... -> ... bytes (...% of original)
-checkpoint-1000/optimizer.pt.jbr: 6 tensors, ... -> ... bytes (...% of original)
+checkpoint-1000/model.safetensors.jbr: 4 tensors, ... -> ... bytes (...% of original)
+  0.bias float32 [256] weight bytegroup-zstd/1 ... -> ... bytes (...% of original)
+  0.weight float32 [256, 256] weight bytegroup-zstd/1 ... -> ... bytes (...% of original)
+  2.bias float32 [256] weight bytegroup-zstd/1 ... -> ... bytes (...% of original)
+  2.weight float32 [256, 256] weight bytegroup-zstd/1 ... -> ... bytes (...% of original)
+checkpoint-1000/optimizer.pt.jbr: 12 tensors, ... -> ... bytes (...% of original)
   state/0/step float32 [] step bytegroup-zstd/1 ... -> ... bytes (...% of original)
-  state/0/exp_avg float32 [16, 16] adam_m bytegroup-zstd/1 ... -> ... bytes (...% of original)
-  state/0/exp_avg_sq float32 [16, 16] adam_v bytegroup-zstd/1 ... -> ... bytes (...% of original)
+  state/0/exp_avg float32 [256, 256] adam_m bytegroup-zstd/1 ... -> ... bytes (...% of original)
+  state/0/exp_avg_sq float32 [256, 256] adam_v bytegroup-zstd/1 ... -> ... bytes (...% of original)
   state/1/step float32 [] step bytegroup-zstd/1 ... -> ... bytes (...% of original)
-  state/1/exp_avg float32 [16] adam_m bytegroup-zstd/1 ... -> ... bytes (...% of original)
-  state/1/exp_avg_sq float32 [16] adam_v bytegroup-zstd/1 ... -> ... bytes (...% of original)
+  state/1/exp_avg float32 [256] adam_m bytegroup-zstd/1 ... -> ... bytes (...% of original)
+  state/1/exp_avg_sq float32 [256] adam_v bytegroup-zstd/1 ... -> ... bytes (...% of original)
+  state/2/step float32 [] step bytegroup-zstd/1 ... -> ... bytes (...% of original)
+  state/2/exp_avg float32 [256, 256] adam_m bytegroup-zstd/1 ... -> ... bytes (...% of original)
+  state/2/exp_avg_sq float32 [256, 256] adam_v bytegroup-zstd/1 ... -> ... bytes (...% of original)
+  state/3/step float32 [] step bytegroup-zstd/1 ... -> ... bytes (...% of original)
+  state/3/exp_avg float32 [256] adam_m bytegroup-zstd/1 ... -> ... bytes (...% of original)
+  state/3/exp_avg_sq float32 [256] adam_v bytegroup-zstd/1 ... -> ... bytes (...% of original)
 ```
 
 Each tensor line gives the name, dtype, shape, role, and codec. Every tensor of a safetensors file has the role `weight`. In the optimizer state, `exp_avg` has the role `adam_m` and `exp_avg_sq` has the role `adam_v`. All of these tensors are `float32`, so the default assigner gave each of them `bytegroup-zstd/1`.
@@ -117,6 +125,12 @@ state/0/exp_avg_sq adam_v bytegroup-zstd/1
 state/1/step step bytegroup-zstd/1
 state/1/exp_avg adam_m bytegroup-zstd/1
 state/1/exp_avg_sq adam_v bytegroup-zstd/1
+state/2/step step bytegroup-zstd/1
+state/2/exp_avg adam_m bytegroup-zstd/1
+state/2/exp_avg_sq adam_v bytegroup-zstd/1
+state/3/step step bytegroup-zstd/1
+state/3/exp_avg adam_m bytegroup-zstd/1
+state/3/exp_avg_sq adam_v bytegroup-zstd/1
 ```
 
 `load_state` returns the same nested state. Compare it with the state you saved:
@@ -141,7 +155,7 @@ True
 The restored state loads into an optimizer as the output of `torch.load` does:
 
 ```{testcode}
-model = torch.nn.Linear(16, 16)
+model = torch.nn.Sequential(torch.nn.Linear(256, 256), torch.nn.ReLU(), torch.nn.Linear(256, 256))
 optimizer = torch.optim.AdamW(model.parameters())
 optimizer.load_state_dict(restored)
 ```

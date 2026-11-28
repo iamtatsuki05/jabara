@@ -7,10 +7,13 @@ import torch
 from safetensors.torch import save_file
 
 torch.manual_seed(0)
-model = torch.nn.Linear(16, 16)
-optimizer = torch.optim.AdamW(model.parameters())
-model(torch.randn(4, 16)).pow(2).mean().backward()
-optimizer.step()
+model = torch.nn.Sequential(torch.nn.Linear(256, 256), torch.nn.ReLU(), torch.nn.Linear(256, 256))
+optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
+for _ in range(3):
+    batch = torch.randn(32, 256)
+    optimizer.zero_grad()
+    torch.nn.functional.mse_loss(model(batch), batch).backward()
+    optimizer.step()
 
 checkpoint = Path("checkpoint-1000")
 checkpoint.mkdir(exist_ok=True)
