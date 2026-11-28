@@ -60,12 +60,17 @@ class ZipNNCodec(Codec):
         self._check(meta)
         if not len(data):
             return b""
-        # zipnn byte-reorders its input in place, so it gets a private copy.
-        return bytes(_zipnn(meta.dtype, self.threads).compress(bytearray(data)))
+        # zipnn 0.5 reorders the bits of float32 and bfloat16 input in place, even through a read-only buffer, so
+        # those get a private copy. It leaves float16 input as it is. It reads the length of a typed view in items.
+        buf = data.cast("B") if meta.dtype == "float16" else bytearray(data)
+        return bytes(_zipnn(meta.dtype, self.threads).compress(buf))
 
-    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+    def decode(
+        self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None
+    ) -> bytes | bytearray:
         """Return the chunk decompressed with `zipnn`. Raises the same errors as `encode`."""
         self._check(meta)
         if not raw_length:
             return b""
-        return bytes(_zipnn(meta.dtype, self.threads).decompress(bytes(payload)))
+        out: bytearray = _zipnn(meta.dtype, self.threads).decompress(payload)
+        return out

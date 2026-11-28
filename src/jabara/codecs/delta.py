@@ -44,7 +44,7 @@ class _DeltaCodec(Codec):
     def _undiff(self, diff: Array, ref: Array) -> Array:
         raise NotImplementedError
 
-    def _view(self, buf: memoryview | bytes, meta: TensorMeta) -> Array:
+    def _view(self, buf: memoryview | bytes | bytearray, meta: TensorMeta) -> Array:
         return np.frombuffer(buf, dtype=np.uint8)
 
     def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
@@ -85,7 +85,7 @@ class SubDeltaCodec(_DeltaCodec):
 
     id = "sub-delta/1"
 
-    def _view(self, buf: memoryview | bytes, meta: TensorMeta) -> Array:
+    def _view(self, buf: memoryview | bytes | bytearray, meta: TensorMeta) -> Array:
         if meta.itemsize > 8:
             raise UnsupportedDtypeError(f"{self.id}: no unsigned integer of {meta.itemsize} bytes for {meta.dtype}")
         return np.frombuffer(buf, dtype=f"<u{meta.itemsize}")

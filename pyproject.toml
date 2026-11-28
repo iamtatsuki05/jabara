@@ -38,7 +38,7 @@ jabara = "jabara.cli:main"
 torch = ["torch>=2.4"]
 hf = ["torch>=2.4", "transformers>=5.0", "accelerate>=1.0"]
 lightning = ["torch>=2.4", "lightning>=2.4"]
-zipnn = ["zipnn>=0.5"]
+zipnn = ["zipnn>=0.5,<0.6"]
 
 [project.urls]
 Issues = "https://github.com/iamtatsuki05/jabara/issues"
@@ -55,7 +55,7 @@ dev = [
     "transformers>=5.0",
     "accelerate>=1.0",
     "lightning>=2.4",
-    "zipnn>=0.5",
+    "zipnn>=0.5,<0.6",
 ]
 docs = ["sphinx>=8.1", "furo>=2024.8", "myst-parser>=4.0"]
 # scripts/integrations/transformers/run_clm.py imports datasets and evaluate at the top; scikit-learn, sentencepiece and

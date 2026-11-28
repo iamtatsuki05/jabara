@@ -70,13 +70,23 @@ def test_zipnn_rejects_other_dtypes(dtype: str) -> None:
         get_codec("zipnn/1").encode(memoryview(bytes(2 * DTYPE_ITEMSIZE[dtype])), meta)
 
 
-def test_zipnn_does_not_touch_the_callers_buffer() -> None:
-    data = bytearray(np.random.default_rng(0).integers(0, 256, 4001 * 4, dtype=np.uint8).tobytes())
-    before = bytes(data)
-    meta = TensorMeta(name="t", dtype="float32", shape=(4001,))
-    for _ in range(2):
-        get_codec("zipnn/1").encode(memoryview(data), meta)
-        assert bytes(data) == before
+@pytest.mark.parametrize("threads", [1, 4])
+@pytest.mark.parametrize("dtype", sorted(ZIPNN_DTYPES))
+def test_zipnn_writes_neither_the_callers_buffer_nor_the_payload(dtype: str, threads: int) -> None:
+    # zipnn writes into float32 and bfloat16 input, even read-only input; zipnn/1 hands it float16 input as it is.
+    rec = make_record("t", dtype, (600_001,), seed=1)  # several of zipnn's 256 KiB blocks
+    data = bytes(rec.data) + special_floats(dtype)
+    meta = TensorMeta(name="t", dtype=dtype, shape=(len(data) // DTYPE_ITEMSIZE[dtype],))
+    codec = get_codec("zipnn/1").with_threads(threads)
+    assert codec is not None
+    typed: memoryview[Any] = memoryview(bytearray(data)).cast("f" if DTYPE_ITEMSIZE[dtype] == 4 else "H")
+    for buf in (memoryview(bytearray(data)), memoryview(data), typed):
+        before = bytes(bytearray(buf))
+        payload = codec.encode(buf, meta)
+        assert bytes(bytearray(buf)) == before == data
+        kept = bytearray(payload)
+        assert codec.decode(memoryview(payload), meta, len(data)) == data
+        assert payload == kept
 
 
 def test_zipnn_missing_package_names_the_extra(monkeypatch: pytest.MonkeyPatch) -> None:
