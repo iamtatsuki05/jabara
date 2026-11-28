@@ -11,6 +11,7 @@ import torch
 from pydantic import TypeAdapter
 from safetensors.torch import load_file, save_file
 
+from jabara import cli
 from jabara.bench import BenchReport, BenchRow, candidates_for
 from jabara.cli import Listing, _row_line, main
 from jabara.container import Archive
@@ -447,6 +448,8 @@ def test_a_usage_error_runs_nothing(model: Path) -> None:
         ["verify", "x.jbr", "--threads", "-1"],
         ["bench", "x", "--repeats", "0"],
         ["bench", "x", "--threads", "1.5"],
+        ["compress", "x", "--threads=\u0662"],
+        ["compress", "x", "--threads=1_0"],
     ],
 )
 def test_a_count_flag_must_be_a_positive_integer(capsys: Capture, argv: list[str]) -> None:
@@ -494,10 +497,73 @@ def test_double_dash_is_a_usage_error_anywhere(ckpt: Path, capsys: Capture, argv
     assert "'--' is not accepted" in refused(capsys, ckpt.parent, *argv)
 
 
-def test_a_path_that_starts_with_a_dash(ckpt: Path) -> None:
-    ckpt.rename(ckpt.parent / "-ckpt")
-    run("compress", "--keep", "./-ckpt")
-    assert sorted(p.name for p in (ckpt.parent / "-ckpt").iterdir()) == ["model.safetensors", "model.safetensors.jbr"]
+@pytest.mark.parametrize("name", ["-ckpt", "-1", "-1e3", "-1k", "-"])
+def test_a_path_that_starts_with_a_dash_is_written_with_a_directory(ckpt: Path, capsys: Capture, name: str) -> None:
+    ckpt.rename(ckpt.parent / name)
+    refused(capsys, ckpt.parent, "compress", name, "--keep")
+    run("compress", f"./{name}", "--keep")
+    assert sorted(p.name for p in (ckpt.parent / name).iterdir()) == ["model.safetensors", "model.safetensors.jbr"]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["compress", "ckpt/model.safetensors", "--base", "-1"],
+        ["compress", "ckpt/model.safetensors", "--base=-x"],
+        ["bench", "ckpt", "--candidates", "-1"],
+    ],
+)
+def test_a_value_that_starts_with_a_dash_is_a_usage_error(ckpt: Path, capsys: Capture, argv: list[str]) -> None:
+    refused(capsys, ckpt.parent, *argv)
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["compress", ""],
+        ["decompress", ""],
+        ["ls", ""],
+        ["verify", ""],
+        ["bench", ""],
+        ["export-weights", "", "out.safetensors"],
+        ["export-weights", "ckpt/model.safetensors.jbr", ""],
+        ["compress", "ckpt/model.safetensors", "--base", ""],
+        ["compress", "ckpt/model.safetensors", "--base="],
+    ],
+)
+def test_an_empty_path_is_a_usage_error(ckpt: Path, capsys: Capture, argv: list[str]) -> None:
+    """An unset shell variable ("$CKPT") gives an empty argument; read as a path it would name the working
+    directory, which here holds a checkpoint."""
+    write_safetensors_file(ckpt.parent / "model.safetensors")
+    run("compress", "ckpt", "--keep")
+    assert "empty path" in refused(capsys, ckpt.parent, *argv)
+
+
+@pytest.mark.parametrize(
+    ("argv", "target"),
+    [
+        (["compress", "ckpt"], "compress_dir"),
+        (["compress", "ckpt/model.safetensors"], "compress_file"),
+        (["decompress", "arch"], "decompress_dir"),
+        (["decompress", "arch/model.safetensors.jbr"], "decompress_file"),
+    ],
+)
+def test_threads_reaches_the_library(
+    ckpt: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str], target: str
+) -> None:
+    (ckpt.parent / "arch").mkdir()
+    write_safetensors_file(ckpt.parent / "arch" / "model.safetensors")
+    run("compress", "arch")
+    real = getattr(cli, target)
+    seen: list[object] = []
+
+    def spy(*args: object, **kwargs: object) -> object:
+        seen.append(kwargs.get("threads"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(cli, target, spy)
+    run(*argv, "--threads", "3")
+    assert seen == [3]
 
 
 @pytest.mark.parametrize(
@@ -506,6 +572,16 @@ def test_a_path_that_starts_with_a_dash(ckpt: Path) -> None:
         ["compress", "ckpt", "--kepp"],
         ["compress", "--kepp", "ckpt"],
         ["compress", "ckpt", "--kee"],
+        ["compress", "ckpt", "--thr", "2"],
+        ["compress", "ckpt/model.safetensors", "--bas", "x.jbr"],
+        ["bench", "ckpt", "--rep", "1"],
+        ["bench", "ckpt", "--cand", "raw/1"],
+        ["compress", "ckpt", "--kepp now"],
+        ["compress", "--kepp now"],
+        ["compress", "ckpt", "-hx"],
+        ["compress", "ckpt", "-hh"],
+        ["compress", "ckpt", "--help=x"],
+        ["compress", "ckpt", "-h=1"],
         ["compress", "ckpt", "--Keep"],
         ["compress", "ckpt", "--keep", "--threads", "2", "--nope=1"],
         ["compress", "ckpt", "--nokeep"],
