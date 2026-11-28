@@ -178,6 +178,17 @@ def test_real_checkpoint_dict_round_trips(
     assert got["lr_schedulers"]
 
 
+def top_k_state(callback: ModelCheckpoint) -> dict[str, Any]:
+    """The callback's top-k bookkeeping, with checkpoint paths reduced to file names (the runs use other folders)."""
+    return {
+        "best_model_path": Path(callback.best_model_path).name,
+        "best_model_score": callback.best_model_score,
+        "kth_best_model_path": Path(callback.kth_best_model_path).name,
+        "kth_value": callback.kth_value,
+        "best_k_models": {Path(k).name: v for k, v in callback.best_k_models.items()},
+    }
+
+
 def test_resume_restores_scheduler_and_top_k_state(tmp_path: Path) -> None:
     def run(max_epochs: int, out: Path, ckpt_path: Path | None = None) -> L.Trainer:
         L.seed_everything(0)
@@ -188,19 +199,20 @@ def test_resume_restores_scheduler_and_top_k_state(tmp_path: Path) -> None:
             logger=False,
             enable_progress_bar=False,
             enable_model_summary=False,
-            callbacks=[ModelCheckpoint(dirpath=out, save_top_k=2, monitor="loss")],
+            callbacks=[ModelCheckpoint(dirpath=out, save_top_k=2, monitor="loss", mode="max")],
             plugins=[JabaraCheckpointIO()],
         )
         trainer.fit(Logged(), loader(), ckpt_path=None if ckpt_path is None else str(ckpt_path))
         return trainer
 
     full = run(4, tmp_path / "full")
-    first = run(2, tmp_path / "first")
-    resumed = run(4, tmp_path / "first", Path(first.checkpoint_callback.best_model_path))
+    run(2, tmp_path / "first")
+    resumed = run(4, tmp_path / "first", tmp_path / "first" / "epoch=1-step=8.ckpt")
     assert (
         resumed.lr_scheduler_configs[0].scheduler.state_dict() == full.lr_scheduler_configs[0].scheduler.state_dict()
     )
     assert resumed.global_step == full.global_step
+    assert top_k_state(resumed.checkpoint_callback) == top_k_state(full.checkpoint_callback)
     assert_same_state(resumed.model.state_dict(), full.model.state_dict())
 
 

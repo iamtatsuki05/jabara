@@ -36,17 +36,19 @@ The core modules never import torch. (The optional `zipnn/1` codec is the one ex
 ```python
 Role = str  # "weight", "adam_m", "adam_v", "adam_vmax", "momentum", "muon_momentum", "step", "other"
 
+
 class TensorMeta(BaseModel, frozen=True, extra="forbid"):
-    name: str                 # unique within an archive, e.g. "state/0/exp_avg"
-    dtype: str                # validated against DTYPE_ITEMSIZE, e.g. "float32", "bfloat16", "int64"
-    shape: tuple[int, ...]    # non-negative sizes
+    name: str  # unique within an archive, e.g. "state/0/exp_avg"
+    dtype: str  # validated against DTYPE_ITEMSIZE, e.g. "float32", "bfloat16", "int64"
+    shape: tuple[int, ...]  # non-negative sizes
     role: Role = "other"
     # itemsize and nbytes are derived properties
+
 
 @dataclass(frozen=True)
 class TensorRecord:
     meta: TensorMeta
-    data: Buffer              # raw little-endian bytes, len == meta.nbytes (bytes, memoryview, or a C-contiguous ndarray)
+    data: Buffer  # raw little-endian bytes, len == meta.nbytes (bytes, memoryview, or a C-contiguous ndarray)
 ```
 
 ## Codec interface (`jabara.codecs`)
@@ -55,16 +57,18 @@ A codec turns one chunk of one tensor into bytes and back. It sees the tensor's 
 
 ```python
 class Codec(ABC):
-    id: ClassVar[str]              # "<name>/<version>", stored in the index, e.g. "bytegroup-zstd/1"
-    lossless: ClassVar[bool]       # True: decode(encode(x)) == x byte for byte
-    needs_ref: ClassVar[bool] = False   # True: a delta codec; encode and decode require `ref`
-    Params: ClassVar[type[BaseModel]]   # pydantic model of this codec's parameters (frozen, extra="forbid")
+    id: ClassVar[str]  # "<name>/<version>", stored in the index, e.g. "bytegroup-zstd/1"
+    lossless: ClassVar[bool]  # True: decode(encode(x)) == x byte for byte
+    needs_ref: ClassVar[bool] = False  # True: a delta codec; encode and decode require `ref`
+    Params: ClassVar[type[BaseModel]]  # pydantic model of this codec's parameters (frozen, extra="forbid")
 
-    def __init__(self, params: BaseModel | None = None) -> None: ...   # self.params = params or self.Params()
+    def __init__(self, params: BaseModel | None = None) -> None: ...  # self.params = params or self.Params()
     @abstractmethod
     def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes: ...
     @abstractmethod
-    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes: ...
+    def decode(
+        self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None
+    ) -> bytes: ...
 ```
 
 Adding a codec is one subclass plus `@register_codec`:
@@ -74,8 +78,10 @@ Adding a codec is one subclass plus `@register_codec`:
 class Zstd(Codec):
     id = "zstd/1"
     lossless = True
+
     class Params(BaseModel, frozen=True, extra="forbid"):
         level: int = 3
+
     def encode(self, data, meta, ref=None): ...
     def decode(self, payload, meta, raw_length, ref=None): ...
 ```
@@ -117,7 +123,10 @@ Bounds, per chunk, with `x` the original value, `x_hat` the decoded one, `scale 
 class CodecChoice(BaseModel, frozen=True, extra="forbid"):
     codec_id: str
     params: dict[str, JsonValue] = {}
-    fallback: "CodecChoice | None" = None     # used when a delta codec is chosen but the base has no matching tensor; must not need a ref
+    fallback: "CodecChoice | None" = (
+        None  # used when a delta codec is chosen but the base has no matching tensor; must not need a ref
+    )
+
 
 class Assigner(ABC):
     @abstractmethod
@@ -170,20 +179,33 @@ Index:
 API:
 
 ```python
-def write_archive(path, tensors: Iterable[TensorRecord], *, skeleton=None, source=None,
-                  assign: Assigner | None = None, threads: int | None = None,
-                  chunk_size: int = 16 << 20, base: "Archive | None" = None,
-                  allow_lossy: bool = False) -> ArchiveInfo: ...
+def write_archive(
+    path,
+    tensors: Iterable[TensorRecord],
+    *,
+    skeleton=None,
+    source=None,
+    assign: Assigner | None = None,
+    threads: int | None = None,
+    chunk_size: int = 16 << 20,
+    base: "Archive | None" = None,
+    allow_lossy: bool = False,
+) -> ArchiveInfo: ...
 
-class Archive:                      # reader; also a context manager
+
+class Archive:  # reader; also a context manager
     @classmethod
     def open(cls, path, *, base: "Archive | None" = None) -> "Archive": ...
-    index: ArchiveIndex             # validated index
+
+    index: ArchiveIndex  # validated index
+
     def names(self) -> list[str]: ...
     def meta(self, name: str) -> TensorMeta: ...
-    def read(self, name: str, *, threads: int | None = None) -> bytes: ...   # raw little-endian bytes, checksum-verified
-    def verify(self, *, threads: int | None = None) -> None: ...            # decode everything, raise on any mismatch
-    def stats(self) -> list[TensorStats]: ...                               # per-tensor raw and stored sizes, codec, role
+    def read(
+        self, name: str, *, threads: int | None = None
+    ) -> bytes: ...  # raw little-endian bytes, checksum-verified
+    def verify(self, *, threads: int | None = None) -> None: ...  # decode everything, raise on any mismatch
+    def stats(self) -> list[TensorStats]: ...  # per-tensor raw and stored sizes, codec, role
     def close(self) -> None: ...
 ```
 
@@ -199,9 +221,14 @@ class Archive:                      # reader; also a context manager
 ## Comparison (`jabara.bench`)
 
 ```python
-def compare(tensors: Sequence[TensorRecord], candidates: Mapping[str, Assigner], *,
-            base: Sequence[TensorRecord] | None = None, threads: int | None = None,
-            repeats: int = 1) -> BenchReport: ...
+def compare(
+    tensors: Sequence[TensorRecord],
+    candidates: Mapping[str, Assigner],
+    *,
+    base: Sequence[TensorRecord] | None = None,
+    threads: int | None = None,
+    repeats: int = 1,
+) -> BenchReport: ...
 def candidates_for(names: Sequence[str] | None = None, *, with_base: bool = False) -> dict[str, Assigner]: ...
 ```
 
@@ -225,10 +252,12 @@ def candidates_for(names: Sequence[str] | None = None, *, with_base: bool = Fals
 Optimizer and model state are nested dicts and lists whose leaves are tensors or plain values. `flatten` separates the two; `unflatten` puts them back.
 
 ```python
-def flatten(obj, is_tensor: Callable[[object], bool],
-            attrs: Callable[[object], dict[str, JSON]] | None = None) -> tuple[JSON, list[tuple[str, object]]]: ...
-def unflatten(skeleton: JSON, tensors: Mapping[str, object],
-              rebuild: Callable[[object, dict[str, JSON]], object] | None = None) -> object: ...
+def flatten(
+    obj, is_tensor: Callable[[object], bool], attrs: Callable[[object], dict[str, JSON]] | None = None
+) -> tuple[JSON, list[tuple[str, object]]]: ...
+def unflatten(
+    skeleton: JSON, tensors: Mapping[str, object], rebuild: Callable[[object, dict[str, JSON]], object] | None = None
+) -> object: ...
 ```
 
 - A tensor leaf is replaced by `{"$t": "<name>"}`; its name is the path joined with `/` (`"state/0/exp_avg"`). With the optional `attrs` callback, a leaf it gives a non-empty dict of JSON attributes becomes `{"$t": ["<name>", {...}]}`, and `unflatten(skeleton, tensors, rebuild)` returns `rebuild(tensor, attrs)` for it; attributes with no `rebuild` raise `ArchiveFormatError`.
@@ -254,15 +283,25 @@ Built in: `OptimizerSchema` (last path element: `exp_avg` -> `adam_m`, `exp_avg_
 A safetensors file is an 8-byte little-endian header length, a JSON header, and tensor data. Jabara parses it directly (no dependency) and stores the header bytes verbatim in `source`, so `decompress` rebuilds a byte-identical file.
 
 ```python
-def read_safetensors(path) -> tuple[bytes, list[TensorRecord]]: ...    # header bytes, records in file order backed by an mmap
+def read_safetensors(
+    path,
+) -> tuple[bytes, list[TensorRecord]]: ...  # header bytes, records in file order backed by an mmap
 def write_safetensors(path, header: bytes, tensors: Iterable[bytes]) -> None: ...
 ```
 
 ## Torch layer (`jabara.torch`)
 
 ```python
-def save_state(obj, path, *, schema: StateSchema | None = None, threads=None, assign: Assigner | None = None,
-               base: Archive | None = None, allow_lossy=False) -> ArchiveInfo: ...   # schema defaults to OptimizerSchema()
+def save_state(
+    obj,
+    path,
+    *,
+    schema: StateSchema | None = None,
+    threads=None,
+    assign: Assigner | None = None,
+    base: Archive | None = None,
+    allow_lossy=False,
+) -> ArchiveInfo: ...  # schema defaults to OptimizerSchema()
 def load_state(path, *, map_location="cpu", threads=None, base: Archive | None = None) -> object: ...
 def tensor_records(obj, schema: StateSchema | None = None) -> list[TensorRecord]: ...
 ```
@@ -298,8 +337,9 @@ def load_records(path, *, threads=None) -> list[TensorRecord]: ...
 ### `jabara.hf`
 
 ```python
-def attach(trainer: Trainer, *, threads: int | None = None, assign: Assigner | None = None,
-           allow_lossy: bool = False) -> None: ...
+def attach(
+    trainer: Trainer, *, threads: int | None = None, assign: Assigner | None = None, allow_lossy: bool = False
+) -> None: ...
 def detach(trainer: Trainer) -> None: ...
 ```
 
