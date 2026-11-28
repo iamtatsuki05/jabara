@@ -12,6 +12,7 @@
       "script": "pytorch_imagenet/main.py",
       "repository": "pytorch/examples",
       "path": "imagenet/main.py",
+      "tag": null,
       "commit": "42068585f7da9a2f8656f793d21c30ee6806c6b9",
       "sha256": "f67ca2cd730bf91afe0504694abf07b88cbd03ac8c8a0426023620d29175c158"
     }
