@@ -12,7 +12,7 @@ If you created the environment with `uv sync`, run `uv pip install safetensors` 
 
 ## Make a checkpoint directory
 
-Save this script as `make_checkpoint.py`. It trains a small model of two 256 by 256 linear layers for three AdamW steps with a fixed seed, and writes three files with the names that a Hugging Face `Trainer` checkpoint uses for the weights, the optimizer state, and the trainer state.
+Save this script as `make_checkpoint.py` (`docs/_snippets/make_checkpoint.py` in the clone, or [on GitHub](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py)). It trains a small model of two 256 by 256 linear layers for three AdamW steps with a fixed seed, and writes three files with the names that a Hugging Face `Trainer` checkpoint uses for the weights, the optimizer state, and the trainer state.
 
 ```{literalinclude} ../_snippets/make_checkpoint.py
 :language: python

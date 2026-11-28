@@ -70,7 +70,7 @@ Each extension point is an abstract base class. To extend Jabara, subclass one o
 
 ## Documentation
 
-The documentation is a Sphinx site. Its pages use MyST directives that GitHub shows as raw text, so read them on the built site. The links below point to the pages of that site (see [docs/README.md](docs/README.md) for the build command and the address they assume).
+The documentation is a Sphinx site. Its pages use MyST directives that GitHub shows as raw text, so read them on the built site. Until the site is deployed, build it from the clone with `uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html` and open `docs/_build/html/index.html`. The links below point to the pages of that site, and [docs/README.md](docs/README.md) states the address they assume.
 
 - [Installation](docs/getting-started/installation.html) and the [tutorial](docs/getting-started/tutorial.html)
 - [Command line reference](docs/reference/cli.html)

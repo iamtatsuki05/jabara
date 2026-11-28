@@ -198,6 +198,21 @@ def test_readme_relative_links_exist() -> None:
         assert not path.startswith("docs/_"), target
 
 
+def test_github_readers_can_reach_the_tutorial_script() -> None:
+    # GitHub shows a literalinclude as directive text, so the tutorial also links the script it includes.
+    text = (DOCS / "getting-started" / "tutorial.md").read_text(encoding="utf-8")
+    link = re.search(
+        r"\]\(https://github\.com/iamtatsuki05/jabara/blob/main/(docs/_snippets/make_checkpoint\.py)\)", text
+    )
+    assert link, "tutorial.md does not link make_checkpoint.py"
+    assert (ROOT / link.group(1)).is_file()
+
+
+def test_readme_gives_the_site_build_command() -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "sphinx-build -W --keep-going -b html docs docs/_build/html" in readme
+
+
 def test_build_commands_run_in_ci() -> None:
     # docs/README.md shows how to build the site; the CI job `docs` runs exactly those lines.
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
