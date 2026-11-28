@@ -109,7 +109,7 @@ class Quant8LinearCodec(_Quant8):
     Zeros keep no sign of their own. Entry 0 is ``lo``, the chunk minimum, and no other entry is ``-0.0``. When the
     minimum is zero, every zero gets code 0 and decodes to ``-0.0`` if the chunk holds a ``-0.0``, else to ``+0.0``,
     so a chunk that mixes ``0.0`` and ``-0.0`` decodes all its zeros to ``-0.0``. When the minimum is negative, a zero
-    decodes to ``+0.0`` or to a nonzero value within the bound, so every ``-0.0`` loses its sign.
+    decodes to ``+0.0`` or to a nonzero value within the bound, so no zero decodes to ``-0.0``.
 
     Payload: the table size in bytes (uint16), the table (entry ``c`` is ``lo + c * scale`` kept inside
     ``[min, max]`` and rounded to the dtype, for ``c`` up to the largest code used), then the Zstandard-coded codes.
