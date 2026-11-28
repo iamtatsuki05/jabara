@@ -210,10 +210,27 @@ def compress_dir(
 
 
 def decompress_dir(path: str | os.PathLike[str], *, keep: bool = False, threads: int | None = None) -> list[Path]:
-    """Restore every `*.jbr` file in the directory, in name order, and return the restored paths."""
-    return [
-        decompress_file(p, keep=keep, threads=threads) for p in sorted(Path(path).glob(f"*{SUFFIX}")) if p.is_file()
-    ]
+    """Restore every `*.jbr` file in the directory, in name order, and return the restored paths.
+
+    All or nothing, as `compress_dir`: every file is restored and checked first, and the archives are deleted (unless
+    `keep`) only once all are. A failure deletes the files this call restored and re-raises; every archive stays.
+    """
+    archives = [p for p in sorted(Path(path).glob(f"*{SUFFIX}")) if p.is_file()]
+    restored: list[Path] = []
+    try:
+        for p in archives:
+            out = p.with_suffix("")
+            if not out.exists():  # decompress_file refuses an existing file, which is then not this call's to delete
+                restored.append(out)
+            decompress_file(p, keep=True, threads=threads)
+    except BaseException:
+        for out in restored:
+            out.unlink(missing_ok=True)
+        raise
+    if not keep:
+        for p in archives:
+            p.unlink()
+    return [p.with_suffix("") for p in archives]
 
 
 def export_weights(archive_path: str | os.PathLike[str], out: str | os.PathLike[str]) -> None:
