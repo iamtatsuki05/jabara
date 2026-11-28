@@ -1,0 +1,18 @@
+{
+  "model": "HuggingFaceTB/SmolLM2-135M",
+  "revision": "93efa2f097d58c2a74874c7e644dbc9b0cee75a2",
+  "optimizer": "muon",
+  "steps": 150,
+  "saves": 3,
+  "device": "mps",
+  "seed": 0,
+  "dataset_url": "https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt",
+  "dataset_sha256": "86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed",
+  "dataset_path": "data/raw/tinyshakespeare/input.txt",
+  "seq_len": 256,
+  "batch_size": 8,
+  "lr": 0.0001,
+  "weight_decay": 0.01,
+  "clip_norm": 1.0,
+  "out_dir": "data/outputs/llm/train/smollm2_135m_muon"
+}

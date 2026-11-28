@@ -1,0 +1,7 @@
+{
+  "train_result": "data/outputs/llm/train/smollm2_135m_muon/train.json",
+  "out_dir": "data/outputs/llm/compare/smollm2_135m_muon",
+  "threads": 8,
+  "repeats": 3,
+  "zstd": "zstd"
+}
