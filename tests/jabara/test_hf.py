@@ -13,6 +13,7 @@ import torch
 from transformers import GPT2Config, GPT2LMHeadModel, Trainer, TrainingArguments
 from transformers.trainer_utils import HubStrategy
 
+import jabara._durable
 import jabara.hf
 from jabara.assign import CodecChoice, UniformAssigner
 from jabara.errors import ChecksumError, LossyNotAllowedError
@@ -281,6 +282,39 @@ def test_resume_failing_halfway_through_the_weights_removes_what_it_restored(com
     with pytest.raises(ChecksumError):
         train(tmp_path, jabara=True, resume=checkpoint)
     assert stray(checkpoint) == []
+    assert os.stat(checkpoint).st_mtime_ns == mtime
+
+
+INTERRUPTS = [RuntimeError, KeyboardInterrupt, SystemExit]
+
+
+@pytest.mark.parametrize("interrupt", INTERRUPTS)
+@pytest.mark.parametrize("when", ["before", "after"])
+@pytest.mark.parametrize("nth", [1, 2], ids=["model", "optimizer"])
+def test_resume_interrupted_around_the_rename_of_a_restored_file_leaves_the_checkpoint_as_it_was(
+    compressed: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nth: int, when: str, interrupt: type
+) -> None:
+    # Resume restores model.safetensors and then optimizer.pt, each renamed into place by _durable.replace.
+    checkpoint = tmp_path / "checkpoint-4"
+    shutil.copytree(compressed.out / "checkpoint-4", checkpoint)
+    before = {p.name: p.read_bytes() for p in checkpoint.iterdir()}
+    mtime = os.stat(checkpoint).st_mtime_ns
+    real_replace = jabara._durable.replace
+    calls: list[str] = []
+
+    def interrupted(tmp: str, final: str) -> None:
+        calls.append(final)
+        if len(calls) == nth and when == "before":
+            raise interrupt
+        real_replace(tmp, final)
+        if len(calls) == nth:
+            raise interrupt
+
+    monkeypatch.setattr(jabara._durable, "replace", interrupted)
+    with pytest.raises(interrupt):
+        train(tmp_path, jabara=True, resume=checkpoint)
+    assert Path(calls[-1]).name == ORIGINALS[nth - 1]
+    assert {p.name: p.read_bytes() for p in checkpoint.iterdir()} == before
     assert os.stat(checkpoint).st_mtime_ns == mtime
 
 

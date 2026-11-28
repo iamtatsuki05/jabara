@@ -52,9 +52,12 @@ def _restored(directory: str | None, pattern: str, threads: int | None) -> Itera
     with _keep_mtime(directory):
         try:
             for archive in sorted(Path(directory).glob(pattern)):
+                original = archive.with_suffix("")
                 # An original next to its archive was left by a crash; it is complete (writes are atomic).
-                if not archive.with_suffix("").exists():
-                    restored.append(decompress_file(archive, keep=True, threads=threads))
+                if not original.exists():
+                    # Registered before the restore starts: an interrupt after its rename must still remove it.
+                    restored.append(original)
+                    decompress_file(archive, keep=True, threads=threads)
             yield
         finally:
             # Remove every restored file even if one removal fails, so none is left to be mistaken for a crash leftover.
