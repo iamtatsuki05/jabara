@@ -8,9 +8,10 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from pydantic import ValidationError
 
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, RoleAssigner, UniformAssigner
-from jabara.bench import BenchReport, candidates_for, compare
+from jabara.bench import BenchReport, BenchRow, candidates_for, compare
 from jabara.codecs import Codec, get_codec, register_codec
 from jabara.errors import MissingBaseError, MissingDependencyError
 from jabara.types import TensorMeta, TensorRecord, as_memoryview
@@ -70,7 +71,7 @@ def test_one_row_per_candidate_and_role() -> None:
     assert by["default", "adam_m"].stored_bytes < 2000
     for r in report.rows:
         assert r.lossless and r.bit_exact and r.max_abs_err == 0.0
-        assert r.encode_seconds > 0 and r.decode_seconds > 0
+        assert r.encode_seconds > 0 and r.decode_seconds is not None and r.decode_seconds > 0
     assert report.bench == 1 and report.environment.repeats == 2 and report.environment.threads == 2
 
 
@@ -86,6 +87,17 @@ def test_broken_lossless_codec_is_not_trusted() -> None:
     for role in ("weight", "adam_m"):
         assert rows["bad", role].lossless  # what the codec claims
         assert not rows["bad", role].bit_exact  # what decoding shows
+
+
+def test_failed_decode_reports_no_decode_time() -> None:
+    # A decode that stops at the first bad chunk is fast; a time for it would rank the broken codec first.
+    row = compare(one_chunk(), {"bad": uniform("test-flip/1")}, repeats=2).rows[0]
+    assert row.decode_seconds is None
+    assert row.decode_error is not None and "checksum mismatch" in row.decode_error
+    assert not row.bit_exact and row.max_abs_err is None
+    assert BenchRow.model_validate_json(row.model_dump_json()) == row
+    with pytest.raises(ValidationError, match="decode_seconds exactly when"):
+        BenchRow.model_validate({**row.model_dump(), "decode_seconds": 0.01})
 
 
 def test_lossy_candidate_error_is_recomputed() -> None:
@@ -166,13 +178,13 @@ def one_chunk() -> list[TensorRecord]:
 def test_seconds_measure_the_codec_and_nothing_else() -> None:
     row = compare(one_chunk(), {"s": uniform("test-sleepy/1")}, threads=1, repeats=2).rows[0]
     assert 0.03 <= row.encode_seconds < 0.03 + 0.02
-    assert row.decode_seconds < 0.02
+    assert row.decode_seconds is not None and row.decode_seconds < 0.02
 
 
 def test_lossy_error_check_is_not_timed() -> None:
     row = compare(one_chunk(), {"s": uniform("test-slowcheck/1")}, threads=1).rows[0]
     assert row.encode_seconds < 0.05
-    assert 0.2 <= row.decode_seconds < 0.25
+    assert row.decode_seconds is not None and 0.2 <= row.decode_seconds < 0.25
     assert row.max_abs_err == 0.0 and not row.lossless
 
 

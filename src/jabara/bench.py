@@ -31,7 +31,7 @@ from contextlib import nullcontext
 from importlib.metadata import version
 from typing import Literal, NamedTuple
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from jabara import __version__
 from jabara.assign import Assigner, CodecChoice, UniformAssigner
@@ -75,12 +75,13 @@ class BenchRow(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="constan
 
     `encode_seconds` is the best of `repeats` wall-clock runs (`time.perf_counter`) of `Codec.encode` over every
     chunk of every tensor, on the container's thread pool, after `warmup_passes` untimed encode and decode passes.
-    `decode_seconds` is the same for `Codec.decode` plus the length and CRC-32 check the reader does. Both
+    `decode_seconds` is the same for `Codec.decode` plus the length and CRC-32 check the reader does. When any
+    decode pass fails that check, `decode_error` holds the reader's message and `decode_seconds` is `None`, so a
+    broken codec has no decode time to rank. Both
     start from bytes in memory: neither includes file I/O, the CRC-32 of the input, the check decode that
     computes a lossy codec's error, reading the base from disk, or joining and comparing the output.
     Throughput is `raw_bytes / seconds`. `stored_bytes` is the sum of chunk payload lengths, without the
-    index. `bit_exact` compares the decoded bytes with the input; it is false when
-    the reader's checksum fails. `fallback_tensors` counts the tensors for which the candidate chose a delta
+    index. `bit_exact` compares the decoded bytes with the input; it is false when decoding failed. `fallback_tensors` counts the tensors for which the candidate chose a delta
     codec but the base had no reference, so they were coded with the choice's `fallback`.
     """
 
@@ -89,11 +90,20 @@ class BenchRow(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="constan
     raw_bytes: int
     stored_bytes: int
     encode_seconds: float
-    decode_seconds: float
+    decode_seconds: float | None
+    decode_error: str | None
     lossless: bool
     bit_exact: bool
     max_abs_err: float | None
     fallback_tensors: int
+
+    @model_validator(mode="after")
+    def _failed_decode_has_no_time(self) -> BenchRow:
+        if (self.decode_error is None) != (self.decode_seconds is not None):
+            raise ValueError("a row has decode_seconds exactly when it has no decode_error")
+        if self.decode_error is not None and (self.bit_exact or self.max_abs_err is not None):
+            raise ValueError("a row whose decode failed is not bit_exact and has no max_abs_err")
+        return self
 
 
 class BenchReport(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="constants"):
@@ -156,14 +166,11 @@ def _encode(jobs: list[_Job], pool: ThreadPoolExecutor | None) -> list[list[byte
 
 def _decode(
     jobs: list[_Job], payloads: list[list[bytes]], crcs: list[list[int]], pool: ThreadPoolExecutor | None
-) -> list[list[bytes]] | None:
-    try:
-        return [
-            decode_chunks(j.codec, j.record.meta, list(zip(p, j.lengths, c)), j.ref, pool, j.record.meta.name)
-            for j, p, c in zip(jobs, payloads, crcs)
-        ]
-    except ChecksumError:
-        return None
+) -> list[list[bytes]]:
+    return [
+        decode_chunks(j.codec, j.record.meta, list(zip(p, j.lengths, c)), j.ref, pool, j.record.meta.name)
+        for j, p, c in zip(jobs, payloads, crcs)
+    ]
 
 
 def _row(name: str, role: str, jobs: list[_Job], pool: ThreadPoolExecutor | None, repeats: int) -> BenchRow:
@@ -174,20 +181,26 @@ def _row(name: str, role: str, jobs: list[_Job], pool: ThreadPoolExecutor | None
     ]
     for _ in range(WARMUP_PASSES):
         _encode(jobs, pool)
-        _decode(jobs, payloads, crcs, pool)
-
     encode_seconds = _best(repeats, lambda: _encode(jobs, pool))
-    decoded: list[list[bytes]] | None = None
+
+    decoded: list[list[bytes]] = []
 
     def decode() -> None:
         nonlocal decoded
         decoded = _decode(jobs, payloads, crcs, pool)
 
-    decode_seconds = _best(repeats, decode)
+    decode_seconds: float | None = None
+    decode_error: str | None = None
+    try:
+        for _ in range(WARMUP_PASSES):
+            decode()
+        decode_seconds = _best(repeats, decode)
+    except ChecksumError as e:
+        decode_error = str(e)
 
-    exact = decoded is not None
+    exact = False
     max_err: float | None = None
-    if decoded is not None:
+    if decode_error is None:
         outputs = [b"".join(parts) for parts in decoded]
         exact = all(out == j.data for out, j in zip(outputs, jobs))
         max_err = max((_max_abs_diff(j.data, out, j.record.meta.dtype) for out, j in zip(outputs, jobs)), default=0.0)
@@ -198,6 +211,7 @@ def _row(name: str, role: str, jobs: list[_Job], pool: ThreadPoolExecutor | None
         stored_bytes=sum(len(c) for p in payloads for c in p),
         encode_seconds=encode_seconds,
         decode_seconds=decode_seconds,
+        decode_error=decode_error,
         lossless=all(j.codec.lossless for j in jobs),
         bit_exact=exact,
         max_abs_err=max_err,
