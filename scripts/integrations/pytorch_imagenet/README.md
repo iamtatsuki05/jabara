@@ -47,11 +47,15 @@ uv run --project "$ROOT" python "$ROOT/scripts/integrations/pytorch_imagenet/mai
 	-a resnet18 --epochs 2 -b 8 -j 0 --no-accel --seed 0 --jabara
 ```
 
-To resume the Jabara run, repeat the command with `--jabara` and `--resume` pointing at the archive. `--epochs` is the total, so `--epochs 2` after a checkpoint of epoch 1 trains one more epoch:
+To resume, run this in the directory of the Jabara run above, which holds the archive of epoch 2. `--epochs` is the total, so `--epochs 3` trains one more epoch:
 
 ```bash
-	-a resnet18 --epochs 2 -b 8 -j 0 --no-accel --seed 0 --jabara --resume checkpoint.pth.tar.jbr
+cd "$ROOT/data/outputs/integrations/pytorch_imagenet/jabara"
+uv run --project "$ROOT" python "$ROOT/scripts/integrations/pytorch_imagenet/main.py" DIR \
+	-a resnet18 --epochs 3 -b 8 -j 0 --no-accel --seed 0 --jabara --resume checkpoint.pth.tar.jbr
 ```
+
+The log shows `=> loaded checkpoint 'checkpoint.pth.tar.jbr' (epoch 2)` and then `Epoch: [2]`. With `--epochs 2` the run would load the checkpoint and train nothing.
 
 Pass `--jabara` whenever you resume from an archive. Without it, `torch.load` rejects the file.
 

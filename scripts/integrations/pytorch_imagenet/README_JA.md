@@ -47,11 +47,15 @@ uv run --project "$ROOT" python "$ROOT/scripts/integrations/pytorch_imagenet/mai
 	-a resnet18 --epochs 2 -b 8 -j 0 --no-accel --seed 0 --jabara
 ```
 
-Jabara の実行を再開するには、同じコマンドに `--jabara` と、アーカイブを指す `--resume` を付ける。`--epochs` は合計なので、エポック 1 のチェックポイントのあとに `--epochs 2` を指定すると、もう 1 エポック学習する。
+再開するには、上の Jabara の実行のディレクトリ（エポック 2 のアーカイブがある）で次を実行する。`--epochs` は合計なので、`--epochs 3` ならもう 1 エポック学習する。
 
 ```bash
-	-a resnet18 --epochs 2 -b 8 -j 0 --no-accel --seed 0 --jabara --resume checkpoint.pth.tar.jbr
+cd "$ROOT/data/outputs/integrations/pytorch_imagenet/jabara"
+uv run --project "$ROOT" python "$ROOT/scripts/integrations/pytorch_imagenet/main.py" DIR \
+	-a resnet18 --epochs 3 -b 8 -j 0 --no-accel --seed 0 --jabara --resume checkpoint.pth.tar.jbr
 ```
+
+ログには `=> loaded checkpoint 'checkpoint.pth.tar.jbr' (epoch 2)` に続いて `Epoch: [2]` が出る。`--epochs 2` のままだと、チェックポイントを読んだだけで何も学習しない。
 
 アーカイブから再開するときは、必ず `--jabara` を付ける。付けないと、`torch.load` がファイルを受け付けない。
 
