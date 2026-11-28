@@ -265,12 +265,106 @@ def test_a_network_error_is_retried_a_bounded_number_of_times_then_reported(
     assert "comparison with upstream was not made" in err
 
 
-def test_a_client_error_that_is_not_a_rate_limit_is_reported_without_retry(
+@pytest.mark.parametrize("code", [400, 401, 403, 422])
+def test_a_client_error_that_is_not_a_rate_limit_or_a_missing_file_is_reported_without_retry(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, code: int
+) -> None:
+    calls: list[str] = []
+
+    def refuse(request: urllib.request.Request) -> bytes:
+        calls.append(request.full_url)
+        raise http_error(code, body=b"{}")
+
+    result = run_main_full(monkeypatch, tmp_path, refuse)
+    assert result.code == 3
+    assert len(calls) == 1
+    assert f"HTTP {code}" in result.err
+    assert "comparison with upstream was not made" in result.err
+
+
+@pytest.mark.parametrize("code", [404, 410])
+@pytest.mark.parametrize("where", ["file", "tag lookup", "tag list"])
+def test_a_missing_upstream_is_neither_transient_nor_a_mismatch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, code: int, where: str
+) -> None:
+    calls: list[str] = []
+
+    def answer(request: urllib.request.Request) -> bytes:
+        calls.append(request.full_url)
+        if ("raw." in request.full_url) == (where == "file"):
+            raise http_error(code)
+        return b"a\n" if "raw." in request.full_url else b"[]"
+
+    result = run_main_full(monkeypatch, tmp_path, answer, tag="v1" if where == "tag lookup" else None)
+    assert result.code == cu.EXIT_UPSTREAM_GONE == 4
+    assert len(calls) == (1 if where == "file" else 2)  # no retry
+    assert f"HTTP {code}" in result.err
+    assert "no longer exists at that address" in result.err
+    assert "update upstream.json" in result.err
+    assert "comparison with upstream was not made" in result.err
+    for transient in ("could not fetch", "rate limit", "attempts", "FAIL"):
+        assert transient not in result.err
+    assert "ok s.py" not in result.out
+
+
+def test_a_missing_upstream_after_a_mismatch_still_exits_with_the_mismatch_code(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    code, err = run_main(monkeypatch, tmp_path, http_error(404))
-    assert code == 3
-    assert "HTTP 404" in err
+    entries = [
+        {"script": f"s{n}.py", "repository": "o/r", "path": f"s{n}.py", "tag": None, "commit": "0" * 40}
+        for n in (0, 1)
+    ]
+    for entry in entries:
+        entry["sha256"] = hashlib.sha256(b"a\n").hexdigest()
+        (tmp_path / str(entry["script"])).write_bytes(b"a\n# >>> jabara: x\n# <<< jabara\n")
+    (tmp_path / "upstream.json").write_text(json.dumps({"scripts": entries}))
+
+    def answer(request: urllib.request.Request) -> bytes:
+        if "s1.py" in request.full_url:
+            raise http_error(404)
+        return b"changed upstream\n" if "raw." in request.full_url else b"[]"
+
+    monkeypatch.setattr(cu, "_open", answer)
+    err = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", err)
+    assert cu.main(["--fetch", f"--manifest={tmp_path / 'upstream.json'}"]) == 1
+    assert "FAIL s0.py" in err.getvalue()
+    assert "no longer exists at that address" in err.getvalue()
+
+
+EXIT_STATUS_LINES = {
+    0: "every script matches its upstream file",
+    1: "a script differs from its upstream file or from the manifest",
+    2: "bad command line",
+    3: "--fetch could not get an answer from the upstream",
+    4: "the pinned upstream no longer exists at that address",
+}
+
+
+def test_the_help_lists_every_exit_code() -> None:
+    result = subprocess.run(
+        [sys.executable, str(INTEGRATIONS / "check_upstream.py"), "--help"],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0
+    text = " ".join(result.stdout.split())
+    for code, meaning in EXIT_STATUS_LINES.items():
+        assert f"{code} {meaning}" in text
+    assert "HTTP 404 or 410" in text
+    assert "rate limit" in text
+
+
+@pytest.mark.parametrize("readme", ["README.md", "README_JA.md"])
+def test_both_readmes_document_every_exit_code(readme: str) -> None:
+    text = (INTEGRATIONS / readme).read_text(encoding="utf-8")
+    start = text.index("| Exit status" if readme == "README.md" else "| 終了コード")
+    table = text[start : text.index("\n\n", start)]
+    assert [row.split("|")[1].strip() for row in table.splitlines()[2:]] == ["0", "1", "2", "3", "4"]
+    assert "404" in table
+    assert "410" in table
 
 
 def test_a_real_mismatch_still_exits_with_the_mismatch_code(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

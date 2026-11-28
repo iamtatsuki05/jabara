@@ -10,9 +10,16 @@ commit, checks the recorded tag and hash against it, and names the first line wh
 `--fetch` sends the GITHUB_TOKEN environment variable, when set, to api.github.com and raw.githubusercontent.com
 only, over HTTPS (and never follows a redirect to another host with it); without it the requests are anonymous.
 
-Exit status 0 when every script matches, 1 when a script differs from its upstream file or the manifest, 3 when
-`--fetch` could not reach the upstream (rate limit or network failure, after 3 attempts for a transient one): then
-the comparison was not made. 2 is left to argparse for a bad command line.
+Exit status:
+  0  every script matches its upstream file
+  1  a script differs from its upstream file or from the manifest (also an uncaught error, such as an invalid manifest)
+  2  bad command line (argparse)
+  3  --fetch could not get an answer from the upstream, so the comparison was not made: a rate limit (not retried), a network
+     failure, a broken connection or an HTTP 5xx (each tried 3 times), a response that could not be read, a request refused
+     with another 4xx status, or a GITHUB_TOKEN that is not a valid header value
+  4  the pinned upstream no longer exists at that address (HTTP 404 or 410 for the file, the tag or the repository),
+     so the comparison was not made; not transient, so not retried: update upstream.json
+When a script already differed, the status stays 1 whatever a later script returns.
 """
 
 from __future__ import annotations
@@ -41,6 +48,7 @@ UPSTREAM = "# upstream: "
 
 EXIT_MISMATCH = 1
 EXIT_UNREACHABLE = 3
+EXIT_UPSTREAM_GONE = 4
 # The only hosts that receive the token. The commit is part of the raw-content URL, and the REST API answers the tag
 # questions; a GITHUB_TOKEN in Actions raises the API limit from 60 requests an hour per IP address to 1,000 per repository.
 TOKEN_HOSTS = frozenset({"api.github.com", "raw.githubusercontent.com"})
@@ -147,6 +155,10 @@ class FetchError(RuntimeError):
     """The upstream could not be fetched, so nothing was compared."""
 
 
+class UpstreamGone(FetchError):
+    """The file, tag or repository the manifest pins does not exist (HTTP 404 or 410): not transient, not a mismatch."""
+
+
 def sends_token(url: str) -> bool:
     parts = urllib.parse.urlsplit(url)
     return parts.scheme == "https" and parts.hostname in TOKEN_HOSTS
@@ -193,6 +205,8 @@ def fetch(url: str) -> bytes:
             if is_rate_limited(e):
                 # The limit resets in minutes to an hour, so waiting seconds cannot help.
                 raise FetchError(f"rate limit exceeded fetching {url} (HTTP {e.code})") from e
+            if e.code in (404, 410):
+                raise UpstreamGone(f"HTTP {e.code} fetching {url}") from e
             if e.code < 500:
                 raise FetchError(f"HTTP {e.code} fetching {url}") from e
             reason = f"HTTP {e.code}"
@@ -271,7 +285,10 @@ def check(entry: UpstreamFile, root: Path, *, online: bool) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    paragraphs = __doc__.split("\n\n")
+    parser = argparse.ArgumentParser(
+        description=paragraphs[0], epilog=paragraphs[-1], formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--manifest", type=Path, default=Path(__file__).with_name("upstream.json"))
     parser.add_argument("--fetch", action="store_true", help="download each upstream file and verify the manifest")
     args = parser.parse_args(argv)
@@ -280,6 +297,16 @@ def main(argv: list[str] | None = None) -> int:
     for entry in manifest.scripts:
         try:
             problems = check(entry, args.manifest.parent, online=args.fetch)
+        except UpstreamGone as e:
+            print(
+                f"ERROR the pinned upstream for {entry.script} no longer exists at that address: {e}", file=sys.stderr
+            )
+            print(
+                "The comparison with upstream was not made; this is not a transient failure and not a mismatch. "
+                "Check the repository, tag and path in the manifest, then update upstream.json.",
+                file=sys.stderr,
+            )
+            return EXIT_MISMATCH if failed else EXIT_UPSTREAM_GONE
         except FetchError as e:
             print(f"ERROR could not fetch the upstream for {entry.script}: {e}", file=sys.stderr)
             print("The comparison with upstream was not made; this is not a mismatch.", file=sys.stderr)
