@@ -770,6 +770,18 @@ def test_a_failed_decode_shows_the_failure_not_a_time() -> None:
     assert "2 tensors used the fallback" in _row_line(row(fallback_tensors=2))
 
 
+def test_a_small_row_shows_its_rate_not_zero() -> None:
+    times = {
+        "encode_seconds": 1e-4,
+        "encode_seconds_all": [1e-4],
+        "decode_seconds": 2e-4,
+        "decode_seconds_all": [2e-4],
+    }
+    line = _row_line(row(raw_bytes=16, stored_bytes=16, **times))
+    assert "encode 0.16 MB/s" in line and "decode 0.08 MB/s" in line
+    assert "encode 20 MB/s" in _row_line(row(raw_bytes=2000, **times))
+
+
 # --- entry point ---
 
 
