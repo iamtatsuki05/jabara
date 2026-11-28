@@ -68,7 +68,7 @@ def test_samples_alternate_and_every_load_restores_the_saved_state(
         else:
             assert {"model.safetensors.jbr", "optimizer.pt.jbr", "trainer_state.json"} <= names
             assert not {"model.safetensors", "optimizer.pt"} & names
-        assert s.seconds > 0 and s.sync_seconds > 0
+        assert 0 < s.blocking_seconds < s.durable_seconds
     assert {s.page_cache: s.resident_fraction for s in result.loads if s.page_cache == "warm"} == {"warm": 1.0}
     if LINUX:
         cold = [s.resident_fraction for s in result.loads if s.page_cache == "cold"]
@@ -103,13 +103,15 @@ def test_overhead_numbers_match_a_recomputation_from_the_files(measured: tuple[O
         kept = result.config.work_dir / "hf" / "checkpoints" / arm
         last = [s for s in result.saves if s.arm == arm][-1]
         assert last.files == {p.name: p.stat().st_size for p in kept.iterdir()}
-        seconds = [s.seconds for s in result.saves if s.arm == arm]
-        summary = result.save_seconds[arm]
-        assert (summary.samples, summary.mean, summary.stdev) == (
-            seconds,
-            sum(seconds) / len(seconds),
-            statistics.stdev(seconds),
-        )
+        for summary, seconds in (
+            (result.save_blocking_seconds[arm], [s.blocking_seconds for s in result.saves if s.arm == arm]),
+            (result.save_durable_seconds[arm], [s.durable_seconds for s in result.saves if s.arm == arm]),
+        ):
+            assert (summary.samples, summary.mean, summary.stdev) == (
+                seconds,
+                sum(seconds) / len(seconds),
+                statistics.stdev(seconds),
+            )
         for mode in MODES:
             loads = [s for s in result.loads if s.arm == arm and s.page_cache == mode]
             assert result.load_seconds[mode][arm].samples == [s.model_seconds + s.optimizer_seconds for s in loads]
@@ -162,17 +164,23 @@ def test_an_interrupted_overhead_run_leaves_no_older_result(
     assert not (tmp_path / "overhead.json").exists()
 
 
-def test_the_seconds_cover_compression_and_restore(
+def test_the_seconds_cover_compression_restore_and_the_final_fsync(
     train_config: TrainConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """With `attach`'s compression and restore slowed by a known delay, every jabara sample includes the delay: the
-    timers sit outside `attach`, not between it and the `Trainer`."""
+    """With `attach`'s compression and restore and every fsync slowed by a known delay: every jabara sample includes
+    the compression or restore delay (the timers sit outside `attach`, not between it and the `Trainer`), and each
+    save's `durable_seconds` exceeds its `blocking_seconds` by at least one fsync, in both arms."""
+    import os
     import time
 
     import jabara.hf
 
     delay = 0.3
-    compress, restore = jabara.hf.compress_dir, jabara.hf.decompress_file
+    compress, restore, fsync = jabara.hf.compress_dir, jabara.hf.decompress_file, os.fsync
+
+    def slow_fsync(fd: int) -> None:
+        time.sleep(delay)
+        fsync(fd)
 
     def slow_compress(*args: Any, **kwargs: Any) -> Any:
         time.sleep(delay)
@@ -184,8 +192,12 @@ def test_the_seconds_cover_compression_and_restore(
 
     monkeypatch.setattr(jabara.hf, "compress_dir", slow_compress)
     monkeypatch.setattr(jabara.hf, "decompress_file", slow_restore)
-    result = run_overhead(overhead_config(run_train(train_config), tmp_path, page_cache=["warm"]))
-    assert all(s.seconds >= delay for s in result.saves if s.arm == "jabara")
+    trained = run_train(train_config)
+    monkeypatch.setattr(os, "fsync", slow_fsync)
+    result = run_overhead(overhead_config(trained, tmp_path, page_cache=["warm"]))
+    assert all(s.blocking_seconds >= delay for s in result.saves if s.arm == "jabara")
+    assert {s.arm for s in result.saves} == {"plain", "jabara"}
+    assert all(s.durable_seconds >= s.blocking_seconds + delay for s in result.saves)
     assert all(s.model_seconds >= delay and s.optimizer_seconds >= delay for s in result.loads if s.arm == "jabara")
 
 

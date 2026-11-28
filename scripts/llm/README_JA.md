@@ -243,14 +243,15 @@ uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overh
 順序は plain、jabara、jabara、plain と交互にする。`plain` は `Trainer` 自身の保存、`jabara` は同じ保存を
 `attach(trainer, threads=threads)` 付きで行う。
 
-- 保存時間: `Trainer` がチェックポイントのたびに呼ぶメソッド `Trainer._save_checkpoint` 1 回の実時間。どちらのアームも
-  `Trainer` によるモデル、オプティマイザ、スケジューラ、乱数状態、トレーナー状態の書き出しを含む。`jabara` はさらに
-  `model.safetensors` と `optimizer.pt` の圧縮、各アーカイブの fsync と検証、元ファイルの削除を含む。各保存は新しい
-  チェックポイントのディレクトリに書き（直前の保存のディレクトリは別の場所に移してある）、その前に `os.sync()` で
-  未書き込みのページをすべてストレージに書き出すので、別の保存の書き戻しを負担する標本はない。`sync_seconds` は
-  `seconds` に含めずに、保存後に全ファイルを fsync した時間を記録する。plain の `Trainer` はファイルをページキャッシュに
-  残したまま戻るが、`attach` はアーカイブを fsync 済みなので、永続化までを比べるなら `seconds + sync_seconds` を使う。CUDA では
-  計測する各呼び出しの最後に `torch.cuda.synchronize()` を行う。
+- 保存時間: 標本ごとに二つ記録する。`blocking_seconds` は、`Trainer` がチェックポイントのたびに呼ぶメソッド
+  `Trainer._save_checkpoint` 1 回の実時間で、学習が保存を待つ時間にあたる。どちらのアームも `Trainer` によるモデル、
+  オプティマイザ、スケジューラ、乱数状態、トレーナー状態の書き出しを含む。`jabara` はさらに `model.safetensors` と
+  `optimizer.pt` の圧縮、各アーカイブの fsync と検証、元ファイルの削除を含む。`durable_seconds` は、同じ開始時点から、
+  チェックポイントの全ファイルとそのディレクトリの fsync が終わるまでの時間で、両方のアームで測る。plain の `Trainer` は
+  ファイルをページキャッシュに残したまま戻るが、`attach` はアーカイブを fsync 済みなので、ストレージに書き終えた保存どうしを
+  比べるなら `durable_seconds` を使う。各保存は新しいチェックポイントのディレクトリに書き（直前の保存のディレクトリは別の
+  場所に移してある）、その前に `os.sync()` で未書き込みのページをすべてストレージに書き出すので、別の保存の書き戻しを負担する
+  標本はない。CUDA では計測する各呼び出しの最後に `torch.cuda.synchronize()` を行う。
 - 読み込み時間: 新しい `Trainer` がそのアームの最後のチェックポイントから再開し（`jabara` は `attach` 付き）、
   `attach` が包む二つの読み込み処理の時間を測る。`_load_from_checkpoint`（`model_seconds`）と
   `_load_optimizer_and_scheduler`（`optimizer_seconds`）で、Jabara の場合はアーカイブからの元ファイルの復元
@@ -266,12 +267,14 @@ uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overh
   CIFS、Ceph、FUSE など）ではサーバーが自分のキャッシュからページを返しうる。そこでは段階は実行前に `cold` を拒否する。
   論文用の設定は両方の状態を測る。
 
-`overhead.json` は全標本（`saves`、`loads`。それぞれ `order` と `arm` を持つ）、要約（`save_seconds[arm]`、
+`overhead.json` は全標本（`saves`、`loads`。それぞれ `order` と `arm` を持つ）、要約（`save_blocking_seconds[arm]`、
+`save_durable_seconds[arm]`、
 `load_seconds[page_cache][arm]`。`samples`、`mean`、標本標準偏差 `stdev`、`min`、`max`）、保存した各チェックポイントの
 ファイルサイズ（`saves[i].files`。圧縮前と圧縮後）、`raw_tensor_bytes`（`model.safetensors` と `optimizer.pt` の
 テンソルの大きさ）、`storage`（解決済みの `work_dir` と、そのマウントポイント、ファイルシステムの種類、デバイス）、
 `config.threads` を持つ。論文の `save-checkpoint-gb` は `raw_tensor_bytes / 1e9`、`save-seconds-plain` と
-`save-seconds-jabara` は `save_seconds[arm].mean`、`load-seconds-plain` と `load-seconds-jabara` は
+`save-seconds-jabara` は `Trainer` が待つ時間 `save_blocking_seconds[arm].mean` で、`save_durable_seconds[arm].mean` を
+併記する。`load-seconds-plain` と `load-seconds-jabara` は
 `load_seconds[state][arm].mean`、`setup-threads` の `attach` の分は `config.threads` である。plain の保存がアーカイブを
 書いたか元ファイルを欠く、jabara の保存が元ファイルを残したかアーカイブを欠く、読み込みが保存したものと異なる状態を復元した、
 読み込み時のページキャッシュが標本の示す状態になかった、のいずれかで段階は `overhead.failed.json` を書いて失敗する。省略と再実行の規則は `resume` と同じである。

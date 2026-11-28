@@ -3,14 +3,15 @@ checkpoint loading, with and without `jabara.hf.attach`.
 
 One `Trainer` trains `train_result`'s config for `train_steps` steps (see `frameworks.py`) and then saves the same
 in-memory state `saves` times per arm, in the order plain, jabara, jabara, plain, plain, jabara, ..., into
-`work_dir`, the storage measured. A save sample is the wall time of one `Trainer._save_checkpoint` call, the method the `Trainer` calls for a
-checkpoint and `attach` wraps: the `Trainer`'s own serialisation of the model, optimizer, scheduler, RNG and trainer
-state, and with `attach` also the compression of `model.safetensors` and `optimizer.pt`, the fsync and verification
-of every archive, and the deletion of the originals. Each save writes a new directory (the previous save's was moved
-aside), and `os.sync()` before it writes every dirty page to storage, so no sample pays for another's writeback. One
-untimed save per arm runs before the samples, so no arm's first sample pays for a first call. After each sample,
-untimed, `sync_seconds` is the time to fsync every file of the checkpoint: the plain `Trainer` leaves its files in
-the page cache, while `attach` has already fsynced its archives.
+`work_dir`, the storage measured. A save sample's `blocking_seconds` is the wall time of one
+`Trainer._save_checkpoint` call, the method the `Trainer` calls for a checkpoint and `attach` wraps, so the time
+training waits: the `Trainer`'s own serialisation of the model, optimizer, scheduler, RNG and trainer state, and with
+`attach` also the compression of `model.safetensors` and `optimizer.pt`, the fsync and verification of every
+archive, and the deletion of the originals. Its `durable_seconds` runs from the same start to the end of an fsync of
+every file of the checkpoint and of its directory, in both arms: the plain `Trainer` returns with its files in the
+page cache, while `attach` has already fsynced its archives. Each save writes a new directory (the previous save's
+was moved aside), and `os.sync()` before it writes every dirty page to storage, so no sample pays for another's
+writeback. One untimed save per arm runs before the samples, so no arm's first sample pays for a first call.
 
 A load sample resumes a fresh `Trainer` from the last checkpoint of its arm and times the two loaders `attach`
 wraps, `_load_from_checkpoint` (the weights) and `_load_optimizer_and_scheduler`, with `attach` including the
@@ -128,12 +129,14 @@ class Seconds(Frozen):
 
 
 class SaveSample(Frozen):
-    """`files` maps every file of the checkpoint the save wrote to its size in bytes."""
+    """`blocking_seconds` is the time `Trainer._save_checkpoint` blocked; `durable_seconds` the time from its start to
+    the end of an fsync of every file of the checkpoint and its directory. `files` maps every file of the checkpoint
+    the save wrote to its size in bytes."""
 
     order: int
     arm: Arm
-    seconds: float
-    sync_seconds: float
+    blocking_seconds: float
+    durable_seconds: float
     files: dict[str, int]
 
 
@@ -169,8 +172,8 @@ class Storage(Frozen):
 
 class OverheadResult(RunResult):
     """`raw_tensor_bytes` is the size of the tensors of `model.safetensors` and `optimizer.pt`, as
-    `jabara.files.load_records` reads them from a checkpoint. `save_seconds` and `load_seconds` summarise the samples
-    of each arm."""
+    `jabara.files.load_records` reads them from a checkpoint. `save_blocking_seconds`, `save_durable_seconds`, and
+    `load_seconds` summarise the samples of each arm."""
 
     config: OverheadConfig
     train: TrainResult
@@ -180,7 +183,8 @@ class OverheadResult(RunResult):
     raw_tensor_bytes: int
     saves: list[SaveSample]
     loads: list[LoadSample]
-    save_seconds: dict[Arm, Seconds]
+    save_blocking_seconds: dict[Arm, Seconds]
+    save_durable_seconds: dict[Arm, Seconds]
     load_seconds: dict[PageCache, dict[Arm, Seconds]]
 
     def covered_files(self) -> dict[Path, str]:
@@ -188,13 +192,19 @@ class OverheadResult(RunResult):
 
     @model_validator(mode="after")
     def _summaries_follow_from_the_samples(self) -> OverheadResult:
-        if self.save_seconds != save_summary(self.saves) or self.load_seconds != load_summary(self.loads):
-            raise ValueError("save_seconds or load_seconds differ from the summary of the samples")
+        if (self.save_blocking_seconds, self.save_durable_seconds) != save_summaries(self.saves):
+            raise ValueError("save_blocking_seconds or save_durable_seconds differ from the summary of the samples")
+        if self.load_seconds != load_summary(self.loads):
+            raise ValueError("load_seconds differ from the summary of the samples")
         return self
 
 
-def save_summary(samples: list[SaveSample]) -> dict[Arm, Seconds]:
-    return {arm: Seconds.of([s.seconds for s in samples if s.arm == arm]) for arm in ("plain", "jabara")}
+def save_summaries(samples: list[SaveSample]) -> tuple[dict[Arm, Seconds], dict[Arm, Seconds]]:
+    """The summaries of `blocking_seconds` and of `durable_seconds`, per arm."""
+    arms: tuple[Arm, Arm] = ("plain", "jabara")
+    blocking = {arm: Seconds.of([s.blocking_seconds for s in samples if s.arm == arm]) for arm in arms}
+    durable = {arm: Seconds.of([s.durable_seconds for s in samples if s.arm == arm]) for arm in arms}
+    return blocking, durable
 
 
 def load_summary(samples: list[LoadSample]) -> dict[PageCache, dict[Arm, Seconds]]:
@@ -290,8 +300,7 @@ def set_page_cache(paths: list[Path], mode: PageCache) -> None:
             os.close(fd)
 
 
-def _sync_files(directory: Path) -> float:
-    start = time.perf_counter()
+def _sync_files(directory: Path) -> None:
     for path in sorted(directory.iterdir()):
         fd = os.open(path, os.O_RDONLY)
         try:
@@ -303,7 +312,6 @@ def _sync_files(directory: Path) -> float:
         os.fsync(fd)
     finally:
         os.close(fd)
-    return time.perf_counter() - start
 
 
 def _timed(fn: Callable[..., Any], seconds: list[float], device: str) -> Callable[..., Any]:
@@ -340,12 +348,14 @@ def measure_saves(cfg: OverheadConfig, run: HFRun, root: Path, device: str) -> l
         trainer._save_checkpoint(trainer.model, None)
         if device == "cuda":
             torch.cuda.synchronize()
-        seconds = time.perf_counter() - start
-        sync_seconds = _sync_files(written)
+        blocking = time.perf_counter() - start
+        _sync_files(written)
+        durable = time.perf_counter() - start
         files = {p.name: p.stat().st_size for p in sorted(written.iterdir())}
         if order is not None:
-            samples.append(SaveSample(order=order, arm=arm, seconds=seconds, sync_seconds=sync_seconds, files=files))
-            logger.info("save %d %s: %.3f s", order, arm, seconds)
+            sample = SaveSample(order=order, arm=arm, blocking_seconds=blocking, durable_seconds=durable, files=files)
+            samples.append(sample)
+            logger.info("save %d %s: %.3f s blocking, %.3f s durable", order, arm, blocking, durable)
         kept = root / "checkpoints" / arm
         shutil.rmtree(kept, ignore_errors=True)
         kept.parent.mkdir(parents=True, exist_ok=True)
@@ -484,6 +494,7 @@ def run_overhead(cfg: OverheadConfig) -> OverheadResult:
     loads = measure_loads(cfg, train, tokens, root)
     if run_environment(t.device, t.seed).identity() != environment.identity():
         raise RuntimeError("the environment changed during the run, a determinism switch or the thread count included")
+    blocking, durable = save_summaries(saves)
     result = OverheadResult(
         run_key=key,
         environment=environment,
@@ -495,7 +506,8 @@ def run_overhead(cfg: OverheadConfig) -> OverheadResult:
         raw_tensor_bytes=raw["plain"],
         saves=saves,
         loads=loads,
-        save_seconds=save_summary(saves),
+        save_blocking_seconds=blocking,
+        save_durable_seconds=durable,
         load_seconds=load_summary(loads),
     )
     if stale := result.stale_files():

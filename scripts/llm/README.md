@@ -260,14 +260,15 @@ A `Trainer` trains `train_steps` steps, then saves the same in-memory state `sav
 `<work_dir>/hf`, alternating the order (plain, jabara, jabara, plain, ...). `plain` is the `Trainer`'s own save;
 `jabara` is the same save with `attach(trainer, threads=threads)`.
 
-- Save seconds: the wall time of one `Trainer._save_checkpoint` call, the method a `Trainer` calls for a checkpoint.
-  Both arms include the `Trainer`'s serialisation of the model, optimizer, scheduler, RNG, and trainer state; `jabara`
-  also includes compressing `model.safetensors` and `optimizer.pt`, fsyncing and verifying every archive, and
-  deleting the originals. Each save writes a new checkpoint directory (the previous save's was moved aside), and
-  `os.sync()` runs before it, so no sample pays for another's writeback. `sync_seconds`, untimed in `seconds`, is the
-  time to fsync every file afterwards: the plain `Trainer` returns with its files still in the page cache, while
-  `attach` has fsynced its archives, so `seconds + sync_seconds` compares durable saves. On CUDA each timed call ends
-  with `torch.cuda.synchronize()`.
+- Save seconds, two per sample. `blocking_seconds` is the wall time of one `Trainer._save_checkpoint` call, the
+  method a `Trainer` calls for a checkpoint: the time training waits for the save. Both arms include the `Trainer`'s
+  serialisation of the model, optimizer, scheduler, RNG, and trainer state; `jabara` also includes compressing
+  `model.safetensors` and `optimizer.pt`, fsyncing and verifying every archive, and deleting the originals.
+  `durable_seconds` runs from the same start to the end of an fsync of every file of the checkpoint and of its
+  directory, in both arms: the plain `Trainer` returns with its files still in the page cache, while `attach` has
+  fsynced its archives, so `durable_seconds` compares saves that are on storage. Each save writes a new checkpoint
+  directory (the previous save's was moved aside), and `os.sync()` runs before it, so no sample pays for another's
+  writeback. On CUDA each timed call ends with `torch.cuda.synchronize()`.
 - Load seconds: a fresh `Trainer` resumes from the last checkpoint of the arm (`jabara` with `attach`) and the two
   loaders `attach` wraps are timed: `_load_from_checkpoint` (`model_seconds`) and `_load_optimizer_and_scheduler`
   (`optimizer_seconds`). With Jabara they include restoring the originals from the archives (written and fsynced
@@ -283,11 +284,12 @@ A `Trainer` trains `train_steps` steps, then saves the same in-memory state `sav
   paper's configs measure both states.
 
 `overhead.json` holds every sample (`saves`, `loads`, each with its `order` and `arm`), the summaries
-(`save_seconds[arm]`, `load_seconds[page_cache][arm]`: `samples`, `mean`, sample `stdev`, `min`, `max`), the file
+(`save_blocking_seconds[arm]`, `save_durable_seconds[arm]`, `load_seconds[page_cache][arm]`: `samples`, `mean`, sample `stdev`, `min`, `max`), the file
 sizes of every saved checkpoint (`saves[i].files`, before and after compression), `raw_tensor_bytes` (the tensors of
 `model.safetensors` and `optimizer.pt`), `storage` (the resolved `work_dir` and its mount point, file system type,
 and device), and `config.threads`. The paper's `save-checkpoint-gb` is `raw_tensor_bytes / 1e9`,
-`save-seconds-plain` and `save-seconds-jabara` are `save_seconds[arm].mean`, `load-seconds-plain` and
+`save-seconds-plain` and `save-seconds-jabara` are `save_blocking_seconds[arm].mean`, the time the `Trainer`
+blocks, quoted with `save_durable_seconds[arm].mean` beside them, `load-seconds-plain` and
 `load-seconds-jabara` are `load_seconds[state][arm].mean`, and the `attach` part of `setup-threads` is
 `config.threads`. The stage fails, writing `overhead.failed.json`, when a plain save wrote an archive or lacks an
 original, a jabara save left an original or lacks an archive, a load restored a state other than the one saved, or
