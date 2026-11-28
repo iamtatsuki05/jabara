@@ -13,14 +13,18 @@ npm run e2e          # builds, then runs the demo test at / and again under /jab
 
 ## Deployment
 
-`.github/workflows/pages.yml` runs on every push to `main` and on manual dispatch. It type-checks, tests, builds the
-wheel and the site with `JABARA_BASE=/<repository>/`, checks the links, and publishes `web/dist` as the Pages
-artifact. Pull requests never deploy. The site is served at `https://iamtatsuki05.github.io/jabara/`.
+`.github/workflows/pages.yml` runs on every push to `main` and on manual dispatch. It first calls `ci.yml` (the
+test suite and the documentation build), so a failing `main` does not deploy, and `ci.yml` itself no longer runs on
+a push to `main`. The `build` job then builds the wheel and the site with `JABARA_BASE=/<repository>/`, assembles
+`_site/` (the web build at the root, the Sphinx html under `docs/`, and an empty `.nojekyll`), checks the links,
+serves `_site/` under the base path and fetches the documentation, and uploads `_site/` as the Pages artifact. Pull
+requests never deploy. The site is served at `https://iamtatsuki05.github.io/jabara/`, the documentation at
+`https://iamtatsuki05.github.io/jabara/docs/`.
 
 `JABARA_BASE` is read by `vite.config.js`. Unset, it is `./` and every page is relative, which is how local
-development and the default tests run. The only absolute URLs are those in `404.html`, because Pages serves it for
-missing paths at any depth. Further parts of the site (for example the Sphinx documentation) are copied into `_site/`
-in the "Assemble the site" step of the workflow.
+development and the default tests run. With it set, Vite rewrites the asset URLs of every page to
+`/<repository>/assets/...`, and `404.html` takes its links from the same base, because Pages serves it for missing
+paths at any depth.
 
 ### One-time repository setting
 
@@ -30,7 +34,8 @@ The Pages source is GitHub Actions. Apply it once, before the first run of the w
 gh api -X POST repos/iamtatsuki05/jabara/pages -f build_type=workflow
 ```
 
-The site is public even when the repository is private.
+The site is public even when the repository is private. Pages for a private repository needs a paid GitHub plan
+(GitHub Pro on a personal account); on GitHub Free the request fails.
 
 ## Preview the base-path build
 
@@ -39,4 +44,7 @@ npm run build:base   # builds dist-base with base /jabara/
 npm run check:links  # fails on a link that leaves /jabara/ or has no file
 node scripts/serve-subpath.mjs dist-base /jabara/ 4173   # open http://127.0.0.1:4173/jabara/
 npm run e2e:base     # builds, checks links, and runs the demo test against that server
+
+# With the documentation built (uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html):
+npm run assemble:site && npm run check:site   # adds docs/ and .nojekyll, then checks /jabara/docs/ over HTTP
 ```
