@@ -25,6 +25,8 @@ INTEGRATIONS = HERE.parents[1] / "scripts" / "integrations"
 SCRIPT = INTEGRATIONS / "pytorch_lightning" / "imagenet.py"
 # imagenet.py reads ImageNet folders; this runs it unchanged on a tiny in-memory dataset.
 RUNNER = HERE / "run_lightning_small.py"
+# The script's JabaraCLI on a tiny module that calls save_hyperparameters, which the ImageNet model does not.
+HPARAMS_RUNNER = HERE / "run_lightning_hparams.py"
 CHECKPOINT = "epoch=1-step=4.ckpt"
 RESUMED = "epoch=2-step=6.ckpt"
 ARGS = (
@@ -240,3 +242,63 @@ def test_a_remote_checkpoint_directory_is_refused_at_the_first_save(tmp_path: Pa
     log = wait(process, out, expected=1)
     assert "memory://checkpoints/epoch=0-step=2.ckpt: JabaraCheckpointIO reads and writes local files only" in log
     assert not (out / "checkpoints").exists()
+
+
+def run_tiny(out: Path, *args: str, simulate: str | None = None) -> tuple[int, str]:
+    """Run `fit` of the script's JabaraCLI on `Tiny` in `out`; return the exit status and the output."""
+    out.mkdir(parents=True)
+    env = {**os.environ, "TERM": "dumb", **({"JABARA_TEST_LIGHTNING": simulate} if simulate else {})}
+    done = subprocess.run(
+        [sys.executable, str(HPARAMS_RUNNER), str(SCRIPT), "fit", *args],
+        cwd=out,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=600,
+    )
+    return done.returncode, done.stdout + done.stderr
+
+
+def only_checkpoint(out: Path) -> Path:
+    (path,) = (out / "checkpoints").glob("*.ckpt")
+    return path
+
+
+def test_a_jabara_resume_from_an_archive_that_holds_hyperparameters_is_refused(tmp_path: Path) -> None:
+    code, log = run_tiny(tmp_path / "saved", "--model.batch_size", "4", "--jabara")
+    assert code == 0, log
+    archive = only_checkpoint(tmp_path / "saved")
+    # The archive holds the hyperparameters; only LightningCLI's own read of them cannot open it.
+    hparams = read(archive, archive=True)["hyper_parameters"]
+    assert isinstance(hparams, dict) and {"batch_size": 4, "lr": 0.1}.items() <= hparams.items()
+
+    code, log = run_tiny(
+        tmp_path / "resumed",
+        "--model.batch_size", "8", "--trainer.max_epochs", "2", "--ckpt_path", str(archive), "--jabara",
+    )  # fmt: skip
+    assert code == 1
+    assert f"{archive}: LightningCLI cannot restore the hyperparameters of a Jabara archive" in log
+    assert "TRAINING" not in log
+    assert not (tmp_path / "resumed" / "checkpoints").exists()
+
+
+def test_a_plain_resume_takes_the_hyperparameters_from_the_checkpoint_over_the_command_line(tmp_path: Path) -> None:
+    # What the refusal protects: without it a --jabara resume would train with 8 here, where a plain one trains with 4.
+    code, log = run_tiny(tmp_path / "saved", "--model.batch_size", "4")
+    assert code == 0, log
+    plain = only_checkpoint(tmp_path / "saved")
+    code, log = run_tiny(
+        tmp_path / "resumed", "--model.batch_size", "8", "--trainer.max_epochs", "2", "--ckpt_path", str(plain)
+    )
+    assert code == 0, log
+    assert "TRAINING batch_size=4" in log
+
+
+@pytest.mark.parametrize("simulate", ["hook-missing", "hook-signature"])
+def test_a_lightning_without_the_private_hook_is_refused_with_a_message(tmp_path: Path, simulate: str) -> None:
+    code, log = run_tiny(tmp_path / simulate, "--jabara", simulate=simulate)
+    assert code == 1
+    assert "--jabara needs Lightning 2.5.5 to 2.6.6" in log
+    assert "AttributeError" not in log and "TypeError" not in log
+    assert "TRAINING" not in log

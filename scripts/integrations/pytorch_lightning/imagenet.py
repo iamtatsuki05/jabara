@@ -54,8 +54,10 @@ from lightning.pytorch.callbacks import ModelCheckpoint, TQDMProgressBar
 from lightning.pytorch.cli import LightningCLI
 from lightning.pytorch.strategies import ParallelStrategy
 from lightning.pytorch.utilities.model_helpers import get_torchvision_model
-# >>> jabara: import the checkpoint IO plugin that writes and reads Jabara archives
+# >>> jabara: import the checkpoint IO plugin that writes and reads Jabara archives, and the reader of one
+import inspect
 from jabara.lightning import JabaraCheckpointIO
+from jabara.torch import load_state
 # <<< jabara
 
 
@@ -187,15 +189,36 @@ class JabaraCLI(LightningCLI):
 
     def instantiate_trainer(self, **kwargs):
         if self.config[self.subcommand].jabara:
+            self._check_ckpt_path_hook()
             kwargs["plugins"] = [JabaraCheckpointIO()]
         return super().instantiate_trainer(**kwargs)
 
+    @staticmethod
+    def _check_ckpt_path_hook():
+        # Written for Lightning 2.5.5 to 2.6.6. There LightningCLI.__init__ calls the private _parse_ckpt_path(), which
+        # opens ckpt_path with torch.load to restore hyperparameters, and torch.load cannot open an archive. Before
+        # 2.5.5 the method does not exist, and a later version may change it, so the override below would not apply.
+        hook = getattr(LightningCLI, "_parse_ckpt_path", None)
+        if hook is None or list(inspect.signature(hook).parameters) != ["self"]:
+            raise SystemExit("--jabara needs Lightning 2.5.5 to 2.6.6: LightningCLI has no _parse_ckpt_path(self) here")
+
     def _parse_ckpt_path(self):
-        # LightningCLI reads ckpt_path with torch.load to restore hyperparameters, which cannot open an archive. This
-        # model calls no save_hyperparameters, so its checkpoints hold none.
         subcommand = self.config.get("subcommand")
         if not (subcommand and self.config[subcommand].jabara):
             super()._parse_ckpt_path()
+            return
+        self._check_ckpt_path_hook()
+        ckpt_path = self.config[subcommand].get("ckpt_path")
+        if ckpt_path and os.path.isfile(ckpt_path):
+            # Skip the torch.load. Hyperparameters in the archive would be dropped, and the command line would win
+            # over them, which a plain resume does not do, so refuse. This model calls no save_hyperparameters.
+            hparams = dict(load_state(ckpt_path).get("hyper_parameters") or {})
+            hparams.pop("_instantiator", None)
+            if hparams:
+                raise SystemExit(
+                    f"{ckpt_path}: LightningCLI cannot restore the hyperparameters of a Jabara archive; "
+                    "pass them on the command line or in the config, or resume without --jabara from a plain checkpoint"
+                )
 
 
 # <<< jabara
