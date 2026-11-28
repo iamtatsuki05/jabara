@@ -298,3 +298,18 @@ def test_windows_drive_and_relative_paths_are_local(tmp_path: Path) -> None:
     io.save_checkpoint(checkpoint_with(), tmp_path / "x.ckpt")
     io.save_checkpoint(checkpoint_with(), str(tmp_path / "y.ckpt"))
     assert sorted(p.name for p in tmp_path.iterdir()) == ["x.ckpt", "y.ckpt"]
+
+
+@pytest.mark.parametrize("map_location", [{"cpu": "cpu"}, lambda storage, loc: storage], ids=["dict", "callable"])
+def test_unsupported_map_location_is_refused_by_name(tmp_path: Path, map_location: Any) -> None:
+    io = JabaraCheckpointIO()
+    io.save_checkpoint(checkpoint_with(), tmp_path / "x.ckpt")
+    with pytest.raises(ValueError, match="map_location"):
+        io.load_checkpoint(tmp_path / "x.ckpt", map_location=map_location)
+
+
+@pytest.mark.parametrize("map_location", [None, "cpu", torch.device("cpu")])
+def test_str_and_device_map_location_load(tmp_path: Path, map_location: Any) -> None:
+    io = JabaraCheckpointIO()
+    io.save_checkpoint(checkpoint_with(), tmp_path / "x.ckpt")
+    assert io.load_checkpoint(tmp_path / "x.ckpt", map_location=map_location)["state_dict"]["w"].device.type == "cpu"
