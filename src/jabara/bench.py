@@ -25,7 +25,7 @@ import warnings
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from importlib.metadata import version
 from typing import Literal, NamedTuple
 
@@ -49,6 +49,7 @@ from jabara.errors import ChecksumError, MissingBaseError, MissingDependencyErro
 from jabara.types import TensorMeta, TensorRecord, as_memoryview
 
 WARMUP_PASSES = 1
+WARMUP_BYTES = 1 << 16
 OPTIONAL_PACKAGES = ("torch", "zipnn")
 _PROBE = TensorMeta(name="probe", dtype="float32", shape=(1,))
 
@@ -210,6 +211,32 @@ def _decode(
     ]
 
 
+def _seal(jobs: list[_Job], payloads: list[list[bytes]], pool: ThreadPoolExecutor | None) -> list[list[int]]:
+    return [
+        [crc for crc, _ in seal_chunks(j.codec, j.record.meta, j.data, j.lengths, p, j.ref, pool)]
+        for j, p in zip(jobs, payloads)
+    ]
+
+
+def _warm_up(jobs: list[_Job], pool: ThreadPoolExecutor | None, n_threads: int) -> None:
+    """Encode, seal, and decode a small slice once with each distinct codec, split over every pool thread, so that
+    no row pays for starting the pool's threads or for a codec's lazy imports (`zipnn/1` loads torch).
+    """
+    warm: dict[tuple[str, str], _Job] = {}
+    for j in jobs:
+        itemsize = j.record.meta.itemsize
+        n = min(len(j.data), WARMUP_BYTES) // itemsize * itemsize
+        key = (j.codec.id, _params_json(j.codec))
+        if n and key not in warm:
+            lengths = _chunk_lengths(n, n // n_threads, itemsize)
+            warm[key] = j._replace(data=j.data[:n], lengths=lengths, ref=j.ref[:n] if j.ref is not None else None)
+    for small in warm.values():
+        payloads = _encode([small], pool)
+        crcs = _seal([small], payloads, pool)
+        with suppress(ChecksumError):  # the candidate's own row reports a failed decode
+            _decode([small], payloads, crcs, pool)
+
+
 def _params_json(codec: Codec) -> str:
     return json.dumps(codec.params.model_dump(mode="json"), sort_keys=True)
 
@@ -234,10 +261,7 @@ def _cpu_model() -> str | None:
 
 def _row(name: str, role: str, jobs: list[_Job], pool: ThreadPoolExecutor | None, repeats: int) -> BenchRow:
     payloads = _encode(jobs, pool)
-    crcs = [
-        [crc for crc, _ in seal_chunks(j.codec, j.record.meta, j.data, j.lengths, p, j.ref, pool)]
-        for j, p in zip(jobs, payloads)
-    ]
+    crcs = _seal(jobs, payloads, pool)
     for _ in range(WARMUP_PASSES):
         _encode(jobs, pool)
     encode_times = _times(repeats, lambda: _encode(jobs, pool))
@@ -343,12 +367,17 @@ def compare(
         by_role[record.meta.role].append(record)
     base_by_name = {r.meta.name: r for r in base} if base is not None else None
     load = os.getloadavg()[0] if hasattr(os, "getloadavg") else None
+    jobs = {
+        name: {role: _jobs(records, assigner, base_by_name) for role, records in by_role.items()}
+        for name, assigner in candidates.items()
+    }
+    for name, by_candidate_role in jobs.items():
+        _check_reference(name, [j for role_jobs in by_candidate_role.values() for j in role_jobs])
     rows: list[BenchRow] = []
     with ThreadPoolExecutor(n_threads) if n_threads > 1 else nullcontext() as pool:
-        for name, assigner in candidates.items():
-            jobs = {role: _jobs(records, assigner, base_by_name) for role, records in by_role.items()}
-            _check_reference(name, [j for role_jobs in jobs.values() for j in role_jobs])
-            rows.extend(_row(name, role, role_jobs, pool, repeats) for role, role_jobs in jobs.items())
+        _warm_up([j for c in jobs.values() for role_jobs in c.values() for j in role_jobs], pool, n_threads)
+        for name, by_candidate_role in jobs.items():
+            rows.extend(_row(name, role, role_jobs, pool, repeats) for role, role_jobs in by_candidate_role.items())
     env = BenchEnvironment(
         jabara=__version__,
         python=platform.python_version(),

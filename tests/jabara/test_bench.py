@@ -294,3 +294,38 @@ def test_rows_say_what_a_real_save_or_load_adds() -> None:
         ("plain", "weight"): (False, False),
         ("plain", "adam_m"): (False, False),
     }
+
+
+CALLS: list[tuple[str, int]] = []
+
+
+@register_codec
+class RecordsCallsA(Codec):
+    """Lossless identity that logs each encode call's codec id and chunk length."""
+
+    id = "test-records-a/1"
+    lossless = True
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        CALLS.append((self.id, len(data)))
+        return bytes(data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        return bytes(payload)
+
+
+@register_codec
+class RecordsCallsB(RecordsCallsA):
+    id = "test-records-b/1"
+
+
+def test_every_codec_is_warmed_up_before_the_first_candidate_runs() -> None:
+    # The first candidate in a process ran slower than the same codec under a second name, in 10 of 10 runs.
+    CALLS.clear()
+    record = make_record("w", "float32", (1 << 15,), seed=1, role="weight")  # 128 KiB, one chunk
+    compare([record], {"a": uniform("test-records-a/1"), "b": uniform("test-records-b/1")}, threads=2)
+    first_full = CALLS.index(("test-records-a/1", record.meta.nbytes))
+    warm = CALLS[:first_full]
+    assert {codec for codec, _ in warm} == {"test-records-a/1", "test-records-b/1"}
+    assert all(0 < n < record.meta.nbytes for _, n in warm)
+    assert sum(codec == "test-records-b/1" for codec, _ in warm) >= 2  # spread over both pool threads
