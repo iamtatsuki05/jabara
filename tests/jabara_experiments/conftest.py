@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from jabara_experiments.llm.train import TrainConfig
+
+REPO = Path(__file__).resolve().parents[2]
+
+WORDS = ["the", "checkpoint", "optimizer", "state", "weight", "moment", "step", "loss", "delta"]
+
+
+@pytest.fixture(scope="session")
+def text_file(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    words = np.random.default_rng(0).choice(WORDS, size=3000)
+    path = tmp_path_factory.mktemp("data") / "text.txt"
+    path.write_text(" ".join(words), encoding="utf-8")
+    return path
+
+
+@pytest.fixture(scope="session")
+def tiny_model(tmp_path_factory: pytest.TempPathFactory, text_file: Path) -> Path:
+    """A randomly initialised two-layer Llama with tied embeddings and a byte-level BPE tokenizer, saved locally."""
+    import torch
+    from tokenizers import Tokenizer, models, pre_tokenizers, trainers
+    from transformers import LlamaConfig, LlamaForCausalLM, PreTrainedTokenizerFast
+
+    tok = Tokenizer(models.BPE(unk_token="<unk>"))
+    tok.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
+    trainer = trainers.BpeTrainer(
+        vocab_size=300, special_tokens=["<unk>"], initial_alphabet=pre_tokenizers.ByteLevel.alphabet()
+    )
+    tok.train_from_iterator([text_file.read_text(encoding="utf-8")], trainer)
+    tokenizer = PreTrainedTokenizerFast(tokenizer_object=tok, unk_token="<unk>")
+    config = LlamaConfig(
+        vocab_size=len(tokenizer),
+        hidden_size=16,
+        intermediate_size=32,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        num_key_value_heads=2,
+        max_position_embeddings=64,
+        tie_word_embeddings=True,
+    )
+    torch.manual_seed(0)
+    out = tmp_path_factory.mktemp("tiny-llama")
+    LlamaForCausalLM(config).save_pretrained(out)
+    tokenizer.save_pretrained(out)
+    return out
+
+
+@pytest.fixture
+def train_config(tiny_model: Path, text_file: Path, tmp_path: Path) -> TrainConfig:
+    return make_train_config(tiny_model, text_file, tmp_path / "train")
+
+
+def make_train_config(model: Path, text: Path, out_dir: Path, **overrides: Any) -> TrainConfig:
+    fields: dict[str, Any] = {
+        "model": str(model),
+        "revision": None,
+        "random_init": None,
+        "optimizer": "adamw",
+        "steps": 6,
+        "saves": 3,
+        "device": "cpu",
+        "seed": 0,
+        "dataset_url": "https://example.invalid/never-downloaded.txt",
+        "dataset_sha256": hashlib.sha256(text.read_bytes()).hexdigest(),
+        "dataset_path": text,
+        "seq_len": 16,
+        "batch_size": 2,
+        "lr": 1e-3,
+        "weight_decay": 0.01,
+        "clip_norm": 1.0,
+        "out_dir": out_dir,
+    }
+    return TrainConfig.model_validate({**fields, **overrides})
+
+
+@pytest.fixture(scope="session")
+def zstd_cli() -> str:
+    path = shutil.which("zstd")
+    if path is None:
+        message = "the zstd command line tool is not on PATH; the tar | zstd baseline needs it"
+        if os.environ.get("CI"):
+            pytest.fail(message)
+        pytest.skip(message)
+    return path
+
+
+@pytest.fixture
+def builtin_codecs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only Jabara's own codecs in the registry: tests/jabara registers broken test codecs in the same process, and
+    the compare stage runs every registered codec."""
+    from jabara.codecs import registry
+
+    builtin = {i: c for i, c in registry._CODECS.items() if c.__module__.startswith("jabara.codecs.")}
+    monkeypatch.setattr(registry, "_CODECS", builtin)

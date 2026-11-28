@@ -62,9 +62,12 @@ docs = ["sphinx>=8.1", "furo>=2024.8", "myst-parser>=4.0"]
 # protobuf are the rest of upstream's requirements.txt for this example (--do_eval needs scikit-learn). It runs with the
 # dev group plus this one.
 integrations = ["datasets>=2.14.0", "evaluate>=0.4", "scikit-learn", "sentencepiece!=0.1.92", "protobuf"]
+# src/jabara_experiments and scripts/llm need the dev group plus this: torch.optim.Muon arrived in torch 2.9, and the
+# scripts are fire entry points.
+experiments = ["torch>=2.9", "fire>=0.7"]
 
 [tool.uv]
-default-groups = ["dev"]
+default-groups = ["dev", "experiments"]
 
 # CPU-only torch on Linux (CI); macOS wheels from PyPI are already CPU/MPS builds.
 [tool.uv.sources]
@@ -75,6 +78,7 @@ name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
+# The wheel ships only the library; src/jabara_experiments is the experiment code of this repository.
 [tool.hatch.build.targets.wheel]
 packages = ["src/jabara"]
 
@@ -90,7 +94,7 @@ extend-select = ["I"]
 "scripts/integrations/transformers/run_clm.py" = ["I001", "RUF015"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["jabara"]
+known-first-party = ["jabara", "jabara_experiments"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -107,7 +111,7 @@ no_implicit_optional = true
 check_untyped_defs = true
 
 [[tool.mypy.overrides]]
-module = ["zipnn"]
+module = ["fire", "zipnn"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
