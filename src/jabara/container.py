@@ -11,7 +11,7 @@ import zlib
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from types import TracebackType
-from typing import Annotated, Any, BinaryIO, Literal, TypeVar
+from typing import Annotated, BinaryIO, Literal, TypeVar
 
 import numpy as np
 from pydantic import BaseModel, Field, JsonValue, NonNegativeInt, ValidationError, model_validator
@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field, JsonValue, NonNegativeInt, ValidationErro
 from jabara import __version__, _durable
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner
 from jabara.codecs import Codec, get_codec
+from jabara.codecs.quant import to_float64
 from jabara.errors import (
     ArchiveFormatError,
     BaseMismatchError,
@@ -137,18 +138,9 @@ def _chunk_lengths(nbytes: int, chunk_size: int, itemsize: int) -> list[int]:
     return [min(step, nbytes - start) for start in range(0, nbytes, step)]
 
 
-def _to_float64(buf: bytes | memoryview, dtype: str) -> np.ndarray[Any, Any]:
-    """Widen little-endian float bytes to float64; bfloat16 goes through its float32 bit pattern."""
-    if dtype == "bfloat16":
-        wide = np.frombuffer(buf, dtype="<u2").astype(np.uint32) << 16
-        return wide.view(np.float32).astype(np.float64)
-    values = np.frombuffer(buf, dtype=np.dtype(dtype).newbyteorder("<"))
-    return values if values.dtype.kind == "c" else values.astype(np.float64)
-
-
 def _max_abs_diff(a: memoryview, b: bytes, dtype: str) -> float:
     """The largest absolute difference. Equal items, and NaN against NaN, count 0; NaN against a number counts inf."""
-    x, y = _to_float64(a, dtype), _to_float64(b, dtype)
+    x, y = to_float64(a, dtype), to_float64(b, dtype)
     with np.errstate(invalid="ignore"):
         diff = np.abs(x - y)
     diff = np.where((x == y) | (np.isnan(x) & np.isnan(y)), 0.0, np.where(np.isnan(diff), np.inf, diff))
