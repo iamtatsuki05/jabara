@@ -63,6 +63,8 @@ jobs:
   # this step compares the file with upstream itself, so it needs network access.
   upstream:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -72,7 +74,10 @@ jobs:
         with:
           enable-cache: true
 
+      # The token only raises the GitHub API limit; the script sends it to GitHub hosts alone and never prints it.
       - name: Check integration scripts against upstream
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: uv run --locked --no-dev python scripts/integrations/check_upstream.py --fetch
 
   web:

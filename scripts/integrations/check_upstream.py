@@ -7,17 +7,35 @@ commit, checks the recorded tag and hash against it, and names the first line wh
 
     python scripts/integrations/check_upstream.py [--fetch] [--manifest PATH]
 
-Exit status 0 when every script matches, 1 otherwise.
+`--fetch` sends the GITHUB_TOKEN environment variable, when set, to api.github.com and raw.githubusercontent.com
+only, over HTTPS (and never follows a redirect to another host with it); without it the requests are anonymous.
+
+Exit status:
+  0  every script matches its upstream file
+  1  a script differs from its upstream file or from the manifest (also an uncaught error, such as an invalid manifest)
+  2  bad command line (argparse)
+  3  --fetch could not get an answer from the upstream, so the comparison was not made: a rate limit (not retried), a network
+     failure, a broken connection or an HTTP 5xx (each tried 3 times), a response that could not be read, a request refused
+     with another 4xx status, or a GITHUB_TOKEN that is not a valid header value
+  4  the pinned upstream no longer exists at that address (HTTP 404 or 410 for the file, the tag or the repository),
+     so the comparison was not made; not transient, so not retried: update upstream.json
+When a script already differed, the status stays 1 whatever a later script returns.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import io
 import json
+import os
+import re
 import sys
+import time
 import tokenize
+import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +45,18 @@ from pydantic import BaseModel, ConfigDict, Field
 OPEN = "# >>> jabara"
 CLOSE = "# <<< jabara"
 UPSTREAM = "# upstream: "
+
+EXIT_MISMATCH = 1
+EXIT_UNREACHABLE = 3
+EXIT_UPSTREAM_GONE = 4
+# The only hosts that receive the token. The commit is part of the raw-content URL, and the REST API answers the tag
+# questions; a GITHUB_TOKEN in Actions raises the API limit from 60 requests an hour per IP address to 1,000 per repository.
+TOKEN_HOSTS = frozenset({"api.github.com", "raw.githubusercontent.com"})
+# Printable ASCII without a space, which every GitHub token is. http.client rejects a header value with a line break or
+# a null byte in a ValueError that quotes the value, so the token is checked before it is put in a header.
+TOKEN_PATTERN = re.compile(r"[\x21-\x7e]+")
+ATTEMPTS = 3
+RETRY_DELAY_SECONDS = 2.0
 
 
 class UpstreamFile(BaseModel):
@@ -121,10 +151,103 @@ def first_difference(restored: str, upstream: str) -> str:
     return f"line {min(len(want), len(got)) + 1}: {shorter} file ends here"
 
 
-def fetch(url: str) -> bytes:
-    with urllib.request.urlopen(url, timeout=30) as response:
+class FetchError(RuntimeError):
+    """The upstream could not be fetched, so nothing was compared."""
+
+
+class UpstreamGone(FetchError):
+    """The file, tag or repository the manifest pins does not exist (HTTP 404 or 410): not transient, not a mismatch."""
+
+
+def sends_token(url: str) -> bool:
+    parts = urllib.parse.urlsplit(url)
+    return parts.scheme == "https" and parts.hostname in TOKEN_HOSTS
+
+
+class _KeepTokenOnGitHub(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and not sends_token(newurl):
+            new.headers.pop("Authorization", None)
+            new.unredirected_hdrs.pop("Authorization", None)
+        return new
+
+
+_OPENER = urllib.request.build_opener(_KeepTokenOnGitHub)
+
+
+def _open(request: urllib.request.Request) -> bytes:
+    with _OPENER.open(request, timeout=30) as response:
         data: bytes = response.read()
     return data
+
+
+def is_rate_limited(error: urllib.error.HTTPError) -> bool:
+    if error.code not in (403, 429):
+        return False
+    return (
+        error.headers.get("x-ratelimit-remaining") == "0" or error.code == 429 or b"rate limit" in error.read().lower()
+    )
+
+
+def fetch(url: str) -> bytes:
+    """GET `url`; a transient failure is tried ATTEMPTS times, and a failure that stays is a FetchError."""
+    request = urllib.request.Request(url)
+    token = os.environ.get("GITHUB_TOKEN")
+    if token and sends_token(url):
+        if not TOKEN_PATTERN.fullmatch(token):
+            raise FetchError("GITHUB_TOKEN is not a valid HTTP header value (printable ASCII without spaces)")
+        request.add_header("Authorization", f"Bearer {token}")
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            return _open(request)
+        except urllib.error.HTTPError as e:
+            if is_rate_limited(e):
+                # The limit resets in minutes to an hour, so waiting seconds cannot help.
+                raise FetchError(f"rate limit exceeded fetching {url} (HTTP {e.code})") from e
+            if e.code in (404, 410):
+                raise UpstreamGone(f"HTTP {e.code} fetching {url}") from e
+            if e.code < 500:
+                raise FetchError(f"HTTP {e.code} fetching {url}") from e
+            reason = f"HTTP {e.code}"
+        except http.client.InvalidURL as e:
+            # The URL is built from the manifest, so asking again cannot help.
+            raise FetchError(f"invalid URL {url}") from e
+        except http.client.HTTPException as e:
+            # The response broke off or was not HTTP (IncompleteRead, BadStatusLine, LineTooLong, ...): a read fails
+            # this way when the connection does, and urllib does not wrap it in a URLError. The class name is enough.
+            reason = f"connection failed mid-response ({type(e).__name__})"
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            reason = str(getattr(e, "reason", e))
+        if attempt == ATTEMPTS:
+            raise FetchError(f"{reason} fetching {url}, after {ATTEMPTS} attempts")
+        time.sleep(RETRY_DELAY_SECONDS * attempt)
+    raise AssertionError("unreachable")
+
+
+def fetch_json(url: str) -> object:
+    """GET `url` and parse it; a body that is not JSON is a FetchError, as the answer cannot be compared."""
+    try:
+        return json.loads(fetch(url))
+    except ValueError as e:  # JSONDecodeError and UnicodeDecodeError
+        raise FetchError(f"response could not be read: {url} did not return JSON") from e
+
+
+def fetch_tags(repository: str) -> list[str]:
+    """Names of the newest tag (at most one) of `repository`."""
+    url = f"https://api.github.com/repos/{repository}/tags?per_page=1"
+    tags = fetch_json(url)
+    if not isinstance(tags, list) or not all(isinstance(t, dict) and isinstance(t.get("name"), str) for t in tags):
+        raise FetchError(f"response could not be read: {url} did not return a list of tags")
+    return [t["name"] for t in tags]
+
+
+def fetch_tag_commit(repository: str, tag: str) -> str:
+    url = f"https://api.github.com/repos/{repository}/commits/{tag}"
+    commit = fetch_json(url)
+    if not isinstance(commit, dict) or not isinstance(commit.get("sha"), str):
+        raise FetchError(f"response could not be read: {url} did not return a commit with a sha")
+    return commit["sha"]
 
 
 def check(entry: UpstreamFile, root: Path, *, online: bool) -> list[str]:
@@ -140,13 +263,13 @@ def check(entry: UpstreamFile, root: Path, *, online: bool) -> list[str]:
         if hashlib.sha256(upstream).hexdigest() != entry.sha256:
             problems.append(f"upstream file at {entry.commit} does not have the recorded sha256")
         if entry.tag is None:
-            tags = json.loads(fetch(f"https://api.github.com/repos/{entry.repository}/tags?per_page=1"))
+            tags = fetch_tags(entry.repository)
             if tags:
-                problems.append(f"the manifest records no tag, but {entry.repository} has tag {tags[0]['name']}")
+                problems.append(f"the manifest records no tag, but {entry.repository} has tag {tags[0]}")
         else:
-            api = json.loads(fetch(f"https://api.github.com/repos/{entry.repository}/commits/{entry.tag}"))
-            if api["sha"] != entry.commit:
-                problems.append(f"tag {entry.tag} points to {api['sha']}, not the recorded commit {entry.commit}")
+            sha = fetch_tag_commit(entry.repository, entry.tag)
+            if sha != entry.commit:
+                problems.append(f"tag {entry.tag} points to {sha}, not the recorded commit {entry.commit}")
     if hashlib.sha256(restored.encode("utf-8")).hexdigest() != entry.sha256:
         if upstream is None:
             problems.append("restored file does not have the recorded sha256 (run with --fetch to see the line)")
@@ -162,17 +285,36 @@ def check(entry: UpstreamFile, root: Path, *, online: bool) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    paragraphs = __doc__.split("\n\n")
+    parser = argparse.ArgumentParser(
+        description=paragraphs[0], epilog=paragraphs[-1], formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--manifest", type=Path, default=Path(__file__).with_name("upstream.json"))
     parser.add_argument("--fetch", action="store_true", help="download each upstream file and verify the manifest")
     args = parser.parse_args(argv)
     manifest = Manifest.model_validate_json(args.manifest.read_text(encoding="utf-8"))
     failed = False
     for entry in manifest.scripts:
-        for problem in check(entry, args.manifest.parent, online=args.fetch):
+        try:
+            problems = check(entry, args.manifest.parent, online=args.fetch)
+        except UpstreamGone as e:
+            print(
+                f"ERROR the pinned upstream for {entry.script} no longer exists at that address: {e}", file=sys.stderr
+            )
+            print(
+                "The comparison with upstream was not made; this is not a transient failure and not a mismatch. "
+                "Check the repository, tag and path in the manifest, then update upstream.json.",
+                file=sys.stderr,
+            )
+            return EXIT_MISMATCH if failed else EXIT_UPSTREAM_GONE
+        except FetchError as e:
+            print(f"ERROR could not fetch the upstream for {entry.script}: {e}", file=sys.stderr)
+            print("The comparison with upstream was not made; this is not a mismatch.", file=sys.stderr)
+            return EXIT_MISMATCH if failed else EXIT_UNREACHABLE
+        for problem in problems:
             print(f"FAIL {entry.script}: {problem}", file=sys.stderr)
             failed = True
-    return 1 if failed else 0
+    return EXIT_MISMATCH if failed else 0
 
 
 if __name__ == "__main__":

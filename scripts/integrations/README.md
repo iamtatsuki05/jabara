@@ -67,7 +67,15 @@ ok pytorch_lightning/imagenet.py: Lightning-AI/pytorch-lightning@2.6.6:examples/
   line 203: run the CLI that understands --jabara
 ```
 
-The check proves that no line outside the blocks changed. It does not judge what the blocks do, and it rejects a fence line inside a multi-line string literal, because such a string would turn upstream lines into text. The check runs offline, and `tests/integrations/test_check_upstream.py` runs it on every script in the manifest. With `--fetch`, the checker also downloads each upstream file at the recorded commit, confirms the recorded SHA-256 and, for an entry with a tag, that the tag points to the recorded commit, for an entry with a `null` tag, that the repository has no tags, and names the first line where a script differs from its upstream file. Offline, a mismatch reports only that the hashes differ. The exit status is 0 when every script matches and 1 otherwise.
+The check proves that no line outside the blocks changed. It does not judge what the blocks do, and it rejects a fence line inside a multi-line string literal, because such a string would turn upstream lines into text. The check runs offline, and `tests/integrations/test_check_upstream.py` runs it on every script in the manifest. With `--fetch`, the checker also downloads each upstream file at the recorded commit, confirms the recorded SHA-256 and, for an entry with a tag, that the tag points to the recorded commit, for an entry with a `null` tag, that the repository has no tags, and names the first line where a script differs from its upstream file. Offline, a mismatch reports only that the hashes differ. The exit status says what happened, and 3 and 4 both mean that the comparison was not made (table below). In CI the job passes its `GITHUB_TOKEN` as an environment variable, which the checker sends to `api.github.com` and `raw.githubusercontent.com` only; without it, as locally, the requests are anonymous and limited to 60 API requests an hour per IP address. A transient failure (a network failure, a connection that breaks mid-response, an HTTP 5xx) is retried twice; a rate limit and every other 4xx answer are not. A `GITHUB_TOKEN` that is not printable ASCII is refused without being printed.
+
+| Exit status | Meaning |
+|---|---|
+| 0 | Every script matches its upstream file. |
+| 1 | A script differs from its upstream file or from the manifest. Also an uncaught error, such as an invalid manifest. When one script differs, a later fetch failure does not change this. |
+| 2 | Bad command line (argparse). |
+| 3 | `--fetch` could not get an answer from the upstream, so the comparison was not made: a rate limit, a network failure or broken connection or an HTTP 5xx that persisted for 3 attempts, an API response that is not the JSON the checker expects, another 4xx answer (such as 401 or 403 without a rate limit), or an invalid `GITHUB_TOKEN`. Retrying later may help. |
+| 4 | The pinned upstream no longer exists at that address: HTTP 404 or 410 for the file at the recorded commit, for the tag, or for the repository. Not retried, and not a mismatch. Check the repository, tag and path in `upstream.json` and update it. |
 
 ## Run the scripts
 
