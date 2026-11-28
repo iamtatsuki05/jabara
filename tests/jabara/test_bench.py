@@ -14,7 +14,7 @@ import pytest
 from pydantic import ValidationError
 
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, RoleAssigner, UniformAssigner
-from jabara.bench import BenchReport, BenchRow, candidates_for, compare
+from jabara.bench import WARMUP_PASSES, BenchReport, BenchRow, candidates_for, compare
 from jabara.codecs import Codec, register_codec
 from jabara.errors import MissingBaseError, MissingDependencyError
 from jabara.types import TensorMeta, TensorRecord
@@ -364,13 +364,22 @@ def test_repeats_run_round_robin_across_candidates() -> None:
     LogsEvery.full = record.meta.nbytes
     a, b = "test-logs-a/1", "test-logs-b/1"
     compare([record], {"a": uniform(a), "b": uniform(b)}, threads=1, repeats=3)
-    first_decode = EVENTS.index((a, "decode")) - 1  # the encode that feeds the first decode
-    # coding pass, warm-up pass, then 3 timed passes: each round visits every candidate once
-    assert [c for c, _ in EVENTS[:first_decode]] == [a, b] * 5
-    assert [c for c, op in EVENTS if op == "decode"] == [a, b] * 4  # 1 warm-up round, 3 timed rounds
-    for i in range(first_decode, len(EVENTS), 2):
-        assert [op for _, op in EVENTS[i : i + 2]] == ["encode", "decode"]
-        assert EVENTS[i][0] == EVENTS[i + 1][0]
+    assert EVENTS[:2] == [(a, "encode"), (b, "encode")]  # the sealing pass of each candidate
+    # a warm-up round, then 3 timed rounds: each candidate encodes, then decodes what it just encoded
+    assert EVENTS[2:] == [(a, "encode"), (a, "decode"), (b, "encode"), (b, "decode")] * 4
+
+
+@pytest.mark.parametrize("repeats", [1, 3])
+def test_each_candidate_codes_as_often_as_when_it_ran_alone(repeats: int) -> None:
+    EVENTS.clear()
+    record = make_record("w", "float32", (1 << 15,), seed=1, role="weight")
+    LogsEvery.full = record.meta.nbytes
+    a, b = "test-logs-a/1", "test-logs-b/1"
+    compare([record], {"a": uniform(a), "b": uniform(b)}, threads=1, repeats=repeats)
+    for codec in (a, b):
+        # one sealing encode, then the warm-up pass and the timed passes
+        assert EVENTS.count((codec, "encode")) == 1 + WARMUP_PASSES + repeats
+        assert EVENTS.count((codec, "decode")) == WARMUP_PASSES + repeats
 
 
 def test_rounds_stay_within_each_role() -> None:

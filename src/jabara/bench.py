@@ -266,14 +266,28 @@ class _Run:
         self.exact = False
         self.max_err: float | None = None
 
-    def decode(self, pool: ThreadPoolExecutor | None) -> tuple[float, list[list[bytes]]]:
-        """One decode pass over payloads encoded again just before it, so that no candidate's payloads are held while
-        the others run. Only the decode is timed.
+    def take_pass(self, pool: ThreadPoolExecutor | None, *, timed: bool, judge: bool) -> None:
+        """Encode, then decode the payloads that encode produced, and drop them, so that no candidate's payloads are
+        held while the others run. Only the encode and the decode are timed, and only when `timed`.
         """
-        payloads = _encode(self.jobs, pool)
         start = time.perf_counter()
-        decoded = _decode(self.jobs, payloads, self.crcs, pool)
-        return time.perf_counter() - start, decoded
+        payloads = _encode(self.jobs, pool)
+        encode_time = time.perf_counter() - start
+        if timed:
+            self.encode_times.append(encode_time)
+        if self.decode_error is not None:
+            return
+        try:
+            start = time.perf_counter()
+            decoded = _decode(self.jobs, payloads, self.crcs, pool)
+            decode_time = time.perf_counter() - start
+        except ChecksumError as e:
+            self.decode_error = str(e)
+            return
+        if timed:
+            self.decode_times.append(decode_time)
+        if judge:
+            self.judge(decoded)
 
     def judge(self, decoded: list[list[bytes]]) -> None:
         outputs = [b"".join(parts) for parts in decoded]
@@ -284,30 +298,12 @@ class _Run:
 
 
 def _measure(runs: list[_Run], pool: ThreadPoolExecutor | None, repeats: int) -> None:
-    """Take every run's timings round-robin: repeat 1 of each candidate, then repeat 2 of each, so that drift in the
-    machine's speed is spread over all candidates instead of landing on whichever ran first or last.
+    """Take every run's timings round-robin: in each round every candidate in turn encodes and decodes once, so that
+    drift in the machine's speed is spread over all candidates instead of landing on whichever ran first or last.
     """
-    for run in runs:
-        for _ in range(WARMUP_PASSES):
-            _encode(run.jobs, pool)
-    for _ in range(repeats):
+    for k in range(WARMUP_PASSES + repeats):
         for run in runs:
-            start = time.perf_counter()
-            _encode(run.jobs, pool)
-            run.encode_times.append(time.perf_counter() - start)
-    for run in runs:
-        try:
-            for _ in range(WARMUP_PASSES):
-                run.judge(run.decode(pool)[1])
-        except ChecksumError as e:
-            run.decode_error = str(e)
-    for _ in range(repeats):
-        for run in runs:
-            if run.decode_error is None:
-                try:
-                    run.decode_times.append(run.decode(pool)[0])
-                except ChecksumError as e:
-                    run.decode_error = str(e)
+            run.take_pass(pool, timed=k >= WARMUP_PASSES, judge=k == 0)
 
 
 def _row(run: _Run) -> BenchRow:
