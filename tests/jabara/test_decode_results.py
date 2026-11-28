@@ -149,7 +149,6 @@ PAYLOAD_DIGESTS = {
     "xor-delta/1": "2c3cc91a0a8595099ce30979748697d697b85fe984e91aabc2a88ce26ea26bdf",
     "sub-delta/1": "59831bf4ce2d3e5ebe415428e9f15fd72603229529d92afe5ee01555c2860627",
     "quant8-linear/1": "a182502bb17c960ef23471538ebb797f2ecb03c9d7e811e4a16ac45a003b8a51",
-    "quant8-log/1": "f925f5daa584ae5358610f2b7d53f7fd44439d04b96fe8516fc8e34f0b958b42",
 }
 
 
@@ -170,7 +169,8 @@ def test_payload_bytes_are_pinned(monkeypatch: pytest.MonkeyPatch, codec_id: str
     # The digest covers the payloads of one codec over every supported dtype and chunk length, with Zstandard replaced
     # by the identity so that it depends on Jabara's layout and arithmetic only, not on the zstandard version. A change
     # of a payload's bytes makes the archives of earlier versions differ from the new ones: change the codec id (the
-    # version) with it, then update the digest.
+    # version) with it, then update the digest. `quant8-log/1` is left out: its grid comes from `log` and `exp`, which
+    # differ in the last bit between platforms (the decoder uses neither, so archives still read everywhere).
     monkeypatch.setattr("jabara.codecs.builtin._zstd_compress", lambda data, level: bytes(data))
     monkeypatch.setattr("jabara.codecs.quant._zstd_compress", lambda data, level: bytes(data))
     assert payload_digest(codec_id) == PAYLOAD_DIGESTS[codec_id]
