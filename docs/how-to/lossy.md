@@ -63,7 +63,7 @@ The same opt-in exists in the other entry points:
 
 ## What the two codecs bound
 
-Both codecs quantize each chunk of a tensor on its own and need a float dtype (`float16`, `bfloat16`, `float32`, or `float64`). They are deterministic: the same payload decodes to the same bytes on every machine. A chunk with NaN, an infinity, or a value range that overflows `float64` raises `NonFiniteError`. Nothing is clamped.
+Both codecs quantize each chunk of a tensor on its own and need a float dtype (`float16`, `bfloat16`, `float32`, or `float64`). They are deterministic: the same payload decodes to the same bytes on every machine. That is a property of decoding: `quant8-log/1` builds its table with the platform's `log` and `exp`, so the same input can give a different payload, and a different file, on another platform. Each payload still decodes to the same bytes everywhere. A chunk with NaN, an infinity, or a value range that overflows `float64` raises `NonFiniteError`. Nothing is clamped.
 
 - `quant8-linear/1` places up to 256 levels evenly between the chunk's minimum and maximum. The error bound depends on the chunk's range, so one large value in a chunk raises the error of all its small values.
 - `quant8-log/1` places levels evenly on the logarithm of the magnitude, and stores the sign and exact zeros separately. The error bound grows with each value's magnitude, so a small value's error stays small next to the value.
