@@ -13,6 +13,21 @@ index.md
 getting-started/
     installation.md
     tutorial.md
+how-to/
+    hugging-face-trainer.md
+    pytorch-lightning.md
+    pytorch-loop.md
+    choose-codecs.md
+    delta-checkpoints.md
+    lossy.md
+    export-weights.md
+    compare-codecs.md
+    extend.md
+explanation/
+    tensor-roles.md
+    lossless-by-default.md
+    synchronous-save.md
+    scope.md
 reference/
     cli.md
     codecs.md
@@ -21,13 +36,13 @@ reference/
     api.md
 ```
 
-The sections follow Diátaxis. Getting started holds the installation page and a tutorial. Reference describes the command, the codecs, the archive format, the JSON schemas, and the Python API.
+The sections follow Diátaxis. Getting started holds the installation page and a tutorial. How-to guides each answer one task, and explanation pages say why. Reference describes the command, the codecs, the archive format, the JSON schemas, and the Python API.
 
 Files that are not pages:
 
 - `_ext/jabara_reference.py` generates the reference fragments and is the Sphinx extension that refreshes them.
 - `_generated/` holds the generated fragments. Pages include them, and Sphinx does not read them as pages. They hold the text of the code itself (argparse help, docstrings, JSON schemas), so a translation includes the same files.
-- `_snippets/` holds scripts that pages include with `literalinclude` and that the tests run.
+- `_snippets/` holds scripts that pages include with `literalinclude` and that the tests run. The guides for the Trainer and Lightning import `tiny_trainer.py` and `tiny_lightning.py` from it in their `{testcode}` blocks (the doctest setup puts the folder on `sys.path`); `make_next_checkpoint.py` writes `checkpoint-1100/` for the delta guide.
 
 ## Build
 

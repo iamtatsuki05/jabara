@@ -16,6 +16,31 @@ getting-started/tutorial
 
 ```{toctree}
 :maxdepth: 2
+:caption: How-to guides
+
+how-to/hugging-face-trainer
+how-to/pytorch-lightning
+how-to/pytorch-loop
+how-to/choose-codecs
+how-to/delta-checkpoints
+how-to/lossy
+how-to/export-weights
+how-to/compare-codecs
+how-to/extend
+```
+
+```{toctree}
+:maxdepth: 2
+:caption: Explanation
+
+explanation/tensor-roles
+explanation/lossless-by-default
+explanation/synchronous-save
+explanation/scope
+```
+
+```{toctree}
+:maxdepth: 2
 :caption: Reference
 
 reference/cli
