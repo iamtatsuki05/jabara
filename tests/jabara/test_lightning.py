@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -199,3 +200,46 @@ def checkpoint_with(**extra: Any) -> dict[str, Any]:
 def test_unstorable_value_names_its_path(tmp_path: Path, extra: dict[str, Any], needle: str) -> None:
     with pytest.raises(UnsupportedStateError, match=needle):
         JabaraCheckpointIO().save_checkpoint(checkpoint_with(**extra), tmp_path / "x.ckpt")
+
+
+@pytest.mark.parametrize("url", ["s3://bucket/x.ckpt", "memory://x.ckpt", "file:///tmp/x.ckpt"])
+@pytest.mark.parametrize("method", ["save", "load", "remove"])
+def test_url_path_is_refused_before_anything_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, url: str, method: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    io = JabaraCheckpointIO()
+    calls = {
+        "save": lambda: io.save_checkpoint(checkpoint_with(), url),
+        "load": lambda: io.load_checkpoint(url),
+        "remove": lambda: io.remove_checkpoint(url),
+    }
+    with pytest.raises(ValueError, match=re.escape(url)):
+        calls[method]()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_trainer_with_remote_default_root_dir_fails_at_first_save(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    trainer = L.Trainer(
+        max_epochs=1,
+        accelerator="cpu",
+        devices=1,
+        logger=False,
+        enable_progress_bar=False,
+        enable_model_summary=False,
+        default_root_dir="memory://plrun",
+        plugins=[JabaraCheckpointIO()],
+    )
+    with pytest.raises(ValueError, match="memory://plrun"):
+        trainer.fit(Regressor(), loader())
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_windows_drive_and_relative_paths_are_local(tmp_path: Path) -> None:
+    io = JabaraCheckpointIO()
+    io.save_checkpoint(checkpoint_with(), tmp_path / "x.ckpt")
+    io.save_checkpoint(checkpoint_with(), str(tmp_path / "y.ckpt"))
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["x.ckpt", "y.ckpt"]
