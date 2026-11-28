@@ -126,11 +126,10 @@ class Quant8LinearCodec(_Quant8):
         table: Array = np.zeros(0)
         if values.size:
             low, high = float(values.min()), float(values.max())
-            # numpy's min and max return either zero when a chunk holds both; fix the signs so the documented rule
-            # holds on every CPU. `high + 0.0` is +0.0 for -0.0, so clipping never makes an entry other than 0 -0.0.
+            # numpy's min returns either zero when a chunk holds both; fix the sign so the documented rule holds on
+            # every CPU.
             if low == 0:
                 low = -0.0 if np.signbit(values).any() else 0.0
-            high += 0.0
             scale = _grid_step(low, high, 255, self.id, meta.name)
             if scale:
                 codes = np.rint((values - low) / scale).astype(np.uint8)
@@ -138,6 +137,8 @@ class Quant8LinearCodec(_Quant8):
                 grid = low + np.arange(int(np.max(codes)) + 1) * scale
             # The exact grid lies in [low, high]; keeping rounded entries there never moves one away from an input.
             table = np.clip(grid, low, high)
+            # An entry just below zero, or clipped to a -0.0 maximum, is -0.0 in the dtype; only entry 0 may be.
+            table[to_float64(_narrow(table, meta.dtype), meta.dtype) == 0] = 0.0
             table[0] = low  # low + 0 * scale is +0.0 when low is -0.0
         return _payload(table, meta.dtype, b"", codes, self.params.level)
 

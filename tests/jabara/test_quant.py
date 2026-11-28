@@ -190,6 +190,17 @@ def test_max_abs_err_is_the_largest_over_chunks(tmp_path: Path, codec_id: str, d
     assert entry.max_abs_err == per_chunk.max()
 
 
+@pytest.mark.parametrize(
+    ("dtype", "values"),
+    [(d, [-TINY[d], 0.0, 200 * TINY[d]]) for d in DTYPES] + [("float32", [-1.573017764168677e-30, 0.0])],
+)
+def test_linear_entry_rounded_to_zero_is_plus_zero(tmp_path: Path, dtype: str, values: list[float]) -> None:
+    # The entry a zero picks lies just below zero; rounded to the dtype it is a zero, which must not be -0.0.
+    raw = float_bytes(dtype, values)
+    x_hat = widen(roundtrip(tmp_path, "quant8-linear/1", dtype, raw)[0], dtype)
+    assert not ((x_hat == 0) & np.signbit(x_hat)).any()
+
+
 def test_bfloat16_entries_are_rounded_once(tmp_path: Path) -> None:
     # lo = 0x3e5a, hi = 0x40b2: entry 85 is exactly the midpoint 1.99609375 between 0x3fff and 0x4000, and float64
     # evaluates lo + 85 * scale to 0x1.fefffffffffffp+0, one float64 step below it. Rounded once, the entry is 0x3fff,
