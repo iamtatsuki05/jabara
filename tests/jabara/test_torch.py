@@ -141,6 +141,31 @@ def test_tensor_subclass_is_refused_and_names_the_path(tmp_path: Path, make: Cal
     assert not list(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize(
+    "make",
+    [lambda: torch.ones(2, 2).to_sparse(), lambda: torch.empty(2, device="meta")],
+    ids=["sparse", "meta"],
+)
+def test_sparse_and_meta_tensors_are_refused_and_name_the_path(
+    tmp_path: Path, make: Callable[[], torch.Tensor]
+) -> None:
+    with pytest.raises(UnsupportedStateError, match="a/b"):
+        save_state({"a": {"b": make()}}, tmp_path / "f.jbr")
+    assert not list(tmp_path.iterdir())
+
+
+def test_conjugate_and_negative_views_store_the_values_they_show(tmp_path: Path) -> None:
+    z = torch.tensor([1 + 2j, -3 - 4j], dtype=torch.complex64)
+    one = torch.tensor([5 + 6j], dtype=torch.complex64)  # one item: the negative view is contiguous, so not copied
+    save_state({"conj": z.conj(), "neg": z.conj().imag, "neg1": one.conj().imag}, tmp_path / "c.jbr")
+    expected = {
+        "conj": torch.tensor([1 - 2j, -3 + 4j]),
+        "neg": torch.tensor([-2.0, 4.0]),
+        "neg1": torch.tensor([-6.0]),
+    }
+    assert_same_state(load_state(tmp_path / "c.jbr"), expected)
+
+
 def test_importing_jabara_does_not_import_torch() -> None:
     code = "import sys, jabara; assert 'torch' not in sys.modules"
     subprocess.run([sys.executable, "-c", code], check=True)

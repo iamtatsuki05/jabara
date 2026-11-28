@@ -10,7 +10,7 @@ from pydantic import JsonValue
 
 from jabara.assign import Assigner
 from jabara.container import Archive, ArchiveInfo, write_archive
-from jabara.errors import ArchiveFormatError, UnsupportedDtypeError
+from jabara.errors import ArchiveFormatError, UnsupportedDtypeError, UnsupportedStateError
 from jabara.schemas import OptimizerSchema, StateSchema
 from jabara.skeleton import flatten, unflatten
 from jabara.types import DTYPE_ITEMSIZE, TensorMeta, TensorRecord
@@ -57,10 +57,14 @@ def _records(leaves: list[tuple[str, Any]], schema: StateSchema) -> Iterator[Ten
     import torch
 
     for name, tensor in leaves:
+        if tensor.layout != torch.strided or tensor.is_meta:
+            where = "meta" if tensor.is_meta else str(tensor.layout).removeprefix("torch.")
+            raise UnsupportedStateError(f"tensor {name!r}: a {where} tensor has no dense data to store")
         dtype = str(tensor.dtype).removeprefix("torch.")
         if dtype not in DTYPE_ITEMSIZE:
             raise UnsupportedDtypeError(f"tensor {name!r}: dtype {tensor.dtype} is not supported")
-        flat = tensor.detach().to("cpu").contiguous().reshape(-1)
+        # A conjugate or negative view stores the values it shows; the lazy bit itself is not kept.
+        flat = tensor.detach().to("cpu").resolve_conj().resolve_neg().contiguous().reshape(-1)
         if dtype == "bfloat16":
             flat = flat.view(torch.int16)  # numpy has no bfloat16; the bits are what matters
         meta = TensorMeta(name=name, dtype=dtype, shape=tuple(tensor.shape), role=schema.role(tuple(name.split("/"))))
@@ -85,8 +89,9 @@ def save_state(
 ) -> ArchiveInfo:
     """Write a nested state of tensors and plain values to an archive at `path`, with roles from `schema`
     (`OptimizerSchema` if None). An `nn.Parameter` leaf and a tensor's `requires_grad` are kept in the skeleton.
-    Returns the `ArchiveInfo`. Raises `UnsupportedStateError` for a value that cannot be stored without pickle,
-    `UnsupportedDtypeError` for a dtype Jabara does not carry, and the errors of `write_archive`.
+    Returns the `ArchiveInfo`. Raises `UnsupportedStateError` for a value that cannot be stored without pickle
+    (a tensor subclass included) and for a sparse or meta tensor, `UnsupportedDtypeError` for a dtype Jabara does
+    not carry, and the errors of `write_archive`.
     """
     skeleton, leaves = flatten(obj, _is_tensor, _attrs)
     return write_archive(
