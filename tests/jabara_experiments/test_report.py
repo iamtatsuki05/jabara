@@ -522,7 +522,7 @@ def test_the_japanese_fragment_puts_the_text_keys_into_japanese(smoke: Smoke) ->
     assert ja == {
         "setup-models": f"{name}（パラメータ数 {fmt1(train['parameters'] / 1e6)}M、ランダム初期化）",
         "setup-optimizers": "AdamW と Muon",
-        "setup-dtypes": "FP32 の重み、FP32 の Adam モーメント、FP32 の Muon のモメンタムバッファと FP32 のステップカウンタ",
+        "setup-dtypes": "FP32 の重み、FP32 の Adam モーメント、FP32 の Muon のモーメンタムバッファと FP32 のステップカウンタ",
         "setup-cpu": f"{cpu['cpu_model']}（論理 CPU {cpu['cpu_count']} 個）",
     }
     keys = {k["key"]: k for k in json.loads(files["numbers.json"])["keys"]}
@@ -599,15 +599,14 @@ def test_the_site_data_are_the_measured_bench_reports(smoke: Smoke) -> None:
 
 
 def test_no_file_names_the_user_the_home_directory_or_the_host(smoke: Smoke) -> None:
-    """The site data are published, and the rest is copied into the paper's repository: paths are written relative
-    to the output directory, and the site data hold none."""
+    """The site data are published, and the rest is copied into the paper's repository: no file holds an absolute
+    path, and paths are written relative to the output directory."""
     private = {getpass.getuser(), str(Path.home()), socket.gethostname()}
     files = written(smoke.config.out_dir)
     assert len(files) > 20
     for name, text in files.items():
         assert not [p for p in private if p in text], name
-        if name.startswith("site/data/"):
-            assert not re.search(r"(?<![\w.])/[A-Za-z]", text), name
+        assert not re.search(r"(?<![\w.])/[A-Za-z]", text), name
 
 
 def test_results_whose_path_names_the_user_are_refused(

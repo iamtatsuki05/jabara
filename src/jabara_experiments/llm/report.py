@@ -76,8 +76,8 @@ ROLE_PHRASES_JA = {
     "adam_m": "Adam モーメント",
     "adam_v": "Adam モーメント",
     "adam_vmax": "AMSGrad の最大値",
-    "momentum": "モメンタムバッファ",
-    "muon_momentum": "Muon のモメンタムバッファ",
+    "momentum": "モーメンタムバッファ",
+    "muon_momentum": "Muon のモーメンタムバッファ",
     "step": "ステップカウンタ",
     "other": "その他のオプティマイザ状態",
 }
