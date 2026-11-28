@@ -61,3 +61,5 @@ CIFAR-10（訓練画像 50000 枚、32×32、10 クラス。Krizhevsky, "Learnin
 ## compare/run_vision_compare.py
 
 [LLM の比較段階](../llm/README_JA.md)そのものである。どちらの `train.json` も読み、`config/vision/compare/run_vision_compare/` の設定は LLM のものとパスだけが違う。セクション、`archive_checks`、`bf16_cast`、`tar_zstd`、`dtypes` の意味は LLM の README のとおりで、ロールは `weight` と `momentum` である。変更は一つだけで、bfloat16 キャストの対象を、`weight` のテンソルすべてから float32 の重みに改めた。
+
+`tar | zstd` のベースラインは、`model.safetensors` と `optimizer.pt` を更新時刻・所有者・グループを 0 に正規化して tar にまとめ、`zstd` コマンドでレベル 3 と 19、`-T<threads>` を付けて圧縮したものである。チェックポイントのバイト列が同じなら、何度実行しても同じサイズになる。

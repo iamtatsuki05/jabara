@@ -61,3 +61,5 @@ The run is skipped, and `train.json` is deleted before a rerun, by the rules in 
 ## compare/run_vision_compare.py
 
 It is [the LLM compare stage](../llm/README.md#comparerun_comparepy). It reads either kind of `train.json`, and the configs under `config/vision/compare/run_vision_compare/` differ from the LLM ones only in the paths. Its sections, `archive_checks`, `bf16_cast`, `tar_zstd`, and `dtypes` mean what the LLM README says, with roles `weight` and `momentum`. One change was made to it: the bfloat16 cast takes the float32 weights, where it took every `weight` tensor.
+
+The `tar | zstd` baseline is a tar of `model.safetensors` and `optimizer.pt` with modification time, owner, and group zeroed, compressed by the `zstd` command at levels 3 and 19 with `-T<threads>`; two runs on identical checkpoint bytes report the same sizes.

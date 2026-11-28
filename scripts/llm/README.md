@@ -115,7 +115,7 @@ first. Apart from the sections, each checkpoint also gets:
   a file the training run wrote: each entry says `lossless: false`, carries the cast's `max_abs_err` against the
   FP32 weights, has a `label` that says what it is, and counts `raw_bytes` as the FP32 weight bytes, as the
   `quant8` rows do. It is never part of a section or of a section's totals.
-- `tar_zstd`: `tar` of the two files as saved, through `zstd -3` and `zstd -19` with `-T<threads>`.
+- `tar_zstd`: the baseline. A tar of the two files as saved, `model.safetensors` then `optimizer.pt`, with modification time, owner, and group zeroed, so its bytes depend only on the names and contents of the files. The `zstd` command compresses it at level 3 and at level 19, with `-T<threads>`.
 - `dtypes`: the dtypes of each role's tensors as stored in the files.
 
 The run is skipped when `compare.json` records the same `run_key` and its covered files (`train.json` and every

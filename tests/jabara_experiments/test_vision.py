@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import math
 import subprocess
-import tarfile
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +35,7 @@ from jabara_experiments.vision.train import (
     run_vision_train,
 )
 
-from .conftest import REPO
+from .conftest import REPO, baseline_stream
 
 CONFIG = REPO / "config" / "vision"
 DELTAS = ["xor-delta/1", "sub-delta/1"]
@@ -394,9 +393,7 @@ def test_compare_numbers_match_a_recomputation_from_the_files(
         files = trained.checkpoints[i].files
         on_disk = sum((dirs[i] / f.name).stat().st_size for f in files)
         tar_path = tmp_path / f"{i}.tar"
-        with tarfile.open(tar_path, mode="w", format=tarfile.PAX_FORMAT) as tar:
-            for f in files:
-                tar.add(dirs[i] / f.name, arcname=f"{dirs[i].name}/{f.name}")
+        tar_path.write_bytes(baseline_stream(dirs[i], [f.name for f in files]))
         for row in ckpt.tar_zstd:
             assert row.files_bytes == sum(f.bytes for f in files) == on_disk
             assert row.tar_bytes == tar_path.stat().st_size

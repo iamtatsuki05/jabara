@@ -163,10 +163,12 @@ class CastSection(Frozen):
 
 
 class TarZstd(Frozen):
-    """`tar` of the two checkpoint files as saved, through the zstd tool as `tar | zstd` would run it: the tar is a
-    temporary file given to zstd on stdin, so zstd sees a stream of unknown size, and zstd writes to a temporary file
-    on stdout. `encode_process_seconds_all` holds the wall time of each `zstd -<level> -T<threads>` process from start
-    to exit, `decode_process_seconds_all` that of each `zstd -d` (one thread); both files are in the page cache. These
+    """`tar` of the two checkpoint files as saved, with modification time, owner, and group zeroed and the members in
+    the fixed order `model.safetensors`, `optimizer.pt`, so its bytes depend only on the names and contents of the files.
+    It goes through the zstd tool as `tar | zstd` would run it: the tar is a temporary file given to zstd on stdin, so
+    zstd sees a stream of unknown size, and zstd writes to a temporary file on stdout. `encode_process_seconds_all`
+    holds the wall time of each `zstd -<level> -T<threads>` process from start to exit, `decode_process_seconds_all`
+    that of each `zstd -d` (one thread); both files are in the page cache. These
     seconds include starting the process and reading and writing the files, unlike the codec seconds of the sections.
     `bit_exact` is true when every decompressed output equals the tar."""
 
@@ -289,6 +291,12 @@ def _zstd(cmd: list[str], src: Path, out: Path) -> float:
         return time.perf_counter() - start
 
 
+def _normalised(info: tarfile.TarInfo) -> tarfile.TarInfo:
+    # Modification time and owner would make the baseline's size depend on when and by whom the stage ran.
+    info.mtime, info.uid, info.gid, info.uname, info.gname = 0, 0, 0, "", ""
+    return info
+
+
 def tar_zstd(src: Path, cfg: CompareConfig) -> list[TarZstd]:
     cfg.out_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=cfg.out_dir, prefix=".tar-zstd-") as tmp_dir:
@@ -296,7 +304,7 @@ def tar_zstd(src: Path, cfg: CompareConfig) -> list[TarZstd]:
         tar, payload, other = tmp / "checkpoint.tar", tmp / "checkpoint.tar.zst", tmp / "out"
         with tarfile.open(tar, mode="w", format=tarfile.PAX_FORMAT) as archive:
             for name in (MODEL_FILE, OPTIMIZER_FILE):
-                archive.add(src / name, arcname=f"{src.name}/{name}")
+                archive.add(src / name, arcname=f"{src.name}/{name}", filter=_normalised)
         rows = []
         for level in ZSTD_LEVELS:
             runs = cfg.repeats if level == TIMED_ZSTD_LEVEL else 1
