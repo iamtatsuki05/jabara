@@ -48,7 +48,9 @@ class Codec(ABC):
     def with_threads(self, threads: int) -> Codec | None:
         """Return a copy of this codec that codes one chunk with at most `threads` threads of its own, or None for a
         codec that has none (the default). The container then codes the chunks one after another with the copy
-        instead of on its thread pool. The copy must produce the same payloads, so an archive's bytes do not depend on
-        `threads`. Override it for a codec that holds the GIL while it works, which a pool cannot run in parallel.
+        instead of on its thread pool. The copy must be the same class with the same `id` and `params` (the container
+        raises `TypeError` otherwise), encode every chunk to the same payload, and decode every payload to the same
+        bytes, so neither an archive's bytes nor whether it reads back depend on `threads`. Override it for a codec
+        that holds the GIL while it works, which a pool cannot run in parallel.
         """
         return None

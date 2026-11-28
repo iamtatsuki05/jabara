@@ -167,7 +167,15 @@ def _map(fn: Callable[[T], R], items: Sequence[T], pool: ThreadPoolExecutor | No
 def _threads_inside(codec: Codec, pool: ThreadPoolExecutor | None) -> tuple[Codec, ThreadPoolExecutor | None]:
     """A codec with threads of its own gets the pool's thread budget and codes the chunks one after another."""
     threaded = codec.with_threads(pool._max_workers) if pool is not None else None
-    return (codec, pool) if threaded is None else (threaded, None)
+    if threaded is None:
+        return codec, pool
+    # The index records the original's id and params, and a reader at threads=1 decodes with the original.
+    if type(threaded) is not type(codec) or threaded.id != codec.id or threaded.params != codec.params:
+        raise TypeError(
+            f"codec {codec.id}: with_threads must return a copy of the same class with the same id and params, "
+            f"got {type(threaded).__qualname__} {threaded.id} with params {threaded.params!r}"
+        )
+    return threaded, None
 
 
 def _chunk_lengths(nbytes: int, chunk_size: int, itemsize: int) -> list[int]:

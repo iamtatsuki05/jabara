@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import struct
 import threading
 import tracemalloc
@@ -13,9 +14,11 @@ from typing import Any
 import numpy as np
 import pytest
 import zstandard
+from pydantic import BaseModel
 
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, UniformAssigner
-from jabara.codecs import Codec, get_codec, register_codec
+from jabara.bench import compare
+from jabara.codecs import Codec, get_codec, register_codec, registry
 from jabara.container import MAGIC_END, MAX_CHUNK_SIZE, Archive, decode_chunks, write_archive
 from jabara.errors import (
     ArchiveFormatError,
@@ -189,6 +192,83 @@ def test_a_delta_write_decodes_its_base_within_the_budget(tmp_path: Path) -> Non
             ThreadsInside.calls.clear()
             write_archive(tmp_path / "delta.jbr", recs, assign=delta, base=base, threads=threads)
             assert ThreadsInside.calls and {budget for budget, _ in ThreadsInside.calls} == {threads}
+
+
+class CopyWithOtherParams(Codec):
+    """Its copy writes at another level than the one the index records."""
+
+    id = "test-copy-other-params/1"
+    lossless = True
+
+    class Params(BaseModel, frozen=True, extra="forbid"):
+        level: int = 3
+
+    params: Params
+
+    def with_threads(self, threads: int) -> Codec:
+        return CopyWithOtherParams(self.Params(level=19))
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        return bytes([self.params.level]) + bytes(data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        return bytes(payload[1:])
+
+
+class CopyIsAnotherCodec(Codec):
+    id = "test-copy-another-codec/1"
+    lossless = True
+
+    def with_threads(self, threads: int) -> Codec:
+        return get_codec("raw/1")
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        return b"x" + bytes(data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        return bytes(payload[1:])
+
+
+class LossyCopyDecodesOtherBytes(Codec):
+    """A lossy codec whose copy encodes the same payloads but decodes them one bit differently."""
+
+    id = "test-lossy-copy-decodes-other/1"
+    lossless = False
+
+    def with_threads(self, threads: int) -> Codec:
+        return FlipLastBit()
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        return bytes(data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        return bytes(payload)
+
+
+class FlipLastBit(LossyCopyDecodesOtherBytes):
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        return bytes(payload[:-1]) + bytes([payload[-1] ^ 1])
+
+
+@pytest.mark.parametrize("cls", [CopyWithOtherParams, CopyIsAnotherCodec, LossyCopyDecodesOtherBytes])
+def test_a_with_threads_copy_of_another_class_or_params_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cls: type[Codec]
+) -> None:
+    # Registered for this test only, so that the default bench candidates elsewhere never include them.
+    monkeypatch.setitem(registry._CODECS, cls.id, cls)
+    codec_id = cls.id
+    recs = [make_record("a", "float32", (3001,))]
+    assign = UniformAssigner(CodecChoice(codec_id=codec_id))
+    write_archive(tmp_path / "one.jbr", recs, assign=assign, chunk_size=1000, threads=1, allow_lossy=True)
+    with Archive.open(tmp_path / "one.jbr") as ar:
+        assert ar.read("a", threads=1) == bytes(recs[0].data)
+        with pytest.raises(TypeError, match=re.escape(codec_id)):
+            ar.read("a", threads=4)
+    with pytest.raises(TypeError, match=re.escape(codec_id)):
+        write_archive(tmp_path / "four.jbr", recs, assign=assign, chunk_size=1000, threads=4, allow_lossy=True)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["one.jbr"]
+    with pytest.raises(TypeError, match=re.escape(codec_id)):
+        compare(recs, {"c": assign}, threads=4)
 
 
 def test_a_codec_without_threads_inside_still_runs_on_the_pool(tmp_path: Path) -> None:
