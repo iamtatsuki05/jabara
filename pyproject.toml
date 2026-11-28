@@ -40,9 +40,6 @@ zipnn = ["zipnn>=0.5"]
 [project.urls]
 Issues = "https://github.com/iamtatsuki05/jabara/issues"
 
-[project.scripts]
-jabara = "jabara.cli:main"
-
 [dependency-groups]
 dev = [
     "pytest>=8.0",
