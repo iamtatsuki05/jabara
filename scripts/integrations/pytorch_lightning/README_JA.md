@@ -2,7 +2,7 @@
 
 [English](README.md) / 日本語
 
-[`imagenet.py`](imagenet.py) は、PyTorch Lightning 公式の ImageNet 学習サンプル（`LightningModule` に載せた `torchvision` モデル、モーメンタム付き SGD、`LightningCLI`）に、Jabara の行を囲みのブロックとして加えたものである。`--jabara` を付けると、`Trainer` が書くチェックポイントがすべて Jabara アーカイブになり、`fit --ckpt_path` もアーカイブを読む。`--jabara` を付けなければ、スクリプトは複製元と同じように動く。ブロックを読めば、Lightning のスクリプトに必要な変更がわかる。必要なのは `Trainer` への `plugins=[JabaraCheckpointIO()]` であり、ここでは `LightningCLI` まわりの数行になる。
+[`imagenet.py`](imagenet.py) は、PyTorch Lightning 公式の ImageNet 学習サンプル（`LightningModule` に載せた `torchvision` モデル、モーメンタム付き SGD、`LightningCLI`）に、Jabara の行を囲みのブロックとして加えたものである。`--jabara` を付けると、`Trainer` が書くチェックポイントがすべて Jabara アーカイブになり、`fit --ckpt_path` もアーカイブを読む。`--jabara` を付けなければ、学習も、書かれるチェックポイントも複製元と同じである。出力は 2 つ異なる。`--help` に `--jabara` が載ることと、`config.yaml` に `jabara: false` が加わることで、複製元のスクリプトは、このファイルを読み込むと `jabara: false` を受け付けない。Lightning のスクリプトに必要なのは、`Trainer` への `plugins=[JabaraCheckpointIO()]` である。ブロックの残りの大半は `LightningCLI` への対処で、このスクリプトが `LightningCLI` を使い、`LightningCLI` が `--ckpt_path` を自分で開くためにある（ブロック 3）。自分で `Trainer` を作るスクリプトには、どれも要らない。
 
 ## 複製元
 
@@ -13,7 +13,7 @@
 - 複製元ファイルの SHA-256: `a7892e5f7fbc0b21d1a6512a899639d69b82037bb0ecc6acfe4366e4700efcd7`
 - ライセンス: Apache License 2.0。全文は [`LICENSE`](LICENSE) にあり、そのコミットのリポジトリ直下の `LICENSE` を複製した。複製元のライセンスヘッダはファイルの先頭に残してある。そのコミットのリポジトリに `NOTICE` ファイルはない。[`../THIRD_PARTY.md`](../THIRD_PARTY.md) も参照。
 
-このファイルを選んだ理由。`Trainer` で学習し、チェックポイントを保存し（`ModelCheckpoint` が `val_acc1` で最良のエポックを残す）、再開でき（`fit --ckpt_path`）、テストで置き換えられないダウンロードを要さない公式サンプルは、これだけだった。`examples/pytorch/` のほかのサンプルは合わない。`basics/autoencoder.py` と `basics/backbone_image_classifier.py` は、ファイルからの相対パスである `examples/Datasets` に MNIST をダウンロードする。`bug_report/bug_report_model.py` には再開がない。`domain_templates/semantic_segmentation.py` は KITTI を要し、設定していない `self.learning_rate` を読む。このサンプルは `LightningCLI` で作られているため、`Trainer` はスクリプト内で生成されない。Jabara を加える変更は、`LightningCLI` のサブクラスになる。
+このファイルを選んだ理由。`Trainer` で学習し、最良のチェックポイントを保存し（`ModelCheckpoint` が `val_acc1` の最良のエポックを残す）、再開でき（`fit --ckpt_path`）、テストで置き換えられないダウンロードを要さない公式サンプルだからである。画像フォルダは `ImageFolder` で読み、テストはこれを `FakeData` に置き換える。`examples/pytorch/` のほかのサンプルのうち、再開できるものも `LightningCLI` のスクリプトであり、同じ上書きを要する。`Trainer` を自分で作るサンプルには `ckpt_path` がない。ここでは `Trainer` がスクリプト内で生成されないので、Jabara を加える変更は `LightningCLI` のサブクラスになる。
 
 ## Jabara ブロック
 
@@ -71,7 +71,7 @@ jabara/checkpoints/epoch=0-step=2.ckpt    79855541 bytes
 resumed/checkpoints/epoch=1-step=4.ckpt   79845828 bytes
 ```
 
-チェックポイントのテンソルをロール、コーデック、サイズつきで一覧するには、`uv run jabara ls jabara/checkpoints/epoch=0-step=2.ckpt` を実行する。
+チェックポイントのテンソルをロール、コーデック、サイズつきで一覧するには、直前のコマンドが残す `resumed` ディレクトリで `uv run --project "$ROOT" jabara ls ../jabara/checkpoints/epoch=0-step=2.ckpt` を実行する。
 
 ## 出力
 

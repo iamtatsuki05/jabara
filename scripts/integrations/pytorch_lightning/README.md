@@ -2,7 +2,7 @@
 
 English / [日本語](README_JA.md)
 
-[`imagenet.py`](imagenet.py) is the official PyTorch Lightning ImageNet example (a `torchvision` model in a `LightningModule`, SGD with momentum, `LightningCLI`) with Jabara added in fenced blocks. With `--jabara`, every checkpoint the `Trainer` writes is a Jabara archive, and `fit --ckpt_path` reads one. Without `--jabara`, the script behaves as upstream. The blocks show what a Lightning script needs: `plugins=[JabaraCheckpointIO()]` on the `Trainer`, which here means a few lines around `LightningCLI`.
+[`imagenet.py`](imagenet.py) is the official PyTorch Lightning ImageNet example (a `torchvision` model in a `LightningModule`, SGD with momentum, `LightningCLI`) with Jabara added in fenced blocks. With `--jabara`, every checkpoint the `Trainer` writes is a Jabara archive, and `fit --ckpt_path` reads one. Without `--jabara`, it trains and writes the same checkpoint as upstream. Two outputs differ: `--help` lists `--jabara`, and `config.yaml` gains `jabara: false`, which upstream's script rejects when you load that file. What a Lightning script needs is `plugins=[JabaraCheckpointIO()]` on the `Trainer`. Most of the rest of the blocks works around `LightningCLI`, which this script uses and which opens `--ckpt_path` itself (block 3); a script that builds its own `Trainer` needs none of that.
 
 ## Source
 
@@ -13,7 +13,7 @@ English / [日本語](README_JA.md)
 - SHA-256 of the upstream file: `a7892e5f7fbc0b21d1a6512a899639d69b82037bb0ecc6acfe4366e4700efcd7`
 - License: Apache License 2.0, full text in [`LICENSE`](LICENSE), copied from the repository's `LICENSE` at that commit. The upstream license header stays at the top of the file. The repository has no `NOTICE` file at that commit. See also [`../THIRD_PARTY.md`](../THIRD_PARTY.md).
 
-Why this file. It is the official example that trains with a `Trainer`, saves checkpoints (`ModelCheckpoint` keeps the best epoch by `val_acc1`), and resumes (`fit --ckpt_path`), and that needs no download that a test cannot replace. The other examples under `examples/pytorch/` do not fit. `basics/autoencoder.py` and `basics/backbone_image_classifier.py` download MNIST into `examples/Datasets`, a path relative to the file. `bug_report/bug_report_model.py` has no resume. `domain_templates/semantic_segmentation.py` needs KITTI and reads `self.learning_rate`, which it never sets. The example is built on `LightningCLI`, so the `Trainer` is not constructed in the script. The change that gives it Jabara is a `LightningCLI` subclass.
+Why this file. It is the official example that trains with a `Trainer`, saves the best checkpoint (`ModelCheckpoint` keeps the epoch with the best `val_acc1`), resumes (`fit --ckpt_path`), and needs no download that a test cannot replace: it reads an image folder through `ImageFolder`, which the test swaps for `FakeData`. The other examples under `examples/pytorch/` that resume are `LightningCLI` scripts too and would need the same override, and the ones that build a `Trainer` themselves have no `ckpt_path`. Here the `Trainer` is not constructed in the script, so the change that gives it Jabara is a `LightningCLI` subclass.
 
 ## Jabara blocks
 
@@ -71,7 +71,7 @@ jabara/checkpoints/epoch=0-step=2.ckpt    79855541 bytes
 resumed/checkpoints/epoch=1-step=4.ckpt   79845828 bytes
 ```
 
-To list the tensors of a checkpoint with their roles, codecs, and sizes, run `uv run jabara ls jabara/checkpoints/epoch=0-step=2.ckpt`.
+To list the tensors of a checkpoint with their roles, codecs, and sizes, run `uv run --project "$ROOT" jabara ls ../jabara/checkpoints/epoch=0-step=2.ckpt` in the `resumed` directory, where the commands above leave you.
 
 ## Output
 
@@ -87,7 +87,7 @@ Sizes. The files above come from a real run of the script (not through the test 
 
 Lightning restores, from the checkpoint file: the model weights, the optimizer and scheduler state, the loop progress (`epoch`, `global_step`), and the callback state. With the plugin, that file is the archive, and `load_checkpoint` returns the dictionary that was saved, tensors bit for bit. The test resumes from a plain checkpoint and from a Jabara checkpoint of the same epoch, each in its own directory, and asserts that the two end with equal checkpoints: weights, optimizer state, scheduler state, loop progress, and callback state, in dtype, shape, and every bit. The only difference it ignores is the absolute path of the run's directory, which `ModelCheckpoint` stores.
 
-Lightning stores no random state in the checkpoint (`state_dict`, `loops`, `callbacks`, `optimizer_states`, `lr_schedulers` and the version fields are all it holds). A resumed script seeds again, so the epochs after the resume draw the shuffle and the random crops and flips that the first epochs drew, and a run resumed from a checkpoint does not equal a run that never stopped, with or without Jabara. I measured that once on the test data: the final weights of a resume and of an uninterrupted 3-epoch run differ. The test does not assert it.
+Lightning stores no random state in the checkpoint (`state_dict`, `loops`, `callbacks`, `optimizer_states`, `lr_schedulers` and the version fields are all it holds). A resumed script seeds again, so the epochs after the resume draw the shuffle and the random crops and flips that the first epochs drew, and a run resumed from a checkpoint does not equal a run that never stopped, with or without Jabara. On the test data, the final weights of a resume and of an uninterrupted 3-epoch run differ (checked once). The test does not assert it.
 
 ## Refused
 
@@ -97,7 +97,7 @@ A checkpoint directory that is not local fails at the first save, because `Jabar
 memory://checkpoints/epoch=0-step=2.ckpt: JabaraCheckpointIO reads and writes local files only; pass a plain path
 ```
 
-and writes no checkpoint. The plugin has no `allow_lossy`, so no checkpoint is lossy. It supports one process on one device here: the test runs `--trainer.devices 1` (upstream's default) on the CPU, and a multi-device run has not been tried.
+and writes no checkpoint. The plugin has no `allow_lossy`, so no checkpoint is lossy. Only one process on one device was checked: the test runs `--trainer.devices 1` (upstream's default) on the CPU, and a multi-device run has not been tried.
 
 ## Tests
 
