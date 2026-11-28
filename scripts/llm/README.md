@@ -366,6 +366,13 @@ exactly zero; counts exactly, with thousands separators, which the paper's check
 names, the `&`, and the `\\`). A diverged lossy resume prints `diverged at step N, after differing by at most X`,
 never a bare number, and its `number` in `numbers.json` is `null`. NaN or infinity stops the report.
 
+A value that is not zero is never printed as zero. When one decimal place or a whole number would print it as `0.0`
+or `0`, it is printed with two significant digits, half up, instead: 0.0432 s prints as `0.043`, and 0.4 MB/s as
+`0.40`. Its entry in `numbers.json` then has `two_significant_digits: true`. Exactly zero still prints as `0.0` or
+`0`. Table cells follow the same rule: every column of Tables 2 and 3 is a plain right-aligned `r` column, so a cell
+such as `0.043` typesets as written. Losses and errors (`sci2`) never round a non-zero value to zero, so they need no
+such rule.
+
 The report writes nothing and exits with an error that names each file and the reason when:
 
 - a result file is missing, or its stage left `<stage>.failed.json`;

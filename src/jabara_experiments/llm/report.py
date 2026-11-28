@@ -227,11 +227,36 @@ def _sci2(x: Fraction | float) -> str:
     return f"${mantissa}{{\\times}}10^{{{exponent}}}$"
 
 
+def _two_significant(d: Decimal) -> str:
+    """`d` rounded half up to two significant digits, in positional notation: 0.043, 0.0072, 0.010."""
+    with localcontext() as ctx:
+        ctx.prec = PRECISION
+        q = d.quantize(Decimal(1).scaleb(d.adjusted() - 1), rounding=ROUND_HALF_UP)
+        if q.adjusted() > d.adjusted():  # 0.00995 rounds to 0.0100, which is 0.010
+            q = q.quantize(Decimal(1).scaleb(q.adjusted() - 1), rounding=ROUND_HALF_UP)
+    return format(q, "f")
+
+
+def _rounded(d: Decimal, fmt: Literal["decimal1", "integer"]) -> Decimal:
+    return d.quantize(Decimal("0.1") if fmt == "decimal1" else Decimal(1), rounding=ROUND_HALF_UP)
+
+
+def two_significant_digits(x: Exact, fmt: Format) -> bool:
+    """Whether `format_value` prints `x` with two significant digits instead of `fmt`: `x` is not zero, and `fmt`
+    (`decimal1` or `integer`) would print it as zero."""
+    if fmt not in ("decimal1", "integer") or not isinstance(x, (Fraction, int, float)) or isinstance(x, bool):
+        return False
+    d = _decimal(x)
+    return d != 0 and _rounded(d, fmt) == 0
+
+
 def format_value(x: Exact, fmt: Format) -> str:
     """The one place a value is rounded: `decimal1` to one decimal place, `integer` to a whole number, both half up,
     `sci2` to two significant digits as `$3.1{\\times}10^{-4}$` (exactly zero is `0`), `count` exactly; `integer` and
-    `count` with thousands separators (the paper's checker reads only key names, `&` and `\\\\`). `loss` is `sci2`, or
-    for a divergence 'diverged at step N' and the largest difference before it. `text` is escaped for LaTeX. Raises
+    `count` with thousands separators (the paper's checker reads only key names, `&` and `\\\\`). A value that is not
+    zero but that `decimal1` or `integer` would print as zero is printed with two significant digits instead
+    (`two_significant_digits`), such as 0.043; exactly zero prints as `0.0` and `0`. `loss` is `sci2`, or for a
+    divergence 'diverged at step N' and the largest difference before it. `text` is escaped for LaTeX. Raises
     `ValueError` for NaN or infinity and `TypeError` for a value the format does not take."""
     if fmt == "text":
         if not isinstance(x, str):
@@ -250,10 +275,12 @@ def format_value(x: Exact, fmt: Format) -> str:
             return f"diverged at step {x.step}"
         return f"diverged at step {x.step}, after differing by at most {_sci2(x.before)}"
     number = _number(x)
-    if fmt == "decimal1":
-        return str(_decimal(number).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
-    if fmt == "integer":
-        return f"{int(_decimal(number).quantize(Decimal(1), rounding=ROUND_HALF_UP)):,}"
+    if fmt in ("decimal1", "integer"):
+        d = _decimal(number)
+        if two_significant_digits(number, fmt):
+            return _two_significant(d)
+        rounded = _rounded(d, "decimal1" if fmt == "decimal1" else "integer")
+        return str(rounded) if fmt == "decimal1" else f"{int(rounded):,}"
     return _sci2(number)  # sci2, and loss without a divergence
 
 
@@ -1074,7 +1101,8 @@ GLOBAL: dict[str, Callable[[Context], Value]] = {
 
 class Key(BaseModel, frozen=True):
     """One emitted key of numbers.json. `number` is the unrounded value as a float (`null` for text, yes/no, and a
-    divergence, whose `value` says where it diverged). `machine` is `KeySpec.machine`."""
+    divergence, whose `value` says where it diverged). `machine` is `KeySpec.machine`. `two_significant_digits` is
+    true when `value` has two significant digits because the key's format would print the value as zero."""
 
     key: str
     value: str
@@ -1084,13 +1112,15 @@ class Key(BaseModel, frozen=True):
     in_paper: bool
     file: str
     machine: Machine | None
+    two_significant_digits: bool
     definition: str
     formula: str
     fields: list[str]
 
 
 class Cell(BaseModel, frozen=True):
-    """One table cell. `machine` is `comparison` for a throughput, `null` for a size or an error."""
+    """One table cell. `machine` is `comparison` for a throughput, `null` for a size or an error.
+    `two_significant_digits` as for `Key`."""
 
     row: str
     column: str
@@ -1099,6 +1129,7 @@ class Cell(BaseModel, frozen=True):
     unit: str
     format: Format
     machine: Machine | None
+    two_significant_digits: bool
     formula: str
     fields: list[str]
 
@@ -1160,6 +1191,7 @@ def _key(spec: KeySpec, name: str, value: Value, note: str) -> Key:
         in_paper=spec.in_paper and name == spec.key,
         file=NUMBERS_TEX if spec.in_paper and name == spec.key else EXTRA_TEX,
         machine=spec.machine,
+        two_significant_digits=two_significant_digits(value.exact, spec.format),
         definition=spec.definition + note,
         formula=value.formula,
         fields=list(value.fields),
@@ -1222,6 +1254,7 @@ def compute_tables(spec: ReportSpec, runs: list[Run]) -> list[Table]:
                         unit=column.unit,
                         format=column.format,
                         machine="comparison" if column.measure.endswith("_mb_per_s") else None,
+                        two_significant_digits=two_significant_digits(value.exact, column.format),
                         formula=value.formula,
                         fields=list(value.fields),
                     )

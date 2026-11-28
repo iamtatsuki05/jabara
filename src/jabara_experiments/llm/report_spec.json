@@ -5,7 +5,8 @@
     "MB/s is sum(raw_bytes) / sum(seconds) / 1e6, with seconds the best of the repeats (BenchRow.encode_seconds or decode_seconds, the smallest entry of encode_seconds_all or decode_seconds_all).",
     "GB is 1e9 bytes. Seconds are wall-clock seconds.",
     "Lossless candidates without a base are zstd/1, bytegroup-zstd/1 and zipnn/1.",
-    "Every value is computed exactly (integers and fractions of the recorded floats) and rounded once, when it is formatted."
+    "Every value is computed exactly (integers and fractions of the recorded floats) and rounded once, when it is formatted.",
+    "A value that is not zero but that one decimal place or a whole number would print as zero is printed with two significant digits instead (0.043), and numbers.json marks it with two_significant_digits; exactly zero prints as 0.0 or 0."
   ],
   "keys": [
     {

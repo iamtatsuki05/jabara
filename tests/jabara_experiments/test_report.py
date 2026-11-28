@@ -15,6 +15,7 @@ import socket
 import statistics
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import partial
@@ -223,12 +224,19 @@ def _json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def two_significant(x: float) -> str:
+    digits = 1 - math.floor(math.log10(abs(x)))
+    text = f"{x:.{digits}f}"
+    return f"{x:.{digits - 1}f}" if len(text.lstrip("-0.")) > 2 else text  # 0.0996 rounds up to 0.10
+
+
 def fmt1(x: float) -> str:
-    return f"{x:.1f}"
+    """One decimal place, or two significant digits for a non-zero value that would print as 0.0."""
+    return two_significant(x) if x != 0 and f"{x:.1f}" == "0.0" else f"{x:.1f}"
 
 
 def fmt_int(x: float) -> str:
-    return f"{round(x):,}"
+    return two_significant(x) if x != 0 and round(x) == 0 else f"{round(x):,}"
 
 
 def fmt_sci(x: float) -> str:
@@ -425,8 +433,24 @@ def test_the_report_of_the_smoke_runs_matches_a_recomputation_from_the_result_fi
     assert numbers["setup-num-runs"] == "2" and numbers["setup-optimizers"] == "AdamW and Muon"
     assert numbers["delta-interval"] == "2" and numbers["quant-resume-codec"] == "quant8-log/1"
     assert numbers["setup-threads"] == "2" and numbers["setup-repeats"] == "2"
-    assert re.fullmatch(r"tiny-llama\d* \(0\.0M parameters, random init\)", numbers["setup-models"])
+    params = _json(smoke.dirs["smoke_cpu"]["train"] / "train.json")["parameters"]
+    assert re.fullmatch(rf"tiny-llama\d* \({fmt1(params / 1e6)}M parameters, random init\)", numbers["setup-models"])
     assert numbers["loc-codec"] == "11" and numbers["loc-schema"] == "4" and numbers["loc-assigner"] == "5"
+
+
+def test_a_value_that_would_print_as_zero_is_printed_with_two_significant_digits(smoke: Smoke) -> None:
+    """The smoke runs are small: their checkpoint is 0.0x GB and its saves take hundredths of a second."""
+    data = json.loads(written(smoke.config.out_dir)["numbers.json"])
+    entries = [*data["keys"], *(c for t in data["tables"] for row in t["rows"] for c in row)]
+    rounded: dict[str, Callable[[float], float]] = {"decimal1": lambda x: float(f"{x:.1f}"), "integer": round}
+    fallbacks = []
+    for e in entries:
+        would_be_zero = e["format"] in rounded and e["number"] != 0 and rounded[e["format"]](e["number"]) == 0
+        assert e["two_significant_digits"] is would_be_zero, e
+        if would_be_zero:
+            fallbacks.append(e.get("key"))
+            assert float(e["value"]) != 0 and len(e["value"].lstrip("0.")) == 2, e
+    assert "save-checkpoint-gb" in fallbacks
 
 
 def test_the_files_follow_the_paper_checker(smoke: Smoke) -> None:
@@ -968,7 +992,7 @@ def test_several_models_get_keys_of_their_own(smoke: Smoke) -> None:
     assert (
         keys["setup-num-runs"] == "4" and keys[f"setup-num-runs-{first}"] == keys["setup-num-runs-other-model"] == "2"
     )
-    assert keys["setup-models"].endswith(" and Other-Model (0.0M parameters, random init)")
+    assert re.search(r" and Other-Model \(0\.0\d+M parameters, random init\)$", keys["setup-models"])
     assert keys["ratio-whole-zstd"] == keys[f"ratio-whole-zstd-{first}"] == keys["ratio-whole-zstd-other-model"]
     assert keys["resume-maxdiff-hf-muon-other-model"] == keys["resume-maxdiff-hf-muon"]
     with pytest.raises(ReportRefused, match="already exist"):
@@ -1016,7 +1040,15 @@ def test_the_spec_names_the_papers_keys_and_every_key_has_a_function(tmp_path: P
         (Fraction(1999, 20), "decimal1", "100.0"),  # 99.95 rounds up across a digit
         (Fraction(49, 4), "decimal1", "12.3"),  # an exact tie rounds half up
         (Fraction(0), "decimal1", "0.0"),
-        (0.04999999999999999, "decimal1", "0.0"),
+        (0.04999999999999999, "decimal1", "0.050"),  # not zero: two significant digits instead of 0.0
+        (Fraction(43, 1000), "decimal1", "0.043"),
+        (0.0072, "decimal1", "0.0072"),
+        (Fraction(995, 100000), "decimal1", "0.010"),  # rounds up across a power of ten
+        (Fraction(1, 8 * 10**6), "decimal1", "0.00000013"),  # half up, and never in exponent form
+        (Fraction(1, 20), "decimal1", "0.1"),
+        (Fraction(2, 5), "integer", "0.40"),
+        (Fraction(1, 2), "integer", "1"),
+        (Fraction(0), "integer", "0"),
         (Fraction(19995, 10), "integer", "2,000"),
         (Fraction(0), "sci2", "0"),
         (0.0, "sci2", "0"),
