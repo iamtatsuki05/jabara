@@ -124,7 +124,9 @@ def test_error_is_recorded_and_within_bound(tmp_path: Path, codec_id: str, dtype
     assert len(out) == len(raw)
     err = np.abs(x - x_hat)
     assert recorded == err.max()
-    assert (err <= bound(codec_id, dtype, x)).all()
+    per = 256 // TensorMeta(name="x", dtype=dtype, shape=(1,)).itemsize  # the chunk size `roundtrip` writes
+    for start in range(0, len(x), per):
+        assert (err[start : start + per] <= bound(codec_id, dtype, x[start : start + per])).all()
     # No code wraps around and no reconstruction leaves the chunk's range (linear) or magnitude range (log).
     if codec_id == "quant8-linear/1":
         assert x_hat.min() >= x.min() and x_hat.max() <= x.max()
