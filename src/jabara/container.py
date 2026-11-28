@@ -285,8 +285,9 @@ def write_archive(
     codec that `assign` picks, `DefaultAssigner` if None. The file is written to `path` plus `.tmp`, synced to
     stable storage, and renamed at the end. Raises `LossyNotAllowedError` for a lossy codec unless `allow_lossy`, `MissingBaseError` for a
     delta tensor with no base match and no fallback, `BaseMismatchError` if `base` is a delta archive, and
-    `ValueError` for a duplicate tensor name, a wrong data length, `threads` below 1, or `chunk_size` above
-    `MAX_CHUNK_SIZE`.
+    `ValueError` for a duplicate tensor name, a wrong data length, a lossy decode of the wrong length, a
+    `max_abs_err` that is not finite, a `skeleton` or `source` that would not read back, `threads` below 1, or
+    `chunk_size` above `MAX_CHUNK_SIZE`.
     """
     start = time.perf_counter()
     if chunk_size > MAX_CHUNK_SIZE:
@@ -410,7 +411,8 @@ class Archive:
     @classmethod
     def open(cls, path: str | os.PathLike[str], *, base: Archive | None = None) -> Archive:
         """Open the archive at `path`. Raises `ArchiveFormatError` for a file that is not a readable archive,
-        including an index that contradicts itself or the file (see `ChunkEntry` and `TensorEntry`) or a chunk
+        including an index that contradicts itself or the file (see `ChunkEntry`, `TensorEntry`, and the unique
+        names of `ArchiveIndex`) or a chunk
         outside the data area or overlapping another, and `BaseMismatchError` if `base` is not the archive that this one was written
         against. All of this is checked before any chunk is read.
         """

@@ -63,7 +63,9 @@ class ZstdCodec(Codec):
         return _zstd_compress(data, self.params.level)
 
     def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
-        """Return the decompressed chunk. Raises `ValueError` if its size is not `raw_length`."""
+        """Return the decompressed chunk. Raises `ValueError` if the frame declares more than `raw_length` bytes
+        or its size is not `raw_length`.
+        """
         out = _zstd_decompress(payload, raw_length)
         if len(out) != raw_length:
             raise ValueError(f"zstd payload decoded to {len(out)} bytes, expected {raw_length}")
