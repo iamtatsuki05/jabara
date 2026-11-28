@@ -25,14 +25,15 @@ Device = Literal["cpu", "mps", "cuda"]
 
 class RunEnvironment(Frozen):
     """Recorded once, when a run starts. `packages` holds the versions of `PACKAGES` and of every installed
-    `nvidia-*` distribution (the CUDA libraries torch loads on Linux). `device_name` is the GPU name for `cuda` and
-    `None` otherwise (`mps` runs on the CPU's own GPU, named by `cpu_model`). `torch_threads` is
-    `torch.get_num_threads()`, the CPU thread count of torch's own kernels, which changes the order of floating-point
-    sums. The PyTorch switches that decide whether a CUDA run can repeat its numbers, as they stood when the run
-    started: `deterministic_algorithms` (`torch.are_deterministic_algorithms_enabled()`), `cudnn_benchmark`,
-    `cudnn_deterministic`, `cublas_workspace_config` (the `CUBLAS_WORKSPACE_CONFIG` environment variable), and
-    `float32_matmul_precision` (`"highest"` keeps FP32 matmuls off TF32). `git_dirty` is true when files under
-    `SOURCE_PATHS` differ from `git_commit`, untracked files included. `code_sha256` is `code_fingerprint()`.
+    `nvidia-*` distribution (the CUDA libraries torch loads on Linux). `device_name` and `cuda_driver` are the GPU
+    name and the driver version `nvidia-smi` reports for `cuda`, and `None` otherwise (`mps` runs on the CPU's own
+    GPU, named by `cpu_model`). `torch_threads` is `torch.get_num_threads()`, the CPU thread count of torch's own
+    kernels, which changes the order of floating-point sums. The PyTorch switches that decide whether a CUDA run can
+    repeat its numbers, as they stood when the run started: `deterministic_algorithms`
+    (`torch.are_deterministic_algorithms_enabled()`), `cudnn_benchmark`, `cudnn_deterministic`,
+    `cublas_workspace_config` (the `CUBLAS_WORKSPACE_CONFIG` environment variable), and `float32_matmul_precision`
+    (`"highest"` keeps FP32 matmuls off TF32). `git_dirty` is true when files under `SOURCE_PATHS` differ from
+    `git_commit`, untracked files included. `code_sha256` is `code_fingerprint()`.
 
     Every field except `VOLATILE` can change a number a run writes, so `identity()` (all other fields) is part of
     the run key."""
@@ -46,6 +47,7 @@ class RunEnvironment(Frozen):
     packages: dict[str, str]
     device: Device
     device_name: str | None
+    cuda_driver: str | None
     torch_threads: int
     deterministic_algorithms: bool
     cudnn_benchmark: bool
@@ -70,6 +72,12 @@ VOLATILE = ("started_at", "load_average_1m", "git_commit", "git_dirty")
 
 def _git(*args: str) -> str:
     return subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def _cuda_driver() -> str:
+    # One driver serves every GPU of a machine, so the first line is the driver of the GPU the run uses.
+    cmd = ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"]
+    return subprocess.run(cmd, capture_output=True, text=True, check=True).stdout.splitlines()[0].strip()
 
 
 def package_versions() -> dict[str, str]:
@@ -103,6 +111,7 @@ def run_environment(device: Device, seed: int | None) -> RunEnvironment:
         packages=package_versions(),
         device=device,
         device_name=torch.cuda.get_device_name(device) if device == "cuda" else None,
+        cuda_driver=_cuda_driver() if device == "cuda" else None,
         torch_threads=torch.get_num_threads(),
         deterministic_algorithms=torch.are_deterministic_algorithms_enabled(),
         cudnn_benchmark=torch.backends.cudnn.benchmark,

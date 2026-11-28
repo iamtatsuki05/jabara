@@ -42,8 +42,9 @@ uv run python scripts/llm/train/run_train.py config/llm/train/run_train/smollm2_
 
 - CPU: 同じ設定の二回の実行は、同一の損失と同一のチェックポイントファイルを書く。テストで確かめている。
 - CUDA: 実行の最初に、PyTorch の再現性の説明が挙げるスイッチ（`torch.use_deterministic_algorithms`、
-  `CUBLAS_WORKSPACE_CONFIG=:4096:8`、`cudnn.benchmark = False`、FP32 行列積の精度 `highest`）を設定し、
-  それぞれを `environment` に記録する。同じ GPU の型番、ドライバ、ライブラリのバージョンなら同一のファイルになるはずだが、
+  `CUBLAS_WORKSPACE_CONFIG=:4096:8`、`cudnn.benchmark = False`、`cudnn.deterministic = True`、FP32 行列積の精度 `highest`）を設定し、
+  それぞれを GPU 名とドライバのバージョンとともに `environment` に記録する。`expected_bit_reproducible` はすべてが有効だったときだけ真になる。
+  そのとき、同じ GPU の型番、ドライバ、ライブラリのバージョンなら同一のファイルになるはずだが、
   まだ確かめていない。論文の数値をこれに頼る前に、クラスタで確認すること。
 - MPS（`--device=mps`）: 二回の実行は数ステップで食い違う。チェックポイントも、そこから求めるすべての数値も実行ごとに変わるので、
   試しに動かすときだけ使う。
@@ -51,7 +52,7 @@ uv run python scripts/llm/train/run_train.py config/llm/train/run_train/smollm2_
 `train.json` の中身は次のとおり。
 
 - `config`、`expected_bit_reproducible`、`environment`、`run_key`。`environment` には、数値を計算するパッケージ
-  （と CUDA ライブラリの `nvidia-*`）のバージョン、CPU、デバイスと GPU 名、torch のスレッド数、決定性のスイッチ、
+  （と CUDA ライブラリの `nvidia-*`）のバージョン、CPU、デバイス、GPU 名とドライバ、torch のスレッド数、決定性のスイッチ、
   `code_sha256`（`src/` 以下の Python ソースとパッケージのバージョンから求める）、シードを記録する。
   開始時刻、ロードアベレージ、git のコミット、ソースがそこから変わっていたかも記録するが、これらは記録のためだけにある。
   `run_key` は、設定、この四つを除く `environment` の全フィールド、モデルのファイル（Hub の `revision`、

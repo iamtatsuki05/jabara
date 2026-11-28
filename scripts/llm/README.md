@@ -41,17 +41,19 @@ Reproducibility depends on the device, and `train.json` records which case appli
 
 - CPU: two runs of one config write identical losses and identical checkpoint files. The tests check this.
 - CUDA: the run first sets the switches PyTorch's reproducibility notes name (`torch.use_deterministic_algorithms`,
-  `CUBLAS_WORKSPACE_CONFIG=:4096:8`, `cudnn.benchmark = False`, FP32 matmul precision `highest`), and
-  `environment` records each of them. Identical files are expected on the same GPU model, driver, and library
-  versions. This has not been verified yet; check it on the cluster before the paper's numbers rest on it.
+  `CUBLAS_WORKSPACE_CONFIG=:4096:8`, `cudnn.benchmark = False`, `cudnn.deterministic = True`, FP32 matmul
+  precision `highest`), and `environment` records each of them with the GPU name and driver version.
+  `expected_bit_reproducible` is true only when all of them were on. Identical files are then expected on the same
+  GPU model, driver, and library versions. This has not been verified yet; check it on the cluster before the
+  paper's numbers rest on it.
 - MPS (`--device=mps`): two runs diverge within a few steps, so the checkpoints and every number computed from them
   change from run to run. Use it only to try things out.
 
 `train.json` holds:
 
 - `config`, `expected_bit_reproducible`, `environment`, and `run_key`. `environment` records the versions of the
-  packages that compute a number (and of the `nvidia-*` CUDA libraries), the CPU, the device and GPU name, torch's
-  thread count, the determinism switches, `code_sha256` (the Python sources under `src/` and the package versions),
+  packages that compute a number (and of the `nvidia-*` CUDA libraries), the CPU, the device, the GPU name and
+  driver, torch's thread count, the determinism switches, `code_sha256` (the Python sources under `src/` and the package versions),
   the seed, and, as a record only, the start time, the load average, the git commit, and whether the source
   differed from it. `run_key` is a SHA-256 over the config, every field of `environment` except those four, and the
   model files: the Hub `revision`, or the SHA-256 of every file of a local model directory.

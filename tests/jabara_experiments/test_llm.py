@@ -15,6 +15,7 @@ from jabara.bench import BenchReport, candidates_for
 from jabara.bench import compare as bench_compare
 from jabara.files import load_records
 from jabara.types import TensorMeta, TensorRecord
+from jabara_experiments.common.environment import RunEnvironment
 from jabara_experiments.common.results import StaleResultError, read_result, sha256_file
 from jabara_experiments.llm import compare
 from jabara_experiments.llm.compare import (
@@ -32,6 +33,7 @@ from jabara_experiments.llm.train import (
     TrainResult,
     build_optimizers,
     checkpoint_dir,
+    expected_bit_reproducible,
     run_train,
 )
 
@@ -296,6 +298,11 @@ def test_failures_finds_a_lossless_row_that_is_not_exact(
     broken_report = section.report.model_copy(update={"rows": [row.model_copy(update={"bit_exact": False})]})
     broken = ckpt.model_copy(update={"sections": [section.model_copy(update={"report": broken_report})]})
     assert failures(broken) == [f"step 2 lossless {row.candidate} {row.role}: not bit-exact"]
+    cast = ckpt.bf16_cast.totals[0]
+    bad_cast = ckpt.bf16_cast.model_copy(update={"totals": [cast.model_copy(update={"coding_bit_exact": False})]})
+    assert failures(ckpt.model_copy(update={"bf16_cast": bad_cast})) == [
+        f"step 2 {cast.candidate}: coding not bit-exact"
+    ]
 
 
 def test_compare_skips_the_same_run_and_reruns_a_changed_one(
@@ -434,9 +441,22 @@ def test_the_smoke_configs_run_both_scripts(tiny_model: Path, text_file: Path, z
         check=True,
     )
     trained = read_result(tmp_path / "train" / "train.json", TrainResult)
-    hidden = train_fields["random_init"]["hidden_size"]
+    arch = train_fields["random_init"]
     weights = load_records(checkpoint_dir(trained.config.out_dir, trained.checkpoints[0].step) / MODEL_FILE)
-    assert {r.meta.shape[-1] for r in weights if r.meta.name.endswith("norm.weight")} == {hidden}
+    shapes = {r.meta.name.removeprefix("model."): r.meta.shape for r in weights}
+    assert shapes["norm.weight"] == (arch["hidden_size"],)
+    assert shapes["layers.0.self_attn.q_proj.weight"] == (
+        arch["num_attention_heads"] * arch["head_dim"],
+        arch["hidden_size"],
+    )
+    assert shapes["layers.0.self_attn.k_proj.weight"] == (
+        arch["num_key_value_heads"] * arch["head_dim"],
+        arch["hidden_size"],
+    )
+    assert shapes["layers.0.mlp.up_proj.weight"] == (arch["intermediate_size"], arch["hidden_size"])
+    assert {n.split(".")[1] for n in shapes if n.startswith("layers.")} == {
+        str(i) for i in range(arch["num_hidden_layers"])
+    }
     result = read_result(tmp_path / "compare" / "compare.json", CompareResult)
     assert result.config.zstd == zstd_cli and len(result.checkpoints) == trained.config.saves
     assert [s.name for s in result.checkpoints[-1].sections] == ["lossless", "quant8", "delta_prev", "delta_first"]
@@ -460,4 +480,9 @@ def test_the_environment_records_the_cuda_determinism_switches() -> None:
     before, after = (json.loads(line) for line in out.splitlines()[-2:])
     switches = ["deterministic_algorithms", "cudnn_benchmark", "cublas_workspace_config", "float32_matmul_precision"]
     assert [after[k] for k in switches] == [True, False, ":4096:8", "highest"]
-    assert before["deterministic_algorithms"] is False
+    assert after["cudnn_deterministic"] is True and before["deterministic_algorithms"] is False
+    cuda = RunEnvironment.model_validate({**after, "device": "cuda"})
+    assert expected_bit_reproducible(cuda)
+    for switch, off in [*zip(switches, [False, True, None, "high"]), ("cudnn_deterministic", False)]:
+        assert not expected_bit_reproducible(cuda.model_copy(update={switch: off})), switch
+    assert not expected_bit_reproducible(cuda.model_copy(update={"device": "mps"}))

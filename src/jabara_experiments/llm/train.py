@@ -20,7 +20,7 @@ from pydantic import Field, NonNegativeFloat, PositiveFloat, PositiveInt, model_
 
 from jabara.formats.safetensors import read_safetensors
 from jabara_experiments.common.config import Frozen
-from jabara_experiments.common.environment import Device, run_environment
+from jabara_experiments.common.environment import Device, RunEnvironment, run_environment
 from jabara_experiments.common.results import RunResult, finished, run_key, sha256_file, write_result
 
 if TYPE_CHECKING:
@@ -94,18 +94,11 @@ class Checkpoint(Frozen):
     files: list[CheckpointFile]
 
 
-# Whether two runs of one config on the device are expected to write identical losses and checkpoint files. cpu:
-# tested (two runs give identical files). cuda: expected under the determinism switches `run_train` sets, on the same
-# GPU model, driver, and library versions, as PyTorch's reproducibility notes describe; not yet verified on the
-# cluster. mps: two runs diverge within a few steps.
-BIT_REPRODUCIBLE: dict[Device, bool] = {"cpu": True, "cuda": True, "mps": False}
-
-
 class TrainResult(RunResult):
     """`loss[i]` is the mean token loss of the batch of step `i + 1`, before that step's update. `unsaved_names` are
     the `state_dict` names absent from `model.safetensors`: names that share storage with a saved tensor.
     `optimizer_parameters` counts the parameter tensors of each optimizer. `expected_bit_reproducible` is
-    `BIT_REPRODUCIBLE[config.device]`."""
+    `expected_bit_reproducible(environment)`."""
 
     config: TrainConfig
     expected_bit_reproducible: bool
@@ -207,7 +200,24 @@ def _deterministic_cuda() -> None:
     os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
     torch.use_deterministic_algorithms(True)
     torch.backends.cudnn.benchmark = False
+    torch.backends.cudnn.deterministic = True
     torch.set_float32_matmul_precision("highest")
+
+
+def expected_bit_reproducible(environment: RunEnvironment) -> bool:
+    """Whether two runs of one config in `environment` are expected to write identical losses and checkpoint files.
+    cpu: yes, and the tests check it. mps: no, two runs diverge within a few steps. cuda: yes when every switch
+    `_deterministic_cuda` sets was on, on the same GPU model, driver, and library versions, as PyTorch's
+    reproducibility notes describe; this is not yet verified on the cluster."""
+    if environment.device != "cuda":
+        return environment.device == "cpu"
+    return (
+        environment.deterministic_algorithms
+        and environment.cudnn_deterministic
+        and not environment.cudnn_benchmark
+        and environment.cublas_workspace_config == ":4096:8"
+        and environment.float32_matmul_precision == "highest"
+    )
 
 
 def _init_model(cfg: TrainConfig) -> torch.nn.Module:
@@ -281,7 +291,7 @@ def run_train(cfg: TrainConfig) -> TrainResult:
         run_key=key,
         environment=environment,
         config=cfg,
-        expected_bit_reproducible=BIT_REPRODUCIBLE[cfg.device],
+        expected_bit_reproducible=expected_bit_reproducible(environment),
         dataset=dataset,
         parameters=sum(p.numel() for p in params),
         unsaved_names=sorted(set(model.state_dict()) - _saved_names(cfg.out_dir, cfg.save_steps[0])),
