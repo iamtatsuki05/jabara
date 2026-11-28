@@ -353,7 +353,8 @@ It writes, under `out_dir`:
 | file | what it holds |
 |---|---|
 | `generated/numbers.tex` | `\jbrset{<key>}{<value>}` for each key the paper cites (`in_paper`), the 30 keys of the paper's `NUMBERS-NEEDED.md` |
-| `generated/numbers-extra.tex` | the same for every other key |
+| `generated/numbers-ja.tex` | the paper keys whose value is an English phrase (`setup-models`, `setup-optimizers`, `setup-dtypes`, `setup-cpu`), with the same key names and Japanese values computed from the same data: phrases in Japanese, model, optimizer, dtype, and CPU names as they are |
+| `generated/numbers-extra.tex` | the same as `numbers.tex` for every other key |
 | `generated/table-lossless.tex`, `generated/table-lossy.tex` | the body rows of Tables 2 and 3: no rules, one row per line ending in `\\` |
 | `numbers.json` | every key and every table cell with its printed value, its unrounded `number`, unit, format, definition, `formula`, and `fields` (each result file and field it reads); the config, with the run directories relative to the output directory; every result file read, with its SHA-256, commit, device, start time, and the committed config file its config equals (`config_file`) |
 | `summary.md` | the runs, the keys, the tables, and the sources, as Markdown tables for a reader |
@@ -529,6 +530,11 @@ python3 <paper>/scripts/check_numbers.py
 The checker requires `numbers.tex` to set exactly the keys `main.tex` cites. To cite another key, set `in_paper` in
 the spec and add the key to the paper's `NUMBERS-NEEDED.md` and `main.tex` together; `numbers-extra.tex` is not read
 by the paper.
+
+The Japanese paper, `main_ja.tex`, reads `numbers-ja.tex` right after `numbers.tex`, so its `\jbrset` replaces the
+English text of those four keys, with `\InputIfFileExists{generated/numbers-ja.tex}{}{}` after the line that reads
+`numbers.tex`. Every other key is the same in both papers. That includes the English marker `diverged at step N, ...`
+that `quant-resume-loss-diff` prints when the lossy resume diverged. The checker reads only `numbers.tex`.
 
 Into the site: copy `site/data/` into `web/public/data/`. Its `manifest.json` replaces the committed one, which
 lists the synthetic report, so the results page then shows the measured reports without the synthetic banner.

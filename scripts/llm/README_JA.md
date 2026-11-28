@@ -332,7 +332,8 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smol
 | ファイル | 中身 |
 |---|---|
 | `generated/numbers.tex` | 論文が引用するキー（`in_paper`）ごとの `\jbrset{<key>}{<value>}`。論文の `NUMBERS-NEEDED.md` にある 30 個のキーである |
-| `generated/numbers-extra.tex` | それ以外のキーについて同じもの |
+| `generated/numbers-ja.tex` | 値が英語の句である論文のキー（`setup-models`、`setup-optimizers`、`setup-dtypes`、`setup-cpu`）を、同じキー名のまま、同じデータから作った日本語の値で書く。句は日本語にし、モデル、最適化手法、dtype、CPU の名前はそのまま残す |
+| `generated/numbers-extra.tex` | それ以外のキーについて `numbers.tex` と同じもの |
 | `generated/table-lossless.tex`、`generated/table-lossy.tex` | 表 2 と表 3 の本体の行。罫線はなく、1 行に 1 行ずつ書き、各行は `\\` で終わる |
 | `numbers.json` | すべてのキーと表のすべてのセルについて、印字する値、丸める前の `number`、単位、書式、定義、`formula`、`fields`（読んだ結果ファイルとフィールド）。設定（実行のディレクトリは出力ディレクトリからの相対パス）。読んだすべての結果ファイルと、その SHA-256、コミット、デバイス、開始時刻、その設定と一致したコミット済みの設定ファイル（`config_file`） |
 | `summary.md` | 実行、キー、表、出典を、人が読むための Markdown の表にしたもの |
@@ -504,6 +505,11 @@ python3 <paper>/scripts/check_numbers.py
 チェッカーは、`numbers.tex` が `main.tex` の引用するキーをちょうど過不足なく定義していることを求める。別のキーを
 引用するときは、仕様の `in_paper` を立て、論文の `NUMBERS-NEEDED.md` と `main.tex` にそのキーを同時に加える。
 `numbers-extra.tex` は論文からは読まない。
+
+日本語版の論文 `main_ja.tex` は、`numbers.tex` を読む行の直後に `\InputIfFileExists{generated/numbers-ja.tex}{}{}` を置いて
+`numbers-ja.tex` を読む。これでその `\jbrset` が四つのキーの英語の値を置き換える。ほかのキーは両方の論文で同じである。非可逆な再開が発散したときに `quant-resume-loss-diff` が書く英語の
+`diverged at step N, ...` もそのまま残る。
+チェッカーは `numbers.tex` しか読まない。
 
 サイトへ: `site/data/` を `web/public/data/` にコピーする。その `manifest.json` は、合成のレポートを並べたコミット済みの
 ものを置き換えるので、結果のページは計測したレポートを合成データの注意書きなしで表示する。`web/tests/bench.test.ts` は

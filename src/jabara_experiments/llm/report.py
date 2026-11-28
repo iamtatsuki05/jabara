@@ -6,7 +6,8 @@ and columns. `run_report` validates every result file (`load_runs`), computes ev
 and `Fraction`s of the recorded floats), formats each value once (`format_value`), and writes:
 
 - `generated/numbers.tex`: `\\jbrset{<key>}{<value>}` for every key the paper cites (`in_paper`);
-  `generated/numbers-extra.tex` the same for every other key; `generated/table-lossless.tex` and
+  `generated/numbers-ja.tex` the paper keys whose value is an English phrase, in Japanese;
+  `generated/numbers-extra.tex` the same as numbers.tex for every other key; `generated/table-lossless.tex` and
   `generated/table-lossy.tex` the body rows of the two tables.
 - `numbers.json`: every key and cell with its value, unit, format, definition, and provenance (the result files and
   fields it is computed from and the formula), and every result file read with its SHA-256.
@@ -69,6 +70,17 @@ ROLE_PHRASES = {
     "step": "step counters",
     "other": "other optimizer state",
 }
+# The same phrases in Japanese, for numbers-ja.tex.
+ROLE_PHRASES_JA = {
+    "weight": "重み",
+    "adam_m": "Adam モーメント",
+    "adam_v": "Adam モーメント",
+    "adam_vmax": "AMSGrad の最大値",
+    "momentum": "モメンタムバッファ",
+    "muon_momentum": "Muon のモメンタムバッファ",
+    "step": "ステップカウンタ",
+    "other": "その他のオプティマイザ状態",
+}
 SECTION_TITLES = {
     "lossless": "lossless codecs",
     "quant8": "8-bit quantizers",
@@ -76,6 +88,7 @@ SECTION_TITLES = {
     "delta_first": "delta codecs against the first checkpoint",
 }
 NUMBERS_TEX = "numbers.tex"
+JA_TEX = "numbers-ja.tex"
 # Significant digits of a Fraction turned into a Decimal before it is rounded: far more than any format keeps.
 PRECISION = 80
 EXTRA_TEX = "numbers-extra.tex"
@@ -283,6 +296,55 @@ def format_value(x: Exact, fmt: Format) -> str:
         rounded = _rounded(d, "decimal1" if fmt == "decimal1" else "integer")
         return str(rounded) if fmt == "decimal1" else f"{int(rounded):,}"
     return _sci2(number)  # sci2, and loss without a divergence
+
+
+@dataclass(frozen=True)
+class Words:
+    """How the text keys put their parts into words in one language. Model names, optimizer names, dtype names and
+    CPU models stay as they are in every language."""
+
+    join: Callable[[list[str]], str]
+    model: str
+    random_init: str
+    roles: dict[str, str]
+    dtype: Callable[[str, str], str]
+    cpu: str
+
+
+def _join(parts: list[str]) -> str:
+    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
+def _ja(*pieces: str) -> str:
+    """`pieces` joined as Japanese text is written: a space between a Latin letter or digit and a Japanese character,
+    none between two Japanese characters."""
+    out = pieces[0]
+    for piece in pieces[1:]:
+        latin = out[-1].isascii() and out[-1].isalnum(), piece[0].isascii() and piece[0].isalnum()
+        out += (" " if latin[0] != latin[1] else "") + piece
+    return out
+
+
+def _join_ja(parts: list[str]) -> str:
+    return parts[0] if len(parts) == 1 else _ja("、".join(parts[:-1]), "と", parts[-1])
+
+
+ENGLISH = Words(
+    join=_join,
+    model="{name} ({millions}M parameters{init})",
+    random_init=", random init",
+    roles=ROLE_PHRASES,
+    dtype=lambda dtypes, role: f"{dtypes} {role}",
+    cpu="{model} ({count} logical CPUs)",
+)
+JAPANESE = Words(
+    join=_join_ja,
+    model="{name}（パラメータ数 {millions}M{init}）",
+    random_init="、ランダム初期化",
+    roles=ROLE_PHRASES_JA,
+    dtype=lambda dtypes, role: _ja(dtypes, "の", role),
+    cpu="{model}（論理 CPU {count} 個）",
+)
 
 
 # --- the runs ------------------------------------------------------------------------------------------------------
@@ -723,40 +785,39 @@ def cell(runs: Sequence[Run], row: RowSpec, column: ColumnSpec) -> Value:
 # Pooled keys: over every run, or every run of one model.
 
 
-def _models_text(runs: list[Run]) -> Value:
+def _models_text(runs: list[Run], words: Words = ENGLISH) -> Value:
     parts = []
     for of_model in _by_model(runs).values():
         params = one(((r.train.parameters, str(r.paths["train"])) for r in of_model), "parameters of one model")
         millions = format_value(Fraction(params, 10**6), "decimal1")
-        init = ", random init" if of_model[0].train.config.random_init is not None else ""
-        parts.append(f"{of_model[0].model_name} ({millions}M parameters{init})")
+        init = words.random_init if of_model[0].train.config.random_init is not None else ""
+        parts.append(words.model.format(name=of_model[0].model_name, millions=millions, init=init))
     fields = tuple(f"{r.shown['train']}: config.model, config.random_init, parameters" for r in runs)
-    return Value(_join(parts), "model name (parameters / 1e6)", fields)
+    return Value(words.join(parts), "model name (parameters / 1e6)", fields)
 
 
-def _join(parts: list[str]) -> str:
-    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
-
-
-def _optimizers_text(runs: list[Run]) -> Value:
+def _optimizers_text(runs: list[Run], words: Words = ENGLISH) -> Value:
     names = list(dict.fromkeys(OPTIMIZER_NAMES[r.optimizer] for r in runs))
-    return Value(_join(names), "TrainConfig.optimizer", tuple(f"{r.shown['train']}: config.optimizer" for r in runs))
+    fields = tuple(f"{r.shown['train']}: config.optimizer" for r in runs)
+    return Value(words.join(names), "TrainConfig.optimizer", fields)
 
 
-def _dtypes_text(runs: list[Run]) -> Value:
+def _dtypes_text(runs: list[Run], words: Words = ENGLISH) -> Value:
     phrases: dict[str, set[str]] = {}
     for r in runs:
         for ckpt in r.compare.checkpoints:
             for role, dtypes in ckpt.dtypes.items():
-                if role not in ROLE_PHRASES:
+                if role not in words.roles:
                     raise ReportRefused(f"{r.paths['compare']}: role {role} has no phrase in ROLE_PHRASES")
-                phrases.setdefault(ROLE_PHRASES[role], set()).update(dtypes)
-    order = list(dict.fromkeys(ROLE_PHRASES.values()))
+                phrases.setdefault(words.roles[role], set()).update(dtypes)
+    order = list(dict.fromkeys(words.roles.values()))
     parts = [
-        f"{'/'.join(sorted(DTYPE_NAMES.get(d, d.upper()) for d in phrases[p]))} {p}" for p in order if p in phrases
+        words.dtype("/".join(sorted(DTYPE_NAMES.get(d, d.upper()) for d in phrases[p])), p)
+        for p in order
+        if p in phrases
     ]
     fields = tuple(f"{r.shown['compare']}: checkpoints[*].dtypes" for r in runs)
-    return Value(_join(parts), "dtypes per role, as stored", fields)
+    return Value(words.join(parts), "dtypes per role, as stored", fields)
 
 
 def _raw_gb(runs: list[Run]) -> Value:
@@ -1007,7 +1068,7 @@ def _repeats(ctx: Context) -> Value:
     return Value(one(values, "repeats"), "the one value of every repeats", fields)
 
 
-def _cpu(ctx: Context) -> Value:
+def _cpu(ctx: Context, words: Words = ENGLISH) -> Value:
     values = [((env.cpu_model, env.cpu_count), where) for env, where in _sections(ctx)]
     values += [
         ((r.compare.environment.cpu_model, r.compare.environment.cpu_count), str(r.paths["compare"])) for r in ctx.runs
@@ -1027,7 +1088,7 @@ def _cpu(ctx: Context) -> Value:
         ),
         (),
     )
-    return Value(f"{model} ({count} logical CPUs)", "cpu_model (cpu_count logical CPUs)", fields)
+    return Value(words.cpu.format(model=model, count=count), "cpu_model (cpu_count logical CPUs)", fields)
 
 
 def _overhead_cpu(ctx: Context) -> Value:
@@ -1097,16 +1158,27 @@ GLOBAL: dict[str, Callable[[Context], Value]] = {
 }
 
 
+# The keys whose value is an English phrase, rendered in Japanese from the same data for numbers-ja.tex.
+JAPANESE_KEYS: dict[str, Callable[[Context], Value]] = {
+    "setup-models": lambda ctx: _models_text(ctx.runs, JAPANESE),
+    "setup-optimizers": lambda ctx: _optimizers_text(ctx.runs, JAPANESE),
+    "setup-dtypes": lambda ctx: _dtypes_text(ctx.runs, JAPANESE),
+    "setup-cpu": partial(_cpu, words=JAPANESE),
+}
+
+
 # --- the report ----------------------------------------------------------------------------------------------------
 
 
 class Key(BaseModel, frozen=True):
     """One emitted key of numbers.json. `number` is the unrounded value as a float (`null` for text, yes/no, and a
     divergence, whose `value` says where it diverged). `machine` is `KeySpec.machine`. `two_significant_digits` is
-    true when `value` has two significant digits because the key's format would print the value as zero."""
+    true when `value` has two significant digits because the key's format would print the value as zero. `value_ja`
+    is the value in Japanese, written to numbers-ja.tex, for a paper key whose value is an English phrase."""
 
     key: str
     value: str
+    value_ja: str | None
     number: float | None
     unit: str
     format: Format
@@ -1182,10 +1254,11 @@ def _float(x: Exact) -> float | None:
     return None if isinstance(x, (str, bool, Diverged)) else float(x)
 
 
-def _key(spec: KeySpec, name: str, value: Value, note: str) -> Key:
+def _key(spec: KeySpec, name: str, value: Value, note: str, japanese: Value | None = None) -> Key:
     return Key(
         key=name,
         value=format_value(value.exact, spec.format),
+        value_ja=None if japanese is None else format_value(japanese.exact, spec.format),
         number=_float(value.exact),
         unit=spec.unit,
         format=spec.format,
@@ -1210,10 +1283,11 @@ def compute_keys(spec: ReportSpec, runs: list[Run], cfg: ReportConfig) -> list[K
     for k in spec.keys:
         if k.page_cache is not None and k.page_cache not in cfg.page_cache:
             continue
+        japanese = JAPANESE_KEYS[k.key](ctx) if k.in_paper and k.key in JAPANESE_KEYS else None
         if k.scope == "global":
-            out.append(_key(k, k.key, GLOBAL[k.key](ctx), ""))
+            out.append(_key(k, k.key, GLOBAL[k.key](ctx), "", japanese))
         elif k.scope == "pooled":
-            out.append(_key(k, k.key, POOLED[k.key](runs), ""))
+            out.append(_key(k, k.key, POOLED[k.key](runs), "", japanese))
             if several and k.per_model:
                 for of_model in models.values():
                     note = f" Over the runs of {of_model[0].model_name} only."
@@ -1343,6 +1417,13 @@ def numbers_tex(keys: Iterable[Key], file: str) -> str:
     return header + "".join(f"\\jbrset{{{k.key}}}{{{k.value}}}\n" for k in keys if k.file == file)
 
 
+def numbers_ja_tex(keys: Iterable[Key]) -> str:
+    """The paper keys whose value is an English phrase, with their Japanese values, for main_ja.tex to read after
+    numbers.tex."""
+    header = "% Generated by scripts/llm/report/run_report.py; read after numbers.tex by the Japanese paper.\n"
+    return header + "".join(f"\\jbrset{{{k.key}}}{{{k.value_ja}}}\n" for k in keys if k.value_ja is not None)
+
+
 def table_tex(table: Table) -> str:
     """Body rows only: the paper's checker reads every non-blank line of a table file as a row."""
     lines = [" & ".join([f"\\texttt{{{row[0].row}}}", *(c.value for c in row)]) + " \\\\" for row in table.rows]
@@ -1424,6 +1505,7 @@ def outputs(report: Report, runs: list[Run]) -> dict[str, str]:
     out = {
         f"generated/{NUMBERS_TEX}": numbers_tex(report.keys, NUMBERS_TEX),
         f"generated/{EXTRA_TEX}": numbers_tex(report.keys, EXTRA_TEX),
+        f"generated/{JA_TEX}": numbers_ja_tex(report.keys),
         **{f"generated/{t.file}": table_tex(t) for t in report.tables},
         "numbers.json": report.model_dump_json(indent=1) + "\n",
         "summary.md": summary_md(report, runs),

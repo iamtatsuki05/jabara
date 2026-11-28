@@ -511,6 +511,24 @@ def test_the_report_of_the_smoke_runs_matches_a_recomputation_from_the_result_fi
     assert numbers["loc-codec"] == "11" and numbers["loc-schema"] == "4" and numbers["loc-assigner"] == "5"
 
 
+def test_the_japanese_fragment_puts_the_text_keys_into_japanese(smoke: Smoke) -> None:
+    """main_ja.tex reads numbers-ja.tex after numbers.tex: the keys whose value is an English phrase, in Japanese,
+    with model, optimizer, dtype, and CPU names as they are."""
+    files = written(smoke.config.out_dir)
+    ja = parse_numbers(files["generated/numbers-ja.tex"])
+    train = _json(smoke.dirs["smoke_cpu"]["train"] / "train.json")
+    cpu = _json(smoke.dirs["smoke_cpu"]["compare"] / "compare.json")["environment"]
+    name = Path(train["config"]["model"]).name
+    assert ja == {
+        "setup-models": f"{name}（パラメータ数 {fmt1(train['parameters'] / 1e6)}M、ランダム初期化）",
+        "setup-optimizers": "AdamW と Muon",
+        "setup-dtypes": "FP32 の重み、FP32 の Adam モーメント、FP32 の Muon のモメンタムバッファと FP32 のステップカウンタ",
+        "setup-cpu": f"{cpu['cpu_model']}（論理 CPU {cpu['cpu_count']} 個）",
+    }
+    keys = {k["key"]: k for k in json.loads(files["numbers.json"])["keys"]}
+    assert {k: v["value_ja"] for k, v in keys.items() if v["value_ja"] is not None} == ja
+
+
 def test_a_value_that_would_print_as_zero_is_printed_with_two_significant_digits(smoke: Smoke) -> None:
     """The smoke runs are small: their checkpoint is 0.0x GB and its saves take hundredths of a second."""
     data = json.loads(written(smoke.config.out_dir)["numbers.json"])
