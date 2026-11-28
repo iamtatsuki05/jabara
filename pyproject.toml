@@ -97,7 +97,7 @@ module = ["fire", "zipnn"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["zstandard.*", "torch.*", "transformers.*", "lightning.*", "safetensors.*"]
+module = ["zstandard.*", "torch.*", "transformers.*", "lightning.*", "fsspec.*", "safetensors.*"]
 ignore_missing_imports = true
 follow_imports = "skip"
 
