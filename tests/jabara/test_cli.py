@@ -284,6 +284,15 @@ def test_export_weights_refuses_to_overwrite_the_archive(model: Path, capsys: Ca
     assert sha(archive) == digest
 
 
+def test_export_weights_refuses_to_overwrite_an_existing_file(model: Path, tmp_path: Path, capsys: Capture) -> None:
+    run("compress", str(model), "--keep")
+    out = tmp_path / "other.safetensors"
+    save_file({"a": torch.ones(4)}, str(out))
+    digest = sha(out)
+    assert "already exists" in fails_in_one_line(capsys, "export-weights", f"{model}.jbr", str(out))
+    assert sha(out) == digest
+
+
 def test_export_weights_of_a_file_that_is_not_an_archive(model: Path, tmp_path: Path, capsys: Capture) -> None:
     fails_in_one_line(capsys, "export-weights", str(model), str(tmp_path / "out.safetensors"))
     assert not (tmp_path / "out.safetensors").exists()
