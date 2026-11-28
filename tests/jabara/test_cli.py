@@ -811,10 +811,8 @@ def test_bench_lossy_codecs_run_only_when_named(model: Path, capsys: Capture) ->
     assert "quant8" not in capsys.readouterr().out
 
 
-def test_bench_skips_a_candidate_whose_package_is_missing(
-    model: Path, capsys: Capture, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setitem(sys.modules, "zipnn", None)  # makes `import zipnn` raise ImportError
+@pytest.mark.usefixtures("no_zipnn")
+def test_bench_skips_a_candidate_whose_package_is_missing(model: Path, capsys: Capture) -> None:
     run("bench", str(model), "--json", "--repeats", "1")
     captured = capsys.readouterr()
     assert captured.err.startswith("jabara: skipped zipnn/1: ")
@@ -822,10 +820,8 @@ def test_bench_skips_a_candidate_whose_package_is_missing(
     assert "zipnn/1" not in names and {"raw/1", "zstd/1"} <= names
 
 
-def test_bench_names_a_missing_package_when_the_codec_is_requested(
-    model: Path, capsys: Capture, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setitem(sys.modules, "zipnn", None)
+@pytest.mark.usefixtures("no_zipnn")
+def test_bench_names_a_missing_package_when_the_codec_is_requested(model: Path, capsys: Capture) -> None:
     assert "zipnn" in fails_in_one_line(capsys, "bench", str(model), "--candidates", "zipnn/1", "--repeats", "1")
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import threading
 import warnings
 from typing import Any
 
@@ -16,19 +17,38 @@ from jabara.types import TensorMeta
 ZIPNN_DTYPES = frozenset({"float16", "bfloat16", "float32"})
 
 
+_ZIPNN: Any = None
+# `warnings.catch_warnings` is not thread-safe, so two threads must not run the filtered import at once.
+_IMPORT_LOCK = threading.Lock()
+
+
+def _zipnn_class() -> Any:
+    """The `ZipNN` class, imported on the first call and kept. Only that import runs under a warnings filter.
+
+    Threads that race on the first call take the lock in turn; the first imports, the others find the class.
+    A failed import is not kept, so the next call tries again.
+    """
+    global _ZIPNN
+    if _ZIPNN is None:
+        with _IMPORT_LOCK:
+            if _ZIPNN is None:
+                try:
+                    # Importing zipnn imports torch, whose `torch.jit.script` FutureWarning is not the caller's to act on.
+                    with warnings.catch_warnings():
+                        warnings.filterwarnings("ignore", message=r".*torch\.jit\.script", category=FutureWarning)
+                        from zipnn import ZipNN
+                except ImportError as e:
+                    raise MissingDependencyError(
+                        "codec zipnn/1 needs the zipnn package; "
+                        'install the zipnn extra (uv sync --extra zipnn, or pip install ".[zipnn]")'
+                    ) from e
+                _ZIPNN = ZipNN
+    return _ZIPNN
+
+
 def _zipnn(dtype: str, threads: int) -> Any:
-    try:
-        # Importing zipnn imports torch, whose `torch.jit.script` FutureWarning is not the caller's to act on.
-        with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", message=r".*torch\.jit\.script", category=FutureWarning)
-            from zipnn import ZipNN
-    except ImportError as e:
-        raise MissingDependencyError(
-            "codec zipnn/1 needs the zipnn package; "
-            'install the zipnn extra (uv sync --extra zipnn, or pip install ".[zipnn]")'
-        ) from e
     # One instance per call: ZipNN keeps the header of the call in progress on the instance.
-    return ZipNN(method="zstd", input_format="byte", bytearray_dtype=dtype, threads=threads)
+    return _zipnn_class()(method="zstd", input_format="byte", bytearray_dtype=dtype, threads=threads)
 
 
 @register_codec

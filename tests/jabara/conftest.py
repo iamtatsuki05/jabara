@@ -1,7 +1,11 @@
 from __future__ import annotations
 
-import numpy as np
+import sys
 
+import numpy as np
+import pytest
+
+import jabara.codecs.zipnn as zipnn_codec
 from jabara.types import TensorMeta, TensorRecord
 
 
@@ -35,3 +39,10 @@ def special_floats(dtype: str) -> bytes:
     if dtype == "float64":
         tiny = 5e-324
     return float_bytes(dtype, [float("nan"), float("inf"), float("-inf"), -0.0, 0.0, tiny, -tiny, 1.0, -1.5])
+
+
+@pytest.fixture
+def no_zipnn(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make `import zipnn` raise ImportError, even if an earlier test already imported it."""
+    monkeypatch.setitem(sys.modules, "zipnn", None)
+    monkeypatch.setattr(zipnn_codec, "_ZIPNN", None)
