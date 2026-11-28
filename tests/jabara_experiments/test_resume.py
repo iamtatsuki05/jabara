@@ -353,9 +353,13 @@ def test_the_smoke_configs_run_both_stages_twice_with_identical_results(
     for i in range(2):
         out = tmp_path / str(i)
         run_script("train", smoke_config("train", out, **local, out_dir=str(out / "train")))
-        for stage in ("resume", "overhead"):
-            train_result = str(out / "train" / "train.json")
-            run_script(stage, smoke_config(stage, out, train_result=train_result, out_dir=str(out / stage)))
+        train_result = str(out / "train" / "train.json")
+        run_script("resume", smoke_config("resume", out, train_result=train_result, out_dir=str(out / "resume")))
+        work_dir = str(out / "overhead-work")
+        overhead = smoke_config(
+            "overhead", out, train_result=train_result, out_dir=str(out / "overhead"), work_dir=work_dir
+        )
+        run_script("overhead", overhead)
         resumed.append(read_result(out / "resume" / "resume.json", ResumeResult))
         measured.append(read_result(out / "overhead" / "overhead.json", OverheadResult))
     for r in resumed:

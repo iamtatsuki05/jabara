@@ -229,11 +229,12 @@ Jabara のチェックポイントに元の `model.safetensors` や `optimizer.p
 ## overhead/run_overhead.py
 
 ```bash
+export JABARA_LOCAL_SCRATCH=/path/to/node-local/dir  # 下の「work_dir の選び方」を参照
 uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overhead/smollm2_135m_adamw.json
 uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overhead/smollm2_135m_muon.json
 ```
 
-`Trainer` が `train_steps` ステップ学習し、同じメモリ上の状態をアームごとに `saves` 回、`<out_dir>/hf` に保存する。
+`Trainer` が `train_steps` ステップ学習し、同じメモリ上の状態をアームごとに `saves` 回、`<work_dir>/hf` に保存する。
 順序は plain、jabara、jabara、plain と交互にする。`plain` は `Trainer` 自身の保存、`jabara` は同じ保存を
 `attach(trainer, threads=threads)` 付きで行う。
 
@@ -254,13 +255,16 @@ uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overh
   どちらのアームの最初の標本も負担しないようにするためである。
 - ページキャッシュ: `warm` は読み込みの前にチェックポイントの全ファイルを 1 回読む。`cold` は `os.sync()` の後、
   `posix_fadvise(POSIX_FADV_DONTNEED)` でファイルのページを捨てる（Linux のみ）。`resident_fraction` は読み込みの直前に
-  `mincore(2)` がキャッシュ済みと報告したページの割合である。`warm` で 1.0 未満、`cold` で 0.01 を超える標本があれば
-  段階は失敗する（ページを捨てても効かないファイルシステムなど）。論文用の設定は両方の状態を測る。
+  `mincore(2)` がキャッシュ済みと報告したページの割合である。`warm` で 1.0 未満、`cold` で 0.0 を超える標本があれば
+  段階は失敗する。ページを捨てた後に 1 ページでもキャッシュに残っていれば、その標本は cold ではないからである。
+  `mincore` が見るのはこのノードのページキャッシュだけなので、ネットワークファイルシステム（NFS、Lustre、GPFS、BeeGFS、
+  CIFS、Ceph、FUSE など）ではサーバーが自分のキャッシュからページを返しうる。そこでは段階は実行前に `cold` を拒否する。
+  論文用の設定は両方の状態を測る。
 
 `overhead.json` は全標本（`saves`、`loads`。それぞれ `order` と `arm` を持つ）、要約（`save_seconds[arm]`、
 `load_seconds[page_cache][arm]`。`samples`、`mean`、標本標準偏差 `stdev`、`min`、`max`）、保存した各チェックポイントの
 ファイルサイズ（`saves[i].files`。圧縮前と圧縮後）、`raw_tensor_bytes`（`model.safetensors` と `optimizer.pt` の
-テンソルの大きさ）、`storage`（解決済みの `out_dir` と、そのマウントポイント、ファイルシステム、元デバイス）、
+テンソルの大きさ）、`storage`（解決済みの `work_dir` と、そのマウントポイント、ファイルシステムの種類、デバイス）、
 `config.threads` を持つ。論文の `save-checkpoint-gb` は `raw_tensor_bytes / 1e9`、`save-seconds-plain` と
 `save-seconds-jabara` は `save_seconds[arm].mean`、`load-seconds-plain` と `load-seconds-jabara` は
 `load_seconds[state][arm].mean`、`setup-threads` の `attach` の分は `config.threads` である。plain の保存がアーカイブを
@@ -269,3 +273,14 @@ uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overh
 
 計測値はマシン次第である。論文用の設定はノート PC ではなくクラスタのノードで実行し、`environment`（CPU、GPU、
 ロードアベレージ）と `storage` を添えて引用する。
+
+### work_dir の選び方
+
+`overhead.json` は `out_dir` に、段階が時間を測るチェックポイントは `work_dir` に書き、`storage` は後者を記述する。
+`work_dir` の中の `$NAME` と `${NAME}` は環境変数で置き換え、未設定または空の変数は拒否する。論文用の設定は `work_dir` を
+`${JABARA_LOCAL_SCRATCH}/jabara/overhead/<設定名>` とするので、`JABARA_LOCAL_SCRATCH` を設定するまで実行できない。
+既定値はない。クラスタでは、計算ノード自身のディスク上のディレクトリを選ぶ。ジョブのローカルスクラッチ（Slurm のジョブ内では
+`$TMPDIR` や `/local` であることが多い。名前はサイトの文書にある）がそれにあたる。ホームやプロジェクトのディレクトリは
+たいてい NFS か Lustre である。計算ノード上で `df -T <dir>`（または `findmnt -T <dir>`）を実行して確かめる。種類が
+ローカルデバイス上の `ext4` や `xfs` などであればよく、`nfs`、`lustre`、`tmpfs`、`fuse.*` は使わない。`tmpfs` のページは
+捨てられないので、残存率の検査で拒否される。スモーク用の設定は `data/outputs/` の下に書き、`warm` だけを測る。

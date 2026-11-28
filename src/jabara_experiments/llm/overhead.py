@@ -3,7 +3,7 @@ checkpoint loading, with and without `jabara.hf.attach`.
 
 One `Trainer` trains `train_result`'s config for `train_steps` steps (see `frameworks.py`) and then saves the same
 in-memory state `saves` times per arm, in the order plain, jabara, jabara, plain, plain, jabara, ..., into
-`out_dir`. A save sample is the wall time of one `Trainer._save_checkpoint` call, the method the `Trainer` calls for a
+`work_dir`, the storage measured. A save sample is the wall time of one `Trainer._save_checkpoint` call, the method the `Trainer` calls for a
 checkpoint and `attach` wraps: the `Trainer`'s own serialisation of the model, optimizer, scheduler, RNG and trainer
 state, and with `attach` also the compression of `model.safetensors` and `optimizer.pt`, the fsync and verification
 of every archive, and the deletion of the originals. Each save writes a new directory (the previous save's was moved
@@ -17,7 +17,9 @@ wraps, `_load_from_checkpoint` (the weights) and `_load_optimizer_and_scheduler`
 restore of the originals from the archives and their deletion. Before each sample, `page_cache` sets the state of the
 checkpoint's files in the page cache: `warm` reads every file once, `cold` runs `os.sync()` and drops every file's
 pages with `posix_fadvise(POSIX_FADV_DONTNEED)` (Linux). `resident_fraction` is the fraction of those pages that
-`mincore(2)` then reports in the page cache. On `cuda` every timed call ends with `torch.cuda.synchronize()`.
+`mincore(2)` then reports in the page cache. `mincore` sees only this node's page cache, so on a network file system
+(`NETWORK_FILESYSTEMS`) a server can still serve the pages from its own: there `cold` is refused before anything
+runs. On `cuda` every timed call ends with `torch.cuda.synchronize()`.
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import Field, PositiveInt, model_validator
+from pydantic import Field, PositiveInt, field_validator, model_validator
 
 from jabara.files import load_records
 from jabara_experiments.common.config import Frozen
@@ -68,13 +70,19 @@ PageCache = Literal["warm", "cold"]
 # One untimed save and one untimed load per arm before the samples, so the first sample of neither arm pays for what
 # the first call in a process costs (imports, allocator growth, page faults).
 WARMUP: list[tuple[None, Arm]] = [(None, "plain"), (None, "jabara")]
-# A `cold` sample is refused when more of its pages than this were still cached: dropping them did not work there.
-COLD_RESIDENT_LIMIT = 0.01
+# File systems whose data a server caches out of this node's sight, as /proc/mounts names them; `fuse.*` too.
+NETWORK_FILESYSTEMS = frozenset(
+    {"nfs", "nfs4", "cifs", "smb3", "smbfs", "lustre", "gpfs", "beegfs", "ceph", "glusterfs", "9p", "afs", "fuse"}
+)
 
 
 class OverheadConfig(Frozen):
     train_result: Path = Field(description="train.json of the training run whose config, data, and model are used.")
-    out_dir: Path = Field(description="Directory of overhead.json and of the checkpoints: the storage measured.")
+    out_dir: Path = Field(description="Directory of overhead.json.")
+    work_dir: Path = Field(
+        description="Directory of the checkpoints the stage saves and loads: the storage measured. `$NAME` and "
+        "`${NAME}` are replaced by environment variables; an unset or empty one is refused."
+    )
     train_steps: PositiveInt = Field(description="Steps trained before the saves, so the optimizer state is real.")
     saves: int = Field(ge=2, description="Timed saves per arm.")
     loads: int = Field(ge=2, description="Timed loads per arm and page cache state.")
@@ -82,6 +90,21 @@ class OverheadConfig(Frozen):
     page_cache: list[PageCache] = Field(
         min_length=1, description="Page cache states of the load samples: `warm`, and `cold` (Linux only)."
     )
+
+    @field_validator("work_dir", mode="before")
+    @classmethod
+    def _expand_variables(cls, value: object) -> object:
+        return _expand(value) if isinstance(value, str) else value
+
+
+def _expand(value: str) -> str:
+    def variable(m: re.Match[str]) -> str:
+        name = m.group(1) or m.group(2)
+        if not os.environ.get(name):
+            raise ValueError(f"{name} is not set or is empty; it names the directory {value!r} measures")
+        return os.environ[name]
+
+    return re.sub(r"\$(?:\{(\w+)\}|(\w+))", variable, value)
 
 
 class Seconds(Frozen):
@@ -129,14 +152,19 @@ class LoadSample(Frozen):
 
 
 class Storage(Frozen):
-    """Where the checkpoints were written: `out_dir` resolved, and the mount point, file system type, and source of
-    the mount on the same device, as `/proc/mounts` (Linux) or `mount` (macOS) lists it. The APFS volumes of one
-    macOS container share a device number, so there the mount can be another volume of the same container."""
+    """Where the checkpoints were written: `work_dir` resolved, and the mount point, file system type, and device
+    (the mount's source, such as `/dev/nvme0n1p1`, or `server:/export` for NFS) of the mount on the same device
+    number, as `/proc/mounts` (Linux) or `mount` (macOS) lists it. The APFS volumes of one macOS container share a
+    device number, so there the mount can be another volume of the same container."""
 
     path: Path
     mount_point: str
     filesystem: str
-    source: str
+    device: str
+
+    @property
+    def network(self) -> bool:
+        return self.filesystem in NETWORK_FILESYSTEMS or self.filesystem.startswith("fuse.")
 
 
 class OverheadResult(RunResult):
@@ -200,8 +228,10 @@ def storage(path: Path) -> Storage:
     # names.
     device = path.stat().st_dev
     same = [m for m in mounts if _device(m[0]) == device]
+    if not same:
+        raise RuntimeError(f"{path}: no listed mount has its device {device}, so its file system type is unknown")
     point, fstype, source = max(same, key=lambda m: (Path(m[0]) in (path, *path.parents), len(m[0])))
-    return Storage(path=path, mount_point=point, filesystem=fstype, source=source)
+    return Storage(path=path, mount_point=point, filesystem=fstype, device=source)
 
 
 def _device(path: str) -> int | None:
@@ -384,8 +414,8 @@ def measure_loads(cfg: OverheadConfig, train: TrainResult, tokens: torch.Tensor,
 def failures(result: OverheadResult) -> list[str]:
     """What makes the measurement wrong: a plain save that wrote an archive or lacks an original, a jabara save that
     left an original or lacks an archive, a load that restored a state other than the one saved, a `warm` load with
-    a page of its checkpoint not cached, or a `cold` load with more than `COLD_RESIDENT_LIMIT` of its pages cached
-    (or no `mincore` to tell)."""
+    a page of its checkpoint not cached, or a `cold` load with any page of its checkpoint still cached (or no
+    `mincore` to tell)."""
     bad = []
     for s in result.saves:
         originals = [name for name in ORIGINALS if name in s.files]
@@ -396,25 +426,36 @@ def failures(result: OverheadResult) -> list[str]:
     for load in result.loads:
         if load.loaded_state_sha256 != result.saved_state_sha256:
             bad.append(f"load {load.order} {load.arm}: loaded another state")
-        warm_ok = load.resident_fraction is None or load.resident_fraction == 1.0
-        cold_ok = load.resident_fraction is not None and load.resident_fraction <= COLD_RESIDENT_LIMIT
-        if not (warm_ok if load.page_cache == "warm" else cold_ok):
+        fraction = load.resident_fraction
+        if load.page_cache == "warm" and fraction not in (None, 1.0):
+            bad.append(f"load {load.order} {load.arm}: warm with {fraction} of its pages cached")
+        if load.page_cache == "cold" and fraction != 0.0:
             bad.append(
-                f"load {load.order} {load.arm}: {load.page_cache} with {load.resident_fraction} of its pages cached"
+                f"load {load.order} {load.arm}: cold, but {fraction} of its pages were still cached after "
+                f"posix_fadvise on {result.storage.filesystem} at {result.storage.path}; the sample is not cold"
             )
     return bad
 
 
 def run_overhead(cfg: OverheadConfig) -> OverheadResult:
-    """Measure as the module docstring says and write `overhead.json` in `cfg.out_dir`. Skipped when that file records
-    the same run key (config, environment identity, and the SHA-256 of `train.json`) and `train.json` is unchanged;
-    otherwise `overhead.json`, `overhead.failed.json`, and the `hf` directory are deleted before the run. When
-    `failures` finds anything, it writes `overhead.failed.json` instead and raises `RuntimeError`."""
+    """Measure as the module docstring says and write `overhead.json` in `cfg.out_dir`. Raises `ValueError` before
+    anything runs for `cold` on a network file system or off Linux. Skipped when that file records the same run key
+    (config, environment identity, and the SHA-256 of `train.json`) and `train.json` is unchanged; otherwise
+    `overhead.json`, `overhead.failed.json`, and `cfg.work_dir / "hf"` are deleted before the run. When `failures`
+    finds anything, it writes `overhead.failed.json` instead and raises `RuntimeError`."""
     train_sha256 = sha256_file(cfg.train_result)
     train = read_result(cfg.train_result, TrainResult)
     t = train.config
     if cfg.train_steps + 1 > t.steps:
         raise ValueError(f"train_steps + 1 passes step {t.steps}, the last step of {cfg.train_result}")
+    cfg.work_dir.mkdir(parents=True, exist_ok=True)
+    where = storage(cfg.work_dir)
+    if "cold" in cfg.page_cache and where.network:
+        raise ValueError(
+            f"page_cache 'cold': work_dir {where.path} is on {where.filesystem} ({where.device}), a network file "
+            "system, where mincore sees only this node's page cache and cannot verify that the server dropped the "
+            "pages; set work_dir to node-local storage"
+        )
     if "cold" in cfg.page_cache and sys.platform != "linux":
         raise ValueError("page_cache 'cold' drops pages with posix_fadvise, which needs Linux")
     if t.device == "cuda":
@@ -426,7 +467,7 @@ def run_overhead(cfg: OverheadConfig) -> OverheadResult:
     if done is not None:
         return done
     failed.unlink(missing_ok=True)
-    root = cfg.out_dir / "hf"
+    root = cfg.work_dir / "hf"
     shutil.rmtree(root, ignore_errors=True)
     from jabara_experiments.llm.frameworks import HFRun, free_memory
 
@@ -449,7 +490,7 @@ def run_overhead(cfg: OverheadConfig) -> OverheadResult:
         config=cfg,
         train=train,
         train_sha256=train_sha256,
-        storage=storage(cfg.out_dir),
+        storage=where,
         saved_state_sha256=saved_state,
         raw_tensor_bytes=raw["plain"],
         saves=saves,

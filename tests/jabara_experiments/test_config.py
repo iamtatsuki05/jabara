@@ -74,8 +74,11 @@ def test_train_config_needs_saves_to_divide_steps() -> None:
     ],
 )
 def test_committed_configs_load(
-    pattern: str, model: type[TrainConfig | CompareConfig | ResumeConfig | OverheadConfig]
+    pattern: str,
+    model: type[TrainConfig | CompareConfig | ResumeConfig | OverheadConfig],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("JABARA_LOCAL_SCRATCH", "/local/scratch")
     paths = sorted(REPO.glob(pattern))
     assert [p.stem for p in paths] == ["smoke_cpu", "smollm2_135m_adamw", "smollm2_135m_muon"]
     for path in paths:
@@ -88,7 +91,8 @@ def test_paper_configs_train_on_cuda_and_the_smoke_config_on_cpu() -> None:
 
 
 @pytest.mark.parametrize("stage", ["compare", "resume", "overhead"])
-def test_stage_configs_read_the_train_run_of_the_same_name(stage: str) -> None:
+def test_stage_configs_read_the_train_run_of_the_same_name(stage: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JABARA_LOCAL_SCRATCH", "/local/scratch")
     models: dict[str, type[CompareConfig | ResumeConfig | OverheadConfig]] = {
         "compare": CompareConfig,
         "resume": ResumeConfig,
@@ -103,3 +107,21 @@ def test_stage_configs_read_the_train_run_of_the_same_name(stage: str) -> None:
             assert cfg.from_step + cfg.resume_steps <= train.steps
         if isinstance(cfg, OverheadConfig):
             assert cfg.train_steps + 1 <= train.steps
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_paper_overhead_configs_need_node_local_storage_named_explicitly(
+    value: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The paper configs measure under $JABARA_LOCAL_SCRATCH; unset or empty, they are refused rather than run
+    somewhere else."""
+    if value is None:
+        monkeypatch.delenv("JABARA_LOCAL_SCRATCH", raising=False)
+    else:
+        monkeypatch.setenv("JABARA_LOCAL_SCRATCH", value)
+    for name in ("smollm2_135m_adamw", "smollm2_135m_muon"):
+        with pytest.raises(ValidationError, match="JABARA_LOCAL_SCRATCH is not set"):
+            load_cli_config(OverheadConfig, REPO / f"config/llm/overhead/run_overhead/{name}.json")
+    monkeypatch.setenv("JABARA_LOCAL_SCRATCH", "/local/scratch")
+    cfg = load_cli_config(OverheadConfig, REPO / "config/llm/overhead/run_overhead/smollm2_135m_adamw.json")
+    assert cfg.work_dir == Path("/local/scratch/jabara/overhead/smollm2_135m_adamw")

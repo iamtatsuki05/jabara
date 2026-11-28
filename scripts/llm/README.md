@@ -246,12 +246,13 @@ tests check it.
 ## overhead/run_overhead.py
 
 ```bash
+export JABARA_LOCAL_SCRATCH=/path/to/node-local/dir  # see "Choosing work_dir" below
 uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overhead/smollm2_135m_adamw.json
 uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overhead/smollm2_135m_muon.json
 ```
 
 A `Trainer` trains `train_steps` steps, then saves the same in-memory state `saves` times per arm into
-`<out_dir>/hf`, alternating the order (plain, jabara, jabara, plain, ...). `plain` is the `Trainer`'s own save;
+`<work_dir>/hf`, alternating the order (plain, jabara, jabara, plain, ...). `plain` is the `Trainer`'s own save;
 `jabara` is the same save with `attach(trainer, threads=threads)`.
 
 - Save seconds: the wall time of one `Trainer._save_checkpoint` call, the method a `Trainer` calls for a checkpoint.
@@ -271,14 +272,16 @@ A `Trainer` trains `train_steps` steps, then saves the same in-memory state `sav
 - Page cache: `warm` reads every file of the checkpoint once before the load; `cold` runs `os.sync()` and drops the
   files' pages with `posix_fadvise(POSIX_FADV_DONTNEED)` (Linux only). `resident_fraction` is the share of the
   files' pages that `mincore(2)` reports cached just before the load. The stage fails on a `warm` sample below 1.0
-  and on a `cold` sample above 0.01 (as on a file system where the drop has no effect). The paper's configs measure
-  both states.
+  and on a `cold` sample above 0.0: a page still cached after the drop means the sample is not cold. `mincore` sees
+  only this node's page cache, so on a network file system (NFS, Lustre, GPFS, BeeGFS, CIFS, Ceph, FUSE, and the
+  like) a server can still serve the pages from its own cache. There the stage refuses `cold` before it runs. The
+  paper's configs measure both states.
 
 `overhead.json` holds every sample (`saves`, `loads`, each with its `order` and `arm`), the summaries
 (`save_seconds[arm]`, `load_seconds[page_cache][arm]`: `samples`, `mean`, sample `stdev`, `min`, `max`), the file
 sizes of every saved checkpoint (`saves[i].files`, before and after compression), `raw_tensor_bytes` (the tensors of
-`model.safetensors` and `optimizer.pt`), `storage` (the resolved `out_dir` and its mount point, file system, and
-source device), and `config.threads`. The paper's `save-checkpoint-gb` is `raw_tensor_bytes / 1e9`,
+`model.safetensors` and `optimizer.pt`), `storage` (the resolved `work_dir` and its mount point, file system type,
+and device), and `config.threads`. The paper's `save-checkpoint-gb` is `raw_tensor_bytes / 1e9`,
 `save-seconds-plain` and `save-seconds-jabara` are `save_seconds[arm].mean`, `load-seconds-plain` and
 `load-seconds-jabara` are `load_seconds[state][arm].mean`, and the `attach` part of `setup-threads` is
 `config.threads`. The stage fails, writing `overhead.failed.json`, when a plain save wrote an archive or lacks an
@@ -287,3 +290,15 @@ a load's page cache was not in the state its sample names. It is skipped and rer
 
 The timings are only as good as the machine: run the paper's configs on the cluster node, not on a laptop, and quote
 `environment` (CPU, GPU, load average) and `storage` with them.
+
+### Choosing work_dir
+
+`overhead.json` goes to `out_dir`; the checkpoints the stage times go to `work_dir`, and `storage` describes that
+directory. `$NAME` and `${NAME}` in `work_dir` are replaced by environment variables, and an unset or empty variable
+is refused. The paper's configs set `work_dir` to `${JABARA_LOCAL_SCRATCH}/jabara/overhead/<config>`, so they do not
+run until you set `JABARA_LOCAL_SCRATCH`; there is no default. On a cluster, choose a directory on a disk of the
+compute node itself: the job's local scratch (often `$TMPDIR` or `/local` inside a Slurm job; the site's
+documentation names it). Home and project directories are usually NFS or Lustre. Check with `df -T <dir>` (or
+`findmnt -T <dir>`) on the compute node: the type should be a local file system such as `ext4` or `xfs` on a local
+device, not `nfs`, `lustre`, `tmpfs`, or `fuse.*`. A `tmpfs` directory is refused by the residency check, since its
+pages cannot be dropped. The smoke config writes under `data/outputs/` and measures `warm` only.
