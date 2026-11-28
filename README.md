@@ -16,7 +16,7 @@ $ pip install ".[torch]"
 
 With uv, run `uv sync --no-dev --extra torch` in the clone and `source .venv/bin/activate` instead of the last three lines.
 
-The extras are `torch` (PyTorch state and `.pt` files), `hf` (the Hugging Face `Trainer` adapter), `lightning` (the PyTorch Lightning plugin), and `zipnn` (the `zipnn/1` codec). See [Installation](docs/getting-started/installation.md).
+The extras are `torch` (PyTorch state and `.pt` files), `hf` (the Hugging Face `Trainer` adapter), `lightning` (the PyTorch Lightning plugin), and `zipnn` (the `zipnn/1` codec). See [Installation](docs/getting-started/installation.html).
 
 ## Quickstart
 
@@ -43,7 +43,7 @@ save_state(optimizer.state_dict(), "optimizer.jbr")
 optimizer.load_state_dict(load_state("optimizer.jbr"))
 ```
 
-The [tutorial](docs/getting-started/tutorial.md) walks through both.
+The [tutorial](docs/getting-started/tutorial.html) walks through both.
 
 ## Codecs
 
@@ -58,7 +58,7 @@ The [tutorial](docs/getting-started/tutorial.md) walks through both.
 | `zipnn/1` | lossless | no |
 | `zstd/1` | lossless | no |
 
-A codec that needs a base stores a tensor as its difference from the same tensor in an earlier archive. The [codec reference](docs/reference/codecs.md) gives the dtypes, the parameters, and the error bounds of the lossy codecs.
+A codec that needs a base stores a tensor as its difference from the same tensor in an earlier archive. The [codec reference](docs/reference/codecs.html) gives the dtypes, the parameters, and the error bounds of the lossy codecs.
 
 ## Extend Jabara
 
@@ -70,14 +70,16 @@ Each extension point is an abstract base class. You extend Jabara by subclassing
 
 ## Documentation
 
-- [Installation](docs/getting-started/installation.md) and the [tutorial](docs/getting-started/tutorial.md)
-- [Command line reference](docs/reference/cli.md)
-- [Built-in codecs](docs/reference/codecs.md)
-- [Archive format](docs/reference/archive-format.md) and [JSON schemas](docs/reference/schemas.md)
-- [Python API](docs/reference/api.md)
+The documentation is a Sphinx site. Its pages use MyST directives that GitHub shows as raw text, so read them on the built site. The links below point to the pages of that site (see [docs/README.md](docs/README.md) for the build command and the address they assume).
+
+- [Installation](docs/getting-started/installation.html) and the [tutorial](docs/getting-started/tutorial.html)
+- [Command line reference](docs/reference/cli.html)
+- [Built-in codecs](docs/reference/codecs.html)
+- [Archive format](docs/reference/archive-format.html) and [JSON schemas](docs/reference/schemas.html)
+- [Python API](docs/reference/api.html)
 - [DESIGN.md](DESIGN.md) fixes the data shapes and module boundaries.
 
-[docs/README.md](docs/README.md) explains how to build the documentation site. To work on Jabara, run `uv sync` in the clone to install the locked dependencies of the `dev` group, and `uv run tox` to run the tests, ruff, and mypy.
+To work on Jabara, run `uv sync` in the clone to install the locked dependencies of the `dev` group, and `uv run tox` to run the tests, ruff, and mypy.
 
 ## License
 

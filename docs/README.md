@@ -2,6 +2,8 @@
 
 This directory is the Sphinx project for the Jabara documentation. Pages are MyST Markdown, and the theme is furo. This note is for maintainers and is not part of the site.
 
+Build the site (see Build below) and open `docs/_build/html/index.html`, or read the deployed site. Do not browse the Markdown sources in the repository browser: they use MyST directives (`literalinclude`, `include`, `automodule`) that GitHub shows as raw text, and the generated reference is not in them.
+
 ## Pages
 
 The page set and the file names are stable. A translation mirrors this tree page for page, with the same relative paths. `index.md` holds the toctrees, one per section, in this order:
@@ -38,6 +40,10 @@ $ uv run --group docs sphinx-build -W --keep-going -b linkcheck docs docs/_build
 ```
 
 The site is written to `docs/_build/html`, which git ignores. Internal cross references are checked by the HTML build, where a missing target is a warning and `-W` makes it an error. The linkcheck build skips every `http` and `https` URL, so it does not depend on the network.
+
+### Links from the top-level README
+
+`README.md` is plain Markdown and links to the built pages by relative paths such as `docs/reference/cli.html`. These links assume that the site is deployed so that its root page is at `docs/index.html`, relative to the address that serves the README. If the site goes to another base path, change those links. `tests/docs/test_pages.py` checks that every relative link of the README names an existing file, and that a `docs/<page>.html` link names a page of this tree.
 
 ## Generated reference
 

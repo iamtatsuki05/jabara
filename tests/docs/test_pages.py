@@ -79,7 +79,8 @@ def test_no_unchecked_code_block(page: Path) -> None:
     allowed = {"console", "text", "json", "{testcode}", "{testoutput}", "{testsetup}", "{literalinclude}"}
     allowed |= {"{toctree}", "{include}", "{eval-rst}"}
     if page == ROOT / "README.md":
-        allowed.add("python")  # run by test_readme_python_runs
+        # GitHub renders the README, so it holds plain fences only; the Python blocks run in test_readme_python_runs.
+        allowed = {"console", "text", "python"}
     langs = {lang for lang, _ in blocks(page)}
     assert langs <= allowed, f"{name(page)}: unchecked code blocks {sorted(langs - allowed)}"
     text = page.read_text(encoding="utf-8")
@@ -181,6 +182,20 @@ def test_install_from_the_clone_needs_a_virtual_environment(page: Path) -> None:
             assert "python -m venv .venv" in lines[:i] and "source .venv/bin/activate" in lines[:i], line
         if line.startswith("uv sync "):
             assert "cd jabara" in lines[:i], line
+
+
+def test_readme_relative_links_exist() -> None:
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    targets = re.findall(r"\]\(([^)\s]+)\)", re.sub(FENCE, "", text))
+    assert targets
+    for target in targets:
+        if target.startswith(("http://", "https://", "#")):
+            continue
+        path = target.split("#")[0]
+        if path.startswith("docs/") and path.endswith(".html"):  # a page of the built site
+            path = path.removesuffix(".html") + ".md"
+        assert (ROOT / path).is_file(), f"README.md links to {target}, which does not exist"
+        assert not path.startswith("docs/_"), target
 
 
 def test_build_commands_run_in_ci() -> None:
