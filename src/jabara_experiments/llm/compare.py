@@ -15,7 +15,7 @@ lossless codec. Its results carry the cast's error and are never part of a lossl
 
 from __future__ import annotations
 
-import io
+import filecmp
 import logging
 import shutil
 import subprocess
@@ -158,17 +158,20 @@ class CastSection(Frozen):
 
 
 class TarZstd(Frozen):
-    """`tar` of the two checkpoint files as saved, piped through the zstd tool. Seconds are wall time of the zstd
-    process on the in-memory tar stream, pipes in and out included, one entry per run. `threads` is the `-T` of the
-    compression; decompression runs on one thread."""
+    """`tar` of the two checkpoint files as saved, through the zstd tool as `tar | zstd` would run it: the tar is a
+    temporary file given to zstd on stdin, so zstd sees a stream of unknown size, and zstd writes to a temporary file
+    on stdout. `encode_process_seconds_all` holds the wall time of each `zstd -<level> -T<threads>` process from start
+    to exit, `decode_process_seconds_all` that of each `zstd -d` (one thread); both files are in the page cache. These
+    seconds include starting the process and reading and writing the files, unlike the codec seconds of the sections.
+    `bit_exact` is true when every decompressed output equals the tar."""
 
     level: int
     threads: int
     files_bytes: int
     tar_bytes: int
     stored_bytes: int
-    encode_seconds_all: list[float]
-    decode_seconds_all: list[float]
+    encode_process_seconds_all: list[float]
+    decode_process_seconds_all: list[float]
     bit_exact: bool
 
 
@@ -273,42 +276,46 @@ def totals(report: BenchReport) -> list[Totals]:
     return [Totals.of(c, [r for r in report.rows if r.candidate == c]) for c in candidates]
 
 
-def _tar(src: Path) -> bytes:
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as tar:
-        for name in (MODEL_FILE, OPTIMIZER_FILE):
-            tar.add(src / name, arcname=f"{src.name}/{name}")
-    return buf.getvalue()
-
-
-def _zstd(cmd: list[str], data: bytes) -> tuple[bytes, float]:
-    start = time.perf_counter()
-    out = subprocess.run(cmd, input=data, capture_output=True, check=True).stdout
-    return out, time.perf_counter() - start
+def _zstd(cmd: list[str], src: Path, out: Path) -> float:
+    with src.open("rb") as stdin, out.open("wb") as stdout:
+        start = time.perf_counter()
+        subprocess.run(cmd, stdin=stdin, stdout=stdout, check=True)
+        return time.perf_counter() - start
 
 
 def tar_zstd(src: Path, cfg: CompareConfig) -> list[TarZstd]:
-    tar = _tar(src)
-    rows = []
-    for level in ZSTD_LEVELS:
-        runs = cfg.repeats if level == TIMED_ZSTD_LEVEL else 1
-        encoded = [_zstd([cfg.zstd, f"-{level}", f"-T{cfg.threads}", "-q", "-c"], tar) for _ in range(runs)]
-        payload = encoded[0][0]
-        if any(p != payload for p, _ in encoded):
-            raise RuntimeError(f"{src}: zstd -{level} output differs between runs")
-        decoded = [_zstd([cfg.zstd, "-d", "-q", "-c"], payload) for _ in range(runs)]
-        rows.append(
-            TarZstd(
-                level=level,
-                threads=cfg.threads,
-                files_bytes=sum((src / n).stat().st_size for n in (MODEL_FILE, OPTIMIZER_FILE)),
-                tar_bytes=len(tar),
-                stored_bytes=len(payload),
-                encode_seconds_all=[s for _, s in encoded],
-                decode_seconds_all=[s for _, s in decoded],
-                bit_exact=all(out == tar for out, _ in decoded),
+    cfg.out_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cfg.out_dir, prefix=".tar-zstd-") as tmp_dir:
+        tmp = Path(tmp_dir)
+        tar, payload, other = tmp / "checkpoint.tar", tmp / "checkpoint.tar.zst", tmp / "out"
+        with tarfile.open(tar, mode="w", format=tarfile.PAX_FORMAT) as archive:
+            for name in (MODEL_FILE, OPTIMIZER_FILE):
+                archive.add(src / name, arcname=f"{src.name}/{name}")
+        rows = []
+        for level in ZSTD_LEVELS:
+            runs = cfg.repeats if level == TIMED_ZSTD_LEVEL else 1
+            compress = [cfg.zstd, f"-{level}", f"-T{cfg.threads}", "-q", "-c"]
+            encode = [_zstd(compress, tar, payload)]
+            for _ in range(runs - 1):
+                encode.append(_zstd(compress, tar, other))
+                if not filecmp.cmp(payload, other, shallow=False):
+                    raise RuntimeError(f"{src}: zstd -{level} output differs between runs")
+            decode, exact = [], True
+            for _ in range(runs):
+                decode.append(_zstd([cfg.zstd, "-d", "-q", "-c"], payload, other))
+                exact = exact and filecmp.cmp(tar, other, shallow=False)
+            rows.append(
+                TarZstd(
+                    level=level,
+                    threads=cfg.threads,
+                    files_bytes=sum((src / n).stat().st_size for n in (MODEL_FILE, OPTIMIZER_FILE)),
+                    tar_bytes=tar.stat().st_size,
+                    stored_bytes=payload.stat().st_size,
+                    encode_process_seconds_all=encode,
+                    decode_process_seconds_all=decode,
+                    bit_exact=exact,
+                )
             )
-        )
     return rows
 
 

@@ -167,7 +167,7 @@ def test_compare_rows_are_exact_and_totals_add_up(
                 assert total.decode_seconds == pytest.approx(decode)
                 assert total.encode_mb_per_s == pytest.approx(total.raw_bytes / encode / 1e6)
                 assert total.decode_mb_per_s == pytest.approx(total.raw_bytes / decode / 1e6)
-        assert [(t.level, len(t.encode_seconds_all), t.bit_exact) for t in ckpt.tar_zstd] == [
+        assert [(t.level, len(t.encode_process_seconds_all), t.bit_exact) for t in ckpt.tar_zstd] == [
             (3, 2, True),
             (19, 1, True),
         ]
