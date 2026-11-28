@@ -16,7 +16,7 @@
 |---|---|---|
 | `smoke_cpu`、`smoke_cpu_muon` | CPU | SmolLM2 のトークナイザと乱数で初期化した 2 層のモデル、AdamW または Muon、6 ステップ、チェックポイント 3 個。四つの段階で最適化手法ごとに約 1 分 |
 | `smollm2_135m_adamw`、`smollm2_135m_muon` | CUDA | 論文の SmolLM2-135M の実行。四つの段階をすべて行う。研究室クラスタの GPU 1 枚（RTX 3090）で行う |
-| `smollm2_360m_adamw`、`qwen2_5_0_5b_adamw` | CUDA | 論文の大きい二つのモデルの実行。`train` と `compare` だけを行う（`resume` と `overhead` の設定はない）。同じ GPU で行う |
+| `smollm2_360m_adamw`、`qwen2_5_0_5b_adamw` | CUDA | 論文で使う大きい方の二つのモデルの実行。`train` と `compare` だけを行う（`resume` と `overhead` の設定はない）。同じ GPU で行う |
 
 レポートの設定は実行の組ごとに一つある。`smoke_cpu`（スモーク用の二つの実行）、`smollm2_135m`（SmolLM2-135M の二つの実行）、
 `paper`（論文用の四つの実行すべて）である。
@@ -73,7 +73,9 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/pape
 
 - 作業ツリーは、一つのコミットにある git のチェックアウトで、`src`、`scripts`、`config`、`pyproject.toml`、`uv.lock` に未コミットの変更がない。
   各段階は `git rev-parse HEAD` の結果と作業ツリーの変更の有無を記録し、レポートは変更のある作業ツリーと
-  異なるコミットの結果を受け付けない。ファイルのコピー（`git archive` や tar）にはコミットがなく、段階はその旨のエラーで止まる。
+  異なるコミットの結果を受け付けない。ファイルのコピー（`git archive` や tar）にはコミットがない。別の git リポジトリの中に置いたコピーはそのリポジトリのコミットを
+  記録してしまうので、各段階は開始時に、リポジトリの最上位（`git rev-parse --show-toplevel`）が `src/jabara_experiments` と
+  `src/jabara` を含むルートであり、両方が記録するコミットで追跡されていなければエラーで止まる。git worktree は使える。
   リポジトリに接続できないマシンへコミットを持ち込むには、そのコミットのブランチから bundle を作って転送し、
   マシン上で clone してそのコミットをチェックアウトする。
 
@@ -82,13 +84,16 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/pape
   git clone jabara.bundle jabara && cd jabara && git checkout -B main <commit>   # マシン上
   ```
 
+  clone 時に「remote HEAD refers to nonexistent ref」という警告が出るが、その後の `git checkout -B` が成功すれば問題ない。
+
 - `JABARA_LOCAL_SCRATCH` は計算ノード自身のディスク（`df -T` が `ext4` や `xfs` を示す）にあるディレクトリを指す。
   ネットワークファイルシステムやメモリ上のファイルシステム（`tmpfs`、`/dev/shm`）は使えない。overhead の段階は、
   ネットワークファイルシステムでは cold のページキャッシュを拒否し、`tmpfs` も拒否する。
-  [work_dir の選び方](#work_dir-の選び方)を参照。クラスタの `$TMPDIR` は NFS であることが多い。
+  [work_dir の選び方](#work_dir-の選び方)を参照。`$TMPDIR` がそのようなディレクトリだとは決めつけない。
+  クラスタでは `$TMPDIR` がネットワークファイルシステムのことがあるので、`df -T` で確かめる。
 - 設定どおりのバッチサイズと系列長での GPU メモリは、24 GiB の GPU での試行で次のとおりだった。
   SmolLM2-135M は 6.1 GiB、SmolLM2-360M は 11.1 GiB、Qwen2.5-0.5B は 14.9 GiB である。
-- `train` の出力のディスク容量（1 回の実行で 3 回保存）: FP32 のチェックポイント 1 個は、SmolLM2-135M の AdamW で約 1.6 GB
+- `train` の出力のディスク容量は、1 回の実行で 3 回保存する場合、FP32 のチェックポイント 1 個は、SmolLM2-135M の AdamW で約 1.6 GB
   （Muon では 1.2 GB）、SmolLM2-360M で 4.3 GB、Qwen2.5-0.5B で 5.9 GB である。1 回の実行では約 4.8 GB、3.6 GB、13 GB、18 GB になる。
   `compare` と `overhead` はこれに加えて書き込む。
 - `compare` はコーデックの時間を測るので、ほかの処理がない状態のマシンで、どの実行も同じ数の物理コアで行う
@@ -369,8 +374,8 @@ uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overh
 `overhead.json` は `out_dir` に、段階が時間を測るチェックポイントは `work_dir` に書き、`storage` は後者を記述する。
 `work_dir` の中の `$NAME` と `${NAME}` は環境変数で置き換え、未設定または空の変数は拒否する。論文用の設定は `work_dir` を
 `${JABARA_LOCAL_SCRATCH}/jabara/overhead/<設定名>` とするので、`JABARA_LOCAL_SCRATCH` を設定するまで実行できない。
-既定値はない。クラスタでは、計算ノード自身のディスク上のディレクトリを選ぶ。ジョブのローカルスクラッチ（Slurm のジョブ内では
-`$TMPDIR` や `/local` であることが多い。名前はサイトの文書にある）がそれにあたる。ホームやプロジェクトのディレクトリは
+既定値はない。クラスタでは、計算ノード自身のディスク上のディレクトリを選ぶ。ジョブのローカルスクラッチ（場所はサイトの文書にある）がそれにあたる。
+`$TMPDIR` がそのディレクトリとは限らない。クラスタではネットワークファイルシステムのことがあるので、`df -T` がローカルの種類を示すときだけ使う。ホームやプロジェクトのディレクトリは
 たいてい NFS か Lustre である。計算ノード上で `df -T <dir>`（または `findmnt -T <dir>`）を実行して確かめる。種類が
 ローカルデバイス上の `ext4` や `xfs` などであればよく、`nfs`、`lustre`、`tmpfs`、`fuse.*` は使わない。`tmpfs` のページは
 捨てられないので、残存率の検査で拒否される。スモーク用の設定は `data/outputs/` の下に書き、`warm` だけを測る。

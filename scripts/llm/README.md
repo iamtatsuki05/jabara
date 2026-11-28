@@ -73,7 +73,10 @@ What a machine must satisfy:
 - The working tree is a git checkout, at one commit, with no uncommitted change under `src`, `scripts`, `config`,
   `pyproject.toml`, or `uv.lock`. Each stage records `git rev-parse HEAD` and whether the tree is dirty, and the
   report refuses a dirty tree and results of different commits. A copy of the files (`git archive`, a tarball) has
-  no commit, and the stages stop with an error that says so. To bring a commit to a machine that cannot reach the
+  no commit, and a copy placed inside another git repository would record that repository's commit; at start every
+  stage stops with an error unless the repository's top level (`git rev-parse --show-toplevel`) is the root that holds
+  `src/jabara_experiments` and `src/jabara`, and both are tracked at the recorded commit. A git worktree of the
+  repository is fine. To bring a commit to a machine that cannot reach the
   repository, make a bundle of a branch at that commit, copy it over, then clone and check out the commit:
 
   ```bash
@@ -81,10 +84,13 @@ What a machine must satisfy:
   git clone jabara.bundle jabara && cd jabara && git checkout -B main <commit>   # on the machine
   ```
 
+  The clone prints "warning: remote HEAD refers to nonexistent ref, unable to checkout"; that is expected, and
+  the `git checkout -B` that follows succeeds.
+
 - `JABARA_LOCAL_SCRATCH` names a directory on the compute node's own disk (`df -T` shows `ext4` or `xfs`), not a
   network file system and not a memory file system (`tmpfs`, `/dev/shm`). The overhead stage refuses the cold page
-  cache on a network file system and refuses `tmpfs`; see [Choosing work_dir](#choosing-work_dir). `$TMPDIR` on
-  a cluster is often NFS.
+  cache on a network file system and refuses `tmpfs`; see [Choosing work_dir](#choosing-work_dir). Never assume
+  that `$TMPDIR` is such a directory: on a cluster it may be a network file system, so check it with `df -T`.
 - GPU memory at the configured batch size and sequence length, as measured in a trial run on a 24 GiB GPU:
   6.1 GiB for SmolLM2-135M, 11.1 GiB for SmolLM2-360M, 14.9 GiB for Qwen2.5-0.5B.
 - Disk for the `train` outputs (3 saves per run): one FP32 checkpoint is about 1.6 GB for SmolLM2-135M with AdamW
@@ -389,8 +395,9 @@ The timings are only as good as the machine: run the paper's configs on the clus
 directory. `$NAME` and `${NAME}` in `work_dir` are replaced by environment variables, and an unset or empty variable
 is refused. The paper's configs set `work_dir` to `${JABARA_LOCAL_SCRATCH}/jabara/overhead/<config>`, so they do not
 run until you set `JABARA_LOCAL_SCRATCH`; there is no default. On a cluster, choose a directory on a disk of the
-compute node itself: the job's local scratch (often `$TMPDIR` or `/local` inside a Slurm job; the site's
-documentation names it). Home and project directories are usually NFS or Lustre. Check with `df -T <dir>` (or
+compute node itself: the job's local scratch, whose location the site's documentation names. `$TMPDIR` is
+not necessarily that directory: on a cluster it may be a network file system, so use it only after `df -T` shows a
+local type. Home and project directories are usually NFS or Lustre. Check with `df -T <dir>` (or
 `findmnt -T <dir>`) on the compute node: the type should be a local file system such as `ext4` or `xfs` on a local
 device, not `nfs`, `lustre`, `tmpfs`, or `fuse.*`. A `tmpfs` directory is refused by the residency check, since its
 pages cannot be dropped. The smoke config writes under `data/outputs/` and measures `warm` only.
