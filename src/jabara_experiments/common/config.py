@@ -21,9 +21,10 @@ class Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", ser_json_inf_nan="constants")
 
 
-def load_cli_config(model: type[M], config_file_path: str | Path, **overrides: Any) -> M:
+def load_cli_config(config_model: type[M], config_file_path: str | Path, /, **overrides: Any) -> M:
     """Read the JSON object in `config_file_path`, replace the fields named in `overrides` (the `--name=value` flags
-    that `fire` passes), and validate the result as `model`.
+    that `fire` passes), and validate the result as `config_model`. Both parameters are positional-only so that no
+    override can collide with them: a config field called `model` is an override like any other.
 
     Raises `TypeError` when the file does not hold a JSON object and `pydantic.ValidationError` for a missing,
     unknown, or invalid field. The result file of a run records the validated config, overrides included.
@@ -33,7 +34,7 @@ def load_cli_config(model: type[M], config_file_path: str | Path, **overrides: A
         raise TypeError(f"{config_file_path}: expected a JSON object, got {type(raw).__name__}")
     if overrides:
         logger.info("%s: overriding %s from the command line", config_file_path, ", ".join(sorted(overrides)))
-    return model.model_validate({**raw, **overrides})
+    return config_model.model_validate({**raw, **overrides})
 
 
 def config_hash(config: BaseModel) -> str:

@@ -52,6 +52,7 @@ from .conftest import REPO
 M = TypeVar("M", bound=BaseModel)
 
 VARIANTS = ("smoke_cpu", "smoke_cpu_muon")
+OTHER = "smoke_cpu_other"
 STAGES: tuple[report.Stage, ...] = ("train", "compare", "resume", "overhead")
 # The 30 inline keys of the paper's NUMBERS-NEEDED.md, which its scripts/check_numbers.py requires numbers.tex to hold,
 # no more and no fewer.
@@ -129,7 +130,7 @@ def _config(stage: str, variant: str) -> Path:
 
 
 def _committed(cls: type[M], stage: str, variant: str, /, **fields: Any) -> M:
-    """The committed config with `fields` replaced (`load_cli_config` takes no field named `model`)."""
+    """The committed config with `fields` replaced."""
     return cls.model_validate({**_json(_config(stage, variant)), **fields})
 
 
@@ -162,6 +163,11 @@ def smoke(smoke_runs: Smoke, monkeypatch: pytest.MonkeyPatch) -> Smoke:
     return smoke_runs
 
 
+def _other_dirs(root: Path) -> dict[str, Path]:
+    """The run of a second model that has train and compare results only."""
+    return {s: root / s / OTHER for s in ("train", "compare")}
+
+
 def _test_configs(m: pytest.MonkeyPatch, root: Path) -> None:
     """The report requires each result's config to equal a config committed for its stage. The smoke runs replace the
     Hub model, the downloaded text, and the directories of the committed smoke configs by local ones, so here the
@@ -174,7 +180,8 @@ def _test_configs(m: pytest.MonkeyPatch, root: Path) -> None:
             f"tests: configs/{stage}/{v}.json": report.STAGE_CONFIGS[stage].model_validate_json(
                 (root / "configs" / stage / f"{v}.json").read_bytes()
             )
-            for v in VARIANTS
+            for v in (*VARIANTS, OTHER)
+            if (root / "configs" / stage / f"{v}.json").exists()
         }
         return {**real(stage, commit), **saved}
 
@@ -212,6 +219,13 @@ def _build_smoke(root: Path, tiny_model: Path, text_file: Path, zstd_cli: str) -
             run_resume(save("resume", variant, _committed(ResumeConfig, "resume", variant, **fields)))
             fields = {"train_result": train, "out_dir": d["overhead"], "work_dir": root / "work" / variant}
             run_overhead(save("overhead", variant, _committed(OverheadConfig, "overhead", variant, **fields)))
+        # A second model (a copy of the local model under another name) through train and compare only.
+        other = _other_dirs(root)
+        shutil.copytree(tiny_model, root / "models" / "other-model")
+        fields = {**local, "model": str(root / "models" / "other-model"), "out_dir": other["train"]}
+        run_train(save("train", OTHER, _committed(TrainConfig, "train", "smoke_cpu", **fields)))
+        fields = {"train_result": other["train"] / "train.json", "out_dir": other["compare"], "zstd": zstd_cli}
+        run_compare(save("compare", OTHER, _committed(CompareConfig, "compare", "smoke_cpu", **fields)))
         raw = json.loads(_config("report", "smoke_cpu").read_text(encoding="utf-8"))
         raw["runs"] = [{s: str(p) for s, p in dirs[v].items()} for v in VARIANTS]
         raw["out_dir"] = str(root / "out")
@@ -934,7 +948,116 @@ def test_other_conditions_and_run_lists_are_refused(
         rf"{re.escape(str(overhead))}: load samples in the page cache states \['warm'\]",
     )
     one_optimizer = smoke.config.model_copy(update={"runs": smoke.config.runs[:1], "out_dir": tmp_path / "out"})
-    refused(one_optimizer, r"with optimizers \['adamw'\]; every model needs one adamw run and one muon run")
+    refused(one_optimizer, r"with optimizers \['adamw'\]; the primary model \(the first run's\) needs one adamw run")
+
+
+# --- a model whose runs list train and compare only ----------------------------------------------------------------
+
+
+def with_other(smoke: Smoke, tmp_path: Path, other: dict[str, Path] | None = None, **fields: Any) -> ReportConfig:
+    """The smoke report config with the second model's run, which lists no resume and no overhead directory, added."""
+    raw = smoke.config.model_dump(mode="json")
+    dirs = other or _other_dirs(smoke.root)
+    raw["runs"].append({s: str(p) for s, p in dirs.items()})
+    raw["out_dir"] = str(tmp_path / "out")
+    return ReportConfig.model_validate({**raw, **fields})
+
+
+@pytest.fixture
+def other_copied(smoke: Smoke, tmp_path: Path) -> dict[str, Path]:
+    """The second model's compare result copied to `tmp_path`, so a test can break it."""
+    target = tmp_path / "compare" / OTHER
+    target.mkdir(parents=True)
+    shutil.copy(_other_dirs(smoke.root)["compare"] / "compare.json", target)
+    return {"train": _other_dirs(smoke.root)["train"], "compare": target}
+
+
+def test_a_run_may_list_train_and_compare_only_when_its_model_is_not_the_primary_one(
+    smoke: Smoke, tmp_path: Path
+) -> None:
+    two = {k.key: k.value for k in build(smoke.config)[0].keys}
+    cfg = with_other(smoke, tmp_path)
+    report_, runs = build(cfg)
+    three = {k.key: k.value for k in report_.keys}
+    compares = [_json(smoke.dirs[v]["compare"] / "compare.json") for v in VARIANTS]
+    compares.append(_json(_other_dirs(smoke.root)["compare"] / "compare.json"))
+    # The totals over all checkpoints cover every listed run, the third one included.
+    raw = sum(r["raw_bytes"] for r in section_rows(compares, "lossless", "zstd/1"))
+    assert three["setup-raw-gb"] == fmt1(raw / 1e9)
+    assert three["ratio-whole-zstd"] == fmt1(lossless_size(compares, "zstd/1"))
+    assert three["setup-num-runs"] == "3"
+    assert three["setup-num-checkpoints"] == str(sum(len(c["checkpoints"]) for c in compares))
+    assert three[f"setup-num-runs-{runs[2].model_slug}"] == "1"
+    # The keys that come from resume and overhead are those of the runs that have them: unchanged, and no copy for
+    # the model that has none.
+    from_stages = ("resume-", "quant-resume-", "save-", "load-", "overhead-")
+    first, other = (f"-{slug}" for slug in dict.fromkeys(r.model_slug for r in runs))
+    assert {k: v for k, v in three.items() if k.startswith(from_stages) and not k.endswith((first, other))} == {
+        k: v for k, v in two.items() if k.startswith(from_stages)
+    }
+    assert not [k for k in three if k.startswith(from_stages) and k.endswith(other)]
+    assert all(three[k + first] == v for k, v in two.items() if k.startswith(from_stages) and k + first in three)
+    assert three[f"resume-steps{first}"] == two["resume-steps"]
+    assert three["setup-threads"] == two["setup-threads"] and three["setup-optimizers"] == "AdamW and Muon"
+    assert [s.stage for s in report_.sources if s.run == OTHER] == ["train", "compare"]
+    assert [r.name for r in runs] == [*VARIANTS, OTHER]
+    assert set(report_.config.runs[2]) == {"train", "compare"}
+    assert report.run_report(cfg).keys == report_.keys
+
+
+def test_the_primary_model_needs_all_four_stages(smoke: Smoke, tmp_path: Path) -> None:
+    raw = smoke.config.model_dump(mode="json")
+    for stage in ("resume", "overhead"):
+        runs = [dict(r) for r in raw["runs"]]
+        runs[1][stage] = None
+        refused(
+            ReportConfig.model_validate({**raw, "runs": runs, "out_dir": str(tmp_path / "out")}),
+            rf"the run \S*smoke_cpu_muon\S* of the primary model lists no {stage} directory",
+        )
+
+
+def test_a_listed_stage_without_its_result_is_refused(smoke: Smoke, tmp_path: Path) -> None:
+    """An entry that declares a stage but whose directory holds no result is not a run that has no such stage."""
+    other = _other_dirs(smoke.root)
+    for stage in ("resume", "overhead"):
+        cfg = with_other(smoke, tmp_path, {**other, stage: tmp_path / "nowhere" / stage})
+        refused(cfg, rf"{stage}\.json: missing")
+
+
+@pytest.mark.parametrize("fault", ["missing", "failed", "stale", "dirty", "other-commit", "uncommitted-config"])
+def test_the_listed_stages_of_a_train_and_compare_run_are_checked_as_strictly_as_any_other(
+    smoke: Smoke, tmp_path: Path, other_copied: dict[str, Path], fault: str
+) -> None:
+    path = other_copied["compare"] / "compare.json"
+    patterns: tuple[str, ...]
+    if fault == "missing":
+        path.unlink()
+        patterns = (rf"{re.escape(str(path))}: missing",)
+    elif fault == "failed":
+        failed = path.rename(path.with_name("compare.failed.json"))
+        patterns = (rf"{re.escape(str(failed))}: the compare stage failed",)
+    elif fault == "stale":
+        edit(path, lambda d: d.update(train_sha256="0" * 64))
+        patterns = (rf"{re.escape(str(path))}: stale, .*train\.json: SHA-256 differs",)
+    elif fault == "dirty":
+        edit(path, lambda d: d["environment"].update(git_dirty=True))
+        patterns = (rf"{re.escape(str(path))}: measured on a dirty tree",)
+    elif fault == "other-commit":
+        edit(path, lambda d: d["environment"].update(git_commit="1" * 40))
+        patterns = (r"the results come from 2 commits", rf"{'1' * 40} in {re.escape(str(path))}[;.]")
+    else:
+        edit(path, lambda d: d["config"].update(repeats=3))
+        patterns = (rf"{re.escape(str(path))}: run {OTHER}: its compare config matches no config committed",)
+    refused(with_other(smoke, tmp_path, other_copied), *patterns)
+
+
+def test_a_model_with_two_runs_of_one_optimizer_is_refused(smoke: Smoke, tmp_path: Path) -> None:
+    """The other model's keys name its run of each optimizer, so there can be only one."""
+    cfg = with_other(smoke, tmp_path)
+    runs = report.load_runs(cfg)
+    twice = [*runs, dataclasses.replace(runs[2], name="again")]
+    problems = report._run_list_problems(cfg, twice)
+    assert any("a model needs at most one run per optimizer" in p for p in problems), problems
 
 
 def _overhead_machine(cpu_model: str, cpu_count: int, filesystem: str) -> Any:
@@ -1286,17 +1409,33 @@ def test_format_value_refuses_a_value_its_format_does_not_take(value: Any, fmt: 
 # --- configs and documentation ------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("variant", ["smoke_cpu", "smollm2_135m"])
+PAPER_RUNS = ["smollm2_135m_adamw", "smollm2_135m_muon", "smollm2_360m_adamw", "qwen2_5_0_5b_adamw"]
+
+
+@pytest.mark.parametrize("variant", ["smoke_cpu", "smollm2_135m", "paper"])
 def test_report_configs_read_the_runs_of_the_stage_configs(variant: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("JABARA_LOCAL_SCRATCH", "/local/scratch")
     cfg = load_cli_config(ReportConfig, _config("report", variant))
-    names = {"smoke_cpu": list(VARIANTS), "smollm2_135m": ["smollm2_135m_adamw", "smollm2_135m_muon"]}[variant]
+    names = {"smoke_cpu": list(VARIANTS), "smollm2_135m": PAPER_RUNS[:2], "paper": PAPER_RUNS}[variant]
+    assert len(cfg.runs) == len(names)
+    assert cfg.out_dir == Path(f"data/outputs/llm/report/{variant}")
     for run, name in zip(cfg.runs, names, strict=True):
         assert run.train == load_cli_config(TrainConfig, _config("train", name)).out_dir
         assert run.compare == load_cli_config(CompareConfig, _config("compare", name)).out_dir
+        if name in PAPER_RUNS[2:]:  # the larger models: train and compare only
+            assert (run.resume, run.overhead) == (None, None)
+            assert not _config("resume", name).exists() and not _config("overhead", name).exists()
+            continue
         assert run.resume == load_cli_config(ResumeConfig, _config("resume", name)).out_dir
         overhead = load_cli_config(OverheadConfig, _config("overhead", name))
         assert run.overhead == overhead.out_dir and sorted(cfg.page_cache) == sorted(overhead.page_cache)
+
+
+def test_the_paper_report_lists_the_papers_runs_with_the_primary_model_first() -> None:
+    cfg = load_cli_config(ReportConfig, _config("report", "paper"))
+    assert [r.train.name for r in cfg.runs] == PAPER_RUNS
+    assert [r.stages() for r in cfg.runs[:2]] == [("train", "compare", "resume", "overhead")] * 2
+    assert [r.stages() for r in cfg.runs[2:]] == [("train", "compare")] * 2
 
 
 def test_a_report_config_without_warm_is_refused() -> None:

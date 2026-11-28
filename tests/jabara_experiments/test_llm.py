@@ -15,6 +15,7 @@ from jabara.bench import BenchReport, candidates_for
 from jabara.bench import compare as bench_compare
 from jabara.files import load_records
 from jabara.types import TensorMeta, TensorRecord
+from jabara_experiments.common import environment
 from jabara_experiments.common.environment import RunEnvironment
 from jabara_experiments.common.results import StaleResultError, read_result, sha256_file
 from jabara_experiments.llm import compare
@@ -513,3 +514,15 @@ def test_the_environment_records_the_cuda_determinism_switches() -> None:
     for switch, off in [*zip(switches, [False, True, None, "high"]), ("cudnn_deterministic", False)]:
         assert not expected_bit_reproducible(cuda.model_copy(update={switch: off})), switch
     assert not expected_bit_reproducible(cuda.model_copy(update={"device": "mps"}))
+
+
+def test_a_tree_that_is_not_a_git_checkout_is_refused_with_what_is_needed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A copy of the files (a `git archive`, a tarball) has no commit to record; no unknown commit is recorded."""
+    monkeypatch.setattr(environment, "REPO", tmp_path)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    with pytest.raises(
+        RuntimeError, match=rf"{tmp_path}: `git rev-parse HEAD` failed.*git checkout of the repository"
+    ):
+        environment.run_environment("cpu", 0)

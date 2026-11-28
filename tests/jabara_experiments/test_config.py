@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from jabara_experiments.common.config import load_cli_config
 from jabara_experiments.llm.compare import CompareConfig
 from jabara_experiments.llm.overhead import OverheadConfig
+from jabara_experiments.llm.report import ReportConfig
 from jabara_experiments.llm.resume import ResumeConfig
 from jabara_experiments.llm.train import TrainConfig
 
@@ -64,47 +65,107 @@ def test_train_config_needs_saves_to_divide_steps() -> None:
         TrainConfig.model_validate({**fields, "steps": 100})
 
 
-@pytest.mark.parametrize(
-    ("pattern", "model"),
-    [
-        ("config/llm/train/run_train/*.json", TrainConfig),
-        ("config/llm/compare/run_compare/*.json", CompareConfig),
-        ("config/llm/resume/run_resume/*.json", ResumeConfig),
-        ("config/llm/overhead/run_overhead/*.json", OverheadConfig),
-    ],
-)
-def test_committed_configs_load(
-    pattern: str,
-    model: type[TrainConfig | CompareConfig | ResumeConfig | OverheadConfig],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+SMOKE = ["smoke_cpu", "smoke_cpu_muon"]
+SMOLLM2_135M = ["smollm2_135m_adamw", "smollm2_135m_muon"]
+LARGER_MODELS = ["qwen2_5_0_5b_adamw", "smollm2_360m_adamw"]
+# Which runs each stage has a config for: the paper runs the larger models through train and compare only.
+RUNS_OF_STAGE = {
+    "train": SMOKE + SMOLLM2_135M + LARGER_MODELS,
+    "compare": SMOKE + SMOLLM2_135M + LARGER_MODELS,
+    "resume": SMOKE + SMOLLM2_135M,
+    "overhead": SMOKE + SMOLLM2_135M,
+}
+STAGE_MODELS: dict[str, type[TrainConfig | CompareConfig | ResumeConfig | OverheadConfig]] = {
+    "train": TrainConfig,
+    "compare": CompareConfig,
+    "resume": ResumeConfig,
+    "overhead": OverheadConfig,
+}
+
+
+def stage_config_path(stage: str, name: str) -> Path:
+    return REPO / f"config/llm/{stage}/run_{stage}/{name}.json"
+
+
+@pytest.mark.parametrize("stage", list(STAGE_MODELS))
+def test_committed_configs_load(stage: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("JABARA_LOCAL_SCRATCH", "/local/scratch")
-    paths = sorted(REPO.glob(pattern))
-    assert [p.stem for p in paths] == ["smoke_cpu", "smoke_cpu_muon", "smollm2_135m_adamw", "smollm2_135m_muon"]
+    paths = sorted(REPO.glob(f"config/llm/{stage}/run_{stage}/*.json"))
+    assert [p.stem for p in paths] == sorted(RUNS_OF_STAGE[stage])
     for path in paths:
-        load_cli_config(model, path)
+        load_cli_config(STAGE_MODELS[stage], path)
+
+
+def test_committed_report_configs_load() -> None:
+    paths = sorted(REPO.glob("config/llm/report/run_report/*.json"))
+    assert [p.stem for p in paths] == ["paper", "smoke_cpu", "smollm2_135m"]
+    for path in paths:
+        load_cli_config(ReportConfig, path)
 
 
 def test_paper_configs_train_on_cuda_and_the_smoke_config_on_cpu() -> None:
     devices = {p.stem: load_cli_config(TrainConfig, p).device for p in REPO.glob("config/llm/train/run_train/*.json")}
-    assert devices == {
-        "smoke_cpu": "cpu",
-        "smoke_cpu_muon": "cpu",
-        "smollm2_135m_adamw": "cuda",
-        "smollm2_135m_muon": "cuda",
+    assert devices == {name: "cpu" if name in SMOKE else "cuda" for name in RUNS_OF_STAGE["train"]}
+
+
+def test_the_paper_models_are_pinned_to_the_revisions_the_dry_start_used() -> None:
+    pinned = {}
+    for name in ("smollm2_135m_adamw", "smollm2_360m_adamw", "qwen2_5_0_5b_adamw"):
+        cfg = load_cli_config(TrainConfig, stage_config_path("train", name))
+        pinned[name] = (cfg.model, cfg.revision)
+    assert pinned == {
+        "smollm2_135m_adamw": ("HuggingFaceTB/SmolLM2-135M", "93efa2f097d58c2a74874c7e644dbc9b0cee75a2"),
+        "smollm2_360m_adamw": ("HuggingFaceTB/SmolLM2-360M", "f8027fd0eaeea54caa13c31d31b9fdc459c38b49"),
+        "qwen2_5_0_5b_adamw": ("Qwen/Qwen2.5-0.5B", "060db6499f32faf8b98477b0a26969ef7d8b9987"),
     }
+
+
+def test_the_paper_train_configs_differ_only_in_the_fields_that_are_meant_to() -> None:
+    """The three models train with one recipe. A hyperparameter that differs between two of their configs is a
+    copy-and-paste slip unless it is listed here."""
+    meant_to_differ = {"model", "revision", "out_dir"}
+    base = load_cli_config(TrainConfig, stage_config_path("train", "smollm2_135m_adamw")).model_dump(mode="json")
+    for name in LARGER_MODELS:
+        other = load_cli_config(TrainConfig, stage_config_path("train", name)).model_dump(mode="json")
+        assert {f for f in base if base[f] != other[f]} == meant_to_differ, name
+    muon = load_cli_config(TrainConfig, stage_config_path("train", "smollm2_135m_muon")).model_dump(mode="json")
+    assert {f for f in base if base[f] != muon[f]} == {"optimizer", "out_dir"}
+
+
+def test_the_paper_compare_configs_differ_only_in_the_paths() -> None:
+    meant_to_differ = {"train_result", "out_dir"}
+    base = load_cli_config(CompareConfig, stage_config_path("compare", "smollm2_135m_adamw")).model_dump(mode="json")
+    for name in LARGER_MODELS + ["smollm2_135m_muon"]:
+        other = load_cli_config(CompareConfig, stage_config_path("compare", name)).model_dump(mode="json")
+        assert {f for f in base if base[f] != other[f]} == meant_to_differ, name
+
+
+@pytest.mark.parametrize("stage", list(STAGE_MODELS) + ["report"])
+def test_every_field_of_every_config_can_be_overridden_from_the_command_line(
+    stage: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`fire` passes `--field=value` as a keyword argument, so a field named like a parameter of `load_cli_config`
+    (`model` once was one) fails with a `TypeError`. Each field of each config model is overridden in turn."""
+    monkeypatch.setenv("JABARA_LOCAL_SCRATCH", "/local/scratch")
+    cls = ReportConfig if stage == "report" else STAGE_MODELS[stage]
+    path = REPO / f"config/llm/{stage}/run_{stage}/smoke_cpu.json"
+    base = load_cli_config(cls, path).model_dump(mode="json")
+    assert set(cls.model_fields) == set(base)
+    for field in cls.model_fields:
+        assert load_cli_config(cls, path, **{field: base[field]}).model_dump(mode="json") == base, field
+
+
+def test_a_model_override_replaces_the_model_of_the_file() -> None:
+    cfg = load_cli_config(TrainConfig, stage_config_path("train", "smoke_cpu"), model="org/Other", revision=None)
+    assert (cfg.model, cfg.revision, cfg.optimizer) == ("org/Other", None, "adamw")
 
 
 @pytest.mark.parametrize("stage", ["compare", "resume", "overhead"])
 def test_stage_configs_read_the_train_run_of_the_same_name(stage: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("JABARA_LOCAL_SCRATCH", "/local/scratch")
-    models: dict[str, type[CompareConfig | ResumeConfig | OverheadConfig]] = {
-        "compare": CompareConfig,
-        "resume": ResumeConfig,
-        "overhead": OverheadConfig,
-    }
     for path in sorted(REPO.glob(f"config/llm/{stage}/run_{stage}/*.json")):
-        cfg: CompareConfig | ResumeConfig | OverheadConfig = load_cli_config(models[stage], path)
+        cfg = load_cli_config(STAGE_MODELS[stage], path)
+        assert isinstance(cfg, (CompareConfig, ResumeConfig, OverheadConfig))
         train = load_cli_config(TrainConfig, REPO / "config/llm/train/run_train" / path.name)
         assert cfg.train_result == train.out_dir / "train.json"
         # The checks run_resume and run_overhead make before anything runs.

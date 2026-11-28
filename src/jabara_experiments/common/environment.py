@@ -83,7 +83,14 @@ VOLATILE = ("started_at", "load_average_1m", "git_commit", "git_dirty")
 
 
 def _git(*args: str) -> str:
-    return subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True, check=True).stdout.strip()
+    try:
+        return subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True, check=True).stdout.strip()
+    except subprocess.CalledProcessError as e:
+        raise RuntimeError(
+            f"{REPO}: `git {' '.join(args)}` failed ({e.stderr.strip()}). A stage records the git commit of the code "
+            "it ran and refuses to run without one, so run it from a git checkout of the repository at one commit, "
+            "not from a copy or an archive of the files"
+        ) from e
 
 
 def _cuda_driver() -> str:

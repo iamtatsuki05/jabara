@@ -1,0 +1,27 @@
+{
+  "runs": [
+    {
+      "train": "data/outputs/llm/train/smollm2_135m_adamw",
+      "compare": "data/outputs/llm/compare/smollm2_135m_adamw",
+      "resume": "data/outputs/llm/resume/smollm2_135m_adamw",
+      "overhead": "data/outputs/llm/overhead/smollm2_135m_adamw"
+    },
+    {
+      "train": "data/outputs/llm/train/smollm2_135m_muon",
+      "compare": "data/outputs/llm/compare/smollm2_135m_muon",
+      "resume": "data/outputs/llm/resume/smollm2_135m_muon",
+      "overhead": "data/outputs/llm/overhead/smollm2_135m_muon"
+    },
+    {
+      "train": "data/outputs/llm/train/smollm2_360m_adamw",
+      "compare": "data/outputs/llm/compare/smollm2_360m_adamw"
+    },
+    {
+      "train": "data/outputs/llm/train/qwen2_5_0_5b_adamw",
+      "compare": "data/outputs/llm/compare/qwen2_5_0_5b_adamw"
+    }
+  ],
+  "quant_resume_codec": "quant8-log/1",
+  "page_cache": ["warm", "cold"],
+  "out_dir": "data/outputs/llm/report/paper"
+}

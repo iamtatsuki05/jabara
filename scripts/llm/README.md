@@ -14,9 +14,11 @@ Configs, under `config/llm/<stage>/<script>/`:
 | variant | device | what it is |
 |---|---|---|
 | `smoke_cpu`, `smoke_cpu_muon` | CPU | a randomly initialised two-layer model with SmolLM2's tokenizer, AdamW or Muon, 6 steps, 3 checkpoints; the four stages take about a minute per optimizer |
-| `smollm2_135m_adamw`, `smollm2_135m_muon` | CUDA | the paper's runs, on one GPU of the lab cluster (RTX 3090) |
+| `smollm2_135m_adamw`, `smollm2_135m_muon` | CUDA | the paper's runs of SmolLM2-135M, through all four stages, on one GPU of the lab cluster (RTX 3090) |
+| `smollm2_360m_adamw`, `qwen2_5_0_5b_adamw` | CUDA | the paper's runs of the two larger models, through `train` and `compare` only (no `resume` or `overhead` config), on the same GPU |
 
-The report has one config per run list: `smoke_cpu` (both smoke runs) and `smollm2_135m` (both paper runs).
+The report has one config per run list: `smoke_cpu` (both smoke runs), `smollm2_135m` (the two SmolLM2-135M runs),
+and `paper` (all four paper runs).
 
 ```bash
 for v in smoke_cpu smoke_cpu_muon; do
@@ -32,6 +34,69 @@ A chain whose numbers go into the paper runs at one commit, on a clean tree, int
 report refuses results of different commits, and the commit is not part of a stage's run key: a stage whose result
 file exists does not run again at a newer commit, so its result keeps the old commit. Delete the output directories
 (or choose new ones) before you run a paper chain again at another commit.
+
+### The paper's runs
+
+| model | parameters | Hub revision | license | optimizer | stages |
+|---|---|---|---|---|---|
+| `HuggingFaceTB/SmolLM2-135M` | 134.5 M | `93efa2f097d58c2a74874c7e644dbc9b0cee75a2` | Apache-2.0 | AdamW, Muon | train, compare, resume, overhead |
+| `HuggingFaceTB/SmolLM2-360M` | 361.8 M | `f8027fd0eaeea54caa13c31d31b9fdc459c38b49` | Apache-2.0 | AdamW | train, compare |
+| `Qwen/Qwen2.5-0.5B` | 494.0 M | `060db6499f32faf8b98477b0a26969ef7d8b9987` | Apache-2.0 | AdamW | train, compare |
+
+The 135M count is `parameters` of a trial run's `train.json`; the other two are `model.safetensors` bytes / 4 of the
+same trial run (the report prints the exact `parameters` of each `train.json`). The licenses are those of the model
+cards. All three configs train with one recipe: 150 steps, 3 evenly spaced saves, sequence length 256, batch size 8,
+learning rate 1e-4, weight decay 0.01, clip norm 1.0, seed 0, FP32, CUDA. A test pins that they differ only in
+`model`, `revision`, and `out_dir` (and, for Muon, `optimizer`). The two larger models run through `train` and
+`compare` only, to bound GPU hours and disk.
+
+The commands, in the order they run, from the repository root (set `JABARA_LOCAL_SCRATCH` first, see
+[Choosing work_dir](#choosing-work_dir)):
+
+```bash
+for v in smollm2_135m_adamw smollm2_135m_muon smollm2_360m_adamw qwen2_5_0_5b_adamw; do
+  uv run python scripts/llm/train/run_train.py config/llm/train/run_train/$v.json
+  uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/$v.json
+done
+for v in smollm2_135m_adamw smollm2_135m_muon; do
+  uv run python scripts/llm/resume/run_resume.py config/llm/resume/run_resume/$v.json
+  uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overhead/$v.json
+done
+uv run python scripts/llm/report/run_report.py config/llm/report/run_report/paper.json
+```
+
+Paper runs use no command-line overrides: the report refuses a result whose config is not a committed config file.
+Overrides (`--field=value`, any field of the stage's config) are for exploration and smoke runs.
+
+What a machine must satisfy:
+
+- The working tree is a git checkout, at one commit, with no uncommitted change under `src`, `scripts`, `config`,
+  `pyproject.toml`, or `uv.lock`. Each stage records `git rev-parse HEAD` and whether the tree is dirty, and the
+  report refuses a dirty tree and results of different commits. A copy of the files (`git archive`, a tarball) has
+  no commit, and the stages stop with an error that says so. To bring a commit to a machine that cannot reach the
+  repository, make a bundle of a branch at that commit, copy it over, then clone and check out the commit:
+
+  ```bash
+  git branch paper-runs <commit> && git bundle create jabara.bundle paper-runs   # where the repository is
+  git clone jabara.bundle jabara && cd jabara && git checkout -B main <commit>   # on the machine
+  ```
+
+- `JABARA_LOCAL_SCRATCH` names a directory on the compute node's own disk (`df -T` shows `ext4` or `xfs`), not a
+  network file system and not a memory file system (`tmpfs`, `/dev/shm`). The overhead stage refuses the cold page
+  cache on a network file system and refuses `tmpfs`; see [Choosing work_dir](#choosing-work_dir). `$TMPDIR` on
+  a cluster is often NFS.
+- GPU memory at the configured batch size and sequence length, as measured in a trial run on a 24 GiB GPU:
+  6.1 GiB for SmolLM2-135M, 11.1 GiB for SmolLM2-360M, 14.9 GiB for Qwen2.5-0.5B.
+- Disk for the `train` outputs (3 saves per run): one FP32 checkpoint is about 1.6 GB for SmolLM2-135M with AdamW
+  (1.2 GB with Muon), 4.3 GB for SmolLM2-360M, and 5.9 GB for Qwen2.5-0.5B, so about 4.8, 3.6, 13, and 18 GB per
+  run. `compare` and `overhead` write more on top.
+- `compare` times the codecs, so run it on an otherwise idle machine and with the same number of physical cores for
+  every run (`threads` is 8 in the configs, and the report refuses runs that differ in it). At `repeats=1` and
+  8 cores a trial run took about seven minutes per SmolLM2-135M AdamW checkpoint; the paper's configs use
+  `repeats=3`, and the time grows with the checkpoint size (the 360M and 0.5B checkpoints are 2.7 and 3.7 times
+  the 135M AdamW one).
+- CUDA training is bit-reproducible on the lab cluster's GPU: a trial run did 30 steps of SmolLM2-135M twice, with
+  AdamW and with Muon, and got identical losses and identical checkpoint SHA-256 at every save.
 
 ## train/run_train.py
 
@@ -59,8 +124,8 @@ Reproducibility depends on the device, and `train.json` records which case appli
   `CUBLAS_WORKSPACE_CONFIG=:4096:8`, `cudnn.benchmark = False`, `cudnn.deterministic = True`, FP32 matmul
   precision `highest`), and `environment` records each of them with the GPU name and driver version.
   `expected_bit_reproducible` is true only when all of them were on. Identical files are then expected on the same
-  GPU model, driver, and library versions. This has not been verified yet; check it on the cluster before the
-  paper's numbers rest on it.
+  GPU model, driver, and library versions. A trial run on the lab cluster's GPU confirmed it for 30-step runs of
+  SmolLM2-135M with AdamW and Muon.
 - MPS (`--device=mps`): two runs diverge within a few steps, so the checkpoints and every number computed from them
   change from run to run. Use it only to try things out.
 
@@ -333,15 +398,20 @@ pages cannot be dropped. The smoke config writes under `data/outputs/` and measu
 ## report/run_report.py
 
 ```bash
-uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smollm2_135m.json
+uv run python scripts/llm/report/run_report.py config/llm/report/run_report/paper.json
 ```
 
-Run it after the four stages of every run its config lists. It measures nothing: it validates the result files,
+Run it after every stage of every run its config lists. It measures nothing: it validates the result files,
 computes every number the paper prints from them, and writes them with the result fields each one comes from. The
 config:
 
-- `runs`: per training run, the directories of its `train.json`, `compare.json`, `resume.json`, and `overhead.json`.
-  The first run's model is the primary model; every model needs one AdamW run and one Muon run.
+- `runs`: per training run, the directories of its `train.json` and `compare.json`, and of its `resume.json` and
+  `overhead.json` when it has those stages (a run that omits a directory declares that it has no such stage; a
+  listed stage must have its result). The first run's model is the primary model: it needs one AdamW run and one
+  Muon run, each with all four stages. Another model needs at most one run per optimizer, and its runs may list
+  `train` and `compare` only. The keys that come from `resume` and `overhead` (`resume-*`, `quant-resume-*`,
+  `save-*`, `load-*`, `overhead-*`) are computed from the runs that have those stages; the tables and the pooled
+  keys (`setup-*`, `ratio-*`, ...) cover every listed run.
 - `quant_resume_codec`: the quantizer the paper's lossy resume sentence names. Both quantizers are reported.
 - `page_cache`: the page cache states every `overhead.json` must hold load samples of, no more and no fewer.
   It must list `warm`. `["warm", "cold"]` for the paper; `["warm"]` for the smoke runs, which cannot drop pages off
@@ -398,7 +468,8 @@ The report writes nothing, removes `out_dir`, and exits with an error that names
   overhead configs it needs `JABARA_LOCAL_SCRATCH` set to the value the overhead stage had;
 - a stage read another `train.json` than the run's, or the resume stage ran other codecs than `quant8-linear/1` and
   `quant8-log/1` on other roles than `adam_m` and `adam_v` (and `momentum` for Muon);
-- a model lacks its AdamW or Muon run, two runs share a directory name, or two models share a name;
+- the primary model lacks its AdamW or Muon run or lists a run without `resume` or `overhead`, a model has two runs
+  of one optimizer, two runs share a directory name, or two models share a name;
 - an `overhead.json` holds load samples of other page cache states than `page_cache`;
 - the comparisons differ in thread count (`attach`'s in the overhead stage included), repeats, or CPU model or count,
   so their seconds cannot be summed into one table;
@@ -523,7 +594,7 @@ The table below is generated from the spec; a test fails when they differ.
 Into the paper: copy the `.tex` files into the paper's `generated/` directory and run its checker there.
 
 ```bash
-cp data/outputs/llm/report/smollm2_135m/generated/*.tex <paper>/generated/
+cp data/outputs/llm/report/paper/generated/*.tex <paper>/generated/
 python3 <paper>/scripts/check_numbers.py
 ```
 
@@ -542,7 +613,7 @@ lists the synthetic report, so the results page then shows the measured reports 
 commit. Then check the copied files:
 
 ```bash
-cp data/outputs/llm/report/smollm2_135m/site/data/*.json web/public/data/
+cp data/outputs/llm/report/paper/site/data/*.json web/public/data/
 uv run pytest tests/web
 ```
 
