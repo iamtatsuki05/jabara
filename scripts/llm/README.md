@@ -33,8 +33,8 @@ The training text is Tiny Shakespeare, downloaded to `dataset_path` on first use
 - `loss`: one entry per step, the mean cross-entropy over the batch's predicted tokens in nats, before that step's
   update.
 - `dataset`: the text's URL, SHA-256, size in bytes, and length in tokens.
-- `parameters`: unique parameter elements (a tied embedding counted once). `tied_aliases`: `state_dict` names that
-  share storage with another and are therefore not in `model.safetensors`.
+- `parameters`: unique parameter elements (a tied embedding counted once). `unsaved_names`: `state_dict` names absent
+  from `model.safetensors`, because safetensors keeps one name of tensors that share storage.
 - `checkpoints`: per saved step, each file's size in bytes and SHA-256.
 
 The run is skipped when `train.json` records the same `run_key` and every checkpoint file it lists has its recorded

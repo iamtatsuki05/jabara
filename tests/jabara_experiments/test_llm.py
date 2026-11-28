@@ -54,7 +54,8 @@ def test_train_writes_a_complete_result(trained: TrainResult) -> None:
     assert read_result(cfg.out_dir / "train.json", TrainResult) == trained
     assert len(trained.loss) == 6 and all(math.isfinite(x) for x in trained.loss)
     assert [c.step for c in trained.checkpoints] == [2, 4, 6]
-    assert trained.tied_aliases == ["lm_head.weight"]
+    assert len(trained.unsaved_names) == 1
+    assert trained.unsaved_names[0] in {"model.embed_tokens.weight", "lm_head.weight"}
     expected = {"adamw": {"adamw"}, "muon": {"muon", "adamw"}}[cfg.optimizer]
     assert set(trained.optimizer_parameters) == expected
     for c in trained.checkpoints:

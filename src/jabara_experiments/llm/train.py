@@ -1,7 +1,8 @@
 """Fine-tune a causal LM in FP32 and save model weights and optimizer state at evenly spaced steps.
 
-Each checkpoint is a directory `step-NNNNNN/` holding `model.safetensors` (safetensors drops a tied alias such as
-`lm_head.weight`) and `optimizer.pt` (`torch.save` of a dict of optimizer `state_dict`s, keyed by optimizer name).
+Each checkpoint is a directory `step-NNNNNN/` holding `model.safetensors` (safetensors keeps one name of tensors that
+share storage, such as tied embeddings) and `optimizer.pt` (`torch.save` of a dict of optimizer `state_dict`s, keyed
+by optimizer name).
 Batches come from a generator seeded by `(seed, step)`, so a step's batch does not depend on the steps before it.
 """
 
@@ -16,6 +17,7 @@ from typing import TYPE_CHECKING, Literal
 import numpy as np
 from pydantic import Field, NonNegativeFloat, PositiveFloat, PositiveInt, model_validator
 
+from jabara.formats.safetensors import read_safetensors
 from jabara_experiments.common.config import Frozen
 from jabara_experiments.common.environment import Device, run_environment
 from jabara_experiments.common.results import RunResult, finished, run_key, write_result
@@ -86,14 +88,14 @@ class Checkpoint(Frozen):
 
 
 class TrainResult(RunResult):
-    """`loss[i]` is the mean token loss of the batch of step `i + 1`, before that step's update. `tied_aliases` are
-    `state_dict` names that share storage with an earlier name and are therefore absent from `model.safetensors`.
+    """`loss[i]` is the mean token loss of the batch of step `i + 1`, before that step's update. `unsaved_names` are
+    the `state_dict` names absent from `model.safetensors`: names that share storage with a saved tensor.
     `optimizer_parameters` counts the parameter tensors of each optimizer."""
 
     config: TrainConfig
     dataset: DatasetRecord
     parameters: int
-    tied_aliases: list[str]
+    unsaved_names: list[str]
     optimizer_parameters: dict[str, int]
     loss: list[float]
     checkpoints: list[Checkpoint]
@@ -164,15 +166,8 @@ def build_optimizers(model: torch.nn.Module, cfg: TrainConfig) -> dict[str, torc
     }
 
 
-def _tied_aliases(model: torch.nn.Module) -> list[str]:
-    seen: set[tuple[int, int, tuple[int, ...]]] = set()
-    aliases = []
-    for name, t in model.state_dict().items():
-        key = (t.untyped_storage().data_ptr(), t.storage_offset(), tuple(t.shape))
-        if key in seen:
-            aliases.append(name)
-        seen.add(key)
-    return aliases
+def _saved_names(out_dir: Path, step: int) -> set[str]:
+    return {r.meta.name for r in read_safetensors(checkpoint_dir(out_dir, step) / MODEL_FILE)[1]}
 
 
 def _save(model: torch.nn.Module, opts: dict[str, torch.optim.Optimizer], out: Path) -> list[CheckpointFile]:
@@ -245,7 +240,7 @@ def run_train(cfg: TrainConfig) -> TrainResult:
         config=cfg,
         dataset=dataset,
         parameters=sum(p.numel() for p in params),
-        tied_aliases=_tied_aliases(model),
+        unsaved_names=sorted(set(model.state_dict()) - _saved_names(cfg.out_dir, cfg.save_steps[0])),
         optimizer_parameters={n: sum(len(g["params"]) for g in o.param_groups) for n, o in opts.items()},
         loss=losses,
         checkpoints=checkpoints,

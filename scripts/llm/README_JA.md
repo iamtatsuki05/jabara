@@ -33,7 +33,7 @@ uv run python scripts/llm/train/run_train.py config/llm/train/run_train/smollm2_
 - `loss`: ステップごとに一つ。そのステップの更新前に計算した、バッチ内の予測トークンに対する交差エントロピーの平均（単位は nat）。
 - `dataset`: テキストの URL、SHA-256、バイト数、トークン数。
 - `parameters`: 重複を除いたパラメータの要素数（共有された埋め込みは一度だけ数える）。
-  `tied_aliases`: 他の名前と記憶領域を共有しているため `model.safetensors` に入らない `state_dict` の名前。
+  `unsaved_names`: `model.safetensors` に入らなかった `state_dict` の名前。safetensors は記憶領域を共有するテンソルについて名前を一つだけ残すからである。
 - `checkpoints`: 保存したステップごとの、各ファイルのバイト数と SHA-256。
 
 `train.json` が同じ `run_key` を記録し、そこに並ぶチェックポイントファイルがすべて記録どおりの SHA-256 で存在すれば、実行を省く。
