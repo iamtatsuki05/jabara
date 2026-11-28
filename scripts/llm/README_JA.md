@@ -15,9 +15,11 @@
 | バリアント | デバイス | 内容 |
 |---|---|---|
 | `smoke_cpu`、`smoke_cpu_muon` | CPU | SmolLM2 のトークナイザと乱数で初期化した 2 層のモデル、AdamW または Muon、6 ステップ、チェックポイント 3 個。四つの段階で最適化手法ごとに約 1 分 |
-| `smollm2_135m_adamw`、`smollm2_135m_muon` | CUDA | 論文の実行。研究室クラスタの GPU 1 枚（RTX 3090）で行う |
+| `smollm2_135m_adamw`、`smollm2_135m_muon` | CUDA | 論文の SmolLM2-135M の実行。四つの段階をすべて行う。研究室クラスタの GPU 1 枚（RTX 3090）で行う |
+| `smollm2_360m_adamw`、`qwen2_5_0_5b_adamw` | CUDA | 論文で使う大きい方の二つのモデルの実行。`train` と `compare` だけを行う（`resume` と `overhead` の設定はない）。同じ GPU で行う |
 
-レポートの設定は実行の組ごとに一つある。`smoke_cpu`（スモーク用の二つの実行）と `smollm2_135m`（論文用の二つの実行）である。
+レポートの設定は実行の組ごとに一つある。`smoke_cpu`（スモーク用の二つの実行）、`smollm2_135m`（SmolLM2-135M の二つの実行）、
+`paper`（論文用の四つの実行すべて）である。
 
 ```bash
 for v in smoke_cpu smoke_cpu_muon; do
@@ -33,6 +35,73 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smok
 レポートは異なるコミットの結果を受け付けない。一方、コミットは各段階の `run_key` に含まれない。結果ファイルがすでにある段階は
 新しいコミットでも実行し直さないので、その結果は古いコミットのままになる。別のコミットで論文用の実行をやり直すときは、
 先に出力ディレクトリを消す（または新しいディレクトリを選ぶ）。
+
+### 論文の実行
+
+| モデル | パラメータ数 | Hub のリビジョン | ライセンス | 最適化手法 | 段階 |
+|---|---|---|---|---|---|
+| `HuggingFaceTB/SmolLM2-135M` | 134.5 M | `93efa2f097d58c2a74874c7e644dbc9b0cee75a2` | Apache-2.0 | AdamW、Muon | train、compare、resume、overhead |
+| `HuggingFaceTB/SmolLM2-360M` | 361.8 M | `f8027fd0eaeea54caa13c31d31b9fdc459c38b49` | Apache-2.0 | AdamW | train、compare |
+| `Qwen/Qwen2.5-0.5B` | 494.0 M | `060db6499f32faf8b98477b0a26969ef7d8b9987` | Apache-2.0 | AdamW | train、compare |
+
+135M のパラメータ数は試行で得た `train.json` の `parameters` で、ほかの二つは同じ試行の `model.safetensors` のバイト数 / 4 である
+（レポートは各 `train.json` の `parameters` の正確な値を出力する）。ライセンスはモデルカードに書かれたものである。
+三つの設定は同じ条件で学習する。150 ステップ、等間隔に 3 回保存、系列長 256、バッチサイズ 8、学習率 1e-4、
+重み減衰 0.01、勾配ノルムのクリップ 1.0、シード 0、FP32、CUDA である。三つが `model`、`revision`、`out_dir`（Muon では
+`optimizer` も）以外で異ならないことは、テストで固定している。大きい二つのモデルは GPU 時間とディスクを抑えるため、
+`train` と `compare` だけを行う。
+
+実行する順にコマンドを並べる。リポジトリのルートで実行し、先に `JABARA_LOCAL_SCRATCH` を設定する
+（[work_dir の選び方](#work_dir-の選び方)を参照）。
+
+```bash
+for v in smollm2_135m_adamw smollm2_135m_muon smollm2_360m_adamw qwen2_5_0_5b_adamw; do
+  uv run python scripts/llm/train/run_train.py config/llm/train/run_train/$v.json
+  uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/$v.json
+done
+for v in smollm2_135m_adamw smollm2_135m_muon; do
+  uv run python scripts/llm/resume/run_resume.py config/llm/resume/run_resume/$v.json
+  uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overhead/$v.json
+done
+uv run python scripts/llm/report/run_report.py config/llm/report/run_report/paper.json
+```
+
+論文用の実行ではコマンドラインの上書きを使わない。設定がコミット済みの設定ファイルと一致しない結果は、レポートが受け付けないからである。
+上書き（`--field=value`。段階の設定のどの項目でもよい）は、試行やスモーク用の実行に使う。
+
+マシンが満たすべき条件は次のとおり。
+
+- 作業ツリーは、一つのコミットにある git のチェックアウトで、`src`、`scripts`、`config`、`pyproject.toml`、`uv.lock` に未コミットの変更がない。
+  各段階は `git rev-parse HEAD` の結果と作業ツリーの変更の有無を記録し、レポートは変更のある作業ツリーと
+  異なるコミットの結果を受け付けない。ファイルのコピー（`git archive` や tar）にはコミットがない。別の git リポジトリの中に置いたコピーはそのリポジトリのコミットを
+  記録してしまうので、各段階は開始時に、リポジトリの最上位（`git rev-parse --show-toplevel`）が `src/jabara_experiments` と
+  `src/jabara` を含むルートであり、両方が記録するコミットで追跡されていなければエラーで止まる。git worktree は使える。
+  リポジトリに接続できないマシンへコミットを持ち込むには、そのコミットのブランチから bundle を作って転送し、
+  マシン上で clone してそのコミットをチェックアウトする。
+
+  ```bash
+  git branch paper-runs <commit> && git bundle create jabara.bundle paper-runs   # リポジトリのある側
+  git clone jabara.bundle jabara && cd jabara && git checkout -B main <commit>   # マシン上
+  ```
+
+  clone 時に「remote HEAD refers to nonexistent ref」という警告が出るが、その後の `git checkout -B` が成功すれば問題ない。
+
+- `JABARA_LOCAL_SCRATCH` は計算ノード自身のディスク（`df -T` が `ext4` や `xfs` を示す）にあるディレクトリを指す。
+  ネットワークファイルシステムやメモリ上のファイルシステム（`tmpfs`、`/dev/shm`）は使えない。overhead の段階は、
+  ネットワークファイルシステムでは cold のページキャッシュを拒否し、`tmpfs` も拒否する。
+  [work_dir の選び方](#work_dir-の選び方)を参照。`$TMPDIR` がそのようなディレクトリだとは決めつけない。
+  クラスタでは `$TMPDIR` がネットワークファイルシステムのことがあるので、`df -T` で確かめる。
+- 設定どおりのバッチサイズと系列長での GPU メモリは、24 GiB の GPU での試行で次のとおりだった。
+  SmolLM2-135M は 6.1 GiB、SmolLM2-360M は 11.1 GiB、Qwen2.5-0.5B は 14.9 GiB である。
+- `train` の出力のディスク容量は、1 回の実行で 3 回保存する場合、FP32 のチェックポイント 1 個は、SmolLM2-135M の AdamW で約 1.6 GB
+  （Muon では 1.2 GB）、SmolLM2-360M で 4.3 GB、Qwen2.5-0.5B で 5.9 GB である。1 回の実行では約 4.8 GB、3.6 GB、13 GB、18 GB になる。
+  `compare` と `overhead` はこれに加えて書き込む。
+- `compare` はコーデックの時間を測るので、ほかの処理がない状態のマシンで、どの実行も同じ数の物理コアで行う
+  （設定の `threads` は 8 で、レポートは `threads` の異なる実行を受け付けない）。試行では、`repeats=1`、8 コアで、
+  SmolLM2-135M の AdamW のチェックポイント 1 個あたり約 7 分かかった。論文の設定は `repeats=3` で、時間はチェックポイントの大きさに応じて
+  増える（360M と 0.5B のチェックポイントは、135M の AdamW のものの 2.7 倍と 3.7 倍である）。
+- CUDA での学習は、研究室クラスタの GPU でビット単位に再現できる。試行では SmolLM2-135M を 30 ステップ、AdamW と Muon で 2 回ずつ行い、
+  損失もすべての保存時点のチェックポイントの SHA-256 も一致した。
 
 ## train/run_train.py
 
@@ -60,7 +129,7 @@ uv run python scripts/llm/train/run_train.py config/llm/train/run_train/smollm2_
   `CUBLAS_WORKSPACE_CONFIG=:4096:8`、`cudnn.benchmark = False`、`cudnn.deterministic = True`、FP32 行列積の精度 `highest`）を設定し、
   それぞれを GPU 名とドライバのバージョンとともに `environment` に記録する。`expected_bit_reproducible` はすべてが有効だったときだけ真になる。
   そのとき、同じ GPU の型番、ドライバ、ライブラリのバージョンなら同一のファイルになるはずだが、
-  まだ確かめていない。論文の数値をこれに頼る前に、クラスタで確認すること。
+  研究室クラスタの GPU での SmolLM2-135M の 30 ステップの実行（AdamW と Muon）では、これを確認した。
 - MPS（`--device=mps`）: 二回の実行は数ステップで食い違う。チェックポイントも、そこから求めるすべての数値も実行ごとに変わるので、
   試しに動かすときだけ使う。
 
@@ -305,8 +374,8 @@ uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overh
 `overhead.json` は `out_dir` に、段階が時間を測るチェックポイントは `work_dir` に書き、`storage` は後者を記述する。
 `work_dir` の中の `$NAME` と `${NAME}` は環境変数で置き換え、未設定または空の変数は拒否する。論文用の設定は `work_dir` を
 `${JABARA_LOCAL_SCRATCH}/jabara/overhead/<設定名>` とするので、`JABARA_LOCAL_SCRATCH` を設定するまで実行できない。
-既定値はない。クラスタでは、計算ノード自身のディスク上のディレクトリを選ぶ。ジョブのローカルスクラッチ（Slurm のジョブ内では
-`$TMPDIR` や `/local` であることが多い。名前はサイトの文書にある）がそれにあたる。ホームやプロジェクトのディレクトリは
+既定値はない。クラスタでは、計算ノード自身のディスク上のディレクトリを選ぶ。ジョブのローカルスクラッチ（場所はサイトの文書にある）がそれにあたる。
+`$TMPDIR` がそのディレクトリとは限らない。クラスタではネットワークファイルシステムのことがあるので、`df -T` がローカルの種類を示すときだけ使う。ホームやプロジェクトのディレクトリは
 たいてい NFS か Lustre である。計算ノード上で `df -T <dir>`（または `findmnt -T <dir>`）を実行して確かめる。種類が
 ローカルデバイス上の `ext4` や `xfs` などであればよく、`nfs`、`lustre`、`tmpfs`、`fuse.*` は使わない。`tmpfs` のページは
 捨てられないので、残存率の検査で拒否される。スモーク用の設定は `data/outputs/` の下に書き、`warm` だけを測る。
@@ -314,14 +383,19 @@ uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overh
 ## report/run_report.py
 
 ```bash
-uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smollm2_135m.json
+uv run python scripts/llm/report/run_report.py config/llm/report/run_report/paper.json
 ```
 
-設定に並べたすべての実行について四つの段階を終えてから実行する。このスクリプトは何も計測しない。結果ファイルを検証し、
+設定に並べたすべての実行について、並べた段階をすべて終えてから実行する。このスクリプトは何も計測しない。結果ファイルを検証し、
 論文に載るすべての数値をそこから計算し、各数値がどの結果フィールドに由来するかと合わせて書き出す。設定の項目は次のとおり。
 
-- `runs`: 学習の実行ごとに、`train.json`、`compare.json`、`resume.json`、`overhead.json` のあるディレクトリ。
-  最初の実行のモデルを主モデルとする。どのモデルにも AdamW の実行と Muon の実行が一つずつ必要である。
+- `runs`: 学習の実行ごとに、`train.json` と `compare.json` のあるディレクトリと、その段階を持つ実行では `resume.json` と
+  `overhead.json` のあるディレクトリ（ディレクトリを省いた実行は、その段階を持たないと宣言したことになる。
+  並べた段階には結果が必要である）。最初の実行のモデルを主モデルとする。主モデルには AdamW の実行と Muon の実行が
+  一つずつ必要で、どちらも四つの段階をすべて持つ。ほかのモデルは最適化手法ごとに実行が高々一つで、その実行は
+  `train` と `compare` だけを並べてよい。`resume` と `overhead` に由来するキー（`resume-*`、`quant-resume-*`、`save-*`、
+  `load-*`、`overhead-*`）は、その段階を持つ実行から計算する。表と `pooled` のキー（`setup-*`、`ratio-*` など）は、
+  並べたすべての実行を対象にする。
 - `quant_resume_codec`: 論文の非可逆な再開の文で名前を挙げる量子化器。量子化器は二つとも報告する。
 - `page_cache`: どの `overhead.json` も読み込みの標本を持つべきページキャッシュの状態。多くても少なくてもいけない。
   `warm` を必ず含める。論文用は `["warm", "cold"]`、スモーク用は `["warm"]` である。Linux 以外ではページを捨てられないからである。
@@ -374,7 +448,8 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smol
   `JABARA_LOCAL_SCRATCH` が要る。
 - 段階がその実行のものとは別の `train.json` を読んだ。または再開の段階が、`quant8-linear/1` と `quant8-log/1` 以外の
   コーデックを、`adam_m` と `adam_v`（Muon では `momentum` も）以外のロールにかけた。
-- あるモデルに AdamW か Muon の実行がない。二つの実行のディレクトリ名が同じである。二つのモデルの名前が同じである。
+- 主モデルに AdamW か Muon の実行がない、または主モデルの実行に `resume` か `overhead` がない。あるモデルに同じ最適化手法の実行が二つある。
+  二つの実行のディレクトリ名が同じである。二つのモデルの名前が同じである。
 - `overhead.json` が `page_cache` と異なるページキャッシュの状態の読み込みの標本を持つ。
 - 比較の段階どうしで、スレッド数（overhead の段階の `attach` のものを含む）、反復回数、CPU のモデルや数が異なる。
   この場合、秒数を一つの表に合算できない。
@@ -420,7 +495,7 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smol
 | `setup-threads` | `numbers.tex` | global | threads | `count` | Thread count of every jabara bench comparison (BenchReport.environment.threads of every section of every compare.json) and of attach in the save and load measurement (OverheadConfig.threads). The report refuses when they differ. |
 | `setup-repeats` | `numbers.tex` | global | count | `count` | Timed passes per row of every jabara bench comparison (BenchReport.environment.repeats of every section). The report refuses when they differ. |
 | `setup-cpu` | `numbers.tex` | global, comparison machine | text | `text` | CPU model and logical CPU count of the machine that ran the comparisons (RunEnvironment.cpu_model and cpu_count of every compare.json, and BenchEnvironment.cpu_model and cpu_count of every section). The report refuses when they differ or the model is unknown. Amended: os.cpu_count() counts logical CPUs, so the value says logical CPUs, not cores. |
-| `setup-commit` | `numbers-extra.tex` | global | text | `text` | Git commit of the code that produced every result the report reads (RunEnvironment.git_commit of train.json, compare.json, resume.json and overhead.json of every run, each from a clean tree). The report refuses when they disagree or the repository lacks the commit. |
+| `setup-commit` | `numbers-extra.tex` | global | text | `text` | Git commit of the code that produced every result the report reads (RunEnvironment.git_commit of every stage that every run lists, each from a clean tree: train.json, compare.json, resume.json and overhead.json, and a run that lists train and compare only contributes those two). The report refuses when they disagree or the repository lacks the commit. |
 | `overhead-cpu` | `numbers-extra.tex` | global, overhead machine | text | `text` | CPU model and logical CPU count of the machine that ran the save and load measurement (RunEnvironment.cpu_model and cpu_count of every overhead.json). The report refuses when the overhead results differ or the model is unknown. It need not equal setup-cpu: the overhead stage runs on the machine of the training device. |
 | `overhead-device` | `numbers-extra.tex` | global, overhead machine | text | `text` | Device the overhead stage trained and restored on, with the GPU name for cuda (RunEnvironment.device and device_name of every overhead.json). The report refuses when the overhead results differ. |
 | `overhead-filesystem` | `numbers-extra.tex` | global, overhead machine | text | `text` | File system type of the storage the overhead stage saved to and loaded from (Storage.filesystem of every overhead.json). The report refuses when the overhead results differ. |
@@ -498,7 +573,7 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smol
 論文へ: `.tex` ファイルを論文の `generated/` ディレクトリにコピーし、そこで論文のチェッカーを実行する。
 
 ```bash
-cp data/outputs/llm/report/smollm2_135m/generated/*.tex <paper>/generated/
+cp data/outputs/llm/report/paper/generated/*.tex <paper>/generated/
 python3 <paper>/scripts/check_numbers.py
 ```
 
@@ -517,7 +592,7 @@ python3 <paper>/scripts/check_numbers.py
 コピーしたファイルを検査する。
 
 ```bash
-cp data/outputs/llm/report/smollm2_135m/site/data/*.json web/public/data/
+cp data/outputs/llm/report/paper/site/data/*.json web/public/data/
 uv run pytest tests/web
 ```
 

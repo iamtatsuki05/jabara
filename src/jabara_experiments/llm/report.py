@@ -351,17 +351,27 @@ JAPANESE = Words(
 
 
 class RunDirs(Frozen):
+    """The result directories of one run. A run that lists no `resume` or no `overhead` directory declares that it
+    has no such stage; a listed stage must have its result."""
+
     train: Path = Field(description="Directory of the run's train.json.")
     compare: Path = Field(description="Directory of its compare.json.")
-    resume: Path = Field(description="Directory of its resume.json.")
-    overhead: Path = Field(description="Directory of its overhead.json.")
+    resume: Path | None = Field(default=None, description="Directory of its resume.json; omit for no resume stage.")
+    overhead: Path | None = Field(
+        default=None, description="Directory of its overhead.json; omit for no overhead stage."
+    )
+
+    def stages(self) -> tuple[Stage, ...]:
+        """The stages this run declares, in pipeline order."""
+        return tuple(s for s in MODELS if getattr(self, s) is not None)
 
 
 class ReportConfig(Frozen):
     runs: list[RunDirs] = Field(
         min_length=1,
         description="The result directories of every training run the paper reports. The first run's model is the "
-        "primary model; every model needs one AdamW and one Muon run.",
+        "primary model: it needs one AdamW and one Muon run, each with all four stages. Another model needs at most "
+        "one run per optimizer, and each of its runs may list only train and compare.",
     )
     quant_resume_codec: str = Field(description="The lossy codec the paper's quant-resume sentence names.")
     page_cache: list[PageCache] = Field(
@@ -386,10 +396,10 @@ class ReportConfig(Frozen):
 
 @dataclass(frozen=True)
 class Run:
-    """The validated results of one training run: the four result files, their paths as the report config gives them
-    (for messages) and relative to the report's output directory (`shown`, for the files it writes), their SHA-256,
-    and the committed config file each result's config equals (filled in by `load_runs` once the results agree on
-    their commit)."""
+    """The validated results of one training run: the result files of the stages it declares (`resume` and `overhead`
+    are `None` for a stage it does not), their paths as the report config gives them (for messages) and relative to
+    the report's output directory (`shown`, for the files it writes), their SHA-256, and the committed config file
+    each result's config equals (filled in by `load_runs` once the results agree on their commit)."""
 
     name: str
     paths: dict[Stage, Path]
@@ -397,13 +407,25 @@ class Run:
     sha256: dict[Stage, str]
     train: TrainResult
     compare: CompareResult
-    resume: ResumeResult
-    overhead: OverheadResult
+    resume: ResumeResult | None
+    overhead: OverheadResult | None
     configs: dict[Stage, str] | None = None
 
     def result(self, stage: Stage) -> RunResult:
         result: RunResult = getattr(self, stage)
         return result
+
+    @property
+    def resumed(self) -> ResumeResult:
+        """The resume result, for a key that `compute_keys` computes only for runs that have one."""
+        assert self.resume is not None
+        return self.resume
+
+    @property
+    def measured(self) -> OverheadResult:
+        """The overhead result, for a key that `compute_keys` computes only for runs that have one."""
+        assert self.overhead is not None
+        return self.overhead
 
     @property
     def optimizer(self) -> Optimizer:
@@ -472,15 +494,17 @@ def _read(stage: Stage, directory: Path, problems: list[str]) -> RunResult | Non
 
 
 def _chain(run_dirs: RunDirs, results: dict[Stage, RunResult], problems: list[str]) -> None:
-    """Each stage read this run's train.json, as it is now, and the resume stage ran the configured codecs."""
+    """Each declared stage read this run's train.json, as it is now, and the resume stage ran the configured codecs."""
     train_path = run_dirs.train / "train.json"
-    for stage in ("compare", "resume", "overhead"):
+    for stage in run_dirs.stages()[1:]:
         result = results[stage]
         assert isinstance(result, (CompareResult, ResumeResult, OverheadResult))
         if result.config.train_result.resolve() != train_path.resolve():
             problems.append(
                 f"{getattr(run_dirs, stage) / f'{stage}.json'}: reads {result.config.train_result}, not {train_path}"
             )
+    if run_dirs.resume is None:
+        return
     resumed = results["resume"]
     assert isinstance(resumed, ResumeResult)
     optimizer = resumed.train.config.optimizer
@@ -504,7 +528,7 @@ def _location_problems(cfg: ReportConfig) -> list[str]:
     private = {getpass.getuser(), Path.home().name}
     problems = []
     for run_dirs in cfg.runs:
-        for stage in MODELS:
+        for stage in run_dirs.stages():
             directory = getattr(run_dirs, stage)
             shown = relative_to_output(directory, cfg)
             if private & set(Path(shown).parts):
@@ -522,15 +546,18 @@ def load_runs(cfg: ReportConfig) -> list[Run]:
     problems = _location_problems(cfg)
     runs = []
     for run_dirs in cfg.runs:
-        results = {stage: _read(stage, getattr(run_dirs, stage), problems) for stage in MODELS}
+        stages = run_dirs.stages()
+        results = {stage: _read(stage, getattr(run_dirs, stage), problems) for stage in stages}
         if any(r is None for r in results.values()):
             continue
         done = {stage: r for stage, r in results.items() if r is not None}
         _chain(run_dirs, done, problems)
-        paths: dict[Stage, Path] = {s: getattr(run_dirs, s) / f"{s}.json" for s in MODELS}
-        train, compared, resumed, measured = (done[s] for s in MODELS)
+        paths: dict[Stage, Path] = {s: getattr(run_dirs, s) / f"{s}.json" for s in stages}
+        train, compared = done["train"], done["compare"]
+        resumed, measured = done.get("resume"), done.get("overhead")
         assert isinstance(train, TrainResult) and isinstance(compared, CompareResult)
-        assert isinstance(resumed, ResumeResult) and isinstance(measured, OverheadResult)
+        assert resumed is None or isinstance(resumed, ResumeResult)
+        assert measured is None or isinstance(measured, OverheadResult)
         runs.append(
             Run(
                 name=run_dirs.train.name,
@@ -559,18 +586,33 @@ def _run_list_problems(cfg: ReportConfig, runs: list[Run]) -> list[str]:
     names = [r.name for r in runs]
     if len(set(names)) != len(names):
         problems.append(f"report config: two runs share a train directory name: {names}")
+    primary = runs[0].model
     for model, of_model in _by_model(runs).items():
         optimizers = sorted(r.optimizer for r in of_model)
-        if optimizers != ["adamw", "muon"]:
+        paths = [str(r.paths["train"]) for r in of_model]
+        if model == primary and optimizers != ["adamw", "muon"]:
             problems.append(
-                f"report config: model {model} has runs {[str(r.paths['train']) for r in of_model]} with optimizers "
-                f"{optimizers}; every model needs one adamw run and one muon run"
+                f"report config: model {model} has runs {paths} with optimizers {optimizers}; the primary model (the "
+                "first run's) needs one adamw run and one muon run"
             )
+        elif len(set(optimizers)) != len(optimizers):
+            problems.append(
+                f"report config: model {model} has runs {paths} with optimizers {optimizers}; a model needs at most "
+                "one run per optimizer"
+            )
+        if model == primary:
+            problems += [
+                f"report config: the run {r.paths['train']} of the primary model lists no {stage} directory; the "
+                "primary model's runs need all four stages"
+                for r in of_model
+                for stage in ("resume", "overhead")
+                if stage not in r.paths
+            ]
     slugs = {r.model_slug: r.model for r in runs}
     if len(slugs) != len(_by_model(runs)):
         problems.append(f"report config: two models share a name: {sorted(slugs)}")
-    for r in runs:
-        states = sorted({s.page_cache for s in r.overhead.loads})
+    for r in (r for r in runs if r.overhead is not None):
+        states = sorted({s.page_cache for s in r.measured.loads})
         if states != sorted(cfg.page_cache):
             problems.append(
                 f"{r.paths['overhead']}: load samples in the page cache states {states}; the report config declares "
@@ -584,7 +626,7 @@ def _commit_problems(runs: list[Run]) -> list[str]:
     commit whose extension table it reads."""
     by_commit: dict[str, list[str]] = {}
     for r in runs:
-        for stage in MODELS:
+        for stage in r.paths:
             by_commit.setdefault(r.result(stage).environment.git_commit, []).append(str(r.paths[stage]))
     if len(by_commit) > 1:
         detail = "; ".join(f"{commit} in {', '.join(paths)}" for commit, paths in by_commit.items())
@@ -631,7 +673,7 @@ def _with_configs(runs: list[Run], problems: list[str]) -> list[Run]:
     out = []
     for r in runs:
         matched: dict[Stage, str] = {}
-        for stage in MODELS:
+        for stage in r.paths:
             result = r.result(stage)
             assert isinstance(result, (TrainResult, CompareResult, ResumeResult, OverheadResult))
             recorded = result.config.model_dump(mode="json")
@@ -906,7 +948,7 @@ POOLED: dict[str, Callable[[list[Run]], Value]] = {
 
 
 def _diff(run: Run, framework: Literal["hf", "lightning"], name: str) -> LossDiff:
-    found = [d for d in getattr(run.resume, framework).diffs if d.run == name]
+    found = [d for d in getattr(run.resumed, framework).diffs if d.run == name]
     if len(found) != 1:
         raise ReportRefused(f"{run.paths['resume']}: {framework}.diffs has {len(found)} entries for run {name}")
     return found[0]
@@ -948,7 +990,7 @@ def _lossy(run: Run, codec: str, field: Literal["max_abs", "final_abs"]) -> Valu
 
 
 def _restored(run: Run, framework: Literal["hf", "lightning"], field: Literal["identical", "tensors"]) -> Value:
-    found = [r for r in getattr(run.resume, framework).runs if r.name == "jabara"]
+    found = [r for r in getattr(run.resumed, framework).runs if r.name == "jabara"]
     if len(found) != 1:
         raise ReportRefused(f"{run.paths['resume']}: {framework}.runs has {len(found)} runs named jabara")
     restored = found[0].restored_state
@@ -957,7 +999,7 @@ def _restored(run: Run, framework: Literal["hf", "lightning"], field: Literal["i
 
 
 def _archive_error(run: Run, codec: str, role: str) -> Value:
-    (ckpt,) = (c for c in run.resume.hf.checkpoints if c.arm == codec)
+    (ckpt,) = (c for c in run.resumed.hf.checkpoints if c.arm == codec)
     errors = [a.max_abs_err for a in ckpt.archives if a.role == role]
     if len(errors) != 1 or errors[0] is None:
         raise ReportRefused(f"{run.paths['resume']}: hf checkpoint {codec} records no error for role {role}")
@@ -975,11 +1017,11 @@ def _mean(run: Run, field: str, samples: list[float]) -> Value:
 
 def _save(run: Run, arm: Literal["plain", "jabara"], durable: bool) -> Value:
     field = "save_durable_seconds" if durable else "save_blocking_seconds"
-    return _mean(run, f"{field}.{arm}", getattr(run.overhead, field)[arm].samples)
+    return _mean(run, f"{field}.{arm}", getattr(run.measured, field)[arm].samples)
 
 
 def _load(run: Run, arm: Literal["plain", "jabara"], state: PageCache) -> Value:
-    return _mean(run, f"load_seconds.{state}.{arm}", run.overhead.load_seconds[state][arm].samples)
+    return _mean(run, f"load_seconds.{state}.{arm}", run.measured.load_seconds[state][arm].samples)
 
 
 def _quant_codec(run: Run, field: Literal["max_abs", "final_abs"], cfg: ReportConfig) -> Value:
@@ -988,7 +1030,7 @@ def _quant_codec(run: Run, field: Literal["max_abs", "final_abs"], cfg: ReportCo
 
 RUN: dict[str, Callable[..., Value]] = {
     "resume-steps": lambda run: Value(
-        run.resume.config.resume_steps, "config.resume_steps", (f"{run.shown['resume']}: config.resume_steps",)
+        run.resumed.config.resume_steps, "config.resume_steps", (f"{run.shown['resume']}: config.resume_steps",)
     ),
     "resume-maxdiff-hf": partial(_lossless, framework="hf", name="jabara", field="max_abs"),
     "resume-maxdiff-lightning": partial(_lossless, framework="lightning", name="jabara", field="max_abs"),
@@ -1015,7 +1057,7 @@ RUN: dict[str, Callable[..., Value]] = {
     "quant-resume-err-adam-v-log": partial(_archive_error, codec="quant8-log/1", role="adam_v"),
     "quant-resume-err-momentum-log": partial(_archive_error, codec="quant8-log/1", role="momentum"),
     "save-checkpoint-gb": lambda run: Value(
-        Fraction(run.overhead.raw_tensor_bytes, 10**9),
+        Fraction(run.measured.raw_tensor_bytes, 10**9),
         "raw_tensor_bytes / 1e9",
         (f"{run.shown['overhead']}: raw_tensor_bytes",),
     ),
@@ -1028,6 +1070,18 @@ RUN: dict[str, Callable[..., Value]] = {
     "load-seconds-plain-cold": partial(_load, arm="plain", state="cold"),
     "load-seconds-jabara-cold": partial(_load, arm="jabara", state="cold"),
 }
+
+
+# The stage whose result a run key is computed from; a run without that stage has no such key.
+def _run_stage(key: str) -> Stage:
+    if key.startswith(("save-", "load-")):
+        return "overhead"
+    if key.startswith(("resume-", "quant-resume-")):
+        return "resume"
+    raise ValueError(f"run key {key} starts with none of save-, load-, resume-, quant-resume-: name its stage")
+
+
+RUN_STAGE: dict[str, Stage] = {k: _run_stage(k) for k in RUN}
 # Run keys that also read the report config.
 NEEDS_CONFIG = {"quant-resume-loss-diff", "quant-resume-loss-finaldiff"}
 
@@ -1044,16 +1098,21 @@ def _sections(ctx: Context) -> list[tuple[Any, str]]:
     ]
 
 
+def _with_overhead(ctx: Context) -> list[Run]:
+    """The runs that have an overhead result: the overhead machine's keys read these only."""
+    return [r for r in ctx.runs if r.overhead is not None]
+
+
 def _threads(ctx: Context) -> Value:
     values = [(env.threads, where) for env, where in _sections(ctx)]
     values += [(r.compare.config.threads, f"{r.paths['compare']} config") for r in ctx.runs]
-    values += [(r.overhead.config.threads, f"{r.paths['overhead']} config") for r in ctx.runs]
+    values += [(r.measured.config.threads, f"{r.paths['overhead']} config") for r in _with_overhead(ctx)]
     fields = sum(
         (
             (
                 f"{r.shown['compare']}: checkpoints[*].sections[*].report.environment.threads",
                 f"{r.shown['compare']}: config.threads",
-                f"{r.shown['overhead']}: config.threads",
+                *((f"{r.shown['overhead']}: config.threads",) if r.overhead is not None else ()),
             )
             for r in ctx.runs
         ),
@@ -1093,36 +1152,36 @@ def _cpu(ctx: Context, words: Words = ENGLISH) -> Value:
 
 def _overhead_cpu(ctx: Context) -> Value:
     values = [
-        ((r.overhead.environment.cpu_model, r.overhead.environment.cpu_count), str(r.paths["overhead"]))
-        for r in ctx.runs
+        ((r.measured.environment.cpu_model, r.measured.environment.cpu_count), str(r.paths["overhead"]))
+        for r in _with_overhead(ctx)
     ]
     model, count = one(values, "CPU models and counts of the overhead measurements")
     if model is None or count is None:
         raise ReportRefused(
-            f"{', '.join(str(r.paths['overhead']) for r in ctx.runs)}: the CPU model or count is unknown"
+            f"{', '.join(str(r.paths['overhead']) for r in _with_overhead(ctx))}: the CPU model or count is unknown"
         )
-    fields = tuple(f"{r.shown['overhead']}: environment.{{cpu_model,cpu_count}}" for r in ctx.runs)
+    fields = tuple(f"{r.shown['overhead']}: environment.{{cpu_model,cpu_count}}" for r in _with_overhead(ctx))
     return Value(f"{model} ({count} logical CPUs)", "cpu_model (cpu_count logical CPUs)", fields)
 
 
 def _overhead_device(ctx: Context) -> Value:
     values = [
-        ((r.overhead.environment.device, r.overhead.environment.device_name), str(r.paths["overhead"]))
-        for r in ctx.runs
+        ((r.measured.environment.device, r.measured.environment.device_name), str(r.paths["overhead"]))
+        for r in _with_overhead(ctx)
     ]
     device, name = one(values, "devices of the overhead measurements")
-    fields = tuple(f"{r.shown['overhead']}: environment.{{device,device_name}}" for r in ctx.runs)
+    fields = tuple(f"{r.shown['overhead']}: environment.{{device,device_name}}" for r in _with_overhead(ctx))
     return Value(device if name is None else f"{device} ({name})", "device (device_name)", fields)
 
 
 def _overhead_filesystem(ctx: Context) -> Value:
-    values = [(r.overhead.storage.filesystem, str(r.paths["overhead"])) for r in ctx.runs]
-    fields = tuple(f"{r.shown['overhead']}: storage.filesystem" for r in ctx.runs)
+    values = [(r.measured.storage.filesystem, str(r.paths["overhead"])) for r in _with_overhead(ctx)]
+    fields = tuple(f"{r.shown['overhead']}: storage.filesystem" for r in _with_overhead(ctx))
     return Value(one(values, "file systems of the overhead measurements"), "storage.filesystem", fields)
 
 
 def _commit(ctx: Context) -> Value:
-    fields = tuple(f"{r.shown[s]}: environment.git_commit" for r in ctx.runs for s in MODELS)
+    fields = tuple(f"{r.shown[s]}: environment.git_commit" for r in ctx.runs for s in r.paths)
     return Value(measured_commit(ctx.runs), "the one git commit of every result", fields)
 
 
@@ -1294,15 +1353,22 @@ def compute_keys(spec: ReportSpec, runs: list[Run], cfg: ReportConfig) -> list[K
                     out.append(_key(k, f"{k.key}-{of_model[0].model_slug}", POOLED[k.key](of_model), note))
         else:
             compute = RUN[k.key]
+            stage = RUN_STAGE[k.key]
             extra = {"cfg": cfg} if k.key in NEEDS_CONFIG else {}
             for optimizer in k.optimizers:
                 name = k.key if optimizer == "adamw" else f"{k.key}-muon"
-                note = "" if optimizer == "adamw" else " From the Muon run instead of the AdamW run."
                 (run,) = (r for r in primary if r.optimizer == optimizer)
+                note = "" if optimizer == "adamw" else " From the Muon run instead of the AdamW run."
+                if several:
+                    note = f" From the {OPTIMIZER_NAMES[optimizer]} run of {run.model_name}, the primary model."
                 out.append(_key(k, name, compute(run, **extra), note))
                 if several:
                     for of_model in models.values():
-                        (run,) = (r for r in of_model if r.optimizer == optimizer)
+                        # A model without a run of this optimizer, or whose run lacks the key's stage, has no copy.
+                        found = [r for r in of_model if r.optimizer == optimizer and stage in r.paths]
+                        if not found:
+                            continue
+                        (run,) = found
                         model_note = f" From the {OPTIMIZER_NAMES[optimizer]} run of {run.model_name}."
                         out.append(_key(k, f"{name}-{run.model_slug}", compute(run, **extra), model_note))
     names = [k.key for k in out]
@@ -1350,13 +1416,8 @@ def compute_tables(spec: ReportSpec, runs: list[Run]) -> list[Table]:
 def _sources(runs: list[Run]) -> list[Source]:
     out = []
     for r in runs:
-        results: list[tuple[Stage, RunResult]] = [
-            ("train", r.train),
-            ("compare", r.compare),
-            ("resume", r.resume),
-            ("overhead", r.overhead),
-        ]
-        for stage, result in results:
+        for stage in r.paths:
+            result = r.result(stage)
             env = result.environment
             out.append(
                 Source(
@@ -1399,7 +1460,7 @@ def build(cfg: ReportConfig, spec: ReportSpec | None = None) -> tuple[Report, li
         spec=spec.source,
         conventions=spec.conventions,
         config=ConfigRecord(
-            runs=[{s: relative_to_output(getattr(d, s), cfg) for s in MODELS} for d in cfg.runs],
+            runs=[{s: relative_to_output(getattr(d, s), cfg) for s in d.stages()} for d in cfg.runs],
             quant_resume_codec=cfg.quant_resume_codec,
             page_cache=cfg.page_cache,
         ),

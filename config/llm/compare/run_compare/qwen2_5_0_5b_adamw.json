@@ -1,0 +1,7 @@
+{
+  "train_result": "data/outputs/llm/train/qwen2_5_0_5b_adamw/train.json",
+  "out_dir": "data/outputs/llm/compare/qwen2_5_0_5b_adamw",
+  "threads": 8,
+  "repeats": 3,
+  "zstd": "zstd"
+}

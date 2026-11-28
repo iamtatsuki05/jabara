@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -15,6 +16,7 @@ from jabara.bench import BenchReport, candidates_for
 from jabara.bench import compare as bench_compare
 from jabara.files import load_records
 from jabara.types import TensorMeta, TensorRecord
+from jabara_experiments.common import environment
 from jabara_experiments.common.environment import RunEnvironment
 from jabara_experiments.common.results import StaleResultError, read_result, sha256_file
 from jabara_experiments.llm import compare
@@ -513,3 +515,82 @@ def test_the_environment_records_the_cuda_determinism_switches() -> None:
     for switch, off in [*zip(switches, [False, True, None, "high"]), ("cudnn_deterministic", False)]:
         assert not expected_bit_reproducible(cuda.model_copy(update={switch: off})), switch
     assert not expected_bit_reproducible(cuda.model_copy(update={"device": "mps"}))
+
+
+def test_a_tree_that_is_not_a_git_checkout_is_refused_with_what_is_needed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A copy of the files (a `git archive`, a tarball) has no commit to record; no unknown commit is recorded."""
+    monkeypatch.setattr(environment, "REPO", tmp_path)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    with pytest.raises(
+        RuntimeError, match=rf"{tmp_path}: `git rev-parse --show-toplevel` failed.*git checkout of the repository"
+    ):
+        environment.run_environment("cpu", 0)
+
+
+def _git_in(cwd: Path, *args: str) -> None:
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t"}
+    env["GIT_COMMITTER_EMAIL"] = "t@t"
+    subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, check=True)
+
+
+def _copy_code(dest: Path) -> None:
+    """The experiment code and the library it measures, without the data or the git metadata."""
+    (dest / "src").mkdir(parents=True)
+    for package in ("jabara", "jabara_experiments"):
+        shutil.copytree(REPO / "src" / package, dest / "src" / package, ignore=shutil.ignore_patterns("__pycache__"))
+
+
+def _start_run_in(tree: Path) -> subprocess.CompletedProcess[str]:
+    """Start a run on the code of `tree`, as a stage does, in a fresh process that imports `tree/src`."""
+    code = (
+        "from jabara_experiments.common import environment\n"
+        "e = environment.run_environment('cpu', None)\n"
+        "print(environment.REPO, e.git_commit, e.git_dirty)\n"
+    )
+    env = {**os.environ, "PYTHONPATH": str(tree / "src")}
+    return subprocess.run([sys.executable, "-c", code], cwd=tree, env=env, capture_output=True, text=True, check=False)
+
+
+def test_a_copy_inside_another_repository_is_refused_at_start(tmp_path: Path) -> None:
+    """The outer repository's commit would be recorded with a clean flag for code it does not hold."""
+    outer = tmp_path / "outer"
+    outer.mkdir()
+    _git_in(outer, "init", "-q")
+    (outer / ".gitignore").write_text("copy/\n")
+    (outer / "notes.txt").write_text("x\n")
+    _git_in(outer, "add", ".")
+    _git_in(outer, "commit", "-q", "-m", "outer")
+    _copy_code(outer / "copy")
+    done = _start_run_in(outer / "copy")
+    assert done.returncode != 0
+    assert "working tree of the git repository whose commit is recorded" in done.stderr
+    assert str((outer / "copy").resolve()) in done.stderr and str(outer.resolve()) in done.stderr
+
+
+def test_a_copy_that_its_own_repository_does_not_track_is_refused_at_start(tmp_path: Path) -> None:
+    """Right top level, but the commit holds none of the code: the files are untracked there."""
+    tree = tmp_path / "tree"
+    _copy_code(tree)
+    _git_in(tree, "init", "-q")
+    (tree / "notes.txt").write_text("x\n")
+    _git_in(tree, "add", "notes.txt")
+    _git_in(tree, "commit", "-q", "-m", "notes only")
+    done = _start_run_in(tree)
+    assert done.returncode != 0
+    assert "tracked at that commit" in done.stderr
+
+
+def test_the_checkout_and_a_git_worktree_of_it_start(tmp_path: Path) -> None:
+    done = _start_run_in(REPO)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split()[0] == str(REPO.resolve())
+    worktree = tmp_path / "wt"
+    _git_in(REPO, "worktree", "add", "--detach", str(worktree), "HEAD")
+    try:
+        done = _start_run_in(worktree)
+    finally:
+        _git_in(REPO, "worktree", "remove", "--force", str(worktree))
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split()[0] == str(worktree.resolve())

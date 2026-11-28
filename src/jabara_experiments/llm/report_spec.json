@@ -90,7 +90,7 @@
       "in_paper": false,
       "unit": "text",
       "format": "text",
-      "definition": "Git commit of the code that produced every result the report reads (RunEnvironment.git_commit of train.json, compare.json, resume.json and overhead.json of every run, each from a clean tree). The report refuses when they disagree or the repository lacks the commit."
+      "definition": "Git commit of the code that produced every result the report reads (RunEnvironment.git_commit of every stage that every run lists, each from a clean tree: train.json, compare.json, resume.json and overhead.json, and a run that lists train and compare only contributes those two). The report refuses when they disagree or the repository lacks the commit."
     },
     {
       "key": "overhead-cpu",
