@@ -33,7 +33,7 @@
           <h2 id="h-load">1. Load the library</h2>
           <p id="load-text"></p>
           <p class="actions">
-            <button type="button" id="load" class="primary">Load the library</button>
+            <button type="button" id="load" class="primary" disabled>Load the library</button>
             <span id="load-status" class="status" role="status" aria-live="polite"></span>
           </p>
         </section>
@@ -44,9 +44,9 @@
             <legend class="sr-only">Checkpoint</legend>
           </fieldset>
           <p id="preset-note" class="notes-line"></p>
-          <div id="drop" class="drop">
+          <div id="drop" class="drop" hidden>
             <label for="file">Drop a <code>.safetensors</code> file here, or <span class="link-like">choose one</span></label>
-            <input type="file" id="file" accept=".safetensors" />
+            <input type="file" id="file" accept=".safetensors" disabled />
             <p class="notes-line" id="drop-note"></p>
           </div>
           <p id="file-error" class="error" role="alert"></p>

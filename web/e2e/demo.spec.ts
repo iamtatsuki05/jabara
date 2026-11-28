@@ -93,6 +93,24 @@ test('a dropped folder is named as unreadable', async ({ page }) => {
   await expect(page.locator('#file-error')).toContainText('could not read this file')
 })
 
+test('a click on Load while the page is still starting is not lost', async ({ page }) => {
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route('**/presets/presets.json', async (route) => {
+    await held
+    await route.continue()
+  })
+  await page.route('**/cdn.jsdelivr.net/**', (route) => route.abort())
+  await page.goto('/demo/', { waitUntil: 'domcontentloaded' })
+  const load = page.getByRole('button', { name: 'Load the library' })
+  await expect(load).toBeDisabled()
+  await expect(page.locator('#file')).toBeDisabled()
+  release()
+  await load.click()
+  // The blocked download proves the click started a load.
+  await expect(page.locator('#problem-title')).toContainText('Python runtime did not load')
+})
+
 test('blocking the runtime download shows a message and a way to retry', async ({ page }) => {
   await page.route('**/cdn.jsdelivr.net/**', (route) => route.abort())
   await page.goto('/demo/')
