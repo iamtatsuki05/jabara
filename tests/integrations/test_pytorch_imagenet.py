@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -105,20 +106,27 @@ def test_a_run_resumed_from_a_jabara_checkpoint_matches_one_resumed_from_a_plain
 ) -> None:
     first = {"plain": tmp_path / "plain1", "jabara": tmp_path / "jabara1"}
     processes = [
-        run(first["plain"], "--epochs", "1", arch=arch),
-        run(first["jabara"], "--epochs", "1", "--jabara", arch=arch),
+        run(first["plain"], "--epochs", "2", arch=arch),
+        run(first["jabara"], "--epochs", "2", "--jabara", arch=arch),
     ]
     for process, out in zip(processes, first.values()):
         wait(process, out)
 
+    # Resume from a directory that holds only the checkpoint, so a resume that reads model_best.pth.tar(.jbr), which
+    # is the file of epoch 1 or 2 depending on the run, finds nothing and trains from epoch 0.
+    resume = {}
+    for kind, name in (("plain", PLAIN[0]), ("jabara", PACKED[0])):
+        resume[kind] = tmp_path / f"{kind}-only" / name
+        resume[kind].parent.mkdir()
+        shutil.copyfile(first[kind] / name, resume[kind])
+
     second = {"plain": tmp_path / "plain2", "jabara": tmp_path / "jabara2"}
-    resume = {"plain": first["plain"] / PLAIN[0], "jabara": first["jabara"] / PACKED[0]}
     processes = [
-        run(second["plain"], "--epochs", "2", "--resume", str(resume["plain"]), arch=arch),
-        run(second["jabara"], "--epochs", "2", "--resume", str(resume["jabara"]), "--jabara", arch=arch),
+        run(second["plain"], "--epochs", "3", "--resume", str(resume["plain"]), arch=arch),
+        run(second["jabara"], "--epochs", "3", "--resume", str(resume["jabara"]), "--jabara", arch=arch),
     ]
     logs = [wait(process, out) for process, out in zip(processes, second.values())]
-    assert all("(epoch 1)" in log and "Epoch: [1]" in log and "Epoch: [0]" not in log for log in logs)
+    assert all("(epoch 2)" in log and "Epoch: [2]" in log and "Epoch: [1]" not in log for log in logs)
 
     # model_best is written only when validation accuracy beats the best one loaded from the checkpoint.
     assert {p.name for p in second["jabara"].iterdir()} <= set(PACKED) and PACKED[0] in {
@@ -126,7 +134,7 @@ def test_a_run_resumed_from_a_jabara_checkpoint_matches_one_resumed_from_a_plain
     }
     checkpoint = read(second["jabara"] / PACKED[0])
     assert same(checkpoint, read(second["plain"] / PLAIN[0]))
-    assert isinstance(checkpoint, dict) and checkpoint["epoch"] == 2
+    assert isinstance(checkpoint, dict) and checkpoint["epoch"] == 3
     # Not asserted: that these equal a run that never stopped. main.py keeps the random state out of the checkpoint, so
     # a resumed run reshuffles epoch 2 with the shuffle epoch 1 used; that holds for the plain run just the same.
 
