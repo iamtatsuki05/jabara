@@ -1140,6 +1140,27 @@ def test_each_run_specific_key_comes_from_its_own_run(smoke: Smoke, tmp_path: Pa
     assert not [k for k in keys if k.startswith(("resume-", "save-", "load-", "overhead-")) and k.endswith(other_slug)]
 
 
+def test_the_definitions_of_run_keys_name_the_model_and_optimizer_they_come_from(smoke: Smoke, tmp_path: Path) -> None:
+    """With several models a reader of numbers.json sees from the definition alone that a key without a model suffix
+    is the primary model's, and which optimizer's run it is."""
+    cfg, _ = with_secondary_models(smoke, tmp_path)
+    report_, runs = build(cfg)
+    keys = {k.key: k for k in report_.keys}
+    name = runs[0].model_name
+    for suffix, optimizer in (("", "AdamW"), ("-muon", "Muon")):
+        for base in ("resume-maxdiff-hf", "save-seconds-plain", "load-seconds-jabara", "save-checkpoint-gb"):
+            assert f" From the {optimizer} run of {name}, the primary model." in keys[base + suffix].definition, base
+    assert "primary model" not in keys["save-seconds-plain-third-model"].definition
+    assert "From the AdamW run of third-model." in keys["save-seconds-plain-third-model"].definition
+    assert "primary model" not in {k.key: k for k in build(smoke.config)[0].keys}["save-seconds-plain"].definition
+
+
+def test_setup_commit_is_defined_as_the_commit_of_every_listed_stage_of_every_listed_run() -> None:
+    definition = next(k.definition for k in load_spec().keys if k.key == "setup-commit")
+    assert "every stage that every run lists" in definition
+    assert "a run that lists train and compare only contributes those two" in definition
+
+
 def test_the_primary_model_needs_all_four_stages(smoke: Smoke, tmp_path: Path) -> None:
     raw = smoke.config.model_dump(mode="json")
     for stage in ("resume", "overhead"):

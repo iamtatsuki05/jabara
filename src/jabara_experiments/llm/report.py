@@ -1357,8 +1357,10 @@ def compute_keys(spec: ReportSpec, runs: list[Run], cfg: ReportConfig) -> list[K
             extra = {"cfg": cfg} if k.key in NEEDS_CONFIG else {}
             for optimizer in k.optimizers:
                 name = k.key if optimizer == "adamw" else f"{k.key}-muon"
-                note = "" if optimizer == "adamw" else " From the Muon run instead of the AdamW run."
                 (run,) = (r for r in primary if r.optimizer == optimizer)
+                note = "" if optimizer == "adamw" else " From the Muon run instead of the AdamW run."
+                if several:
+                    note = f" From the {OPTIMIZER_NAMES[optimizer]} run of {run.model_name}, the primary model."
                 out.append(_key(k, name, compute(run, **extra), note))
                 if several:
                     for of_model in models.values():
