@@ -53,6 +53,12 @@ M = TypeVar("M", bound=BaseModel)
 
 VARIANTS = ("smoke_cpu", "smoke_cpu_muon")
 OTHER = "smoke_cpu_other"
+# A third model through all four stages, AdamW and Muon: a secondary run whose resume and overhead results differ from
+# the primary model's, so a key taken from the wrong run differs from the right one.
+THIRD = ("smoke_cpu_third", "smoke_cpu_third_muon")
+# The secondary models have other tensor sizes than the primary model (the committed smoke configs' random init).
+OTHER_INIT = {"hidden_size": 48, "intermediate_size": 96}
+THIRD_INIT = {"hidden_size": 24, "intermediate_size": 48, "num_hidden_layers": 3}
 STAGES: tuple[report.Stage, ...] = ("train", "compare", "resume", "overhead")
 # The 30 inline keys of the paper's NUMBERS-NEEDED.md, which its scripts/check_numbers.py requires numbers.tex to hold,
 # no more and no fewer.
@@ -168,6 +174,10 @@ def _other_dirs(root: Path) -> dict[str, Path]:
     return {s: root / s / OTHER for s in ("train", "compare")}
 
 
+def _third_dirs(root: Path) -> dict[str, dict[str, Path]]:
+    return {v: {s: root / s / v for s in STAGES} for v in THIRD}
+
+
 def _test_configs(m: pytest.MonkeyPatch, root: Path) -> None:
     """The report requires each result's config to equal a config committed for its stage. The smoke runs replace the
     Hub model, the downloaded text, and the directories of the committed smoke configs by local ones, so here the
@@ -180,7 +190,7 @@ def _test_configs(m: pytest.MonkeyPatch, root: Path) -> None:
             f"tests: configs/{stage}/{v}.json": report.STAGE_CONFIGS[stage].model_validate_json(
                 (root / "configs" / stage / f"{v}.json").read_bytes()
             )
-            for v in (*VARIANTS, OTHER)
+            for v in (*VARIANTS, OTHER, *THIRD)
             if (root / "configs" / stage / f"{v}.json").exists()
         }
         return {**real(stage, commit), **saved}
@@ -223,9 +233,24 @@ def _build_smoke(root: Path, tiny_model: Path, text_file: Path, zstd_cli: str) -
         other = _other_dirs(root)
         shutil.copytree(tiny_model, root / "models" / "other-model")
         fields = {**local, "model": str(root / "models" / "other-model"), "out_dir": other["train"]}
+        fields["random_init"] = {**_json(_config("train", "smoke_cpu"))["random_init"], **OTHER_INIT}
         run_train(save("train", OTHER, _committed(TrainConfig, "train", "smoke_cpu", **fields)))
         fields = {"train_result": other["train"] / "train.json", "out_dir": other["compare"], "zstd": zstd_cli}
         run_compare(save("compare", OTHER, _committed(CompareConfig, "compare", "smoke_cpu", **fields)))
+        # A third model through all four stages, with an AdamW and a Muon run.
+        shutil.copytree(tiny_model, root / "models" / "third-model")
+        for variant, d in _third_dirs(root).items():
+            base = "smoke_cpu_muon" if variant.endswith("_muon") else "smoke_cpu"
+            random_init = {**_json(_config("train", base))["random_init"], **THIRD_INIT}
+            fields = {**local, "model": str(root / "models" / "third-model"), "random_init": random_init}
+            run_train(save("train", variant, _committed(TrainConfig, "train", base, **fields, out_dir=d["train"])))
+            train = d["train"] / "train.json"
+            fields = {"train_result": train, "out_dir": d["compare"], "zstd": zstd_cli}
+            run_compare(save("compare", variant, _committed(CompareConfig, "compare", base, **fields)))
+            fields = {"train_result": train, "out_dir": d["resume"]}
+            run_resume(save("resume", variant, _committed(ResumeConfig, "resume", base, **fields)))
+            fields = {"train_result": train, "out_dir": d["overhead"], "work_dir": root / "work" / variant}
+            run_overhead(save("overhead", variant, _committed(OverheadConfig, "overhead", base, **fields)))
         raw = json.loads(_config("report", "smoke_cpu").read_text(encoding="utf-8"))
         raw["runs"] = [{s: str(p) for s, p in dirs[v].items()} for v in VARIANTS]
         raw["out_dir"] = str(root / "out")
@@ -373,6 +398,14 @@ def expected_keys(smoke: Smoke, dirs: dict[str, dict[str, Path]]) -> dict[str, t
         out.update(
             {k + suffix: v for k, v in expected_run_keys(resumed, measured, smoke.config.quant_resume_codec).items()}
         )
+    out.update(expected_pooled(compares))
+    out.update(expected_setup_keys(compares, dirs))
+    return out
+
+
+def expected_pooled(compares: list[Any]) -> dict[str, tuple[Any, str]]:
+    """The keys pooled over every listed run's comparison, from the raw JSON."""
+    out: dict[str, tuple[Any, str]] = {}
     zstd = section_rows(compares, "lossless", "zstd/1")
     raw = sum(r["raw_bytes"] for r in zstd)
     out["setup-raw-gb"] = (raw / 1e9, fmt1(raw / 1e9))
@@ -382,7 +415,6 @@ def expected_keys(smoke: Smoke, dirs: dict[str, dict[str, Path]]) -> dict[str, t
     for key, field in (("exact-tensors", "identical"), ("total-tensors", "tensors")):
         total = sum(a[field] for a in checks)
         out[key] = (total, f"{total:,}")
-    out.update(expected_setup_keys(compares, dirs))
     sizes = {c: lossless_size(compares, c) for c in ("zstd/1", "bytegroup-zstd/1", "zipnn/1")}
     best = min(sizes, key=lambda c: sizes[c])
     out["ratio-whole-best-codec"] = (None, best)
@@ -1003,6 +1035,53 @@ def test_a_run_may_list_train_and_compare_only_when_its_model_is_not_the_primary
     assert [r.name for r in runs] == [*VARIANTS, OTHER]
     assert set(report_.config.runs[2]) == {"train", "compare"}
     assert report.run_report(cfg).keys == report_.keys
+
+
+def with_secondary_models(smoke: Smoke, tmp_path: Path) -> tuple[ReportConfig, list[dict[str, Path]]]:
+    """The smoke report config with the other model's run (train and compare) and the third model's AdamW and Muon
+    runs (all four stages) added; the run directories in the order listed. Their tensor sizes differ from the primary
+    model's."""
+    other = _other_dirs(smoke.root)
+    third = _third_dirs(smoke.root)
+    dirs = [*(smoke.dirs[v] for v in VARIANTS), other, *third.values()]
+    raw = smoke.config.model_dump(mode="json")
+    raw["runs"] = [{s: str(p) for s, p in d.items()} for d in dirs]
+    raw["out_dir"] = str(tmp_path / "out")
+    return ReportConfig.model_validate(raw), dirs
+
+
+def test_the_tables_and_pooled_keys_cover_every_listed_run(smoke: Smoke, tmp_path: Path) -> None:
+    """Every cell of both tables and every pooled key is recomputed from the raw compare.json of all listed runs. The
+    secondary runs have other sizes than the primary model's, so a table or key over the primary model's runs only
+    would differ."""
+    cfg, dirs = with_secondary_models(smoke, tmp_path)
+    report_, _ = build(cfg)
+    compares = [_json(d["compare"] / "compare.json") for d in dirs]
+    primary = compares[:2]
+    cells = expected_cells(compares)
+    pooled = expected_pooled(compares)
+    assert cells != expected_cells(primary)  # the fixture tells the two apart
+    assert [
+        k for k, (value, _) in pooled.items() if isinstance(value, float) and value == expected_pooled(primary)[k][0]
+    ] == []
+    bad = []
+    tables = {t.name: t for t in report_.tables}
+    for name, rows in cells.items():
+        for i, row in enumerate(rows):
+            for j, (value, text) in enumerate(row):
+                got = tables[name].rows[i][j]
+                if got.value != text or not math.isclose(got.number, value, rel_tol=1e-9):
+                    bad.append((name, i, j, got.value, text))
+    assert bad == []
+    keys = {k.key: k for k in report_.keys}
+    for key, (value, text) in pooled.items():
+        assert keys[key].value == text, key
+        number = keys[key].number
+        if isinstance(value, float):
+            assert number is not None and math.isclose(number, value, rel_tol=1e-9), key
+    checkpoints = sum(len(c["checkpoints"]) for c in compares)
+    assert keys["setup-num-checkpoints"].value == str(checkpoints)
+    assert keys["setup-num-runs"].value == str(len(dirs))
 
 
 def test_the_primary_model_needs_all_four_stages(smoke: Smoke, tmp_path: Path) -> None:
