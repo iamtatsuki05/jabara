@@ -1,0 +1,52 @@
+"""The Python half of the live demo. It runs in Pyodide, inside a Web Worker, and on the host in the tests.
+
+It turns a preset archive or a safetensors file into tensor records and runs `jabara.bench.compare` on them. Nothing
+here times anything itself: every number in the report is the library's own.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import os
+from collections.abc import Mapping, Sequence
+
+from jabara.bench import candidates_for, compare
+from jabara.container import Archive
+from jabara.formats.safetensors import read_safetensors
+from jabara.types import TensorRecord
+
+# The wasm build has one thread; starting a second one raises.
+THREADS = 1
+
+
+def load_archive(path: str | os.PathLike[str]) -> list[TensorRecord]:
+    """Every tensor of a Jabara archive, decoded, with the role the archive recorded."""
+    with Archive.open(path) as archive:
+        return [TensorRecord(archive.meta(name), archive.read(name)) for name in archive.names()]
+
+
+def load_safetensors(path: str | os.PathLike[str], roles: Mapping[str, str]) -> list[TensorRecord]:
+    """The tensors of a safetensors file. `read_safetensors` tags all of them `weight`; `roles` maps a tensor name to
+    the role the page chose for it, and a name it does not list stays `weight`.
+    """
+    _, records = read_safetensors(path)
+    return [
+        dataclasses.replace(r, meta=r.meta.model_copy(update={"role": roles.get(r.meta.name, "weight")}))
+        for r in records
+    ]
+
+
+def run(
+    records: Sequence[TensorRecord],
+    codec_ids: Sequence[str],
+    base: Sequence[TensorRecord] | None = None,
+    repeats: int = 1,
+) -> str:
+    """The JSON of the `BenchReport` for `codec_ids` applied to `records`, with `base` for the delta codecs."""
+    report = compare(records, candidates_for(codec_ids), base=base, threads=THREADS, repeats=repeats)
+    return report.model_dump_json()
+
+
+def raw_bytes(records: Sequence[TensorRecord]) -> int:
+    """The raw size of all tensors, to choose how often to repeat a run."""
+    return sum(r.meta.nbytes for r in records)

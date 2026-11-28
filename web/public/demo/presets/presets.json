@@ -1,0 +1,32 @@
+{
+  "run": {
+    "model": "byte-level transformer, 2 blocks, width 96, 4 heads, float32",
+    "optimizer": "AdamW, learning rate 0.003, weight decay 0.01",
+    "data": "one fixed paragraph of 1136 bytes, batches of 16 windows of 64 bytes",
+    "seed": 0,
+    "torch": "2.15.0",
+    "script": "web/scripts/make_demo_presets.py"
+  },
+  "presets": [
+    {
+      "id": "step-50",
+      "title": "Tiny GPT, step 50",
+      "file": "tiny-gpt-step-050.jabara",
+      "step": 50,
+      "loss": 1.679,
+      "bytes": 2701882,
+      "sha256": "c90a694ed21c1c180b8f74dc70442150b1ac5ada1683449db82fda5e3841ecc6",
+      "parameters": 279424
+    },
+    {
+      "id": "step-100",
+      "title": "Tiny GPT, step 100",
+      "file": "tiny-gpt-step-100.jabara",
+      "step": 100,
+      "loss": 0.713,
+      "bytes": 2700109,
+      "sha256": "8a8828813f9faf50f965ff037e3c19d78f87e448453a78c18524f72e5c0c6a15",
+      "parameters": 279424
+    }
+  ]
+}

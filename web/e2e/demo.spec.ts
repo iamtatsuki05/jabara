@@ -1,0 +1,106 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, truncateSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { expect, test, type Page } from '@playwright/test'
+
+interface Row {
+  candidate: string
+  role: string
+  stored_bytes: number
+  raw_bytes: number
+  lossless: boolean
+  bit_exact: boolean
+  max_abs_err: number | null
+}
+
+const ROOT = resolve(import.meta.dirname, '..', '..')
+const expected = JSON.parse(
+  execFileSync('uv', ['run', '--no-sync', 'python', 'web/scripts/demo_expected.py'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 2 ** 26 }),
+) as Row[]
+
+async function loadLibrary(page: Page): Promise<void> {
+  await page.goto('/demo/')
+  await page.getByRole('button', { name: 'Load the library' }).click()
+  await expect(page.locator('#load-status')).toContainText('Ready.', { timeout: 150_000 })
+}
+
+test('a preset comparison in the browser matches the host library byte for byte', async ({ page }) => {
+  const requested: string[] = []
+  page.on('request', (r) => requested.push(r.url()))
+  await page.goto('/demo/')
+  // Nothing is downloaded before the visitor asks.
+  expect(requested.some((u) => u.includes('pyodide') || u.endsWith('.whl'))).toBe(false)
+
+  await page.getByRole('button', { name: 'Load the library' }).click()
+  await expect(page.locator('#load-status')).toContainText('Ready.', { timeout: 150_000 })
+
+  // The default input is the later preset; tick the two quantizers as well. The delta codecs are on by default.
+  await page.getByRole('checkbox', { name: /quant8-linear/ }).check()
+  await page.getByRole('checkbox', { name: /quant8-log/ }).check()
+  await page.getByRole('button', { name: 'Run the comparison' }).click()
+  await expect(page.locator('#outcome')).toBeVisible({ timeout: 150_000 })
+
+  const rows = JSON.parse((await page.locator('#outcome').getAttribute('data-report'))!) as Row[]
+  expect(rows.length).toBe(expected.length)
+  for (const want of expected) {
+    const got = rows.find((r) => r.candidate === want.candidate && r.role === want.role)
+    expect(got, `${want.candidate} / ${want.role} is in the browser report`).toBeDefined()
+    expect(got!.stored_bytes, `stored_bytes of ${want.candidate} / ${want.role}`).toBe(want.stored_bytes)
+    expect(got!.raw_bytes).toBe(want.raw_bytes)
+    expect(got!.lossless).toBe(want.lossless)
+    if (want.lossless) expect(got!.bit_exact, `${want.candidate} / ${want.role} is bit-exact`).toBe(true)
+    else if (want.role === 'weight') expect(got!.max_abs_err).toBeGreaterThan(0)
+    else expect(got!.max_abs_err).not.toBeNull()
+  }
+  expect(rows.filter((r) => r.lossless).length).toBeGreaterThanOrEqual(12)
+  await expect(page.locator('#roles')).toContainText('bit-exact')
+  await expect(page.locator('#roles')).toContainText('max abs error')
+  // The wheel installs without its dependencies, so nothing is asked of PyPI.
+  expect(requested.filter((u) => /pypi\.org|pythonhosted/.test(u))).toEqual([])
+})
+
+test('a file over the limit is refused before it is read', async ({ page }) => {
+  await page.goto('/demo/')
+  await page.getByLabel('Your own file').check()
+  const big = join(mkdtempSync(join(tmpdir(), 'jabara-e2e-')), 'big.safetensors')
+  writeFileSync(big, '')
+  truncateSync(big, 65 * 2 ** 20) // a sparse file: the page must refuse it by its size alone
+  await page.locator('#file').setInputFiles(big)
+  await expect(page.locator('#file-error')).toContainText('larger than the demo accepts')
+})
+
+test('a file that is not safetensors is named as such', async ({ page }) => {
+  await page.goto('/demo/')
+  await page.getByLabel('Your own file').check()
+  await page.locator('#file').setInputFiles({ name: 'notes.safetensors', mimeType: 'text/plain', buffer: Buffer.from('this is just some text') })
+  await expect(page.locator('#file-error')).toContainText('not a safetensors file')
+})
+
+test('blocking the runtime download shows a message and a way to retry', async ({ page }) => {
+  await page.route('**/cdn.jsdelivr.net/**', (route) => route.abort())
+  await page.goto('/demo/')
+  await page.getByRole('button', { name: 'Load the library' }).click()
+  await expect(page.locator('#problem-title')).toContainText('Python runtime did not load')
+  await expect(page.getByRole('button', { name: 'Try again' }).first()).toBeVisible()
+})
+
+test('a dropped safetensors file runs with roles taken from its names', async ({ page }) => {
+  await loadLibrary(page)
+  await page.getByLabel('Your own file').check()
+  const names = ['w', 'state.0.exp_avg', 'state.0.exp_avg_sq']
+  const data = Buffer.alloc(4096 * 4 * names.length)
+  for (let i = 0; i < data.length / 4; i++) data.writeFloatLE(Math.sin(i) * 0.02, i * 4)
+  const header = Buffer.from(
+    JSON.stringify(Object.fromEntries(names.map((n, i) => [n, { dtype: 'F32', shape: [4096], data_offsets: [i * 16384, (i + 1) * 16384] }]))),
+  )
+  const length = Buffer.alloc(8)
+  length.writeBigUInt64LE(BigInt(header.length))
+  await page.locator('#file').setInputFiles({ name: 'tiny.safetensors', mimeType: 'application/octet-stream', buffer: Buffer.concat([length, header, data]) })
+  await expect(page.locator('#file-hint')).toContainText('3 tensors')
+  await page.getByRole('button', { name: 'Run the comparison' }).click()
+  await expect(page.locator('#outcome')).toBeVisible({ timeout: 60_000 })
+  const rows = JSON.parse((await page.locator('#outcome').getAttribute('data-report'))!) as Row[]
+  expect([...new Set(rows.map((r) => r.role))].sort()).toEqual(['adam_m', 'adam_v', 'weight'])
+  expect(rows.filter((r) => r.lossless).every((r) => r.bit_exact)).toBe(true)
+})

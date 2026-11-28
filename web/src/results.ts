@@ -83,7 +83,16 @@ function sizeCell(row: BenchRow, kind: Kind, max: number): HTMLElement {
   return td
 }
 
-function speedCell(label: string, speed: Speed, kind: Kind, max: number, identity: boolean): HTMLElement {
+/** Options of `renderReport`. `seconds` adds the best time next to each throughput. */
+export interface RenderOptions {
+  seconds?: boolean
+}
+
+function fmtSeconds(s: number): string {
+  return s >= 1 ? `${s.toFixed(2)} s` : `${(s * 1000).toFixed(1)} ms`
+}
+
+function speedCell(label: string, speed: Speed, kind: Kind, max: number, identity: boolean, seconds?: number | null): HTMLElement {
   const td = el('td')
   td.dataset.label = label
   if (speed.kind === 'failed') {
@@ -97,7 +106,8 @@ function speedCell(label: string, speed: Speed, kind: Kind, max: number, identit
     const range_ = runs > 1 ? `${fmtRate(slowest)} to ${fmtRate(best)}, ${runs} runs` : '1 run'
     const val = el('span', 'val', `${fmtRate(best)} MiB/s`)
     // The identity baseline is a memory copy: its number is a reference, and drawing it would set the scale.
-    val.append(el('small', '', identity ? `reference, not charted; ${range_}` : range_))
+    const timed = seconds == null ? range_ : `best ${fmtSeconds(seconds)}; ${range_}`
+    val.append(el('small', '', identity ? `reference, not charted; ${timed}` : timed))
     td.append(val)
     if (!identity) {
       td.append(range(slowest, best, max, kind, `${label} ${fmtRate(slowest)} to ${fmtRate(best)} MiB/s over ${runs} runs`))
@@ -126,7 +136,7 @@ interface Scales {
   decode: number
 }
 
-function table(rows: BenchRow[], kind: Kind, scales: Scales, lossy: Set<string>): HTMLElement {
+function table(rows: BenchRow[], kind: Kind, scales: Scales, lossy: Set<string>, opts: RenderOptions): HTMLElement {
   const wrap = el('div', 'table-wrap')
   const t = el('table', 'results')
   t.createCaption().className = 'sr-only'
@@ -144,8 +154,8 @@ function table(rows: BenchRow[], kind: Kind, scales: Scales, lossy: Set<string>)
     tr.append(
       nameCell(row, lossy),
       sizeCell(row, kind, scales.size),
-      speedCell('Encode', encodeSpeed(row), kind, scales.encode, identity),
-      speedCell('Decode', decodeSpeed(row), kind, scales.decode, identity),
+      speedCell('Encode', encodeSpeed(row), kind, scales.encode, identity, opts.seconds ? row.encode_seconds : null),
+      speedCell('Decode', decodeSpeed(row), kind, scales.decode, identity, opts.seconds ? row.decode_seconds : null),
       roundTripCell(row),
     )
   }
@@ -153,7 +163,7 @@ function table(rows: BenchRow[], kind: Kind, scales: Scales, lossy: Set<string>)
   return wrap
 }
 
-function group(kind: Kind, rows: BenchRow[], scales: Scales, lossy: Set<string>): HTMLElement {
+function group(kind: Kind, rows: BenchRow[], scales: Scales, lossy: Set<string>, opts: RenderOptions): HTMLElement {
   const box = el('div')
   const h = el('h3', 'group-title')
   const swatch = el('span', 'swatch')
@@ -164,11 +174,11 @@ function group(kind: Kind, rows: BenchRow[], scales: Scales, lossy: Set<string>)
       ? ['Lossless', 'the decoded bytes should equal the input']
       : ['Lossy', 'the decoded bytes may differ by the recorded error']
   h.append(swatch, `${title} `, el('small', '', note))
-  box.append(h, rows.length ? table(rows, kind, scales, lossy) : el('p', 'empty', 'No candidate in this group for this role.'))
+  box.append(h, rows.length ? table(rows, kind, scales, lossy, opts) : el('p', 'empty', 'No candidate in this group for this role.'))
   return box
 }
 
-function roleSection(g: RoleGroups, lossy: Set<string>): HTMLElement {
+function roleSection(g: RoleGroups, lossy: Set<string>, opts: RenderOptions): HTMLElement {
   const rows = [...g.lossless, ...g.lossy]
   const scales: Scales = {
     size: Math.max(1, ...rows.map((r) => ratio(r) ?? 0)),
@@ -176,7 +186,7 @@ function roleSection(g: RoleGroups, lossy: Set<string>): HTMLElement {
     decode: chartScale(rows, decodeSpeed),
   }
   const section = el('section')
-  section.append(el('h2', '', `Role: ${g.role}`), group('lossless', g.lossless, scales, lossy), group('lossy', g.lossy, scales, lossy))
+  section.append(el('h2', '', `Role: ${g.role}`), group('lossless', g.lossless, scales, lossy, opts), group('lossy', g.lossy, scales, lossy, opts))
   return section
 }
 
@@ -207,10 +217,10 @@ function cautionText(e: BenchReport['environment']): string {
   )
 }
 
-export function renderReport(report: BenchReport): void {
+export function renderReport(report: BenchReport, opts: RenderOptions = {}): void {
   const lossy = lossyCandidates(report)
   const { charted, tiny } = splitTiny(groupByRole(report))
-  $('roles').replaceChildren(...charted.map((g) => roleSection(g, lossy)), ...tinyNote(tiny))
+  $('roles').replaceChildren(...charted.map((g) => roleSection(g, lossy, opts)), ...tinyNote(tiny))
   const e = report.environment
   const fields: [string, string][] = [
     ['jabara', e.jabara],

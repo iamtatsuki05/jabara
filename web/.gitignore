@@ -1,2 +1,6 @@
 node_modules/
 dist/
+*.whl
+wheel.json
+test-results/
+playwright-report/
