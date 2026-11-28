@@ -15,9 +15,11 @@ class CodecChoice(BaseModel, frozen=True, extra="forbid"):
     for a delta codec when the base has no matching tensor; it must not need a ref.
     """
 
+    #: The id of the codec, such as `bytegroup-zstd/1`.
     codec_id: str
+    #: The codec's parameters; those left out take the codec's defaults.
     params: dict[str, JsonValue] = {}
-    # Used when a delta codec is chosen but the base has no matching tensor; must not need a ref.
+    #: Used when a delta codec is chosen but the base has no matching tensor; it must not need a ref.
     fallback: CodecChoice | None = None
 
 

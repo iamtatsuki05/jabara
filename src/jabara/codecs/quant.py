@@ -80,6 +80,7 @@ def _lookup(payload: memoryview, meta: TensorMeta, count: int, codes_at: int) ->
 class QuantParams(BaseModel, frozen=True, extra="forbid"):
     """`level` is the Zstandard compression level of the 8-bit codes."""
 
+    #: The Zstandard compression level of the 8-bit codes.
     level: int = 3
 
 

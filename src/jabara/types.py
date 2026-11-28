@@ -43,9 +43,13 @@ class TensorMeta(BaseModel, frozen=True, extra="forbid"):
     non-negative sizes.
     """
 
+    #: The tensor's name, such as `state/0/exp_avg`.
     name: str
+    #: The dtype name, a key of `DTYPE_ITEMSIZE`.
     dtype: str
+    #: The size of each dimension.
     shape: tuple[NonNegativeInt, ...]
+    #: What the tensor is for, such as `weight` or `adam_m`; `other` when no schema names it.
     role: Role = "other"
 
     @field_validator("dtype")
@@ -70,7 +74,9 @@ class TensorMeta(BaseModel, frozen=True, extra="forbid"):
 class TensorRecord:
     """A tensor as raw little-endian bytes (`data`) with its `meta`. `len(data)` equals `meta.nbytes`."""
 
+    #: The name, dtype, shape, and role.
     meta: TensorMeta
+    #: The tensor's bytes, little-endian.
     data: Buffer
 
 

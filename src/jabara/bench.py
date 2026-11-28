@@ -60,8 +60,11 @@ _PROBE = TensorMeta(name="probe", dtype="float32", shape=(1,))
 class CodecUse(BaseModel, frozen=True, extra="forbid"):
     """A codec id and its full parameters, and how many tensors of a row it coded."""
 
+    #: The id of the codec.
     codec_id: str
+    #: The codec's full parameters, defaults filled in.
     params: dict[str, JsonValue]
+    #: How many tensors of the row it coded.
     tensors: int
 
 
@@ -71,19 +74,33 @@ class BenchEnvironment(BaseModel, frozen=True, extra="forbid"):
     versions of the optional packages a codec can load (`zipnn`, `torch`) that are loaded when the run ends.
     """
 
+    #: The version of Jabara.
     jabara: str
+    #: The Python version, as `platform.python_version()` returns it.
     python: str
+    #: The string `platform.platform()` returns.
     platform: str
+    #: The string `platform.machine()` returns.
     machine: str
+    #: The processor name the OS reports; `None` when it reports none.
     cpu_model: str | None
+    #: The number of CPUs; `None` when unknown.
     cpu_count: int | None
+    #: The one-minute load average, read once before the first candidate runs; `None` where the OS has none.
     load_average_1m: float | None
+    #: The size of the thread pool.
     threads: int
+    #: How many timed runs each row has.
     repeats: int
+    #: How many untimed passes ran before the timed runs.
     warmup_passes: int
+    #: The chunk size in bytes.
     chunk_size: int
+    #: The version of NumPy.
     numpy: str
+    #: The version of zstandard.
     zstandard: str
+    #: The versions of the optional packages loaded when the run ends.
     optional_packages: dict[str, str]
 
 
@@ -112,21 +129,37 @@ class BenchRow(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="constan
     reference, so they were coded with the choice's `fallback`.
     """
 
+    #: The name of the candidate.
     candidate: str
+    #: The role of the tensors the row covers.
     role: str
+    #: The codecs that coded the role's tensors, with how many tensors each coded.
     codecs: list[CodecUse]
+    #: The tensor bytes before coding.
     raw_bytes: int
+    #: The sum of the chunk payload lengths from one untimed encode pass.
     stored_bytes: int
+    #: The smallest of `encode_seconds_all`.
     encode_seconds: float
+    #: The wall-clock seconds of each timed encode run, in run order.
     encode_seconds_all: list[float]
+    #: The smallest of `decode_seconds_all`; `None` when a decode failed.
     decode_seconds: float | None
+    #: The wall-clock seconds of each timed decode run; `None` when a decode failed.
     decode_seconds_all: list[float] | None
+    #: The reader's message when a decode pass failed; otherwise `None`.
     decode_error: str | None
+    #: True when every codec of the row is lossless.
     lossless: bool
+    #: True when a tensor of the row is coded with a delta codec.
     needs_base: bool
+    #: True when a tensor of the row is coded with a lossy codec, so the writer decodes each chunk to check it.
     check_decode: bool
+    #: Whether the decoded bytes equal the input; false when decoding failed.
     bit_exact: bool
+    #: The largest absolute difference between the decoded values and the input, recomputed from the decoded bytes; `None` when a decode failed.
     max_abs_err: float | None
+    #: How many tensors were coded with the choice's `fallback` because the base had no reference.
     fallback_tensors: int
 
     @model_validator(mode="after")
@@ -152,8 +185,11 @@ class BenchReport(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="cons
     writes the file that the results viewer reads.
     """
 
+    #: The report version, always 1.
     bench: Literal[1]
+    #: Where and how the numbers were taken.
     environment: BenchEnvironment
+    #: One row per candidate and role.
     rows: list[BenchRow]
 
 

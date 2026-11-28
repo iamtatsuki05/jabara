@@ -20,7 +20,9 @@ class DeltaParams(BaseModel, frozen=True, extra="forbid"):
     inner codec must not need a ref.
     """
 
+    #: The id of the lossless codec that codes the difference.
     inner: str = "bytegroup-zstd/1"
+    #: The parameters of the inner codec.
     inner_params: dict[str, JsonValue] = {}
 
 

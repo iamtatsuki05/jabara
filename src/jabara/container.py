@@ -47,20 +47,30 @@ R = TypeVar("R")
 class ArchiveInfo(BaseModel, frozen=True, extra="forbid"):
     """What `write_archive` returns: the path, the raw and stored byte totals, and the elapsed seconds."""
 
+    #: The path of the archive.
     path: str
+    #: The tensor bytes before coding.
     raw_bytes: int
+    #: The bytes of the encoded chunks, without the index.
     stored_bytes: int
+    #: The wall-clock seconds the write took.
     elapsed_seconds: float
 
 
 class TensorStats(BaseModel, frozen=True, extra="forbid"):
     """The codec and sizes of one tensor, read from the index. `max_abs_err` is None for a lossless tensor."""
 
+    #: The tensor's name, dtype, shape, and role.
     meta: TensorMeta
+    #: The id of the codec that coded the tensor.
     codec: str
+    #: Whether the codec restores the tensor bit for bit.
     lossless: bool
+    #: The largest absolute error a lossy codec recorded; `None` for a lossless tensor.
     max_abs_err: float | None
+    #: The tensor bytes before coding.
     raw_bytes: int
+    #: The bytes of the tensor's encoded chunks.
     stored_bytes: int
 
 
@@ -69,9 +79,13 @@ class ChunkEntry(BaseModel, frozen=True, extra="forbid"):
     and the CRC-32 of the bytes a reader must produce.
     """
 
+    #: Where the chunk's stored bytes start in the file.
     offset: NonNegativeInt
+    #: The number of stored bytes.
     length: NonNegativeInt
+    #: The number of bytes the chunk restores to.
     raw_length: Annotated[int, Field(ge=1, le=MAX_CHUNK_SIZE)]
+    #: The CRC-32 of the bytes a reader must produce.
     crc32: Annotated[int, Field(ge=0, le=0xFFFFFFFF)]
 
 
@@ -80,10 +94,15 @@ class TensorEntry(TensorMeta, frozen=True, extra="forbid"):
     chunks. Each chunk's raw length is a multiple of the item size, and together they are `nbytes`.
     """
 
+    #: The id of the codec that coded the tensor.
     codec: str
+    #: The codec's full parameters, defaults filled in.
     params: dict[str, JsonValue]
+    #: Whether the codec restores the tensor bit for bit.
     lossless: bool
+    #: The largest absolute error a lossy codec recorded; `None` for a lossless tensor.
     max_abs_err: float | None
+    #: The tensor's chunks, in order.
     chunks: list[ChunkEntry]
 
     @model_validator(mode="after")
@@ -99,18 +118,26 @@ class TensorEntry(TensorMeta, frozen=True, extra="forbid"):
 class BaseRef(BaseModel, frozen=True, extra="forbid"):
     """Names the base archive of a delta archive by file name and index CRC-32."""
 
+    #: The file name of the base archive.
     name: str
+    #: The CRC-32 of the base archive's index.
     index_crc: int
 
 
 class ArchiveIndex(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="constants"):
     """The JSON index at the end of an archive. `model_json_schema()` is the schema of the format."""
 
+    #: The format version, always 1.
     format: Literal[1]
+    #: The name and version of the library that wrote the archive.
     writer: str
+    #: One entry per tensor.
     tensors: list[TensorEntry]
+    #: The nested structure that `save_state` saved; JSON the container does not read.
     skeleton: JsonValue
+    #: Where the tensors came from, as an object with a `kind`; JSON the container does not read.
     source: JsonValue
+    #: The base archive that delta-coded tensors refer to; `None` when no tensor is delta-coded.
     base: BaseRef | None
 
     @model_validator(mode="after")
