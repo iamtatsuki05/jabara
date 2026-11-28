@@ -87,10 +87,28 @@ def test_no_unchecked_code_block(page: Path) -> None:
     for lang, body in blocks(page):
         if lang == "{eval-rst}":  # autodoc only: a code block in reStructuredText would escape the checks
             assert all(line.startswith((".. auto", "   :")) for line in body.splitlines() if line.strip())
+    assert not indented_code(text), f"{name(page)}: indented code block at {indented_code(text)}; use a fence"
     # Included files are ones a test runs, or generated files that test_reference.py checks.
     for target in re.findall(r"^`{3,}\{literalinclude\}[ \t]+(\S+)", text, re.MULTILINE):
         folder = (page.parent / target).resolve().parent
         assert folder in (SNIPPETS, DOCS / "_generated", ROOT / "examples" / "extend"), f"{name(page)}: {target}"
+
+
+def indented_code(text: str) -> list[str]:
+    """Lines indented four spaces or a tab outside fences and list items, which MyST renders as code."""
+    found, owner = [], ""
+    for line in re.sub(FENCE, "", text).splitlines():
+        if line.strip() and not line.startswith((" ", "\t")):
+            owner = line
+        elif line.startswith(("    ", "\t")) and not re.match(r"\s*([-*+]|\d+\.)\s", owner):
+            found.append(line)
+    return found
+
+
+def test_indented_code_is_found() -> None:
+    assert indented_code("text\n\n    $ jabara frobnicate\n")
+    assert not indented_code("- item\n\n    more\n")
+    assert not indented_code("```console\n    $ x\n```\n")
 
 
 def _run(command: str, cwd: Path) -> str:
