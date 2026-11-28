@@ -42,14 +42,15 @@ uv run python scripts/integrations/check_upstream.py
 ```
 
 ```text
-ok transformers/run_clm.py: huggingface/transformers@v5.19.0:examples/pytorch/language-modeling/run_clm.py plus 7 jabara blocks
+ok transformers/run_clm.py: huggingface/transformers@v5.19.0:examples/pytorch/language-modeling/run_clm.py plus 8 jabara blocks
   line 15: state that this copy is modified, as Apache License 2.0 section 4(b) requires
   line 70: import the Hugging Face Trainer adapter
   line 247: define the --jabara and --jabara_threads options
   line 307: parse the Jabara options alongside the upstream ones
   line 314: receive the Jabara options from a JSON file
   line 319: receive the Jabara options from the command line
-  line 676: compress the checkpoints this Trainer saves, and restore them on resume
+  line 323: refuse unsupported options before the Trainer creates a Hub repository
+  line 680: compress the checkpoints this Trainer saves, and restore them on resume
 ```
 
 この確認で保証されるのは、ブロックの外の行が一行も変わっていないことであり、ブロックの中身の妥当性は対象外である。確認はネットワークなしで動き、`tests/integrations/test_check_upstream.py` がマニフェストの全スクリプトに対して実行する。`--fetch` を付けると、記録したコミットの複製元ファイルを取得し、記録した SHA-256 と一致するか、タグが記録したコミットを指しているかも確かめる。スクリプトが複製元と食い違えば、最初に違う行を表示する。ネットワークなしの場合、食い違いはハッシュの不一致としてだけ報告される。終了コードは、全スクリプトが一致すれば 0、そうでなければ 1 である。

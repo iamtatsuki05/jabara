@@ -117,3 +117,23 @@ def test_run_clm_with_jabara_matches_the_plain_run_and_resumes(tmp_path: Path) -
     assert snapshot(resumed / middle) == before
     assert sorted(p.name for p in resumed.glob("checkpoint-*")) == checkpoints[checkpoints.index(middle) :]
     assert (resumed / "model.safetensors").read_bytes() == (packed / "model.safetensors").read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        (["--jabara_threads=0"], "threads must be at least 1"),
+        (["--push_to_hub", "--hub_strategy=checkpoint", "--hub_model_id=nobody/x"], "hub_strategy='checkpoint'"),
+    ],
+)
+def test_run_clm_refuses_unsupported_options_before_building_the_trainer(
+    tmp_path: Path, options: list[str], message: str
+) -> None:
+    model_dir, text = make_inputs(tmp_path)
+    out = tmp_path / "refused"
+    process = run(model_dir, text, out, "--jabara", *options)
+    assert process.wait(timeout=300) != 0
+    log = (tmp_path / "refused.log").read_text(errors="replace")
+    assert message in log
+    # Trainer.__init__ creates the Hub repository (init_hf_repo); the refusal must come before it.
+    assert "init_hf_repo" not in log

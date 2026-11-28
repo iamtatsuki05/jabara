@@ -22,7 +22,8 @@
 3. 247 行目: オプションを二つ持つデータクラス `JabaraArguments` を定義する。`--jabara` で圧縮を有効にし、`--jabara_threads` で圧縮と復元に使うスレッド数を指定する（既定値は `min(8, CPU 数)`）。
 4. 307 行目: 引数パーサに 4 番目のデータクラスとして `JabaraArguments` を渡す。
 5. 314 行目と 319 行目: JSON ファイルから読む分岐とコマンドラインから読む分岐の両方で、4 番目の戻り値 `jabara_args` を受け取る。
-6. 676 行目: `--jabara` が指定されていれば、`Trainer` を作った後、学習を始める前に `jabara.hf.attach(trainer, threads=jabara_args.jabara_threads)` を呼ぶ。
+6. 323 行目: `--jabara` が指定されていれば、`jabara.hf.check_arguments` が、解析済みの引数から未対応の指定（1 未満の `--jabara_threads`、`--hub_strategy checkpoint` または `all_checkpoints` での `--push_to_hub`、複数プロセス）を拒否する。`Trainer(...)` は先に Hub リポジトリを作るため、この確認は `Trainer` を作る前に行う。`attach` も同じ確認を行う。
+7. 680 行目: `--jabara` が指定されていれば、`Trainer` を作った後、学習を始める前に `jabara.hf.attach(trainer, threads=jabara_args.jabara_threads)` を呼ぶ。
 
 ブロック 4 と 5 は複製元の 3 行を置き換え、元の行を `# upstream: ` のコメントとして残している。`training_args` は素の `TrainingArguments` のままなので、`training_args.bin` はこのスクリプトがなくても読み込める。
 
@@ -79,6 +80,6 @@ uv run python scripts/integrations/transformers/run_clm.py \
 | `model.safetensors` | `model.safetensors.jbr` |
 | `optimizer.pt` | `optimizer.pt.jbr` |
 
-ほかに書き出されるファイル（`config.json`、`generation_config.json`、`tokenizer.json`、`tokenizer_config.json`、`trainer_state.json`、`scheduler.pt`、`rng_state.pth`、`training_args.bin`）の顔ぶれは、どちらの実行でも同じである。
+ほかに書き出されるファイル（`config.json`、`generation_config.json`、`tokenizer.json`、`tokenizer_config.json`、`trainer_state.json`、`scheduler.pt`、`rng_state.pth`、`training_args.bin`）は、どちらの実行でも同じものが書き出される。
 
 出力ディレクトリの直下には、最終モデルが `model.safetensors` として置かれる。`trainer.save_model()` はチェックポイントの保存ではないので、どちらの実行でも圧縮されない。同じ場所に、設定とトークナイザのファイル、`train_results.json`、`all_results.json`、`trainer_state.json`、`training_args.bin`、モデルカードの `README.md` も書き出される。

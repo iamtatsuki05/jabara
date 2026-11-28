@@ -320,6 +320,10 @@ def main():
         # upstream: model_args, data_args, training_args = parser.parse_args_into_dataclasses()
         model_args, data_args, training_args, jabara_args = parser.parse_args_into_dataclasses()
         # <<< jabara
+    # >>> jabara: refuse unsupported options before the Trainer creates a Hub repository
+    if jabara_args.jabara:
+        jabara.hf.check_arguments(training_args, threads=jabara_args.jabara_threads)
+    # <<< jabara
 
     # Setup logging
     logging.basicConfig(

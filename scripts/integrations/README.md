@@ -42,14 +42,15 @@ uv run python scripts/integrations/check_upstream.py
 ```
 
 ```text
-ok transformers/run_clm.py: huggingface/transformers@v5.19.0:examples/pytorch/language-modeling/run_clm.py plus 7 jabara blocks
+ok transformers/run_clm.py: huggingface/transformers@v5.19.0:examples/pytorch/language-modeling/run_clm.py plus 8 jabara blocks
   line 15: state that this copy is modified, as Apache License 2.0 section 4(b) requires
   line 70: import the Hugging Face Trainer adapter
   line 247: define the --jabara and --jabara_threads options
   line 307: parse the Jabara options alongside the upstream ones
   line 314: receive the Jabara options from a JSON file
   line 319: receive the Jabara options from the command line
-  line 676: compress the checkpoints this Trainer saves, and restore them on resume
+  line 323: refuse unsupported options before the Trainer creates a Hub repository
+  line 680: compress the checkpoints this Trainer saves, and restore them on resume
 ```
 
 The check proves that no line outside the blocks changed. It does not judge what the blocks do. The check runs offline, and `tests/integrations/test_check_upstream.py` runs it on every script in the manifest. With `--fetch`, the checker also downloads each upstream file at the recorded commit, confirms the recorded SHA-256 and that the tag points to the recorded commit, and names the first line where a script differs from its upstream file. Offline, a mismatch reports only that the hashes differ. The exit status is 0 when every script matches and 1 otherwise.

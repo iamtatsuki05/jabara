@@ -22,7 +22,8 @@ English / [日本語](README_JA.md)
 3. Line 247: the `JabaraArguments` dataclass with two options. `--jabara` turns compression on. `--jabara_threads` sets the threads that Jabara uses to compress and restore (default: `min(8, CPU count)`).
 4. Line 307: the parser takes `JabaraArguments` as a fourth dataclass.
 5. Lines 314 and 319: the JSON-file branch and the command-line branch each receive the fourth result, `jabara_args`.
-6. Line 676: with `--jabara`, `jabara.hf.attach(trainer, threads=jabara_args.jabara_threads)` runs after the `Trainer` is built and before training starts.
+6. Line 323: with `--jabara`, `jabara.hf.check_arguments` refuses unsupported options (`--jabara_threads` below 1, `--push_to_hub` with `--hub_strategy checkpoint` or `all_checkpoints`, more than one process) from the parsed arguments. It runs before the `Trainer` is built, because `Trainer(...)` creates the Hub repository first. `attach` runs the same check.
+7. Line 680: with `--jabara`, `jabara.hf.attach(trainer, threads=jabara_args.jabara_threads)` runs after the `Trainer` is built and before training starts.
 
 Blocks 4 and 5 replace three upstream lines and keep them as `# upstream: ` comments. `training_args` stays a plain `TrainingArguments`, so `training_args.bin` loads without this script.
 
