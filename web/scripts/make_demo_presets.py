@@ -2,8 +2,9 @@
 
 A small byte-level transformer is trained with AdamW on a fixed paragraph, and its weights and optimizer state are
 saved as Jabara archives after step 50 and after step 100 of the same run. The Adam moments are therefore real
-training state. `presets.json` lists the files with their sizes and SHA-256 and states how they were made; the demo
-page reads it, and tests/web/test_demo_presets.py checks the files against it and against a fresh run of this script.
+training state. `presets.json` lists the files with their sizes and SHA-256 and states how they were made, with the SHA-256 of this
+script; the demo page reads it, and tests/web/test_demo_presets.py checks the files and this script against it and
+against a fresh run of this script.
 
 The script needs torch, so it runs on the host at authoring time and its output is committed.
 Run from the repository root: uv run python web/scripts/make_demo_presets.py
@@ -124,6 +125,7 @@ def write(directory: Path) -> dict[str, Any]:
             "torch": torch.__version__.split("+")[0],
             "platform": f"{platform.system()}-{platform.machine()}",
             "script": "web/scripts/make_demo_presets.py",
+            "script_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         },
         "presets": entries,
     }

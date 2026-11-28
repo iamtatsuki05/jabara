@@ -6,7 +6,8 @@
     "seed": 0,
     "torch": "2.15.0",
     "platform": "Darwin-arm64",
-    "script": "web/scripts/make_demo_presets.py"
+    "script": "web/scripts/make_demo_presets.py",
+    "script_sha256": "07c5b9b58945aa162ce7b324874e23f43ea65311773076966d99ea3f0b397f77"
   },
   "presets": [
     {

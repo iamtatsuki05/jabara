@@ -60,30 +60,62 @@ def test_presets_are_two_steps_of_one_run_with_real_optimizer_state(manifest: di
             assert values.any()
 
 
-def test_presets_are_what_the_script_produces(manifest: dict[str, Any], tmp_path: Path) -> None:
-    spec = importlib.util.spec_from_file_location("make_demo_presets", WEB / "scripts" / "make_demo_presets.py")
+SCRIPT = WEB / "scripts" / "make_demo_presets.py"
+
+
+@pytest.fixture(scope="module")
+def fresh(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], Path]:
+    """A fresh run of the script into a temporary directory: its presets.json contents and the directory."""
+    spec = importlib.util.spec_from_file_location("make_demo_presets", SCRIPT)
     assert spec is not None and spec.loader is not None
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)
-    fresh = script.write(tmp_path)
-    assert [(e["id"], e["file"], e["step"], e["parameters"]) for e in fresh["presets"]] == [
+    directory = tmp_path_factory.mktemp("presets")
+    return script.write(directory), directory
+
+
+def test_presets_were_made_by_the_committed_script(manifest: dict[str, Any]) -> None:
+    """Holds on every platform: editing the script without regenerating the presets fails here.
+
+    A preset edited by hand together with its `bytes` and `sha256` in presets.json is not caught here; only
+    `test_presets_are_byte_for_byte_what_the_script_produces` catches it, on the platform that made them.
+    """
+    assert manifest["run"]["script_sha256"] == hashlib.sha256(SCRIPT.read_bytes()).hexdigest()
+
+
+def test_presets_are_byte_for_byte_what_the_script_produces(
+    manifest: dict[str, Any], fresh: tuple[dict[str, Any], Path]
+) -> None:
+    """On the platform and torch version that made the presets, a fresh run writes the committed files exactly."""
+    produced, directory = fresh
+    authoring = (manifest["run"]["platform"], manifest["run"]["torch"])
+    if (produced["run"]["platform"], produced["run"]["torch"]) != authoring:
+        pytest.skip(
+            f"the presets were made on {authoring[0]} with torch {authoring[1]}; training is repeatable only there"
+        )
+    for entry in manifest["presets"]:
+        assert hashlib.sha256((directory / entry["file"]).read_bytes()).hexdigest() == entry["sha256"], entry["file"]
+    assert produced == manifest
+
+
+def test_the_script_still_produces_presets_of_the_same_shape(
+    manifest: dict[str, Any], fresh: tuple[dict[str, Any], Path]
+) -> None:
+    """Holds on every platform, and is all that is checked off the authoring platform.
+
+    Adam amplifies the last-bit differences between CPUs and torch builds over 100 steps, so elsewhere a fresh run
+    is compared only by tensor names, dtypes, shapes, and roles, and by a loss within 50%. A changed value in a
+    preset passes this test.
+    """
+    produced, directory = fresh
+    assert [(e["id"], e["file"], e["step"], e["parameters"]) for e in produced["presets"]] == [
         (e["id"], e["file"], e["step"], e["parameters"]) for e in manifest["presets"]
     ]
     volatile = {"torch", "platform"}
-    assert {k: v for k, v in fresh["run"].items() if k not in volatile} == {
+    assert {k: v for k, v in produced["run"].items() if k not in volatile} == {
         k: v for k, v in manifest["run"].items() if k not in volatile
     }
-    # Adam amplifies the last-bit differences between CPUs and torch builds over 100 steps, so the values are compared
-    # tightly only where the run is repeatable: the machine and torch version that made the committed files.
-    same_machine = (fresh["run"]["torch"], fresh["run"]["platform"]) == (
-        manifest["run"]["torch"],
-        manifest["run"]["platform"],
-    )
-    for entry, new in zip(manifest["presets"], fresh["presets"], strict=True):
-        committed, produced = tensors(PRESETS / entry["file"]), tensors(tmp_path / entry["file"])
-        assert committed.keys() == produced.keys()
-        assert new["loss"] == pytest.approx(entry["loss"], rel=None if same_machine else 0.5, abs=1e-3)
-        for name, (dtype, shape, role, values) in committed.items():
-            assert (dtype, shape, role) == produced[name][:3]
-            if same_machine:
-                np.testing.assert_allclose(values, produced[name][3], rtol=0, atol=1e-6, err_msg=name)
+    for entry, new in zip(manifest["presets"], produced["presets"], strict=True):
+        committed, regenerated = tensors(PRESETS / entry["file"]), tensors(directory / entry["file"])
+        assert {n: t[:3] for n, t in committed.items()} == {n: t[:3] for n, t in regenerated.items()}
+        assert new["loss"] == pytest.approx(entry["loss"], rel=0.5)
