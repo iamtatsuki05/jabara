@@ -83,7 +83,7 @@ Convert such values before you save: `tensor.as_subclass(torch.Tensor)`, `list(v
 
 ## Load onto a device
 
-`load_state` moves every tensor to `map_location`, which is `"cpu"` by default. It accepts what `Tensor.to` accepts: a string or a `torch.device`. A dict or a callable, as `torch.load` takes, is not a form of `map_location` here. On a machine with a GPU, pass `map_location="cuda"` to put the state on it.
+`load_state` moves every tensor to `map_location`, which is `"cpu"` by default. `map_location` is a device: `None`, which keeps the tensors on the CPU, a string such as `"cpu"`, or a `torch.device`. A dict or a callable, as `torch.load` takes, is not a form of `map_location` here. On a machine with a GPU, pass `map_location="cuda"` to put the state on it.
 
 ```{testcode}
 restored = load_state("model.jbr", map_location=torch.device("cpu"))
