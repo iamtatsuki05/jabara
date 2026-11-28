@@ -63,34 +63,50 @@ def compress_file(
     base: str | os.PathLike[str] | None = None,
 ) -> ArchiveInfo:
     """Compress one file next to itself. With `base`, an archive of an earlier checkpoint, float tensors are
-    stored as `xor-delta/1` against it unless `assign` says otherwise; tensors the base lacks are stored whole."""
+    stored as `xor-delta/1` against it unless `assign` says otherwise; tensors the base lacks are stored whole.
+
+    The archive is written and verified under a temporary name and only then renamed to its own, so an archive
+    under the final name has always been verified."""
     src = Path(path)
     if not src.is_file():
         raise FileNotFoundError(f"{src}: no such file")
+    if src.suffix != ".safetensors" and src.suffix not in _TORCH_SUFFIXES:
+        raise ValueError(f"{src}: not a checkpoint file Jabara recognises (*.safetensors, *.pt, *.pth)")
     out = src.with_name(src.name + SUFFIX)
     if base is not None and assign is None:
         assign = UniformAssigner(DELTA_CODEC)
     with _open_base(base) as base_archive:
-        if src.suffix == ".safetensors":
-            header, records = read_safetensors(src)
-            source: JsonValue = {"kind": "safetensors", "header": header.decode("utf-8")}
-            info = write_archive(
-                out, records, source=source, assign=assign, threads=threads, allow_lossy=allow_lossy, base=base_archive
-            )
-        elif src.suffix in _TORCH_SUFFIXES:
-            state = _load_torch_file(src)
-            info = save_state(state, out, assign=assign, threads=threads, allow_lossy=allow_lossy, base=base_archive)
-        else:
-            raise ValueError(f"{src}: not a checkpoint file Jabara recognises (*.safetensors, *.pt, *.pth)")
+        # write_archive refuses to replace its base, but it writes to the temporary name; the check is on `out`.
+        if base is not None and out.exists() and os.path.samefile(out, base):
+            raise ValueError(f"{out}: is the base archive {base}; the new archive would replace the base it needs")
+        tmp = Path(_durable.new_tmp(out))
         try:
-            with Archive.open(out, base=base_archive) as archive:
+            if src.suffix == ".safetensors":
+                header, records = read_safetensors(src)
+                source: JsonValue = {"kind": "safetensors", "header": header.decode("utf-8")}
+                info = write_archive(
+                    tmp,
+                    records,
+                    source=source,
+                    assign=assign,
+                    threads=threads,
+                    allow_lossy=allow_lossy,
+                    base=base_archive,
+                )
+            else:
+                state = _load_torch_file(src)
+                info = save_state(
+                    state, tmp, assign=assign, threads=threads, allow_lossy=allow_lossy, base=base_archive
+                )
+            with Archive.open(tmp, base=base_archive) as archive:
                 archive.verify(threads=threads)
+            _durable.replace(tmp, out)
         except BaseException:
-            out.unlink(missing_ok=True)
+            tmp.unlink(missing_ok=True)
             raise
     if not keep:
         src.unlink()
-    return info
+    return info.model_copy(update={"path": os.fspath(out)})
 
 
 def _restore_safetensors(archive: Archive, out: Path, threads: int | None) -> None:
@@ -145,6 +161,14 @@ def _checkpoint_files(path: str | os.PathLike[str]) -> Iterator[Path]:
             yield p
 
 
+def _file_id(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return None
+    return st.st_dev, st.st_ino
+
+
 def compress_dir(
     path: str | os.PathLike[str],
     *,
@@ -158,17 +182,26 @@ def compress_dir(
 
     All or nothing, so the directory stays loadable without Jabara when anything fails: every archive is
     written and verified next to its original first, and the originals are deleted (unless `keep`) only once
-    all are. A failure deletes the archives this call wrote, an existing archive it overwrote included, and
-    re-raises; every original is still in place.
+    all are. A failure deletes the archives this call put in place, an existing archive it replaced included,
+    and re-raises; every original is still in place, and an archive this call did not replace stays.
     """
     sources = list(_checkpoint_files(path))
     infos: list[ArchiveInfo] = []
+    written: list[Path] = []
     try:
         for p in sources:
-            infos.append(compress_file(p, keep=True, threads=threads, assign=assign, allow_lossy=allow_lossy))
+            out = p.with_name(p.name + SUFFIX)
+            before = _file_id(out)
+            try:
+                infos.append(compress_file(p, keep=True, threads=threads, assign=assign, allow_lossy=allow_lossy))
+            finally:
+                # Not from `infos`: compress_file can raise after the rename. A new inode means this call put the
+                # archive there, since its temporary file was created while any older archive still existed.
+                if _file_id(out) != before:
+                    written.append(out)
     except BaseException:
-        for info in infos:
-            Path(info.path).unlink(missing_ok=True)
+        for out in written:
+            out.unlink(missing_ok=True)
         raise
     if not keep:
         for p in sources:
