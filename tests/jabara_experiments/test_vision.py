@@ -357,6 +357,40 @@ def test_the_bfloat16_cast_covers_the_float32_weights_and_not_the_counters(
             assert total.raw_bytes == sum(w.numel() * 4 for w in floats.values())
 
 
+def test_the_lossy_weight_errors_are_also_recorded_over_the_trained_parameters_alone(
+    trained: VisionTrainResult, compared: CompareResult
+) -> None:
+    """`weight_parameters` is what the `weight` rows of `quant8` and `bf16_cast` would say without the BatchNorm running
+    statistics and counters, recomputed here from the files with `jabara.bench.compare` and torch."""
+    names = {f"{MODEL_FILE}/{n}" for n, _ in build_model().named_parameters()}
+    raw = json.loads((compared.config.out_dir / "compare.json").read_text())["checkpoints"]
+    for c, ckpt, in_json in zip(trained.checkpoints, compared.checkpoints, raw):
+        records = load_records(checkpoint_dir(trained.config.out_dir, c.step))
+        params = [r for r in records if r.meta.name in names]
+        assert len(params) == PARAMETER_TENSORS
+        again = bench_compare(params, candidates_for(QUANTIZERS), threads=compared.config.threads)
+        parameter_error = {r.candidate: r.max_abs_err for r in again.rows}
+        assert ckpt.weight_parameters is not None and in_json["weight_parameters"]["tensors"] == PARAMETER_TENSORS
+        assert ckpt.weight_parameters.elements == trained.parameters
+        assert ckpt.weight_parameters.quant8 == parameter_error
+        quant8 = next(s for s in ckpt.sections if s.name == "quant8")
+        for row in quant8.report.rows:
+            if row.role == "weight":
+                assert row.max_abs_err is not None and parameter_error[row.candidate] <= row.max_abs_err
+        weights = [torch.from_numpy(np.frombuffer(r.data, dtype="<f4").copy()) for r in params]
+        cast_error = max(float((w.to(torch.bfloat16).float() - w).abs().max()) for w in weights)
+        assert ckpt.weight_parameters.bf16_cast == cast_error <= ckpt.bf16_cast.totals[0].max_abs_err
+    # With running statistics in the row, the last checkpoint's row error is larger than the parameters' alone.
+    last = compared.checkpoints[-1]
+    assert last.weight_parameters is not None
+    assert last.weight_parameters.bf16_cast < last.bf16_cast.totals[0].max_abs_err
+    assert all(
+        last.weight_parameters.quant8[t.candidate] < t.max_abs_err
+        for t in next(s for s in last.sections if s.name == "quant8").totals
+        if t.max_abs_err is not None
+    )
+
+
 def test_compare_numbers_match_a_recomputation_from_the_files(
     trained: VisionTrainResult, compared: CompareResult, zstd_cli: str, tmp_path: Path
 ) -> None:

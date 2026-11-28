@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import filecmp
 import logging
+import math
 import shutil
 import subprocess
 import tarfile
@@ -28,7 +29,7 @@ from pathlib import Path
 from typing import Literal
 
 import numpy as np
-from pydantic import Field, PositiveInt, TypeAdapter, model_validator
+from pydantic import Field, PositiveInt, SerializerFunctionWrapHandler, TypeAdapter, model_serializer, model_validator
 
 from jabara.assign import Assigner
 from jabara.bench import BenchReport, BenchRow, candidates_for, compare
@@ -196,8 +197,22 @@ class ArchiveCheck(Frozen):
     errors: list[str]
 
 
+class ParameterErrors(Frozen):
+    """The largest error of the lossy `weight` rows over the trained parameters alone, for a run whose `weight` role
+    also holds tensors that gradients do not train (a vision run: BatchNorm running statistics and step counters). The
+    same code as the rows computes it, on the parameters' tensors only: `jabara.bench.compare` with the quantizers
+    for `quant8`, and `bf16_cast` for the bfloat16 cast. `quant8` maps each quantizer to the `max_abs_err` of its
+    `weight` row restricted to those tensors; `bf16_cast` is the cast's `max_abs_err` over them."""
+
+    tensors: int
+    elements: int
+    quant8: dict[str, float]
+    bf16_cast: float
+
+
 class CheckpointComparison(Frozen):
-    """`dtypes` maps each role to the dtypes of its tensors as stored in the checkpoint files."""
+    """`dtypes` maps each role to the dtypes of its tensors as stored in the checkpoint files. `weight_parameters` is
+    present for a vision run and left out of the JSON otherwise."""
 
     step: int
     dtypes: dict[str, list[str]]
@@ -205,6 +220,15 @@ class CheckpointComparison(Frozen):
     archive_checks: list[ArchiveCheck]
     bf16_cast: CastSection
     tar_zstd: list[TarZstd]
+    weight_parameters: ParameterErrors | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_parameters(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        # A language-model comparison keeps the exact JSON it had before this field existed.
+        out: dict[str, object] = handler(self)
+        if out.get("weight_parameters") is None:
+            out.pop("weight_parameters", None)
+        return out
 
 
 class CompareResult(RunResult):
@@ -385,6 +409,36 @@ def archive_checks(
     return out
 
 
+def trained_parameter_names(train: TrainRun) -> set[str] | None:
+    """The `model.safetensors` tensor names that gradients train, for a run whose `weight` role holds more than that;
+    `None` for a language-model run, whose weights are all parameters."""
+    if not isinstance(train, VisionTrainResult):
+        return None
+    from jabara_experiments.vision.train import build_model
+
+    return {f"{MODEL_FILE}/{name}" for name, _ in build_model().named_parameters()}
+
+
+def parameter_errors(records: list[TensorRecord], names: set[str], cfg: CompareConfig) -> ParameterErrors:
+    """The lossy `weight` errors of `records` restricted to the tensors named in `names`."""
+    chosen = [r for r in records if r.meta.role == "weight" and r.meta.name in names]
+    if len(chosen) != len(names):
+        raise ValueError(f"{len(names) - len(chosen)} trained parameters are not float32 weights of the checkpoint")
+    report = compare(chosen, candidates_for(QUANTIZERS), threads=cfg.threads, repeats=1)
+    return ParameterErrors(
+        tensors=len(chosen),
+        elements=sum(math.prod(r.meta.shape) for r in chosen),
+        quant8={r.candidate: _error(r) for r in report.rows},
+        bf16_cast=bf16_cast(chosen)[1],
+    )
+
+
+def _error(row: BenchRow) -> float:
+    if row.max_abs_err is None:
+        raise RuntimeError(f"{row.candidate} {row.role}: {row.decode_error}")
+    return row.max_abs_err
+
+
 def compare_checkpoint(train: TrainRun, index: int, cfg: CompareConfig) -> CheckpointComparison:
     """All sections, archive checks, the bfloat16 cast, and the tar | zstd baseline for checkpoint `index` of `train`.
     At most the checkpoint's tensors and one base checkpoint's tensors are in memory at once."""
@@ -420,6 +474,8 @@ def compare_checkpoint(train: TrainRun, index: int, cfg: CompareConfig) -> Check
     # The bfloat16 cast is defined for float32 only: a vision checkpoint's integer `num_batches_tracked` counters
     # (role `weight`, as safetensors names them) are not cast.
     cast = cast_section([r for r in records if r.meta.role == "weight" and r.meta.dtype == "float32"], cfg)
+    parameters = trained_parameter_names(train)
+    weight_parameters = None if parameters is None else parameter_errors(records, parameters, cfg)
     del records
     return CheckpointComparison(
         step=steps[index],
@@ -428,6 +484,7 @@ def compare_checkpoint(train: TrainRun, index: int, cfg: CompareConfig) -> Check
         archive_checks=checks,
         bf16_cast=cast,
         tar_zstd=tar_zstd(src, cfg),
+        weight_parameters=weight_parameters,
     )
 
 

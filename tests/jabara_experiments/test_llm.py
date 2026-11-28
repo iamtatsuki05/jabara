@@ -136,6 +136,11 @@ def test_compare_rows_are_exact_and_totals_add_up(
 ) -> None:
     result = run_compare(compare_config(trained, tmp_path, zstd_cli))
     assert read_result(tmp_path / "compare.json", CompareResult) == result
+    # The parameter-only errors exist for vision runs: a language-model comparison has no such key in its JSON.
+    assert all(
+        "weight_parameters" not in c for c in json.loads((tmp_path / "compare.json").read_text())["checkpoints"]
+    )
+    assert all(c.weight_parameters is None for c in result.checkpoints)
     assert result.train == trained
     assert not failures(result.checkpoints[0])
     sections = [[s.name for s in c.sections] for c in result.checkpoints]

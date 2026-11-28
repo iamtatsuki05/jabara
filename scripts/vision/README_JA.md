@@ -49,6 +49,8 @@ uv run python scripts/vision/compare/run_vision_compare.py config/vision/compare
 | 各パラメータの `momentum_buffer` | `optimizer.pt` | 62 | float32 | `momentum` |
 | それ以外（`other`） | | 0 | | |
 
+そのため ResNet のチェックポイントの `weight` ロールは三種類のテンソルを含む。学習される 62 個のパラメータ（11,181,642 要素、44,726,568 バイト）、BatchNorm の running statistics（40 テンソル、38,400 バイト）、ステップカウンタ（20 テンソル、160 バイト）で、合計 44,765,128 バイトである。非可逆のセクション（`quant8` と `bf16_cast`）の `weight` 行の誤差はこれらすべてについての値なので、視覚モデルの実行では `weight` の最大誤差に running statistics が含まれる。running statistics は勾配では学習されず、多くのパラメータより値が大きい（`smoke_cpu` のステップ 6 で、`quant8-linear/1` の行は 0.0175、パラメータだけでは 0.0027 である）。学習されるパラメータだけの誤差は、`compare.json` の各チェックポイントの `weight_parameters` を読む（比較段階の節で説明する）。
+
 理由: `model.safetensors` の中身はすべてモデルの `state_dict` で、読み込んで同じモデルに戻すのに必要であり、Jabara は safetensors ファイルのテンソルをすべて `weight` と呼ぶ。移動統計は勾配で学習されないが、パラメータと同様にビット単位で復元すべき float テンソルである。`num_batches_tracked` はカウンタで（ステップ数と一致し、テストが確かめる）、モデルファイル 44.8 MB のうち 160 バイトである。float ではないので、比較段階の全候補が `zstd/1` で符号化する（8 バイトが 17 バイトになる）。そのため全候補の `weight` の行に 180 バイトが加わる。比較段階の bfloat16 キャストは float32 の重みだけが対象で、`compare.json` の `dtypes` は `weight` を `float32` と `int64` と記録する。モーメンタムバッファのロール `momentum` は `OptimizerSchema` が付ける。SGD はステップ数を持たないので `step` ロールはない。ロールはテスト `test_checkpoint_tensors_have_the_documented_roles` が確かめる。
 
 ### データ
@@ -68,6 +70,6 @@ CIFAR-10（訓練画像 50000 枚、32×32、10 クラス。Krizhevsky, "Learnin
 
 ## compare/run_vision_compare.py
 
-[LLM の比較段階](../llm/README_JA.md)そのものである。どちらの `train.json` も読み、`config/vision/compare/run_vision_compare/` の設定は LLM のものとパスだけが違う。セクション、`archive_checks`、`bf16_cast`、`tar_zstd`、`dtypes` の意味は LLM の README のとおりで、ロールは `weight` と `momentum` である。変更は一つだけで、bfloat16 キャストの対象を、`weight` のテンソルすべてから float32 の重みに改めた。
+[LLM の比較段階](../llm/README_JA.md)そのものである。どちらの `train.json` も読み、`config/vision/compare/run_vision_compare/` の設定は LLM のものとパスだけが違う。セクション、`archive_checks`、`bf16_cast`、`tar_zstd`、`dtypes` の意味は LLM の README のとおりで、ロールは `weight` と `momentum` である。視覚モデルの実行では、各チェックポイントにフィールドを一つ加える。`weight_parameters` は、`quant8-linear/1` と `quant8-log/1`（`quant8`）の `weight` 行と bfloat16 キャスト（`bf16_cast`）の `max_abs_err` を、学習される 62 個のパラメータだけについて求めた値である（`tensors`、`elements` も持つ）。同じコード（量子化器を指定した `jabara.bench.compare` と `bf16_cast`）を、それらのテンソルだけに適用している。言語モデルの `compare.json` にこのフィールドはない。共有コードへのもう一つの変更として、bfloat16 キャストの対象を、`weight` のテンソルすべてから float32 の重みに改めた。
 
 `tar | zstd` のベースラインは、`model.safetensors` と `optimizer.pt` を更新時刻・所有者・グループを 0 に正規化して tar にまとめ、`zstd` コマンドでレベル 3 と 19、`-T<threads>` を付けて圧縮したものである。チェックポイントのバイト列が同じなら、何度実行しても同じサイズになる。
