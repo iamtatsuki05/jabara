@@ -162,6 +162,8 @@ class HFRun:
             warmup_steps=0,
             save_strategy="no",
             logging_steps=1,
+            # The default logs a NaN or infinite step loss as the mean of the earlier ones, 0.0 right after a log.
+            logging_nan_inf_filter=False,
             report_to="none",
             seed=cfg.seed,
             use_cpu=cfg.device == "cpu",
@@ -183,8 +185,10 @@ class HFRun:
             raise RuntimeError(f"the Trainer chose {self.trainer.args.device}, the config says {cfg.device}")
 
     def loss(self, after: int = 0) -> list[float]:
-        """The loss the `Trainer` logged for each step after `after`, in step order. A resumed `Trainer`'s history
-        also holds the steps before its checkpoint, from `trainer_state.json`."""
+        """The loss the `Trainer` logged for each step after `after`, in step order, NaN and infinity included. With
+        one step per log and one process, the logged value is the step's loss divided by 1, until a step's loss is
+        not finite: the `Trainer`'s running sum then stays NaN, so every later step logs NaN. A resumed `Trainer`'s
+        history also holds the steps before its checkpoint, from `trainer_state.json`."""
         logged = [h for h in self.trainer.state.log_history if "loss" in h and h["step"] > after]
         return [float(h["loss"]) for h in sorted(logged, key=lambda h: h["step"])]
 

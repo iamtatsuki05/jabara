@@ -94,7 +94,8 @@ class SavedCheckpoint(Frozen):
 
 class ResumedRun(Frozen):
     """`loss[i]` is the loss of step `from_step + 1 + i`, as the framework logged it, and `batch_sha256[i]` the
-    SHA-256 of that step's `input_ids`. `loaded_state_sha256` is `frameworks.state_sha256` of the model and
+    SHA-256 of that step's `input_ids`. A NaN or infinite loss is kept, written as the JSON constants `NaN`,
+    `Infinity`, or `-Infinity` (as Python's `json` writes them) and read back as the same value. `loaded_state_sha256` is `frameworks.state_sha256` of the model and
     optimizer when training began, after the checkpoint was loaded. `optimizer_max_abs_err` is, per role, the largest
     absolute difference between the optimizer state this run loaded and the one `original_a` loaded."""
 
@@ -108,27 +109,60 @@ class ResumedRun(Frozen):
 
 
 class LossDiff(Frozen):
-    """`run`'s per-step losses against `against`'s: the largest absolute difference, the one at the last step, and
-    the number of steps whose losses are equal."""
+    """`run`'s per-step losses against `against`'s, over the steps from `first_step` on. When every loss of both is
+    finite, `max_abs` is the largest absolute difference, `final_abs` the one at the last step, and
+    `diverged_at_step` is `None`. Otherwise the run diverged: `diverged_at_step` is the first step at which either
+    loss is NaN or infinite, `max_abs` and `final_abs` are `None`, and `max_abs_before_divergence` is the largest
+    absolute difference over the steps before it (`None` when there are none). `identical_steps` counts the steps
+    whose losses are equal; NaN equals nothing, an infinity equals the same infinity."""
 
     run: str
     against: str
-    max_abs: float
-    final_abs: float
+    first_step: int
+    diverged_at_step: int | None
+    max_abs: float | None
+    final_abs: float | None
+    max_abs_before_divergence: float | None
     identical_steps: int
 
+    @model_validator(mode="after")
+    def _diverged_or_finite(self) -> LossDiff:
+        diverged = self.diverged_at_step is not None
+        if diverged != (self.max_abs is None) or diverged != (self.final_abs is None):
+            raise ValueError(f"{self.run}: max_abs and final_abs are given exactly when the run did not diverge")
+        if not diverged and self.max_abs_before_divergence is not None:
+            raise ValueError(f"{self.run}: max_abs_before_divergence is given only for a diverged run")
+        return self
+
     @classmethod
-    def of(cls, run: str, loss: list[float], against: str, reference: list[float]) -> LossDiff:
+    def of(cls, run: str, loss: list[float], against: str, reference: list[float], first_step: int) -> LossDiff:
         if len(loss) != len(reference):
             raise ValueError(f"{run}: {len(loss)} losses, {against}: {len(reference)}")
         a, b = np.array(loss), np.array(reference)
-        d = np.abs(a - b)
+        identical = int((a == b).sum())
+        bad = np.flatnonzero(~(np.isfinite(a) & np.isfinite(b)))
+        if bad.size == 0:
+            d = np.abs(a - b)
+            return cls(
+                run=run,
+                against=against,
+                first_step=first_step,
+                diverged_at_step=None,
+                max_abs=float(d.max()),
+                final_abs=float(d[-1]),
+                max_abs_before_divergence=None,
+                identical_steps=identical,
+            )
+        first = int(bad[0])
         return cls(
             run=run,
             against=against,
-            max_abs=float(d.max()),
-            final_abs=float(d[-1]),
-            identical_steps=int((a == b).sum()),
+            first_step=first_step,
+            diverged_at_step=first_step + first,
+            max_abs=None,
+            final_abs=None,
+            max_abs_before_divergence=float(np.abs(a[:first] - b[:first]).max()) if first else None,
+            identical_steps=identical,
         )
 
 
@@ -177,8 +211,18 @@ class ResumeResult(RunResult):
 def loss_diffs(runs: list[ResumedRun], loss_before: list[float], train_loss: list[float]) -> list[LossDiff]:
     by_name = {r.name: r for r in runs}
     reference = by_name["original_a"].loss
-    out = [LossDiff.of(r.name, r.loss, "original_a", reference) for r in runs if r.name != "original_a"]
-    return [*out, LossDiff.of("original_a", loss_before + reference, "train_stage", train_loss)]
+    first = len(loss_before) + 1
+    out = [LossDiff.of(r.name, r.loss, "original_a", reference, first) for r in runs if r.name != "original_a"]
+    return [*out, LossDiff.of("original_a", loss_before + reference, "train_stage", train_loss, 1)]
+
+
+def _not_finite(name: str, loss: list[float], first_step: int) -> list[str]:
+    """One message for the first step of `loss` whose loss is NaN or infinite, if any."""
+    bad = [(first_step + i, x) for i, x in enumerate(loss) if not np.isfinite(x)]
+    if not bad:
+        return []
+    step, x = bad[0]
+    return [f"{name}: loss not finite at step {step} ({x}), the first of {len(bad)} such steps"]
 
 
 def _files(path: Path) -> list[CheckpointFile]:
@@ -359,23 +403,27 @@ def run_lightning(cfg: ResumeConfig, train: TrainResult, tokens: torch.Tensor) -
 
 
 def failures(result: ResumeResult) -> list[str]:
-    """What makes a resume comparison wrong rather than a measurement: a step trained on a batch other than the
-    training stage's batch of that step, a run with the wrong number of steps, a lossless run that loaded a state
-    other than the one saved, a lossy run that loaded exactly the saved state, a Jabara checkpoint that holds an
-    original file or a codec other than the one configured, a configured role with no tensor, or a checkpoint file
-    that changed after it was saved."""
+    """What makes a resume comparison wrong rather than a measurement: a NaN or infinite loss in the training stage,
+    before the checkpoint, or in a run without a lossy codec, a step trained on a batch other than the training
+    stage's batch of that step, a run with the wrong number of steps, a lossless run that loaded a state other than
+    the one saved, a lossy run that loaded exactly the saved state, a Jabara checkpoint that holds an original file or
+    a codec other than the one configured, a configured role with no tensor, or a checkpoint file that changed after
+    it was saved. A lossy run may diverge: its `diffs` entry records where."""
     cfg = result.config
     end = cfg.from_step + cfg.resume_steps
     pinned = result.pinned_batch_sha256
-    bad = []
+    bad = _not_finite("train_stage", result.train.loss[:end], 1)
     for fw in (result.hf, result.lightning):
         name = fw.framework
+        bad += _not_finite(f"{name} before the checkpoint", fw.loss_before, 1)
         if fw.batch_sha256_before != pinned[: cfg.from_step]:
             bad.append(f"{name}: the steps before the checkpoint trained on other batches")
         for run in fw.runs:
             if run.batch_sha256 != pinned[cfg.from_step : end] or len(run.loss) != cfg.resume_steps:
                 bad.append(f"{name} {run.name}: steps or batches differ from steps {cfg.from_step + 1} to {end}")
             exact = run.name in EXACT
+            if exact:
+                bad += _not_finite(f"{name} {run.name}", run.loss, cfg.from_step + 1)
             if exact != (run.loaded_state_sha256 == fw.saved_state_sha256):
                 bad.append(f"{name} {run.name}: loaded state {'differs from' if exact else 'equals'} the saved one")
         for ckpt in fw.checkpoints:

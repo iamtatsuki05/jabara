@@ -106,7 +106,7 @@ def test_a_lossy_resume_records_the_tensor_error_and_its_losses(resumed: tuple[R
         assert all(run.optimizer_max_abs_err[r] > 0 for r in roles)
         assert run.optimizer_max_abs_err["step"] == 0.0
         diff = next(d for d in result.hf.diffs if d.run == codec)
-        assert diff.against == "original_a" and diff.max_abs > 0
+        assert diff.against == "original_a" and diff.max_abs is not None and diff.max_abs > 0
 
 
 def _max_abs_by_role(state: object, other: object) -> dict[str, float]:
@@ -170,6 +170,95 @@ def test_failures_finds_a_wrong_batch_an_original_file_and_a_swapped_codec(
         "codecs ['quant8-log/1']" in b
         for b in failures(result.model_copy(update={"hf": hf.model_copy(update={"checkpoints": swapped})}))
     )
+
+
+def inject_losses(
+    monkeypatch: pytest.MonkeyPatch, hf: dict[str, dict[int, float]], lightning: dict[str, dict[int, float]]
+) -> None:
+    """Multiplies the model's loss by `factor` at training step `step` of a resumed run, inside the framework, before
+    the framework logs it: `hf` maps a run name to `{step: factor}`, `lightning` a checkpoint arm (`original` covers
+    `original_a` and `original_b`)."""
+    from jabara_experiments.llm import frameworks
+
+    def multiply(model: torch.nn.Module, factors: dict[int, float], step: Any) -> None:
+        def hook(module: torch.nn.Module, args: Any, kwargs: Any, output: Any) -> Any:
+            if module.training and step() in factors:
+                output.loss = output.loss * factors[step()]
+            return output
+
+        model.register_forward_hook(hook, with_kwargs=True)
+
+    hf_init, lightning_start = frameworks.HFRun.__init__, frameworks.LightningRun.on_train_start
+
+    def init(self: frameworks.HFRun, cfg: TrainConfig, tokens: torch.Tensor, steps: int, out_dir: Path) -> None:
+        hf_init(self, cfg, tokens, steps, out_dir)
+        trainer = self.trainer
+        multiply(trainer.model, hf.get(out_dir.name, {}), lambda: trainer.state.global_step + 1)
+
+    def start(self: frameworks.LightningRun) -> None:
+        lightning_start(self)
+        arm = Path(self.trainer.ckpt_path).stem if self.trainer.ckpt_path else ""
+        multiply(self.net, lightning.get(arm, {}), lambda: self.global_step + 1)
+
+    monkeypatch.setattr(frameworks.HFRun, "__init__", init)
+    monkeypatch.setattr(frameworks.LightningRun, "on_train_start", start)
+
+
+def test_a_diverged_lossy_run_records_where_it_diverged(
+    train_config: TrainConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lossy run whose loss turns NaN or infinite keeps that loss at that step, in resume.json too, and its
+    difference says where it diverged instead of giving a number."""
+    cfg = resume_config(run_train(train_config), tmp_path)
+    inject_losses(monkeypatch, {"quant8-linear_1": {4: math.nan}, "quant8-log_1": {5: math.inf}}, {})
+    run_resume(cfg)
+    text = (tmp_path / "resume.json").read_text(encoding="utf-8")
+    assert "NaN" in text and "Infinity" in text
+    on_disk = read_result(tmp_path / "resume.json", ResumeResult)
+    reference = on_disk.hf.run("original_a").loss
+    diffs = {d.run: d for d in on_disk.hf.diffs}
+    for codec, step, check in (("quant8-linear/1", 4, math.isnan), ("quant8-log/1", 5, math.isinf)):
+        loss = on_disk.hf.run(codec).loss
+        assert all(math.isfinite(x) for x in loss[: step - 3]) and check(loss[step - 3])
+        d = diffs[codec]
+        assert (d.diverged_at_step, d.max_abs, d.final_abs) == (step, None, None)
+        assert d.max_abs_before_divergence == max(abs(a - b) for a, b in zip(loss[: step - 3], reference))
+    assert failures(on_disk) == []
+    assert all(diffs[n].diverged_at_step is None and diffs[n].max_abs == 0.0 for n in ("jabara", "original_b"))
+    # A loss replaced by a finite number no longer gives the recorded differences.
+    tampered = (tmp_path / "resume.json").read_text(encoding="utf-8").replace("NaN", "0.0", 1)
+    with pytest.raises(ValueError, match="diffs differ"):
+        ResumeResult.model_validate_json(tampered)
+
+
+def test_a_non_finite_loss_without_a_lossy_codec_fails_the_stage(
+    train_config: TrainConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = resume_config(run_train(train_config), tmp_path)
+    inject_losses(
+        monkeypatch,
+        {"jabara": {3: math.nan}, "original_b": {5: math.inf}},
+        {"jabara": {4: math.nan}, "original": {6: math.inf}},
+    )
+    with pytest.raises(RuntimeError, match="resume failed") as raised:
+        run_resume(cfg)
+    message = str(raised.value)
+    for fw, run, step in (
+        ("hf", "jabara", 3),
+        ("hf", "original_b", 5),
+        ("lightning", "jabara", 4),
+        ("lightning", "original_a", 6),
+        ("lightning", "original_b", 6),
+    ):
+        assert f"{fw} {run}: loss not finite at step {step}" in message
+    assert not (tmp_path / "resume.json").exists()
+    failed = read_result(tmp_path / "resume.failed.json", ResumeResult)
+    assert math.isnan(failed.hf.run("jabara").loss[0]) and math.isinf(failed.hf.run("original_b").loss[2])
+    assert math.isnan(failed.lightning.run("jabara").loss[1]) and math.isinf(
+        failed.lightning.run("original_a").loss[3]
+    )
+    lightning = {d.run: d.diverged_at_step for d in failed.lightning.diffs}
+    assert lightning == {"original_b": 6, "jabara": 4, "original_a": 6}
 
 
 def test_resume_skips_the_same_run_and_reruns_a_changed_one(train_config: TrainConfig, tmp_path: Path) -> None:

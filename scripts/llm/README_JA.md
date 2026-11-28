@@ -198,19 +198,25 @@ uv run python scripts/llm/resume/run_resume.py config/llm/resume/run_resume/smol
   `saved_state_sha256`: 保存したモデルとオプティマイザの状態の全テンソルにわたる SHA-256。
 - `checkpoints`: アームごとのパス、全ファイルのサイズと SHA-256、アーカイブならロールごとのコーデック、サイズ、
   アーカイブが記録した最大誤差。
-- `runs`: 再開した実行ごとの `loss`（ステップ `from_step + 1` 以降に記録した損失。定義は `train.json` と同じ）、
+- `runs`: 再開した実行ごとの `loss`（ステップ `from_step + 1` 以降に記録した損失。定義は `train.json` と同じ。NaN や
+  無限大の損失もそのまま残し、JSON の定数 `NaN`、`Infinity`、`-Infinity` として書く。Python の `json` はこれを読み戻せる）、
   `batch_sha256`、`loaded_state_sha256`（読み込み後、学習開始時の状態）、`optimizer_max_abs_err`（読み込んだオプティマイザの
   状態と `original_a` が読み込んだ状態との、ロールごとの最大絶対差）。
 - `diffs`: 各実行と `original_a` の比較（`max_abs` は再開後の各ステップの損失の差の絶対値の最大、`final_abs` は最後の
   ステップでの差、`identical_steps` は損失が一致したステップ数）。最後に、`loss_before` と `original_a` の損失をつないだものと
-  `train.json` の損失の比較（`against: train_stage`）。
+  `train.json` の損失の比較（`against: train_stage`）。どちらかの損失があるステップで NaN か無限大なら、その実行は発散した
+  とみなす。`diverged_at_step` はそのような最初のステップ、`max_abs` と `final_abs` は `null`、`max_abs_before_divergence`
+  はそれより前のステップでの差の最大になる（最初のステップで発散した場合は `null`）。損失が一度有限でなくなると、
+  `Trainer` の損失の累積値が NaN のままになるので、それ以降のステップはすべて NaN と記録される。発散していなければ `diverged_at_step` と `max_abs_before_divergence` は `null`。
 
 論文の数値はこれらのフィールドから取る。`resume-steps` は `config.resume_steps`、`resume-maxdiff-hf` と
 `resume-maxdiff-lightning` は `hf.diffs` と `lightning.diffs` の `jabara` の `max_abs`、`resume-maxdiff-baseline` は
 `original_b` の `max_abs`（フレームワークごとに一つ）、`quant-resume-loss-diff` は `hf.diffs` の非可逆コーデックの実行の
 `final_abs` で、その `max_abs` も併記できる。
 
-次の場合、段階は `resume.json` の代わりに `resume.failed.json` を書いて失敗する。あるステップが別のバッチで学習した、
+次の場合、段階は `resume.json` の代わりに `resume.failed.json` を書いて失敗する。`train.json`、チェックポイントより前、
+または `original_a`、`original_b`、`jabara` で損失が NaN か無限大になった（非可逆の実行は発散してよく、どこで発散したかを
+`diffs` が記録する）、あるステップが別のバッチで学習した、
 実行のステップ数が違う、可逆の実行が保存した状態と異なる状態を読み込んだ、非可逆の実行が保存した状態をそのまま読み込んだ、
 Jabara のチェックポイントに元の `model.safetensors` や `optimizer.pt` が残っているかアームと異なるコーデックが入っている、
 `lossy_roles` のロールにテンソルがない、保存後にチェックポイントのファイルが変わった。チェックポイントは

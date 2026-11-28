@@ -210,19 +210,27 @@ files, so their difference is the device's run-to-run floor. `resume.json` holds
 - `checkpoints`: per arm, the path, every file with its size and SHA-256, and for an archive per role the codecs,
   sizes, and the largest error the archive recorded.
 - `runs`: per resumed run, `loss` (the loss each resumed step logged, steps `from_step + 1` onwards, as `train.json`
-  defines it), `batch_sha256`, `loaded_state_sha256` (the state when training began, after the load), and
+  defines it; a NaN or infinite loss is kept and written as the JSON constant `NaN`, `Infinity`, or `-Infinity`,
+  which Python's `json` reads back), `batch_sha256`, `loaded_state_sha256` (the state when training began, after the load), and
   `optimizer_max_abs_err` (per role, the largest absolute difference between the optimizer state it loaded and the
   one `original_a` loaded).
 - `diffs`: every run against `original_a` (`max_abs`, the largest absolute loss difference over the resumed steps;
   `final_abs`, the difference at the last step; `identical_steps`), then `original_a`'s losses, with `loss_before`,
-  against `train.json`'s (`against: train_stage`).
+  against `train.json`'s (`against: train_stage`). When either loss is NaN or infinite at some step, the run
+  diverged: `diverged_at_step` is the first such step, `max_abs` and `final_abs` are `null`, and
+  `max_abs_before_divergence` is the largest difference over the steps before it (`null` when it diverged at its
+  first step). After a non-finite step, the `Trainer` logs NaN for every later step: its running loss sum stays NaN.
+  Otherwise `diverged_at_step` and
+  `max_abs_before_divergence` are `null`.
 
 The paper's numbers come from these fields: `resume-steps` is `config.resume_steps`; `resume-maxdiff-hf` and
 `resume-maxdiff-lightning` are `max_abs` of `jabara` in `hf.diffs` and `lightning.diffs`; `resume-maxdiff-baseline`
 is `max_abs` of `original_b` (one per framework); `quant-resume-loss-diff` is `final_abs` of the lossy codec's run in
 `hf.diffs`, beside its `max_abs`.
 
-The stage fails, writing `resume.failed.json` instead of `resume.json`, when a step trained on another batch, a run
+The stage fails, writing `resume.failed.json` instead of `resume.json`, when a loss is NaN or infinite in
+`train.json`, before the checkpoint, or in `original_a`, `original_b`, or `jabara` (a lossy run may diverge, and
+its `diffs` entry says where), when a step trained on another batch, a run
 has the wrong number of steps, a lossless run loaded a state other than the one saved, a lossy run loaded exactly
 the saved state, a Jabara checkpoint holds an original `model.safetensors` or `optimizer.pt` or another codec than
 its arm says, a role in `lossy_roles` has no tensor, or a checkpoint file changed after its save. The checkpoints
