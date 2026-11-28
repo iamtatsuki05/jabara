@@ -1,0 +1,164 @@
+import math
+from collections import OrderedDict
+
+import numpy as np
+import pytest
+
+from jabara.errors import ArchiveFormatError, UnsupportedStateError
+from jabara.skeleton import flatten, unflatten
+from jabara.types import JSON
+
+
+def is_tensor(x: object) -> bool:
+    return isinstance(x, np.ndarray)
+
+
+def roundtrip(x: object) -> object:
+    skeleton, tensors = flatten(x, is_tensor)
+    return unflatten(skeleton, dict(tensors))
+
+
+def same(a: object, b: object) -> bool:
+    """Strict equality: types, key order, and nan == nan."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        assert isinstance(b, dict)
+        return (
+            list(a) == list(b)
+            and all(type(k1) is type(k2) for k1, k2 in zip(a, b))
+            and all(same(a[k], b[k]) for k in a)
+        )
+    if isinstance(a, (list, tuple)):
+        assert isinstance(b, (list, tuple))
+        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+    if isinstance(a, float):
+        assert isinstance(b, float)
+        return (math.isnan(a) and math.isnan(b)) or (a == b and math.copysign(1, a) == math.copysign(1, b))
+    return bool(a == b)
+
+
+def test_optimizer_shaped_state_roundtrips() -> None:
+    state = {
+        "state": {
+            0: {"step": np.array(3.0), "exp_avg": np.zeros((3, 2)), "exp_avg_sq": np.ones((3, 2))},
+        },
+        "param_groups": [{"lr": 1e-3, "betas": (0.9, 0.999), "amsgrad": True, "params": [0]}],
+    }
+    skeleton, tensors = flatten(state, is_tensor)
+    assert [n for n, _ in tensors] == ["state/0/step", "state/0/exp_avg", "state/0/exp_avg_sq"]
+    out = unflatten(skeleton, dict(tensors))
+    assert same({k: v for k, v in out.items() if k != "state"}, {k: v for k, v in state.items() if k != "state"})  # type: ignore[attr-defined]
+    assert list(out["state"]) == [0]  # type: ignore[index]
+    assert out["state"][0]["exp_avg"] is state["state"][0]["exp_avg"]  # type: ignore[index]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        True,
+        7,
+        "s",
+        1.5,
+        -0.0,
+        {},
+        [],
+        (),
+        (1, (2, [3, (4,)])),
+        {"a": 1, "b": [1, 2]},
+        {0: "a", 1: "b"},
+        {"a": 1, 2: "b", None: 3, True: 4, 1.5: 5},
+        {2: "x", 1: "y", 0: "z"},
+        {"$t": 1, "$f": 2, "$tuple": 3, "$dict": 4, "$$x": 5, "$": 6, "plain": 7},
+        {1: {"$t": "not a tensor"}},
+        [math.inf, -math.inf, math.nan],
+        {math.nan: 1, math.inf: 2},
+        {"k": ({"$dict": [[1, 2]]},)},
+        OrderedDict(),
+        OrderedDict([("b", 1), ("a", 2), (3, 4)]),
+        {"outer": OrderedDict(inner=OrderedDict(x=[1, OrderedDict(y=None)])), "$odict": 1},
+        OrderedDict({"$odict": 1, "$t": 2}),
+    ],
+)
+def test_plain_values_roundtrip_exactly(value: object) -> None:
+    assert same(roundtrip(value), value)
+
+
+def test_tensors_are_named_by_path_and_restored_by_identity() -> None:
+    a, b = np.zeros(1), np.ones(2)
+    skeleton, tensors = flatten({"w": [a, (b,)]}, is_tensor)
+    assert skeleton == {"w": [{"$t": "w/0"}, {"$tuple": [{"$t": "w/1/0"}]}]}
+    out = unflatten(skeleton, dict(tensors))
+    assert out["w"][0] is a and out["w"][1][0] is b  # type: ignore[index]
+
+
+@pytest.mark.parametrize(
+    ("value", "path", "type_name"),
+    [
+        (object(), "<root>", "object"),
+        ({"a": [1, {1, 2}]}, "a/1", "set"),
+        ({"a": b"bytes"}, "a", "bytes"),
+        ([1, 2j], "1", "complex"),
+        ({"x": {(1, 2): 3}}, "x/(1, 2)", "tuple"),
+    ],
+)
+def test_unsupported_leaf_names_path_and_type(value: object, path: str, type_name: str) -> None:
+    with pytest.raises(UnsupportedStateError) as e:
+        flatten(value, is_tensor)
+    assert repr(path) in str(e.value)
+    assert type_name in str(e.value)
+
+
+def test_colliding_tensor_names_are_rejected() -> None:
+    with pytest.raises(UnsupportedStateError, match="a/0"):
+        flatten({"a/0": np.zeros(1), "a": [np.zeros(1)]}, is_tensor)
+
+
+def test_ordered_dict_holds_tensors_and_keeps_its_type() -> None:
+    state = OrderedDict([("weight", np.zeros((3, 2))), ("bias", np.zeros(3))])
+    skeleton, tensors = flatten({"model": state}, is_tensor)
+    assert [n for n, _ in tensors] == ["model/weight", "model/bias"]
+    out = unflatten(skeleton, dict(tensors))
+    assert type(out["model"]) is OrderedDict and list(out["model"]) == ["weight", "bias"]  # type: ignore[index]
+
+
+def test_ordered_dict_subclass_is_unsupported() -> None:
+    class Mine(OrderedDict[str, int]):
+        pass
+
+    with pytest.raises(UnsupportedStateError, match="Mine"):
+        flatten(Mine(a=1), is_tensor)
+
+
+@pytest.mark.parametrize(
+    ("skeleton", "path"),
+    [
+        ({"$dict": 5}, "$dict"),
+        ({"a": [{"$tuple": 5}]}, "a/0/$tuple"),
+        ({"$odict": 5}, "$odict"),
+        ({"$dict": [[1, 2, 3]]}, "$dict/0"),
+        ({"$odict": [1]}, "$odict/0"),
+        ({"$dict": [[[1], 2]]}, "$dict/0/0"),
+        ({"a": {"$odict": [[{"$t": "w"}, 1]]}}, "a/$odict/0/0"),
+        ({"$f": []}, "$f"),
+        ({"b": {"$f": "big"}}, "b/$f"),
+        ({"$x": 1}, "$x"),
+        ({"a": {"b": 1, "$$c": {"$x": 2, "d": 3}}}, "a/$$c/$x"),
+    ],
+)
+def test_malformed_skeleton_names_the_path(skeleton: JSON, path: str) -> None:
+    with pytest.raises(ArchiveFormatError) as e:
+        unflatten(skeleton, {"w": np.zeros(1)})
+    assert repr(path) in str(e.value)
+
+
+def test_tensor_attributes_reach_rebuild_and_are_required() -> None:
+    a, b = np.zeros(1), np.ones(1)
+    skeleton, tensors = flatten([a, b], is_tensor, lambda t: {"tag": "x"} if t is b else {})
+    assert skeleton == [{"$t": "0"}, {"$t": ["1", {"tag": "x"}]}]
+    out = unflatten(skeleton, dict(tensors), lambda t, attrs: (t, attrs))
+    assert isinstance(out, list) and out[0] is a
+    assert out[1][0] is b and out[1][1] == {"tag": "x"}
+    with pytest.raises(ArchiveFormatError, match="rebuild"):
+        unflatten(skeleton, dict(tensors))
