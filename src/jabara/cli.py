@@ -171,8 +171,10 @@ def verify(path: str, threads: int | None = None, base: str | None = None) -> No
 @_guard
 def export_weights_command(archive: str, out: str) -> None:
     """Write the weight tensors of ARCHIVE as a safetensors file."""
-    if Path(out).exists() and Path(archive).exists() and os.path.samefile(archive, out):
-        raise ValueError(f"{out}: is the archive itself")
+    if Path(out).exists():
+        if Path(archive).exists() and os.path.samefile(archive, out):
+            raise ValueError(f"{out}: is the archive itself")
+        raise FileExistsError(f"{out}: already exists")
     export_weights(archive, out)
 
 
