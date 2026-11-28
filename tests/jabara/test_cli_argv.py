@@ -1,10 +1,13 @@
 """Mutated command lines: each one either does what its documented reading says or changes nothing.
 
 Valid command lines are mutated (tokens inserted, dropped, duplicated, swapped, misspelled; `--`, numbers, and
-flags of other commands added). `reading` is an independent model of the parsing rules in DESIGN.md, "CLI". For
-each mutated line it says help, usage error, or the canonical command line it means. The mutated line runs on one
-copy of a checkpoint tree and, when valid, the canonical line on another; exit code, output, and the resulting tree
-must match. Any line that does not exit 0, or prints help, must leave its tree byte-identical.
+flags of other commands added). `reading` models the numbered parsing rules in DESIGN.md, "CLI", in their order,
+without argparse. For each mutated line it says help, usage error, or the canonical command line it means. The
+mutated line runs on one copy of a checkpoint tree and, when valid, the canonical line on another; exit code, output,
+and the resulting tree must match. Any line that does not exit 0, or prints help, must leave its tree byte-identical.
+
+The canonical line goes through the same parser and command as the mutated one, so a fault both spellings share (a
+flag dropped on every spelling, say) passes here; the tests in test_cli.py pin each documented effect directly.
 """
 
 from __future__ import annotations
@@ -12,7 +15,6 @@ from __future__ import annotations
 import contextlib
 import io
 import random
-import re
 import shutil
 from pathlib import Path
 
@@ -21,18 +23,17 @@ import pytest
 from jabara.cli import main
 from tests.jabara.test_cli import changed_copy, sha, tree, write_safetensors_file
 
-SWITCH, COUNT, VALUE = "switch", "count", "value"
+SWITCH, COUNT, PATH, VALUE = "switch", "count", "path", "value"
 SPEC: dict[str, tuple[int, dict[str, str]]] = {
-    "compress": (1, {"keep": SWITCH, "threads": COUNT, "base": VALUE}),
-    "decompress": (1, {"keep": SWITCH, "threads": COUNT, "base": VALUE}),
+    "compress": (1, {"keep": SWITCH, "threads": COUNT, "base": PATH}),
+    "decompress": (1, {"keep": SWITCH, "threads": COUNT, "base": PATH}),
     "ls": (1, {"json": SWITCH}),
-    "verify": (1, {"threads": COUNT, "base": VALUE}),
+    "verify": (1, {"threads": COUNT, "base": PATH}),
     "export-weights": (2, {}),
-    "bench": (1, {"json": SWITCH, "base": VALUE, "repeats": COUNT, "threads": COUNT, "candidates": VALUE}),
+    "bench": (1, {"json": SWITCH, "base": PATH, "repeats": COUNT, "threads": COUNT, "candidates": VALUE}),
     "codecs": (0, {}),
 }
 HELP, USAGE = "help", "usage"
-NEGATIVE_NUMBER = re.compile(r"^-\d+$|^-\d*\.\d+$")  # argparse reads these as values, not flags
 
 BASE = "arch/model.safetensors.jbr"
 SEEDS = [
@@ -40,6 +41,7 @@ SEEDS = [
     ["compress", "ckpt", "--keep"],
     ["compress", "--keep=false", "run#2"],
     ["compress", "123", "--keep=true", "--threads", "2"],
+    ["compress", "./-1", "--keep"],
     ["compress", "ckpt/model.safetensors", "--base", BASE, "--keep"],
     ["decompress", "arch"],
     ["decompress", BASE, "--keep", "--threads=1"],
@@ -56,42 +58,49 @@ POOL = [
     *(f"--{flag}" for _, flags in SPEC.values() for flag in flags),
     "--keep=true", "--keep=false", "--keep=0", "--keep=FALSE", "--json=false", "--json=1",
     "--threads=0", "--threads=2", "--repeats=1", "--candidates=raw/1", f"--base={BASE}",
-    "-h", "--help", "-k", "-t", "-b", "--kepp", "--nokeep", "--", "-", "-1",
-    "0", "1", "2", "123", "1e3", "1_0", "True", "None", "a,b", "x=y", "run#2",
-    "ckpt", "arch", BASE, "out.safetensors", "raw/1",
+    "-h", "--help", "-hx", "-hh", "--help=x", "-k", "-t", "-b", "--kepp", "--nokeep", "--kepp now", "--thr", "--bas",
+    "--", "-", "-1", "-1e3", "-1k", "./-1", "", "0", "1", "2", "123", "1e3", "1_0", "\u0662", "--threads=\u0662",
+    "True", "None", "a,b", "x=y", "run#2", "ckpt", "arch", BASE, "out.safetensors", "raw/1",
 ]  # fmt: skip
 
 
 def reading(argv: list[str]) -> str | list[str]:
-    """HELP, USAGE, or the canonical command line that `argv` means under the documented rules."""
-    if "-h" in argv or "--help" in argv:
+    """HELP, USAGE, or the canonical command line that `argv` means under the documented rules (numbered as in
+    DESIGN.md)."""
+    if "-h" in argv or "--help" in argv:  # 1
         return HELP
-    if "--" in argv or not argv or argv[0] not in SPEC:
+    if "--" in argv:  # 2
+        return USAGE
+    if not argv or argv[0] not in SPEC:
         return USAGE
     n_positional, flags = SPEC[argv[0]]
     positionals: list[str] = []
     values: dict[str, str | bool] = {}
     rest = iter(argv[1:])
     for token in rest:
-        if not token.startswith("-") or token == "-" or NEGATIVE_NUMBER.match(token):
+        if not token.startswith("-"):  # 4: a path, never empty
+            if not token:
+                return USAGE
             positionals.append(token)
             continue
-        name, eq, value = token[2:].partition("=")
+        name, eq, value = token[2:].partition("=")  # 3: a flag of this command, or an error
         if not token.startswith("--") or name not in flags:
             return USAGE
-        if flags[name] == SWITCH:
+        if flags[name] == SWITCH:  # 5
             if eq and value not in ("true", "false"):
                 return USAGE
             values[name] = not eq or value == "true"
             continue
         if not eq:
-            value = next(rest, "--")  # a missing value is an error, as one that reads like a flag is
-            if value.startswith("-") and value != "-" and not NEGATIVE_NUMBER.match(value):
-                return USAGE
-        if flags[name] == COUNT and not (value.isascii() and value.isdigit() and int(value) >= 1):
+            value = next(rest, "-")  # a missing value is an error, as one that starts with "-" is
+        if value.startswith("-"):  # 3: never a value
+            return USAGE
+        if flags[name] == COUNT and not (value.isascii() and value.isdigit() and int(value) >= 1):  # 6
+            return USAGE
+        if flags[name] == PATH and not value:  # 4
             return USAGE
         values[name] = value
-    if len(positionals) != n_positional:
+    if len(positionals) != n_positional:  # 4
         return USAGE
     canonical = [argv[0], *positionals]
     for name, given in values.items():
@@ -140,9 +149,9 @@ def mutate(rng: random.Random, argv: list[str]) -> list[str]:
 @pytest.fixture(scope="module")
 def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     root = tmp_path_factory.mktemp("template")
-    for d in ("ckpt", "arch", "delta", "run#2", "123"):
+    for d in ("ckpt", "arch", "delta", "run#2", "123", "-1"):
         (root / d).mkdir()
-    for d in ("ckpt", "run#2", "123"):
+    for d in ("ckpt", "run#2", "123", "-1"):
         write_safetensors_file(root / d / "model.safetensors")
     (root / "ckpt" / "config.json").write_text("{}")
     write_safetensors_file(root / "arch" / "model.safetensors")
@@ -170,11 +179,25 @@ def test_reading_matches_the_documented_examples() -> None:
     assert reading(["compress", "run#2", "--keep=false"]) == ["compress", "run#2"]
     assert reading(["compress", "--base", "123", "x"]) == ["compress", "x", "--base=123"]
     assert reading(["compress", "x", "--keep", "--keep=false"]) == ["compress", "x"]
-    assert reading(["compress", "-1"]) == ["compress", "-1"]
-    assert reading(["bench", "x", "--threads", "-1"]) == USAGE
-    for argv in (["compress", "x", "--keep", "false"], ["compress", "x", "--"], ["compress", "x", "-k"], []):
-        assert reading(argv) == USAGE
+    assert reading(["compress", "./-1"]) == ["compress", "./-1"]
+    for argv in (
+        ["compress", "-1"],
+        ["compress", "-1e3"],
+        ["compress", "x", "--base", "-1"],
+        ["compress", ""],
+        ["compress", "x", "--base="],
+        ["bench", "x", "--threads", "-1"],
+        ["compress", "x", "--threads=\u0662"],
+        ["compress", "x", "--keep", "false"],
+        ["compress", "x", "--"],
+        ["compress", "x", "-k"],
+        ["compress", "x", "-hx"],
+        ["compress", "--kepp now"],
+        [],
+    ):
+        assert reading(argv) == USAGE, argv
     assert reading(["frobnicate", "-h"]) == HELP
+    assert reading(["compress", "--", "--kepp", "-h"]) == HELP
 
 
 @pytest.mark.parametrize("seed", range(8))
