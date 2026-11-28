@@ -5,3 +5,4 @@ dist-base/
 wheel.json
 test-results/
 playwright-report/
+dist-site/

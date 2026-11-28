@@ -19,12 +19,22 @@ function send404(res) {
   else res.end('not found')
 }
 
+function redirect(res, location) {
+  res.writeHead(301, { location })
+  res.end()
+}
+
 createServer((req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://x').pathname)
+  // Pages answers a directory without its trailing slash with a 301, so relative links then resolve from the directory.
+  if (path === base.slice(0, -1)) return redirect(res, base)
   if (!path.startsWith(base)) return send404(res)
   let file = normalize(join(root, path.slice(base.length)))
   if (!file.startsWith(root)) return send404(res)
-  if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html')
+  if (existsSync(file) && statSync(file).isDirectory()) {
+    if (!path.endsWith('/')) return redirect(res, `${path}/`)
+    file = join(file, 'index.html')
+  }
   if (!existsSync(file)) return send404(res)
   res.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream' })
   createReadStream(file).pipe(res)

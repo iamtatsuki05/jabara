@@ -61,8 +61,8 @@ jobs:
       - name: Assemble the site
         run: node scripts/assemble-site.mjs dist ../docs/_build/html ../_site
 
-      - name: Check links
-        run: node scripts/check-links.mjs ../_site "$JABARA_BASE"
+      - name: Check the links and serve the site under its base path
+        run: node scripts/check-links.mjs ../_site "$JABARA_BASE" && node scripts/check-site.mjs ../_site "$JABARA_BASE"
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

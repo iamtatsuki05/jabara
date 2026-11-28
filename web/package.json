@@ -14,6 +14,8 @@
     "wheel": "node scripts/copy-wheel.mjs",
     "build:base": "JABARA_BASE=/jabara/ vite build --outDir dist-base && node scripts/copy-wheel.mjs dist-base/demo",
     "check:links": "node scripts/check-links.mjs dist-base /jabara/ docs/",
+    "assemble:site": "node scripts/assemble-site.mjs dist-base ../docs/_build/html dist-site",
+    "check:site": "node scripts/check-links.mjs dist-site /jabara/ && node scripts/check-site.mjs dist-site /jabara/",
     "e2e": "npm run build && playwright test && npm run e2e:base",
     "e2e:base": "npm run build:base && npm run check:links && E2E_BASE=/jabara/ playwright test",
     "presets": "cd .. && uv run python web/scripts/make_demo_presets.py"

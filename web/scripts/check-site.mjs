@@ -1,0 +1,90 @@
+// Serve the assembled site under its base path, as GitHub Pages does, and fetch what the link check cannot see:
+// the documentation entry page and a deep page load, their stylesheets and scripts return 200, the search index is
+// reachable, and the directory redirects behave. Run check-links.mjs on the same directory for the links.
+// Usage: node scripts/check-site.mjs <dir> </base/>
+import { spawn } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const [dir, base] = process.argv.slice(2)
+if (!dir || !base?.startsWith('/') || !base.endsWith('/')) {
+  console.error('usage: check-site.mjs <dir> </base/>')
+  process.exit(2)
+}
+const problems = []
+const expect = (ok, what) => {
+  if (!ok) problems.push(what)
+}
+
+expect(existsSync(join(resolve(dir), '.nojekyll')), '.nojekyll is missing from the artifact root')
+
+const freePort = () =>
+  new Promise((ok) => {
+    const s = createServer().listen(0, '127.0.0.1', () => {
+      const { port } = s.address()
+      s.close(() => ok(port))
+    })
+  })
+const port = await freePort()
+const origin = `http://127.0.0.1:${port}`
+const server = spawn(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'serve-subpath.mjs'), dir, base, String(port)], { stdio: 'inherit' })
+
+const get = (path) => fetch(`${origin}${path}`, { redirect: 'manual' })
+try {
+  for (let i = 0; i < 50; i++) {
+    try {
+      await get(base)
+      break
+    } catch {
+      await new Promise((r) => setTimeout(r, 100))
+    }
+  }
+
+  const loaded = new Set()
+  const loadPage = async (path) => {
+    const res = await get(path)
+    expect(res.status === 200, `${path} answered ${res.status}`)
+    if (res.status !== 200) return ''
+    const html = await res.text()
+    for (const [, value] of html.matchAll(/<(?:link rel="stylesheet"[^>]*?href|script[^>]*?src)="([^"]+)"/g)) {
+      const url = new URL(value, `${origin}${path}`)
+      if (url.origin !== origin) continue
+      if (!loaded.has(url.pathname)) {
+        loaded.add(url.pathname)
+        const asset = await get(url.pathname)
+        expect(asset.status === 200, `${path}: ${url.pathname} answered ${asset.status}`)
+      }
+    }
+    return html
+  }
+
+  const docs = `${base}docs/`
+  const deep = `${docs}reference/cli.html`
+  expect((await loadPage(docs)).includes('<title>'), `${docs} has no title`)
+  const deepHtml = await loadPage(deep)
+  expect(deepHtml.includes('furo'), `${deep} does not use the furo theme`)
+  // The documentation links back to the project page: from reference/cli.html that is ../../index.html.
+  expect(new URL('../../index.html', `${origin}${deep}`).pathname === `${base}index.html` && deepHtml.includes('href="../../index.html"'), `${deep} has no link to the project page`)
+  for (const path of [base, `${base}demo/`, `${base}results/`, `${docs}search.html`, `${docs}genindex.html`, `${docs}_static/documentation_options.js`, `${docs}_static/searchtools.js`, `${docs}searchindex.js`, `${docs}objects.inv`]) {
+    expect((await get(path)).status === 200, `${path} is not served`)
+  }
+  const index = await (await get(`${docs}searchindex.js`)).text()
+  expect(index.startsWith('Search.setIndex('), `${docs}searchindex.js is not a search index`)
+
+  const redirected = await get(docs.slice(0, -1))
+  expect(redirected.status === 301 && redirected.headers.get('location') === docs, `${docs.slice(0, -1)} does not redirect to ${docs}`)
+  expect((await get('/docs/')).status === 404, '/docs/ outside the base is served')
+  expect((await get(`${base}docs/_sources/index.md.txt`)).status === 200, 'docs/_sources is not served')
+  expect((await get(`${docs}.doctrees/`)).status === 404, 'docs/.doctrees is in the artifact')
+  expect((await get(`${docs}.buildinfo`)).status === 404, 'docs/.buildinfo is in the artifact')
+  console.log(`${loaded.size} stylesheets and scripts served with 200 across the documentation pages`)
+} finally {
+  server.kill()
+}
+if (problems.length) {
+  console.error(problems.join('\n'))
+  process.exit(1)
+}
+console.log(`site under ${base} OK`)
