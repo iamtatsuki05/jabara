@@ -50,6 +50,22 @@ def commands(page: Path) -> list[tuple[str, list[str]]]:
     return found
 
 
+def lines_match(shown: list[str], actual: list[str]) -> bool:
+    """Line for line, with `...` matching any text inside one line. It never matches a newline, so an output line
+    that is missing or extra fails."""
+    checker = doctest.OutputChecker()
+    return len(shown) == len(actual) and all(
+        checker.check_output(s + "\n", a + "\n", doctest.ELLIPSIS) for s, a in zip(shown, actual)
+    )
+
+
+def test_ellipsis_matches_within_one_line_only() -> None:
+    assert lines_match(["a: ... -> ... bytes"], ["a: 1 -> 2 bytes"])
+    assert not lines_match(["a", "..."], ["a", "b", "c"])  # a line in the middle is not hidden
+    assert not lines_match(["a", "c"], ["a", "b", "c"])
+    assert not lines_match(["a ... c"], ["a b", "c"])
+
+
 def name(page: Path) -> str:
     return str(page.relative_to(ROOT))
 
@@ -93,13 +109,11 @@ def test_console_blocks_run(page: Path, tmp_path: Path) -> None:
     steps = [(c, out) for c, out in commands(page) if not c.startswith(NOT_RUN)]
     if "python make_checkpoint.py" not in [c for c, _ in steps]:
         _run("python make_checkpoint.py", tmp_path)
-    checker = doctest.OutputChecker()
     for command, shown in steps:
         actual = _run(command, tmp_path)
         if shown:
-            expected = "\n".join(shown) + "\n"
-            assert checker.check_output(expected, actual, doctest.ELLIPSIS), (
-                f"{name(page)}: {command!r} printed\n{actual}\nwhich does not match\n{expected}"
+            assert lines_match(shown, actual.splitlines()), (
+                f"{name(page)}: {command!r} printed\n{actual}\nwhich does not match\n" + "\n".join(shown)
             )
 
 
