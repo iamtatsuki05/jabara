@@ -9,6 +9,7 @@ import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, TypeAdapter
 
@@ -250,8 +251,36 @@ def _positive_int(text: str) -> int:
     return int(text)
 
 
+# argparse decides by Python version whether a token like -1e3 is a value or a flag; refusing a leading "-" in every
+# value makes such a token a usage error on every version.
+def _path(text: str) -> str:
+    if not text:
+        raise argparse.ArgumentTypeError("an empty path is not accepted")
+    if text.startswith("-"):
+        raise argparse.ArgumentTypeError(f"{text!r} starts with '-'; write the path as ./{text}")
+    return text
+
+
 def _codec_list(text: str) -> list[str]:
+    if text.startswith("-"):
+        raise argparse.ArgumentTypeError(f"{text!r} starts with '-'")
     return text.split(",")
+
+
+class _HelpSpelling(argparse.Action):
+    """`main` answers -h and --help before parsing, so argparse reaches this only for another spelling (-hx, -hh,
+    --help=x), which argparse would otherwise treat differently across Python versions."""
+
+    def __init__(self, option_strings: list[str], dest: str, **kwargs: Any) -> None:
+        super().__init__(option_strings, dest=argparse.SUPPRESS, default=argparse.SUPPRESS, nargs=0, **kwargs)
+
+    def __call__(self, parser: argparse.ArgumentParser, *_: object) -> None:
+        parser.error("write -h or --help on its own")
+
+
+def _help(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    parser.add_argument("-h", "--help", action=_HelpSpelling, help="show this help and exit")
+    return parser
 
 
 def _add_switch(parser: argparse.ArgumentParser, name: str, help: str) -> None:
@@ -263,15 +292,17 @@ def _add_switch(parser: argparse.ArgumentParser, name: str, help: str) -> None:
 
 
 def _parsers() -> tuple[argparse.ArgumentParser, dict[str, argparse.ArgumentParser]]:
-    top = argparse.ArgumentParser(
-        prog="jabara", description="Compress and restore training checkpoints.", allow_abbrev=False
+    top = _help(
+        argparse.ArgumentParser(
+            prog="jabara", description="Compress and restore training checkpoints.", allow_abbrev=False, add_help=False
+        )
     )
     sub = top.add_subparsers(dest="command", required=True, metavar="COMMAND")
     commands: dict[str, argparse.ArgumentParser] = {}
 
     def command(name: str, fn: Callable[..., None]) -> argparse.ArgumentParser:
         doc = inspect.getdoc(fn) or ""
-        p = sub.add_parser(name, help=doc.splitlines()[0], description=doc, allow_abbrev=False)
+        p = _help(sub.add_parser(name, help=doc.splitlines()[0], description=doc, allow_abbrev=False, add_help=False))
         p.set_defaults(run=fn)
         commands[name] = p
         return p
@@ -281,28 +312,32 @@ def _parsers() -> tuple[argparse.ArgumentParser, dict[str, argparse.ArgumentPars
 
     for name, fn in (("compress", compress), ("decompress", decompress)):
         p = command(name, fn)
-        p.add_argument("path", metavar="PATH", help="a file or a checkpoint directory")
+        p.add_argument("path", type=_path, metavar="PATH", help="a file or a checkpoint directory")
         _add_switch(p, "keep", "keep the input files")
         threads(p)
-        p.add_argument("--base", metavar="ARCHIVE", help="the archive of an earlier checkpoint (a single file only)")
+        p.add_argument(
+            "--base", type=_path, metavar="ARCHIVE", help="the archive of an earlier checkpoint (a single file only)"
+        )
 
     p = command("ls", ls)
-    p.add_argument("path", metavar="PATH", help="an archive or a directory")
+    p.add_argument("path", type=_path, metavar="PATH", help="an archive or a directory")
     _add_switch(p, "json", "print JSON")
 
     p = command("verify", verify)
-    p.add_argument("path", metavar="PATH", help="an archive or a directory")
+    p.add_argument("path", type=_path, metavar="PATH", help="an archive or a directory")
     threads(p)
-    p.add_argument("--base", metavar="ARCHIVE", help="the base archive of a delta archive (a single file only)")
+    p.add_argument(
+        "--base", type=_path, metavar="ARCHIVE", help="the base archive of a delta archive (a single file only)"
+    )
 
     p = command("export-weights", export_weights_command)
-    p.add_argument("archive", metavar="ARCHIVE")
-    p.add_argument("out", metavar="OUT", help="the safetensors file to write; must not exist")
+    p.add_argument("archive", type=_path, metavar="ARCHIVE")
+    p.add_argument("out", type=_path, metavar="OUT", help="the safetensors file to write; must not exist")
 
     p = command("bench", bench)
-    p.add_argument("path", metavar="PATH", help="an archive, a safetensors or torch file, or a directory")
+    p.add_argument("path", type=_path, metavar="PATH", help="an archive, a safetensors or torch file, or a directory")
     _add_switch(p, "json", "print the report as JSON")
-    p.add_argument("--base", metavar="BASE", help="the base tensors, a path of the same kinds")
+    p.add_argument("--base", type=_path, metavar="BASE", help="the base tensors, a path of the same kinds")
     p.add_argument("--repeats", type=_positive_int, default=3, metavar="N", help="timed runs per codec (default: 3)")
     threads(p)
     p.add_argument("--candidates", type=_codec_list, metavar="a,b,c", help="codec ids, comma-separated")
