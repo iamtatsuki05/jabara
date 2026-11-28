@@ -353,6 +353,21 @@ def test_decompress_dir_skips_a_directory_named_like_an_archive(tmp_path: Path) 
     assert [p.name for p in decompress_dir(tmp_path)] == ["model.safetensors"]
 
 
+@pytest.mark.parametrize("bad", ["a", "b", "c"])
+def test_decompress_dir_is_all_or_nothing(tmp_path: Path, bad: str) -> None:
+    for name in ("a", "b", "c"):
+        write_safetensors_file(tmp_path / f"{name}.safetensors")
+    compress_dir(tmp_path)
+    archive = tmp_path / f"{bad}.safetensors.jbr"
+    blob = bytearray(archive.read_bytes())
+    blob[200] ^= 0xFF
+    archive.write_bytes(blob)
+    before = {p.name: sha(p) for p in tmp_path.iterdir()}
+    with pytest.raises(ChecksumError):
+        decompress_dir(tmp_path)
+    assert {p.name: sha(p) for p in tmp_path.iterdir()} == before
+
+
 @pytest.mark.parametrize("spelling", ["same", "relative", "symlink", "hardlink"])
 def test_compressing_onto_its_own_base_is_refused_before_anything_is_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spelling: str

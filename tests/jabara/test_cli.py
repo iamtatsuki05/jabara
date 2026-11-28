@@ -387,6 +387,20 @@ def test_decompress_refuses_a_directory_with_a_delta_archive_before_restoring_an
     assert "--base" in err
 
 
+@pytest.mark.parametrize("bad", ["a", "b"])
+def test_a_failing_directory_decompress_leaves_every_file(tmp_path: Path, capsys: Capture, bad: str) -> None:
+    for name in ("a", "b"):
+        write_safetensors_file(tmp_path / f"{name}.safetensors")
+    run("compress", str(tmp_path))
+    archive = tmp_path / f"{bad}.safetensors.jbr"
+    blob = bytearray(archive.read_bytes())
+    blob[200] ^= 0xFF
+    archive.write_bytes(blob)
+    before = tree(tmp_path)
+    assert "checksum" in fails_in_one_line(capsys, "decompress", str(tmp_path))
+    assert tree(tmp_path) == before
+
+
 @pytest.mark.parametrize("command", ["compress", "decompress"])
 def test_a_directory_with_nothing_to_do_is_an_error(tmp_path: Path, capsys: Capture, command: str) -> None:
     (tmp_path / "config.json").write_text("{}")
