@@ -4,7 +4,9 @@ import hashlib
 import shutil
 import subprocess
 import sys
+import warnings
 from pathlib import Path
+from typing import Any
 
 import pytest
 import torch
@@ -818,6 +820,22 @@ def test_bench_skips_a_candidate_whose_package_is_missing(model: Path, capsys: C
     assert captured.err.startswith("jabara: skipped zipnn/1: ")
     names = {r.candidate for r in BenchReport.model_validate_json(captured.out).rows}
     assert "zipnn/1" not in names and {"raw/1", "zstd/1"} <= names
+
+
+def test_bench_passes_on_a_warning_other_than_the_skip_notice(
+    model: Path, capsys: Capture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = cli.candidates_for
+
+    def noisy(*args: Any, **kwargs: Any) -> Any:
+        warnings.warn("something else", DeprecationWarning, stacklevel=2)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(cli, "candidates_for", noisy)
+    with pytest.warns(DeprecationWarning, match="something else") as seen:
+        run("bench", str(model), "--json", "--repeats", "1", "--candidates", "raw/1")
+    assert [str(w.message) for w in seen] == ["something else"]
+    assert capsys.readouterr().err == ""
 
 
 @pytest.mark.usefixtures("no_zipnn")
