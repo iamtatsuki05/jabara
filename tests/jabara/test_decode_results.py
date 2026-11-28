@@ -174,3 +174,132 @@ def test_payload_bytes_are_pinned(monkeypatch: pytest.MonkeyPatch, codec_id: str
     monkeypatch.setattr("jabara.codecs.builtin._zstd_compress", lambda data, level: bytes(data))
     monkeypatch.setattr("jabara.codecs.quant._zstd_compress", lambda data, level: bytes(data))
     assert payload_digest(codec_id) == PAYLOAD_DIGESTS[codec_id]
+
+
+SHAPES = ["float32", "two-dimensional", "strided", "ndarray", "list"]
+
+
+def _shaped(shape: str, payload: memoryview) -> object:
+    raw = bytearray(payload)
+    if shape == "float32":
+        return np.frombuffer(raw, dtype=np.float32).data
+    if shape == "two-dimensional":
+        return np.frombuffer(raw, dtype=np.uint8).reshape(2, -1).data
+    if shape == "strided":
+        return np.frombuffer(raw + raw, dtype=np.uint8)[::2].data
+    if shape == "ndarray":
+        return np.frombuffer(raw, dtype=np.uint8)
+    return list(raw)
+
+
+class _Shaped(Codec):
+    """Decodes to the kind of result named by the class attribute `shape`; `"good"` decodes to `bytes`."""
+
+    shape = "good"
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        return bytes(data)
+
+    def decode(
+        self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None
+    ) -> bytes | bytearray | memoryview:
+        if self.shape == "good":
+            return bytes(payload)
+        return _shaped(self.shape, payload)  # type: ignore[return-value]
+
+
+@register_codec
+class ShapedLossless(_Shaped):
+    id = "toy-shaped-lossless/1"
+    lossless = True
+
+
+@register_codec
+class ShapedLossy(_Shaped):
+    id = "toy-shaped-lossy/1"
+    lossless = False
+
+
+PROBLEMS = {
+    "float32": "format 'f'",
+    "two-dimensional": "2 dimension",
+    "strided": "not contiguous",
+    "ndarray": "ndarray",
+    "list": "list",
+}
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+@pytest.mark.parametrize("shape", SHAPES)
+def test_a_decode_result_of_the_wrong_shape_raises_type_error_on_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: str, threads: int
+) -> None:
+    monkeypatch.setattr(ShapedLossy, "shape", shape)
+    recs = [make_record("a", "float32", (3001,), seed=1)]
+    assign = Fixed(CodecChoice(codec_id=ShapedLossy.id))
+    with pytest.raises(TypeError, match=rf"{ShapedLossy.id}.*{PROBLEMS[shape]}"):
+        write_archive(tmp_path / "a.jbr", recs, assign=assign, chunk_size=1000, threads=threads, allow_lossy=True)
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+@pytest.mark.parametrize("shape", SHAPES)
+def test_a_decode_result_of_the_wrong_shape_raises_type_error_on_read_not_checksum_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: str, threads: int
+) -> None:
+    recs = [make_record("a", "float32", (3001,), seed=1)]
+    assign = Fixed(CodecChoice(codec_id=ShapedLossless.id))
+    write_archive(tmp_path / "a.jbr", recs, assign=assign, chunk_size=1000, threads=threads)
+    monkeypatch.setattr(ShapedLossless, "shape", shape)
+    with Archive.open(tmp_path / "a.jbr") as ar:
+        with pytest.raises(TypeError, match=rf"{ShapedLossless.id}.*{PROBLEMS[shape]}"):
+            ar.read("a", threads=threads)
+        with pytest.raises(TypeError, match=ShapedLossless.id):
+            ar.verify(threads=threads)
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+@pytest.mark.parametrize("shape", SHAPES)
+def test_a_decode_result_of_the_wrong_shape_raises_type_error_in_compare(
+    monkeypatch: pytest.MonkeyPatch, shape: str, threads: int
+) -> None:
+    monkeypatch.setattr(ShapedLossless, "shape", shape)
+    recs = [make_record("a", "float32", (3001,), seed=1)]
+    assign = Fixed(CodecChoice(codec_id=ShapedLossless.id))
+    with pytest.raises(TypeError, match=rf"{ShapedLossless.id}.*{PROBLEMS[shape]}"):
+        compare(recs, {"c": assign}, threads=threads)
+
+
+@register_codec
+class ShapedWithThreads(_Shaped):
+    id = "toy-shaped-with-threads/1"
+    lossless = True
+
+    def with_threads(self, threads: int) -> Codec | None:
+        return type(self)(self.params)
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_a_codec_with_threads_of_its_own_gets_the_same_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: str
+) -> None:
+    recs = [make_record("a", "float32", (3001,), seed=1)]
+    write_archive(
+        tmp_path / "a.jbr", recs, assign=Fixed(CodecChoice(codec_id=ShapedWithThreads.id)), chunk_size=1000, threads=4
+    )
+    monkeypatch.setattr(ShapedWithThreads, "shape", shape)
+    with (
+        Archive.open(tmp_path / "a.jbr") as ar,
+        pytest.raises(TypeError, match=rf"{ShapedWithThreads.id}.*{PROBLEMS[shape]}"),
+    ):
+        ar.read("a", threads=4)
+
+
+def test_the_result_check_copies_nothing() -> None:
+    from jabara.container import _checked_result
+
+    codec = get_codec("zstd/1")
+    n = 8 << 20
+    for out in (bytes(n), bytearray(n), np.empty(n, dtype=np.uint8).data):
+        checked, peak = traced_peak(lambda out=out: _checked_result(codec, out, "t"))  # type: ignore[misc]
+        assert checked is out
+        assert peak < n // 64, peak

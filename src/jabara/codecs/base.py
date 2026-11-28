@@ -45,8 +45,11 @@ class Codec(ABC):
     ) -> bytes | bytearray | memoryview:
         """Return the `raw_length` bytes that were encoded, as `bytes`, as a new `bytearray`, or as a memoryview of
         unsigned bytes (format `B`, one contiguous dimension) over a new buffer, which the caller then owns. A codec
-        whose library returns a `bytearray`, or that builds its output in a numpy array, needs no copy. A lossless
-        codec returns its input byte for byte. A lossy codec returns the same bytes every time for the same payload.
+        whose library returns a `bytearray`, or that builds its output in a numpy array, needs no copy. The container
+        checks the type where it takes the result and raises `TypeError` naming the codec for anything else: a view
+        of a float32 array (`arr.data`), a two-dimensional view, and a strided view are all errors; use `.cast("B")`
+        on a contiguous view of another format, and `.reshape(-1)` before `.data`. A lossless codec returns its input
+        byte for byte. A lossy codec returns the same bytes every time for the same payload.
         """
 
     def with_threads(self, threads: int) -> Codec | None:
