@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import struct
 import subprocess
 import sys
 import threading
+import tracemalloc
 import warnings
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import numpy as np
 import pytest
+import zstandard
 
 import jabara.codecs.zipnn as zipnn_codec
 from jabara.assign import CodecChoice, UniformAssigner
@@ -20,6 +24,7 @@ from jabara.errors import MissingDependencyError, UnsupportedDtypeError
 from jabara.types import DTYPE_ITEMSIZE, TensorMeta
 from tests.jabara.conftest import make_record, special_floats
 
+T = TypeVar("T")
 PLAIN = ["raw/1", "zstd/1", "bytegroup-zstd/1", "zipnn/1"]
 
 
@@ -251,3 +256,51 @@ def test_importing_jabara_and_codecs_does_not_import_zipnn_or_torch() -> None:
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("dtype", [d for d, size in DTYPE_ITEMSIZE.items() if size > 1])
+def test_bytegroup_payload_is_the_documented_layout(dtype: str) -> None:
+    # The plane lengths, then each byte plane compressed with Zstandard at the level: the bytes archives hold.
+    size = DTYPE_ITEMSIZE[dtype]
+    rec = make_record("t", dtype, (5003,), seed=3)
+    items = np.frombuffer(bytes(rec.data), dtype=np.uint8).reshape(-1, size)
+    planes = [zstandard.ZstdCompressor(level=7).compress(items[:, i].tobytes()) for i in range(size)]
+    expected = struct.pack(f"<{size}Q", *(len(p) for p in planes)) + b"".join(planes)
+    assert get_codec("bytegroup-zstd/1", {"level": 7}).encode(memoryview(bytes(rec.data)), rec.meta) == expected
+
+
+def traced_peak(fn: Callable[[], T]) -> tuple[T, int]:
+    """The result of `fn` and the largest number of bytes traced at once while it ran."""
+    tracemalloc.start()
+    try:
+        return fn(), tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+SLACK = 64 << 10
+
+
+@pytest.mark.parametrize("dtype", ["float16", "float32", "float64"])
+def test_bytegroup_decode_writes_the_chunk_once(dtype: str) -> None:
+    # The output and at most two decompressed byte planes (the next one is made before the last is freed); no second
+    # copy of the chunk, which a pool thread would make holding the GIL.
+    size = DTYPE_ITEMSIZE[dtype]
+    data = np.random.default_rng(5).integers(0, 256, (1 << 20) * size, dtype=np.uint8).tobytes()
+    meta = TensorMeta(name="t", dtype=dtype, shape=(1 << 20,))
+    codec = get_codec("bytegroup-zstd/1")
+    payload = codec.encode(memoryview(data), meta)
+    out, peak = traced_peak(lambda: codec.decode(memoryview(payload), meta, len(data)))
+    assert out == data
+    assert peak <= len(data) + 2 * (len(data) // size) + SLACK
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_bytegroup_encode_assembles_the_payload_once(dtype: str) -> None:
+    # One byte plane and its compressed copy at a time, the compressed planes, and the payload: no second copy of
+    # the payload.
+    size = DTYPE_ITEMSIZE[dtype]
+    data = np.random.default_rng(5).integers(0, 256, (1 << 20) * size, dtype=np.uint8).tobytes()
+    meta = TensorMeta(name="t", dtype=dtype, shape=(1 << 20,))
+    payload, peak = traced_peak(lambda: get_codec("bytegroup-zstd/1").encode(memoryview(data), meta))
+    assert peak <= 2 * (len(data) // size) + 2 * len(payload) + SLACK

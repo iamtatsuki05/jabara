@@ -184,7 +184,28 @@ def _chunk_lengths(nbytes: int, chunk_size: int, itemsize: int) -> list[int]:
     return [min(step, nbytes - start) for start in range(0, nbytes, step)]
 
 
-def _max_abs_diff(a: memoryview, b: bytes | bytearray, dtype: str) -> float:
+def _checked_result(codec: Codec, out: object, where: str) -> bytes | bytearray | memoryview:
+    """`out` if it is a decode result the container can take: `bytes`, a `bytearray`, or a memoryview that is
+    one-dimensional, of format `B`, and contiguous. Anything else raises `TypeError` naming the codec: `len` of another
+    view counts items, not bytes, and a strided view cannot be checksummed, so the length and CRC-32 checks would
+    blame the archive for the codec's mistake. Nothing is copied.
+    """
+    if isinstance(out, (bytes, bytearray)):
+        return out
+    if isinstance(out, memoryview):
+        if out.format == "B" and out.ndim == 1 and out.c_contiguous:
+            return out
+        shape = "contiguous" if out.c_contiguous else "not contiguous"
+        problem = f"a memoryview of format {out.format!r} with {out.ndim} dimension(s), {shape}"
+    else:
+        problem = f"a {type(out).__qualname__}"
+    raise TypeError(
+        f"{where}: codec {codec.id} decode returned {problem}; it must return bytes, a bytearray, or a one-dimensional "
+        "contiguous memoryview of format 'B'"
+    )
+
+
+def _max_abs_diff(a: memoryview, b: bytes | bytearray | memoryview, dtype: str) -> float:
     """The largest absolute difference. Equal items, and NaN against NaN, count 0; NaN against a number counts inf."""
     x, y = to_float64(a, dtype), to_float64(b, dtype)
     with np.errstate(invalid="ignore"):
@@ -235,7 +256,11 @@ def seal_chunks(
         chunk = data[lo : lo + n]
         if codec.lossless:
             return zlib.crc32(chunk), 0.0
-        decoded = codec.decode(memoryview(payload), meta, n, ref_all[lo : lo + n] if ref_all is not None else None)
+        decoded = _checked_result(
+            codec,
+            codec.decode(memoryview(payload), meta, n, ref_all[lo : lo + n] if ref_all is not None else None),
+            f"tensor {meta.name!r} chunk {i}",
+        )
         if len(decoded) != n:
             raise ValueError(
                 f"tensor {meta.name!r} chunk {i}: codec {codec.id} decoded {len(decoded)} bytes, expected {n}"
@@ -252,22 +277,23 @@ def decode_chunks(
     ref_all: memoryview | None,
     pool: ThreadPoolExecutor | None,
     where: str,
-) -> list[bytes | bytearray]:
+) -> list[bytes | bytearray | memoryview]:
     """Decode `(payload, raw_length, crc32)` chunks and check each length and checksum. A codec with threads of its
     own decodes every chunk before the checks run on the pool, so the two never hold threads at the same time.
     """
     threaded, decode_pool = _threads_inside(codec, pool)
 
-    def decode(item: _DecodeItem) -> bytes | bytearray:
+    def decode(item: _DecodeItem) -> bytes | bytearray | memoryview:
         i, (lo, n), (payload, _, _) = item
         try:
-            return threaded.decode(memoryview(payload), meta, n, ref_all[lo : lo + n] if ref_all is not None else None)
+            out = threaded.decode(memoryview(payload), meta, n, ref_all[lo : lo + n] if ref_all is not None else None)
         except MissingBaseError:
             raise
         except Exception as e:
             raise ChecksumError(f"{where} chunk {i}: decode failed ({e})") from e
+        return _checked_result(threaded, out, f"{where} chunk {i}")  # outside the try: a codec bug is not corruption
 
-    def check(item: _DecodeItem, out: bytes | bytearray) -> bytes | bytearray:
+    def check(item: _DecodeItem, out: bytes | bytearray | memoryview) -> bytes | bytearray | memoryview:
         i, (_, n), (_, _, crc) = item
         if len(out) != n or zlib.crc32(out) != crc:
             raise ChecksumError(f"{where} chunk {i}: checksum mismatch")

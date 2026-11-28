@@ -53,15 +53,17 @@ class _DeltaCodec(Codec):
         if len(ref) != len(data):
             raise ValueError(f"{self.id}: ref has {len(ref)} bytes, data has {len(data)}")
         diff = self._diff(self._view(data, meta), self._view(ref, meta))
-        return self._inner.encode(memoryview(diff.tobytes()), meta)
+        return self._inner.encode(diff.view(np.uint8).data, meta)
 
-    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+    def decode(
+        self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None
+    ) -> memoryview:
         if ref is None:
             raise MissingBaseError(f"{self.id} needs a ref chunk")
         if len(ref) != raw_length:
             raise ValueError(f"{self.id}: ref has {len(ref)} bytes, expected {raw_length}")
         diff = self._view(self._inner.decode(payload, meta, raw_length), meta)
-        return self._undiff(diff, self._view(ref, meta)).tobytes()
+        return self._undiff(diff, self._view(ref, meta)).view(np.uint8).data
 
 
 @register_codec
