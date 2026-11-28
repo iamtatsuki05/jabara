@@ -204,6 +204,26 @@ def test_resume_restores_scheduler_and_top_k_state(tmp_path: Path) -> None:
     assert_same_state(resumed.model.state_dict(), full.model.state_dict())
 
 
+@pytest.mark.parametrize("jabara", [False, True])
+def test_remove_checkpoint_deletes_the_files_lightning_rotates_out(tmp_path: Path, jabara: bool) -> None:
+    """With `save_top_k=1`, Lightning calls `remove_checkpoint` on every checkpoint that falls out of the top 1."""
+    callback = ModelCheckpoint(dirpath=tmp_path, save_top_k=1, monitor="loss")
+    trainer = L.Trainer(
+        max_epochs=EPOCHS,
+        accelerator="cpu",
+        devices=1,
+        logger=False,
+        enable_progress_bar=False,
+        enable_model_summary=False,
+        callbacks=[callback],
+        plugins=[JabaraCheckpointIO()] if jabara else [],
+    )
+    L.seed_everything(0)
+    trainer.fit(Logged(), loader())
+    assert sorted(p.name for p in tmp_path.glob("*.ckpt")) == [Path(callback.best_model_path).name]
+    assert len(callback.best_k_models) == 1
+
+
 def checkpoint_with(**extra: Any) -> dict[str, Any]:
     return {"epoch": 0, "state_dict": {"w": torch.zeros(2)}, **extra}
 
