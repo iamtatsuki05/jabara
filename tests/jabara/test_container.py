@@ -311,16 +311,17 @@ def shift_first_byte(index: dict[str, Any]) -> None:
         lambda index: index["tensors"][0]["chunks"][0].update(length=1 << 40),
         lambda index: index["tensors"][0]["chunks"][0].update(crc32=1 << 32),
         lambda index: index["tensors"][0]["chunks"][1].update(offset=index["tensors"][0]["chunks"][0]["offset"]),
+        lambda index: index["tensors"][1].update(name=index["tensors"][0]["name"]),
     ],
     ids=[
         "no-chunks", "chunk-removed", "raw-length-64GiB", "shape-and-raw-length-64GiB", "not-a-multiple-of-itemsize",
         "empty-chunk", "negative-offset", "negative-length", "past-the-index", "crc-out-of-range",
-        "chunks-overlap",
+        "chunks-overlap", "duplicate-name",
     ],
 )  # fmt: skip
 def test_index_that_contradicts_itself_or_the_file_is_refused_at_open(tmp_path: Path, edit: Any) -> None:
     path = tmp_path / "a.jbr"
-    write_archive(path, records()[:1], chunk_size=1000)
+    write_archive(path, records()[:2], chunk_size=1000)
     rewrite_index(path, edit)
     with pytest.raises(ArchiveFormatError), Archive.open(path):
         pytest.fail("opened an archive whose index does not describe its tensors")

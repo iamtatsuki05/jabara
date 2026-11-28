@@ -107,6 +107,15 @@ class ArchiveIndex(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="con
     source: JsonValue
     base: BaseRef | None
 
+    @model_validator(mode="after")
+    def _names_are_unique(self) -> ArchiveIndex:
+        seen: set[str] = set()
+        for t in self.tensors:
+            if t.name in seen:
+                raise ValueError(f"duplicate tensor name {t.name!r}")
+            seen.add(t.name)
+        return self
+
 
 def _thread_count(threads: int | None) -> int:
     if threads is None:
