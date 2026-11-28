@@ -33,9 +33,11 @@ from jabara_experiments.llm import report
 from jabara_experiments.llm.compare import CompareConfig, run_compare
 from jabara_experiments.llm.overhead import OverheadConfig, run_overhead
 from jabara_experiments.llm.report import (
+    ColumnSpec,
     Diverged,
     ReportConfig,
     ReportRefused,
+    RowSpec,
     build,
     format_value,
     key_table_markdown,
@@ -1017,6 +1019,26 @@ def test_swapped_role_columns_are_caught(smoke: Smoke) -> None:
     bad = mismatches(produced(smoke.config, spec=mutated), smoke)
     assert any(b.startswith("table-lossless row 1 column 2") for b in bad)
     assert mismatches(produced(smoke.config), smoke) == []
+
+
+def test_a_delta_row_that_coded_a_tensor_without_a_base_is_refused_by_the_table(smoke: Smoke) -> None:
+    """`compare` writes compare.failed.json for such a row and the report refuses that file; the cell checks the rows
+    it sums as well, so a delta percentage never includes a tensor that was not delta coded."""
+    run, *rest = report.load_runs(smoke.config)
+
+    def with_fallback(section: Any) -> Any:
+        rows = [r.model_copy(update={"fallback_tensors": 1}) for r in section.report.rows]
+        return section.model_copy(update={"report": section.report.model_copy(update={"rows": rows})})
+
+    checkpoints = [
+        c.model_copy(update={"sections": [with_fallback(s) if s.name == "delta_prev" else s for s in c.sections]})
+        for c in run.compare.checkpoints
+    ]
+    broken = dataclasses.replace(run, compare=run.compare.model_copy(update={"checkpoints": checkpoints}))
+    column = ColumnSpec(label="all %", measure="size", role=None, unit="% of raw", format="decimal1")
+    with pytest.raises(ReportRefused, match=r"xor-delta/1 / all %: a delta row coded \d+ tensors without a base"):
+        report.cell([broken, *rest], RowSpec(candidate="xor-delta/1", section="delta_prev"), column)
+    report.cell([run, *rest], RowSpec(candidate="xor-delta/1", section="delta_prev"), column)
 
 
 def test_a_mean_of_per_row_ratios_is_caught(smoke: Smoke, monkeypatch: pytest.MonkeyPatch) -> None:
