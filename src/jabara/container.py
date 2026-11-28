@@ -187,15 +187,19 @@ def seal_chunks(
 ) -> list[tuple[int, float]]:
     """Per chunk, the CRC-32 of the bytes a reader must produce and the largest absolute error (0.0 if lossless)."""
 
-    def seal(item: tuple[tuple[int, int], bytes]) -> tuple[int, float]:
-        (lo, n), payload = item
+    def seal(item: tuple[int, tuple[int, int], bytes]) -> tuple[int, float]:
+        i, (lo, n), payload = item
         chunk = data[lo : lo + n]
         if codec.lossless:
             return zlib.crc32(chunk), 0.0
         decoded = codec.decode(memoryview(payload), meta, n, ref_all[lo : lo + n] if ref_all is not None else None)
+        if len(decoded) != n:
+            raise ValueError(
+                f"tensor {meta.name!r} chunk {i}: codec {codec.id} decoded {len(decoded)} bytes, expected {n}"
+            )
         return zlib.crc32(decoded), _max_abs_diff(chunk, decoded, meta.dtype)
 
-    return _map(seal, list(zip(_spans(lengths), payloads)), pool)
+    return _map(seal, list(zip(range(len(lengths)), _spans(lengths), payloads)), pool)
 
 
 def decode_chunks(

@@ -60,6 +60,20 @@ class ToyLossy(Codec):
         return bytes(payload)
 
 
+@register_codec
+class ToyShort(Codec):
+    """A broken lossy codec: decoding returns only the first item of the chunk."""
+
+    id = "toy-short/1"
+    lossless = False
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        return bytes(data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        return bytes(payload[: meta.itemsize])
+
+
 class Fixed(Assigner):
     def __init__(self, choice: CodecChoice) -> None:
         self.choice = choice
@@ -407,6 +421,13 @@ def test_lossy_needs_opt_in(tmp_path: Path) -> None:
         # crc covers the decoded bytes, so a lossy read verifies cleanly
         assert ar.read("q") == bytes([0x00, 0x10, 0xF0, 0x00])
         assert ar.stats()[0].max_abs_err == 15.0
+
+
+def test_lossy_decode_of_the_wrong_length_is_refused_at_write(tmp_path: Path) -> None:
+    rec = TensorRecord(TensorMeta(name="s", dtype="float32", shape=(4,)), np.ones(4, "<f4"))
+    with pytest.raises(ValueError, match="'s' chunk 0"):
+        write_archive(tmp_path / "a.jbr", [rec], assign=Fixed(CodecChoice(codec_id="toy-short/1")), allow_lossy=True)
+    assert os.listdir(tmp_path) == []
 
 
 delta_assign = Fixed(CodecChoice(codec_id="toy-xor/1", fallback=CodecChoice(codec_id="zstd/1")))
