@@ -80,14 +80,22 @@ line-length = 119
 [tool.ruff.lint]
 extend-select = ["I"]
 
+# Integration scripts are upstream files plus fenced Jabara blocks (scripts/integrations/README.md): no rule may
+# force an edit outside a block, and the formatter must not touch them.
+[tool.ruff.lint.per-file-ignores]
+"scripts/integrations/transformers/run_clm.py" = ["I001", "RUF015"]
+
 [tool.ruff.lint.isort]
 known-first-party = ["jabara"]
 
 [tool.ruff.format]
 quote-style = "double"
+exclude = ["scripts/integrations/transformers/run_clm.py"]
 
 [tool.mypy]
 python_version = "3.10"
+# Upstream code, unannotated; scripts/integrations/check_upstream.py keeps it identical to upstream instead.
+exclude = ['^scripts/integrations/transformers/run_clm\.py$']
 disallow_untyped_defs = true
 warn_unused_ignores = true
 warn_redundant_casts = true

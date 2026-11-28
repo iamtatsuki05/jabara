@@ -1,0 +1,12 @@
+{
+  "scripts": [
+    {
+      "script": "transformers/run_clm.py",
+      "repository": "huggingface/transformers",
+      "path": "examples/pytorch/language-modeling/run_clm.py",
+      "tag": "v5.19.0",
+      "commit": "c4c4605f961877852b89b97478536bb3a26b6fd1",
+      "sha256": "51c31563702ccf37c5e2924737725b872c5424cf66140c1c6a5193619ebd843f"
+    }
+  ]
+}
