@@ -23,6 +23,7 @@ import http.client
 import io
 import json
 import os
+import re
 import sys
 import time
 import tokenize
@@ -43,6 +44,9 @@ EXIT_UNREACHABLE = 3
 # The only hosts that receive the token. The commit is part of the raw-content URL, and the REST API answers the tag
 # questions; a GITHUB_TOKEN in Actions raises the API limit from 60 requests an hour per IP address to 1,000 per repository.
 TOKEN_HOSTS = frozenset({"api.github.com", "raw.githubusercontent.com"})
+# Printable ASCII without a space, which every GitHub token is. http.client rejects a header value with a line break or
+# a null byte in a ValueError that quotes the value, so the token is checked before it is put in a header.
+TOKEN_PATTERN = re.compile(r"[\x21-\x7e]+")
 ATTEMPTS = 3
 RETRY_DELAY_SECONDS = 2.0
 
@@ -179,6 +183,8 @@ def fetch(url: str) -> bytes:
     request = urllib.request.Request(url)
     token = os.environ.get("GITHUB_TOKEN")
     if token and sends_token(url):
+        if not TOKEN_PATTERN.fullmatch(token):
+            raise FetchError("GITHUB_TOKEN is not a valid HTTP header value (printable ASCII without spaces)")
         request.add_header("Authorization", f"Bearer {token}")
     for attempt in range(1, ATTEMPTS + 1):
         try:

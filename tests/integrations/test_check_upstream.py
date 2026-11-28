@@ -9,6 +9,7 @@ import io
 import json
 import subprocess
 import sys
+import traceback
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -389,3 +390,109 @@ def test_an_api_response_that_is_not_the_expected_json_is_reported_as_not_fetche
     assert "comparison with upstream was not made" in result.err
     assert "FAIL" not in result.err
     assert "ok s.py" not in result.out
+
+
+# A value no output has a reason to contain; every failure path below runs with it set as GITHUB_TOKEN.
+SENTINEL = "ghp_LEAKCHECK_8d41c0aa77e2"
+
+
+def redirected_to_another_host(request: urllib.request.Request) -> bytes:
+    assert request.get_header("Authorization") == f"Bearer {SENTINEL}"  # the redirect starts with the token set
+    new = cu._KeepTokenOnGitHub().redirect_request(
+        request, io.BytesIO(), 302, "Found", Message_from({}), "https://objects.example.com/y"
+    )
+    assert new is not None
+    assert not any(SENTINEL in value for _, value in new.header_items())
+    raise http_error(404)
+
+
+# name -> (effect or API body for run_main_full, tag)
+LEAK_SCENARIOS: dict[str, tuple[Effect, str | None]] = {
+    "rate limit": (http_error(403, {"x-ratelimit-remaining": "0"}, b"{}"), None),
+    "rate limit 429": (http_error(429), None),
+    "400": (http_error(400), None),
+    "401": (http_error(401), None),
+    "403": (http_error(403, body=b"{}"), None),
+    "404": (http_error(404), None),
+    "500": (http_error(500), None),
+    "503": (http_error(503), None),
+    "network error": (urllib.error.URLError("connection reset"), None),
+    "timeout": (TimeoutError("timed out"), None),
+    "incomplete read": (http.client.IncompleteRead(b"a", 1), None),
+    "bad status line": (http.client.BadStatusLine("garbage"), None),
+    "redirect to another host": (redirected_to_another_host, None),
+    "mismatch": (b"changed upstream\n", None),
+    "success": (b"a\n", None),
+}
+
+
+def fail_on_api(body: bytes | Exception) -> Callable[[urllib.request.Request], bytes]:
+    def effect(request: urllib.request.Request) -> bytes:
+        if "raw." in request.full_url:
+            return b"a\n"
+        if isinstance(body, Exception):
+            raise body
+        return body
+
+    return effect
+
+
+LEAK_SCENARIOS["bad JSON"] = (fail_on_api(b"not json"), None)
+LEAK_SCENARIOS["unexpected JSON"] = (fail_on_api(b'{"sha": 5}'), "v1")
+LEAK_SCENARIOS["rate limit on the tag lookup"] = (fail_on_api(http_error(403, {"x-ratelimit-remaining": "0"})), "v1")
+LEAK_SCENARIOS["404 on the tag lookup"] = (fail_on_api(http_error(404)), "v1")
+
+
+@pytest.mark.parametrize("name", LEAK_SCENARIOS)
+def test_the_token_appears_nowhere_in_output_or_exceptions(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str
+) -> None:
+    effect, tag = LEAK_SCENARIOS[name]
+    monkeypatch.setenv("GITHUB_TOKEN", SENTINEL)
+    result = run_main_full(monkeypatch, tmp_path, effect, tag=tag)
+
+    # The same fetch again, to see the exception itself: its text, representation, and traceback with its causes.
+    entry = cu.Manifest.model_validate_json((tmp_path / "upstream.json").read_text()).scripts[0]
+    raised = ""
+    try:
+        raised = "\n".join(cu.check(entry, tmp_path, online=True))
+    except cu.FetchError as e:
+        raised = f"{e}\n{e!r}\n{''.join(traceback.format_exception(e))}"
+
+    for surface in (result.out, result.err, raised):
+        assert SENTINEL not in surface
+        assert "Bearer" not in surface
+        assert "authorization" not in surface.lower()
+    assert (result.code == 0) == (name == "success")
+
+
+BAD_TOKENS = ["zq9\nxw7", "zq9\rxw7", "zq9 xw7", "zq9\txw7", "zq9\u00e9xw7", "zq9\x7fxw7"]
+
+
+@pytest.mark.parametrize("token", BAD_TOKENS)
+def test_a_token_that_is_not_a_valid_header_value_is_refused_before_any_request(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, token: str
+) -> None:
+    calls: list[str] = []
+
+    def record(request: urllib.request.Request) -> bytes:
+        calls.append(request.full_url)
+        return b""
+
+    monkeypatch.setattr(cu, "_open", record)
+    monkeypatch.setenv("GITHUB_TOKEN", token)
+    with pytest.raises(cu.FetchError, match="GITHUB_TOKEN is not a valid HTTP header value") as raised:
+        cu.fetch("https://api.github.com/repos/o/r/tags")
+    assert not calls
+    assert not any(part in "".join(traceback.format_exception(raised.value)) for part in ("zq9", "xw7"))
+
+
+@pytest.mark.parametrize("token", ["zq9\nxw7", "zq9\rxw7"])
+def test_http_client_would_echo_a_token_with_a_line_break_so_it_never_gets_that_far(
+    monkeypatch: pytest.MonkeyPatch, token: str
+) -> None:
+    # http.client puts the header value in its ValueError ("Invalid header value b'Bearer zq9\\nxw7'"), before it connects.
+    monkeypatch.setenv("GITHUB_TOKEN", token)
+    with pytest.raises(cu.FetchError) as raised:
+        cu.fetch("https://api.github.com/repos/o/r/tags")
+    assert "zq9" not in "".join(traceback.format_exception(raised.value))
