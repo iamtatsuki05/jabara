@@ -96,7 +96,12 @@ def test_run_clm_with_jabara_matches_the_plain_run_and_resumes(tmp_path: Path) -
     model_dir, text = make_inputs(tmp_path)
     plain, packed, resumed = tmp_path / "plain", tmp_path / "jabara", tmp_path / "resumed"
 
-    processes = [run(model_dir, text, plain), run(model_dir, text, packed, "--jabara", "--jabara_threads=2")]
+    # --do_eval needs scikit-learn (evaluate's accuracy metric), which the integrations group installs.
+    evaluation = ("--do_eval", "--validation_split_percentage=20")
+    processes = [
+        run(model_dir, text, plain, *evaluation),
+        run(model_dir, text, packed, *evaluation, "--jabara", "--jabara_threads=2"),
+    ]
     for process, out in zip(processes, (plain, packed)):
         wait(process, out)
 
@@ -108,11 +113,14 @@ def test_run_clm_with_jabara_matches_the_plain_run_and_resumes(tmp_path: Path) -
         assert {"model.safetensors.jbr", "optimizer.pt.jbr"} <= packed_files
         assert sorted(f for f in packed_files if f.endswith((".safetensors", "optimizer.pt"))) == []
     assert (packed / "model.safetensors").read_bytes() == (plain / "model.safetensors").read_bytes()
+    assert (plain / "eval_results.json").exists() and (packed / "eval_results.json").exists()
 
     middle = checkpoints[len(checkpoints) // 2]
     shutil.copytree(packed / middle, resumed / middle)
     before = snapshot(resumed / middle)
-    wait(run(model_dir, text, resumed, "--jabara", f"--resume_from_checkpoint={resumed / middle}"), resumed)
+    wait(
+        run(model_dir, text, resumed, *evaluation, "--jabara", f"--resume_from_checkpoint={resumed / middle}"), resumed
+    )
     # Untouched middle checkpoint: the run continued from it instead of training and saving its steps again.
     assert snapshot(resumed / middle) == before
     assert sorted(p.name for p in resumed.glob("checkpoint-*")) == checkpoints[checkpoints.index(middle) :]

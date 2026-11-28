@@ -58,8 +58,10 @@ dev = [
     "zipnn>=0.5",
 ]
 docs = ["sphinx>=8.1", "furo>=2024.8", "myst-parser>=4.0"]
-# scripts/integrations/transformers/run_clm.py imports both at the top; it runs with the dev group plus this one.
-integrations = ["datasets>=2.14.0", "evaluate>=0.4"]
+# scripts/integrations/transformers/run_clm.py imports datasets and evaluate at the top; scikit-learn, sentencepiece and
+# protobuf are the rest of upstream's requirements.txt for this example (--do_eval needs scikit-learn). It runs with the
+# dev group plus this one.
+integrations = ["datasets>=2.14.0", "evaluate>=0.4", "scikit-learn", "sentencepiece!=0.1.92", "protobuf"]
 
 [tool.uv]
 default-groups = ["dev"]
