@@ -62,7 +62,7 @@ checkpoint-1000/optimizer.pt.jbr: 12 tensors, ... -> ... bytes (...% of original
   state/3/exp_avg_sq float32 [256] adam_v bytegroup-zstd/1 ... -> ... bytes (...% of original)
 ```
 
-Each tensor line gives the name, dtype, shape, role, and codec. Every tensor of a safetensors file has the role `weight`. In the optimizer state, `exp_avg` has the role `adam_m` and `exp_avg_sq` has the role `adam_v`. All of these tensors are `float32`, so the default assigner gave each of them `bytegroup-zstd/1`.
+Jabara gives each tensor a role from its place in the state, such as `weight` or `adam_m`. An assigner picks a codec for each tensor, and with no assigner Jabara uses `DefaultAssigner`. Each tensor line gives the name, dtype, shape, role, and codec. Every tensor of a safetensors file has the role `weight`. In the optimizer state, `exp_avg` has the role `adam_m` and `exp_avg_sq` has the role `adam_v`. All of these tensors are `float32`, so the default assigner gave each of them `bytegroup-zstd/1`.
 
 ## Verify the archives
 

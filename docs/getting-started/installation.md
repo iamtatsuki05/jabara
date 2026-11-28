@@ -36,8 +36,6 @@ Each integration needs its extra. Name an extra after `--extra` for uv, or in br
 | `lightning` | `torch`, `lightning` | `jabara.lightning`, the PyTorch Lightning plugin |
 | `zipnn` | `zipnn` | the `zipnn/1` codec, which raises `MissingDependencyError` without it |
 
-Importing `jabara`, `jabara.torch`, or `jabara.hf` does not import torch. Jabara imports torch when you call a function that needs it. `jabara.lightning` imports torch and Lightning when you import it. The `zipnn` package imports torch itself, so the first `zipnn/1` encode or decode in a process loads torch.
-
 ## Check the installation
 
 `jabara codecs` lists the registered codecs:

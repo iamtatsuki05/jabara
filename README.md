@@ -1,6 +1,6 @@
 # Jabara
 
-Jabara compresses training checkpoints, the model weights and the optimizer state, behind one codec interface for lossless coders, differences against an earlier checkpoint, and quantization. By default it restores every tensor bit for bit, checks a CRC-32 on every read, and writes an archive with a lossy codec only when you opt in.
+Jabara compresses training checkpoints: model weights and optimizer state. Lossless coders, differences against an earlier checkpoint, and quantizers all implement one codec interface. By default it restores every tensor bit for bit, checks a CRC-32 on every read, and writes an archive with a lossy codec only when you opt in.
 
 ## Install
 
@@ -62,7 +62,7 @@ A codec that needs a base stores a tensor as its difference from the same tensor
 
 ## Extend Jabara
 
-Each extension point is an abstract base class. You extend Jabara by subclassing one of them, and nothing else changes. Each example below is a complete script, and a test runs all three.
+Each extension point is an abstract base class. To extend Jabara, subclass one of them. No other code changes. Each example below is a complete script, and a test runs all three.
 
 - `Codec` turns one chunk of one tensor into bytes and back. Example: [examples/extend/custom_codec.py](examples/extend/custom_codec.py).
 - `Assigner` chooses the codec for each tensor. Example: [examples/extend/custom_assigner.py](examples/extend/custom_assigner.py).
