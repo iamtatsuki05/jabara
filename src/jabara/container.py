@@ -42,6 +42,7 @@ MAX_CHUNK_SIZE = 256 << 20
 
 T = TypeVar("T")
 R = TypeVar("R")
+_DecodeItem = tuple[int, tuple[int, int], tuple[bytes, int, int]]  # chunk number, span, (payload, length, crc32)
 
 
 class ArchiveInfo(BaseModel, frozen=True, extra="forbid"):
@@ -252,23 +253,31 @@ def decode_chunks(
     pool: ThreadPoolExecutor | None,
     where: str,
 ) -> list[bytes]:
-    """Decode `(payload, raw_length, crc32)` chunks and check each length and checksum."""
-    codec, pool = _threads_inside(codec, pool)
+    """Decode `(payload, raw_length, crc32)` chunks and check each length and checksum. A codec with threads of its
+    own decodes every chunk before the checks run on the pool, so the two never hold threads at the same time.
+    """
+    threaded, decode_pool = _threads_inside(codec, pool)
 
-    def decode(item: tuple[int, tuple[int, int], tuple[bytes, int, int]]) -> bytes:
-        i, (lo, n), (payload, _, crc) = item
+    def decode(item: _DecodeItem) -> bytes:
+        i, (lo, n), (payload, _, _) = item
         try:
-            out = codec.decode(memoryview(payload), meta, n, ref_all[lo : lo + n] if ref_all is not None else None)
+            return threaded.decode(memoryview(payload), meta, n, ref_all[lo : lo + n] if ref_all is not None else None)
         except MissingBaseError:
             raise
         except Exception as e:
             raise ChecksumError(f"{where} chunk {i}: decode failed ({e})") from e
+
+    def check(item: _DecodeItem, out: bytes) -> bytes:
+        i, (_, n), (_, _, crc) = item
         if len(out) != n or zlib.crc32(out) != crc:
             raise ChecksumError(f"{where} chunk {i}: checksum mismatch")
         return out
 
-    spans = _spans([n for _, n, _ in chunks])
-    return _map(decode, list(zip(range(len(chunks)), spans, chunks)), pool)
+    items: list[_DecodeItem] = list(zip(range(len(chunks)), _spans([n for _, n, _ in chunks]), chunks))
+    if decode_pool is pool:  # no copy: each pool thread decodes and checks its own chunks
+        return _map(lambda item: check(item, decode(item)), items, pool)
+    decoded = [decode(item) for item in items]
+    return _map(lambda pair: check(*pair), list(zip(items, decoded)), pool)
 
 
 def is_reference(base: TensorMeta, meta: TensorMeta) -> bool:

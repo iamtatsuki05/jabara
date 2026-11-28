@@ -30,7 +30,7 @@ from jabara.errors import (
 )
 from jabara.types import TensorMeta, TensorRecord
 from tests.jabara.conftest import make_record
-from tests.jabara.threadcodecs import NoThreadsInside, ThreadsInside
+from tests.jabara.threadcodecs import NoThreadsInside, ThreadsInside, in_flight
 
 
 @register_codec
@@ -280,6 +280,32 @@ def test_a_codec_without_threads_inside_still_runs_on_the_pool(tmp_path: Path) -
         ar.verify(threads=4)
     assert len(NoThreadsInside.calls) == 2 * 13
     assert threading.get_ident() not in NoThreadsInside.calls
+
+
+@pytest.mark.parametrize("codec_id", [ThreadsInside.id, NoThreadsInside.id])
+@pytest.mark.parametrize("threads", [2, 4])
+def test_checksums_run_on_the_pool_and_never_add_to_the_codec_threads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, codec_id: str, threads: int
+) -> None:
+    recs = [make_record("a", "float32", (3001,), seed=1)]
+    assign = UniformAssigner(CodecChoice(codec_id=codec_id))
+    crc_threads: list[int] = []
+    crc32 = zlib.crc32
+
+    def counted_crc32(data: bytes | bytearray | memoryview, value: int = 0) -> int:
+        with in_flight.hold(1):
+            crc_threads.append(threading.get_ident())
+            return crc32(data, value)
+
+    monkeypatch.setattr(zlib, "crc32", counted_crc32)
+    in_flight.reset()
+    write_archive(tmp_path / "a.jbr", recs, assign=assign, chunk_size=1000, threads=threads)
+    with Archive.open(tmp_path / "a.jbr") as ar:
+        crc_threads.clear()
+        assert ar.read("a", threads=threads) == bytes(recs[0].data)
+        assert crc_threads and threading.get_ident() not in crc_threads  # 13 chunks, so every check is on the pool
+    compare(recs, {"c": assign}, threads=threads)
+    assert in_flight.peak == threads
 
 
 def test_skeleton_and_source_are_kept(tmp_path: Path) -> None:
