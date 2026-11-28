@@ -1,0 +1,569 @@
+from __future__ import annotations
+
+import hashlib
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import torch
+from pydantic import TypeAdapter
+from safetensors.torch import load_file, save_file
+
+from jabara.bench import BenchReport, BenchRow, candidates_for
+from jabara.cli import Listing, _row_line, main
+from jabara.container import Archive
+from jabara.schemas import WeightsSchema
+from jabara.torch import save_state
+from tests.jabara.statecmp import assert_same_state
+from tests.jabara.test_files import write_safetensors_file
+from tests.jabara.test_torch import stepped
+
+Capture = pytest.CaptureFixture[str]
+LISTINGS = TypeAdapter(list[Listing])
+
+
+def run(*argv: str) -> None:
+    main(list(argv))
+
+
+def fails(capsys: Capture, *argv: str, code: int = 1) -> str:
+    """Run a command that must exit with `code`, and return its standard error."""
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as exc:
+        run(*argv)
+    captured = capsys.readouterr()
+    assert exc.value.code == code
+    assert captured.out == ""
+    return captured.err
+
+
+def fails_in_one_line(capsys: Capture, *argv: str) -> str:
+    err = fails(capsys, *argv)
+    assert err.startswith("jabara: ") and len(err.splitlines()) == 1
+    return err
+
+
+def sha(p: Path) -> str:
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+@pytest.fixture
+def model(tmp_path: Path) -> Path:
+    p = tmp_path / "model.safetensors"
+    write_safetensors_file(p)
+    return p
+
+
+def changed_copy(src: Path, dst: Path) -> None:
+    tensors = load_file(str(src))
+    tensors["w"][0] += 1.0
+    tensors["x"] = torch.ones(3)
+    save_file(tensors, str(dst), metadata={"format": "pt"})
+
+
+@pytest.fixture
+def pair(tmp_path: Path) -> tuple[Path, Path]:
+    """An old and a new checkpoint, the old one compressed: (new safetensors file, old archive)."""
+    old, new = tmp_path / "old" / "model.safetensors", tmp_path / "new" / "model.safetensors"
+    old.parent.mkdir()
+    new.parent.mkdir()
+    write_safetensors_file(old)
+    changed_copy(old, new)
+    run("compress", str(old))
+    return new, Path(str(old) + ".jbr")
+
+
+# --- round trips ---
+
+
+def test_safetensors_round_trip_is_byte_identical(model: Path, capsys: Capture) -> None:
+    digest = sha(model)
+    run("compress", str(model))
+    assert capsys.readouterr().out.startswith(f"{model}.jbr: ")
+    assert not model.exists()
+    run("decompress", f"{model}.jbr")
+    assert capsys.readouterr().out.strip() == str(model)
+    assert sha(model) == digest
+    assert not Path(f"{model}.jbr").exists()
+
+
+def test_keep_leaves_the_input(model: Path) -> None:
+    run("compress", str(model), "--keep", "--threads", "2")
+    assert model.exists() and Path(f"{model}.jbr").exists()
+    model.unlink()
+    run("decompress", f"{model}.jbr", "--keep", "--threads", "2")
+    assert model.exists() and Path(f"{model}.jbr").exists()
+
+
+def test_optimizer_round_trip_restores_an_equal_state(tmp_path: Path) -> None:
+    path = tmp_path / "optimizer.pt"
+    state = stepped("adamw").state_dict()
+    torch.save(state, path)
+    run("compress", str(path))
+    assert not path.exists()
+    run("decompress", f"{path}.jbr")
+    assert_same_state(torch.load(path, weights_only=True), state)
+
+
+def test_directory_round_trip(tmp_path: Path, model: Path) -> None:
+    torch.save(stepped("adamw").state_dict(), tmp_path / "optimizer.pt")
+    (tmp_path / "config.json").write_text("{}")
+    digest = sha(model)
+    run("compress", str(tmp_path))
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["config.json", "model.safetensors.jbr", "optimizer.pt.jbr"]
+    run("decompress", str(tmp_path))
+    assert sha(model) == digest and (tmp_path / "optimizer.pt").exists()
+
+
+def test_compress_directory_keep(model: Path) -> None:
+    run("compress", str(model.parent), "--keep")
+    assert model.exists() and Path(f"{model}.jbr").exists()
+
+
+def test_sizes_are_reported_as_stored_over_raw(model: Path, capsys: Capture) -> None:
+    run("compress", str(model), "--keep")
+    with Archive.open(f"{model}.jbr") as archive:
+        raw = sum(t.raw_bytes for t in archive.stats())
+        stored = sum(t.stored_bytes for t in archive.stats())
+    share = f"({100 * stored / raw:.1f}% of original)"
+    assert f"{raw} -> {stored} bytes {share}" in capsys.readouterr().out
+    run("ls", f"{model}.jbr")
+    assert share in capsys.readouterr().out.splitlines()[0]
+
+
+# --- base ---
+
+
+def test_base_round_trip(pair: tuple[Path, Path], capsys: Capture) -> None:
+    new, base = pair
+    digest = sha(new)
+    run("compress", str(new), "--base", str(base))
+    run("decompress", f"{new}.jbr", "--base", str(base))
+    assert sha(new) == digest
+
+
+def test_base_codecs_are_chosen_per_tensor(pair: tuple[Path, Path], capsys: Capture) -> None:
+    new, base = pair
+    run("compress", str(new), "--base", str(base))
+    capsys.readouterr()
+    run("ls", f"{new}.jbr", "--json")
+    (listing,) = LISTINGS.validate_json(capsys.readouterr().out)
+    codecs = {t.meta.name: t.codec for t in listing.tensors}
+    assert codecs["w"] == "xor-delta/1" and codecs["x"] == "bytegroup-zstd/1"
+
+
+def test_optimizer_round_trip_with_base(tmp_path: Path) -> None:
+    old, new = tmp_path / "old" / "optimizer.pt", tmp_path / "new" / "optimizer.pt"
+    old.parent.mkdir()
+    new.parent.mkdir()
+    state = stepped("adamw").state_dict()
+    torch.save(state, old)
+    state["state"][0]["exp_avg"] = state["state"][0]["exp_avg"] + 1
+    torch.save(state, new)
+    run("compress", str(old))
+    run("compress", str(new), "--base", f"{old}.jbr")
+    run("decompress", f"{new}.jbr", "--base", f"{old}.jbr")
+    assert_same_state(torch.load(new, weights_only=True), state)
+
+
+def test_decompress_without_base_names_the_problem(pair: tuple[Path, Path], capsys: Capture) -> None:
+    new, base = pair
+    run("compress", str(new), "--base", str(base))
+    err = fails_in_one_line(capsys, "decompress", f"{new}.jbr")
+    assert "base" in err
+    assert not new.exists() and Path(f"{new}.jbr").exists()
+
+
+def test_decompress_with_the_wrong_base(pair: tuple[Path, Path], tmp_path: Path, capsys: Capture) -> None:
+    new, base = pair
+    run("compress", str(new), "--base", str(base))
+    other = tmp_path / "other.safetensors"
+    save_file({"w": torch.ones(64, 32)}, str(other))
+    run("compress", str(other))
+    err = fails_in_one_line(capsys, "decompress", f"{new}.jbr", "--base", f"{other}.jbr")
+    assert "base" in err
+    assert not new.exists()
+
+
+def test_compress_with_a_missing_base(model: Path, tmp_path: Path, capsys: Capture) -> None:
+    fails_in_one_line(capsys, "compress", str(model), "--base", str(tmp_path / "nope.jbr"))
+    assert model.exists()
+
+
+def test_compress_with_the_archive_itself_as_base(model: Path, capsys: Capture) -> None:
+    run("compress", str(model), "--keep")
+    fails_in_one_line(capsys, "compress", str(model), "--base", f"{model}.jbr")
+    assert model.exists()
+
+
+@pytest.mark.parametrize("command", ["compress", "decompress"])
+def test_base_is_refused_for_a_directory(tmp_path: Path, capsys: Capture, command: str) -> None:
+    assert "single file" in fails_in_one_line(capsys, command, str(tmp_path), "--base", "x.jbr")
+
+
+def test_verify_with_base(pair: tuple[Path, Path], capsys: Capture) -> None:
+    new, base = pair
+    run("compress", str(new), "--base", str(base))
+    capsys.readouterr()
+    assert "base" in fails_in_one_line(capsys, "verify", f"{new}.jbr")
+    run("verify", f"{new}.jbr", "--base", str(base))
+    assert capsys.readouterr().out == f"ok {new}.jbr\n"
+
+
+def test_verify_base_is_refused_for_a_directory(pair: tuple[Path, Path], capsys: Capture) -> None:
+    _, base = pair
+    assert "single file" in fails_in_one_line(capsys, "verify", str(base.parent), "--base", str(base))
+
+
+# --- ls, verify, export-weights, codecs ---
+
+
+def test_ls_text(model: Path, capsys: Capture) -> None:
+    run("compress", str(model))
+    capsys.readouterr()
+    run("ls", f"{model}.jbr")
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith(f"{model}.jbr: 4 tensors, ") and "% of original)" in lines[0]
+    assert len(lines) == 5 and any(ln.startswith("  w float32 [64, 32] weight ") for ln in lines[1:])
+
+
+def test_ls_json_is_only_the_models(model: Path, capsys: Capture) -> None:
+    run("compress", str(model))
+    capsys.readouterr()
+    run("ls", f"{model}.jbr", "--json")
+    listings = LISTINGS.validate_json(capsys.readouterr().out)
+    assert [x.path for x in listings] == [f"{model}.jbr"]
+    assert {t.meta.name for t in listings[0].tensors} == {"w", "b", "e", "s"}
+
+
+def test_ls_and_verify_on_a_directory(tmp_path: Path, model: Path, capsys: Capture) -> None:
+    other = tmp_path / "other.safetensors"
+    save_file({"a": torch.ones(4)}, str(other))
+    run("compress", str(tmp_path))
+    capsys.readouterr()
+    run("ls", str(tmp_path))
+    assert len([ln for ln in capsys.readouterr().out.splitlines() if not ln.startswith("  ")]) == 2
+    run("verify", str(tmp_path))
+    assert capsys.readouterr().out.splitlines() == [
+        f"ok {tmp_path / 'model.safetensors.jbr'}",
+        f"ok {tmp_path / 'other.safetensors.jbr'}",
+    ]
+
+
+def test_verify_catches_a_corrupted_archive(model: Path, capsys: Capture) -> None:
+    run("compress", str(model))
+    archive = Path(f"{model}.jbr")
+    blob = bytearray(archive.read_bytes())
+    blob[20] ^= 0xFF
+    archive.write_bytes(blob)
+    fails_in_one_line(capsys, "verify", str(archive))
+
+
+def test_export_weights_of_a_safetensors_archive_is_the_original(model: Path, tmp_path: Path) -> None:
+    digest = sha(model)
+    run("compress", str(model))
+    out = tmp_path / "exported.safetensors"
+    run("export-weights", f"{model}.jbr", str(out))
+    assert sha(out) == digest
+
+
+def test_export_weights_of_a_state_archive(tmp_path: Path) -> None:
+    w = torch.randn(2, 3)
+    save_state({"w": w}, tmp_path / "w.jbr", schema=WeightsSchema())
+    run("export-weights", str(tmp_path / "w.jbr"), str(tmp_path / "w.safetensors"))
+    assert torch.equal(load_file(str(tmp_path / "w.safetensors"))["w"], w)
+
+
+def test_export_weights_refuses_to_overwrite_the_archive(model: Path, capsys: Capture) -> None:
+    run("compress", str(model))
+    archive = Path(f"{model}.jbr")
+    digest = sha(archive)
+    assert "archive itself" in fails_in_one_line(capsys, "export-weights", str(archive), str(archive))
+    assert sha(archive) == digest
+
+
+def test_export_weights_of_a_file_that_is_not_an_archive(model: Path, tmp_path: Path, capsys: Capture) -> None:
+    fails_in_one_line(capsys, "export-weights", str(model), str(tmp_path / "out.safetensors"))
+    assert not (tmp_path / "out.safetensors").exists()
+
+
+def test_codecs_lists_one_id_per_line(capsys: Capture) -> None:
+    run("codecs")
+    ids = capsys.readouterr().out.splitlines()
+    assert {"raw/1", "zstd/1", "xor-delta/1"} <= set(ids)
+
+
+# --- hostile and malformed input ---
+
+
+@pytest.mark.parametrize(
+    ("command", "name"),
+    [
+        ("compress", "missing.safetensors"),
+        ("decompress", "missing.safetensors.jbr"),
+        ("ls", "missing.jbr"),
+        ("verify", "missing.jbr"),
+        ("export-weights", "missing.jbr"),
+        ("bench", "missing.safetensors"),
+    ],
+)
+def test_a_path_that_does_not_exist(tmp_path: Path, capsys: Capture, command: str, name: str) -> None:
+    extra = [str(tmp_path / "out.safetensors")] if command == "export-weights" else []
+    fails_in_one_line(capsys, command, str(tmp_path / name), *extra)
+
+
+def test_compress_refuses_an_archive(model: Path, capsys: Capture) -> None:
+    run("compress", str(model), "--keep")
+    archive = Path(f"{model}.jbr")
+    digest = sha(archive)
+    fails_in_one_line(capsys, "compress", str(archive))
+    assert sha(archive) == digest and not Path(f"{archive}.jbr").exists()
+
+
+def test_compress_refuses_an_unknown_file_type(tmp_path: Path, capsys: Capture) -> None:
+    p = tmp_path / "notes.txt"
+    p.write_text("x")
+    fails_in_one_line(capsys, "compress", str(p))
+    assert p.read_text() == "x"
+
+
+@pytest.mark.parametrize("command", ["ls", "verify", "decompress", "bench"])
+def test_commands_refuse_a_non_archive(model: Path, tmp_path: Path, capsys: Capture, command: str) -> None:
+    fake = tmp_path / "fake.safetensors.jbr"
+    fake.write_bytes(b"not an archive" * 10)
+    fails_in_one_line(capsys, command, str(fake))
+    assert fake.exists() and not (tmp_path / "fake.safetensors").exists()
+
+
+def test_decompress_refuses_a_file_that_is_not_an_archive_name(model: Path, capsys: Capture) -> None:
+    fails_in_one_line(capsys, "decompress", str(model))
+    assert model.exists()
+
+
+def test_decompress_refuses_to_overwrite(model: Path, capsys: Capture) -> None:
+    run("compress", str(model), "--keep")
+    digest = sha(model)
+    fails_in_one_line(capsys, "decompress", f"{model}.jbr")
+    assert sha(model) == digest
+
+
+@pytest.mark.parametrize("command", ["compress", "decompress"])
+def test_a_directory_holding_a_file_and_its_archive(tmp_path: Path, capsys: Capture, command: str) -> None:
+    for name in ("a", "b"):
+        write_safetensors_file(tmp_path / f"{name}.safetensors")
+    run("compress", str(tmp_path / "a.safetensors"), "--keep")
+    before = {p.name: sha(p) for p in tmp_path.iterdir()}
+    assert "holds both a.safetensors and a.safetensors.jbr" in fails_in_one_line(capsys, command, str(tmp_path))
+    assert {p.name: sha(p) for p in tmp_path.iterdir()} == before
+
+
+def test_bench_refuses_a_directory_holding_a_file_and_its_archive(model: Path, capsys: Capture) -> None:
+    run("compress", str(model), "--keep")
+    assert "holds both" in fails_in_one_line(capsys, "bench", str(model.parent))
+
+
+@pytest.mark.parametrize("command", ["compress", "decompress"])
+def test_a_directory_with_nothing_to_do_is_an_error(tmp_path: Path, capsys: Capture, command: str) -> None:
+    (tmp_path / "config.json").write_text("{}")
+    fails_in_one_line(capsys, command, str(tmp_path))
+
+
+@pytest.mark.parametrize("command", ["ls", "verify"])
+def test_directory_without_archives_is_an_error(model: Path, capsys: Capture, command: str) -> None:
+    err = fails_in_one_line(capsys, command, str(model.parent))
+    assert str(model.parent) in err and ".jbr" in err
+
+
+def test_a_failing_directory_compress_leaves_every_file(tmp_path: Path, model: Path, capsys: Capture) -> None:
+    (tmp_path / "zz.safetensors").write_bytes(b"broken")
+    before = {p.name: sha(p) for p in tmp_path.iterdir()}
+    fails_in_one_line(capsys, "compress", str(tmp_path))
+    assert {p.name: sha(p) for p in tmp_path.iterdir()} == before
+
+
+def test_a_torch_file_that_needs_pickle_is_an_error(tmp_path: Path, capsys: Capture) -> None:
+    p = tmp_path / "optimizer.pt"
+    torch.save({"x": object()}, p)
+    fails_in_one_line(capsys, "compress", str(p))
+    assert p.exists()
+
+
+# --- usage errors ---
+
+
+def test_unknown_command_is_a_usage_error(capsys: Capture) -> None:
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as exc:
+        run("frobnicate")
+    assert exc.value.code == 2
+
+
+def test_a_usage_error_runs_nothing(model: Path) -> None:
+    digest = sha(model)
+    bad = (
+        ["compress", str(model), "--kepe"],
+        ["compress", str(model), "--keep", "--nope=1"],
+        ["compress", str(model), "extra"],
+        ["compress", str(model), "--threads", "2", "extra"],
+        ["compress"],
+        ["export-weights", "a.jbr"],
+    )
+    for argv in bad:
+        with pytest.raises(SystemExit) as exc:
+            run(*argv)
+        assert exc.value.code == 2
+    assert sha(model) == digest and not Path(f"{model}.jbr").exists()
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["compress", "x", "--threads", "many"],
+        ["decompress", "x.jbr", "--threads", "0"],
+        ["verify", "x.jbr", "--threads", "-1"],
+        ["bench", "x", "--repeats", "0"],
+        ["bench", "x", "--threads", "1.5"],
+    ],
+)
+def test_a_count_flag_must_be_a_positive_integer(capsys: Capture, argv: list[str]) -> None:
+    assert "must be a positive integer" in fails(capsys, *argv, code=2)
+
+
+# --- bench ---
+
+
+def test_bench_json_is_only_the_report(model: Path, capsys: Capture) -> None:
+    run("bench", str(model), "--json", "--repeats", "2", "--threads", "2", "--candidates", "raw/1,zstd/1")
+    out = capsys.readouterr().out
+    report = BenchReport.model_validate_json(out)
+    assert out == report.model_dump_json() + "\n"
+    assert report.environment.repeats == 2 and report.environment.threads == 2
+    assert {r.candidate for r in report.rows} == {"raw/1", "zstd/1"}
+    assert all(r.bit_exact for r in report.rows)
+
+
+def test_bench_default_candidates(model: Path, capsys: Capture) -> None:
+    run("bench", str(model), "--json", "--repeats", "1")
+    rows = BenchReport.model_validate_json(capsys.readouterr().out).rows
+    names = {r.candidate for r in rows}
+    assert names == set(candidates_for())
+    assert not names & {"xor-delta/1", "quant8-linear/1", "quant8-log/1"}
+
+
+def test_bench_on_each_input_kind(tmp_path: Path, model: Path, capsys: Capture) -> None:
+    opt = tmp_path / "opt" / "optimizer.pt"
+    opt.parent.mkdir()
+    torch.save(stepped("adamw").state_dict(), opt)
+    run("compress", str(model), "--keep")
+    capsys.readouterr()
+    inputs = [model, Path(f"{model}.jbr"), opt, tmp_path / "opt"]
+    for path in inputs:
+        run("bench", str(path), "--json", "--repeats", "1", "--candidates", "zstd/1")
+        report = BenchReport.model_validate_json(capsys.readouterr().out)
+        assert [r.candidate for r in report.rows] == ["zstd/1"] * len(report.rows) and report.rows
+        assert all(r.bit_exact for r in report.rows), path
+    run("bench", str(opt), "--json", "--repeats", "1", "--candidates", "zstd/1")
+    assert {r.role for r in BenchReport.model_validate_json(capsys.readouterr().out).rows} >= {"adam_m", "adam_v"}
+
+
+def test_bench_on_a_directory_with_a_compressed_checkpoint(model: Path, capsys: Capture) -> None:
+    run("compress", str(model))
+    capsys.readouterr()
+    run("bench", str(model.parent), "--json", "--repeats", "1", "--candidates", "raw/1")
+    assert BenchReport.model_validate_json(capsys.readouterr().out).rows[0].raw_bytes > 0
+
+
+def test_bench_with_base(pair: tuple[Path, Path], capsys: Capture) -> None:
+    new, base = pair
+    run("bench", str(new), "--json", "--repeats", "1", "--base", str(base))
+    rows = {r.candidate: r for r in BenchReport.model_validate_json(capsys.readouterr().out).rows}
+    assert {"xor-delta/1", "sub-delta/1"} <= set(rows)
+    assert rows["xor-delta/1"].needs_base and rows["xor-delta/1"].bit_exact
+    assert rows["xor-delta/1"].fallback_tensors == 1  # "x" has no reference in the base
+
+
+def test_bench_base_can_be_a_safetensors_file(tmp_path: Path, capsys: Capture) -> None:
+    old, new = tmp_path / "old.safetensors", tmp_path / "new.safetensors"
+    write_safetensors_file(old)
+    changed_copy(old, new)
+    run("bench", str(new), "--base", str(old), "--candidates", "xor-delta/1", "--repeats", "1")
+    assert "1 tensor used the fallback" in capsys.readouterr().out
+
+
+def test_bench_with_a_named_lossy_codec(model: Path, capsys: Capture) -> None:
+    run("bench", str(model), "--repeats", "1", "--candidates", "quant8-linear/1")
+    out = capsys.readouterr().out
+    assert "quant8-linear/1 weight:" in out and "max_abs_err=" in out and "NOT EXACT" in out
+
+
+def test_bench_lossy_codecs_run_only_when_named(model: Path, capsys: Capture) -> None:
+    run("bench", str(model), "--repeats", "1")
+    assert "quant8" not in capsys.readouterr().out
+
+
+def test_bench_skips_a_candidate_whose_package_is_missing(
+    model: Path, capsys: Capture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, "zipnn", None)  # makes `import zipnn` raise ImportError
+    with pytest.warns(UserWarning, match=r"skipped zipnn/1"):
+        run("bench", str(model), "--json", "--repeats", "1")
+    captured = capsys.readouterr()
+    names = {r.candidate for r in BenchReport.model_validate_json(captured.out).rows}
+    assert "zipnn/1" not in names and {"raw/1", "zstd/1"} <= names
+
+
+def test_bench_names_a_missing_package_when_the_codec_is_requested(
+    model: Path, capsys: Capture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, "zipnn", None)
+    assert "zipnn" in fails_in_one_line(capsys, "bench", str(model), "--candidates", "zipnn/1", "--repeats", "1")
+
+
+def test_bench_text_is_faithful_to_the_report(model: Path, capsys: Capture) -> None:
+    run("bench", str(model), "--candidates", "raw/1", "--repeats", "1")
+    lines = capsys.readouterr().out.splitlines()
+    assert " threads, best of 1, 1 warm-up, chunk " in lines[0]
+    assert "(100.0% of original)" in lines[1] and "MB/s" in lines[1] and "peak" not in lines[1]
+
+
+def row(**overrides: object) -> BenchRow:
+    fields: dict[str, object] = dict(  # noqa: C408
+        candidate="c/1", role="weight", codecs=[], raw_bytes=100, stored_bytes=50, encode_seconds=0.001,
+        encode_seconds_all=[0.001], decode_seconds=0.002, decode_seconds_all=[0.002], decode_error=None,
+        lossless=True, needs_base=False, check_decode=False, bit_exact=True, max_abs_err=None, fallback_tensors=0,
+    )  # fmt: skip
+    return BenchRow(**{**fields, **overrides})  # type: ignore[arg-type]
+
+
+def test_a_failed_decode_shows_the_failure_not_a_time() -> None:
+    failed = row(
+        decode_seconds=None,
+        decode_seconds_all=None,
+        decode_error="chunk 0 of 'w':\nchecksum mismatch",
+        bit_exact=False,
+    )
+    line = _row_line(failed)
+    assert "decode failed (chunk 0 of 'w': checksum mismatch)" in line and "NOT EXACT" in line
+    assert "decode 0" not in line and "\n" not in line
+    assert "(50.0% of original)" in line
+    assert "used the fallback" not in line
+    assert "2 tensors used the fallback" in _row_line(row(fallback_tensors=2))
+
+
+# --- entry point ---
+
+
+def test_console_script_runs_in_a_subprocess(model: Path) -> None:
+    script = shutil.which("jabara", path=str(Path(sys.executable).parent))
+    assert script is not None, "the `jabara` console script is not installed in this environment"
+    digest = sha(model)
+    done = subprocess.run([script, "compress", str(model)], capture_output=True, text=True, check=False)
+    assert done.returncode == 0 and f"{model}.jbr: " in done.stdout, done.stderr
+    done = subprocess.run([script, "decompress", f"{model}.jbr"], capture_output=True, text=True, check=False)
+    assert done.returncode == 0 and sha(model) == digest, done.stderr
+    done = subprocess.run([script, "ls", str(model)], capture_output=True, text=True, check=False)
+    assert done.returncode == 1 and done.stderr.startswith("jabara: ") and done.stdout == ""
+    done = subprocess.run([script, "nope"], capture_output=True, text=True, check=False)
+    assert done.returncode == 2
