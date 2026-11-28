@@ -135,11 +135,11 @@ def test_compare_rows_are_exact_and_totals_add_up(
     assert not failures(result.checkpoints[0])
     sections = [[s.name for s in c.sections] for c in result.checkpoints]
     assert sections == [
-        ["lossless", "quant8", "bf16_cast"],
-        ["lossless", "quant8", "delta_prev", "bf16_cast"],
-        ["lossless", "quant8", "delta_prev", "delta_first", "bf16_cast"],
+        ["lossless", "quant8"],
+        ["lossless", "quant8", "delta_prev"],
+        ["lossless", "quant8", "delta_prev", "delta_first"],
     ]
-    assert [s.base_step for s in result.checkpoints[2].sections] == [None, None, 4, 2, None]
+    assert [s.base_step for s in result.checkpoints[2].sections] == [None, None, 4, 2]
     roles = {"weight", "adam_m", "adam_v", "step"} | (
         {"muon_momentum"} if trained.config.optimizer == "muon" else set()
     )
@@ -148,7 +148,6 @@ def test_compare_rows_are_exact_and_totals_add_up(
         "quant8": (roles - {"weight"}, list(QUANTIZERS)),
         "delta_prev": (roles, DELTAS),
         "delta_first": (roles, DELTAS),
-        "bf16_cast": ({"weight_bf16_cast"}, LOSSLESS),
     }
     for ckpt in result.checkpoints:
         for section in ckpt.sections:
@@ -173,6 +172,29 @@ def test_compare_rows_are_exact_and_totals_add_up(
             (19, 1, True),
         ]
         assert all(0 < t.stored_bytes < t.tar_bytes for t in ckpt.tar_zstd)
+
+
+def test_bf16_cast_rows_are_lossy_and_carry_the_cast_error(
+    trained: TrainResult, zstd_cli: str, builtin_codecs: None, tmp_path: Path
+) -> None:
+    from safetensors.torch import load_file
+
+    result = run_compare(compare_config(trained, tmp_path, zstd_cli, repeats=1))
+    for c, ckpt in zip(trained.checkpoints, result.checkpoints):
+        weights = load_file(checkpoint_dir(trained.config.out_dir, c.step) / MODEL_FILE)
+        error = max(float((w.to(torch.bfloat16).float() - w).abs().max()) for w in weights.values())
+        assert error > 0
+        cast = ckpt.bf16_cast
+        assert [t.candidate for t in cast.totals] == [f"bf16-cast+{codec}" for codec in LOSSLESS]
+        for total in cast.totals:
+            codec = total.candidate.removeprefix("bf16-cast+")
+            assert total.label == f"cast to bfloat16, then {codec}"
+            assert not total.lossless
+            assert total.max_abs_err == error
+            assert total.raw_bytes == sum(w.numel() * 4 for w in weights.values())
+            rows = [r for r in cast.report.rows if r.candidate == total.candidate]
+            assert total.stored_bytes == sum(r.stored_bytes for r in rows)
+            assert total.coding_bit_exact and all(r.bit_exact for r in rows)
 
 
 def _stored_by_candidate(report: BenchReport) -> dict[str, int]:

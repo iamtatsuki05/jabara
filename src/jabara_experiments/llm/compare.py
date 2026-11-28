@@ -7,8 +7,9 @@ Each section of a checkpoint is one `jabara.bench.compare` call on the same in-m
 - `delta_prev`, `delta_first`: `xor-delta/1` and `sub-delta/1` against the previous and against the first
   checkpoint. The first checkpoint has neither; the second has only `delta_prev`, because its previous checkpoint
   is the first.
-- `bf16_cast`: the lossless codecs on the weights cast to bfloat16 (role `weight_bf16_cast`). It is a cast of the
-  saved weights, not a file the training run saved.
+
+Apart from the sections, `bf16_cast` is a lossy transformation: the weights cast to bfloat16, then coded by each
+lossless codec. Its results carry the cast's error and are never part of a lossless section.
 """
 
 from __future__ import annotations
@@ -53,7 +54,8 @@ DELTAS = ("xor-delta/1", "sub-delta/1")
 ZSTD_LEVELS = (3, 19)
 TIMED_ZSTD_LEVEL = 3
 
-SectionName = Literal["lossless", "quant8", "delta_prev", "delta_first", "bf16_cast"]
+SectionName = Literal["lossless", "quant8", "delta_prev", "delta_first"]
+CAST_PREFIX = "bf16-cast+"
 
 
 class CompareConfig(Frozen):
@@ -126,6 +128,30 @@ class Section(Frozen):
     totals: list[Totals]
 
 
+class CastTotals(Frozen):
+    """Lossy: the float32 weights cast to bfloat16 (round to nearest even), then coded by the lossless codec named in
+    `label`. `raw_bytes` are the bytes of the float32 weights, so `stored_bytes / raw_bytes` compares with the
+    quantizer rows. `max_abs_err` is the largest `|bfloat16(w) - w|` over every weight element, in the weights' own
+    units: the error of every candidate here, because the coding after the cast is exact (`coding_bit_exact`)."""
+
+    candidate: str
+    label: str
+    raw_bytes: int
+    stored_bytes: int
+    lossless: Literal[False]
+    max_abs_err: float
+    coding_bit_exact: bool
+
+
+class CastSection(Frozen):
+    """`report` measures the lossless codecs on the bfloat16 tensors (role `weight_bf16_cast`, candidates named
+    `bf16-cast+<codec>`). Its rows are exact with respect to the bfloat16 tensors, not to the weights, and its seconds
+    leave out the cast. `totals` holds the result of each candidate against the float32 weights."""
+
+    report: BenchReport
+    totals: list[CastTotals]
+
+
 class TarZstd(Frozen):
     """`tar` of the two checkpoint files as saved, piped through the zstd tool. Seconds are wall time of the zstd
     process on the in-memory tar stream, pipes in and out included, one entry per run. `threads` is the `-T` of the
@@ -144,6 +170,7 @@ class TarZstd(Frozen):
 class CheckpointComparison(Frozen):
     step: int
     sections: list[Section]
+    bf16_cast: CastSection
     tar_zstd: list[TarZstd]
 
 
@@ -178,18 +205,44 @@ def checkpoint_records(src: Path, optimizer: str) -> list[TensorRecord]:
     return prefixed(MODEL_FILE, weights) + prefixed(OPTIMIZER_FILE, tensor_records(state, schema))
 
 
-def bf16_cast(weights: list[TensorRecord]) -> list[TensorRecord]:
-    """FP32 weights cast to bfloat16 (round to nearest even), role `weight_bf16_cast`."""
+def bf16_cast(weights: list[TensorRecord]) -> tuple[list[TensorRecord], float]:
+    """FP32 weights cast to bfloat16 (round to nearest even), role `weight_bf16_cast`, and the largest absolute error
+    of the cast over every element."""
     import torch
 
     out = []
+    max_abs_err = 0.0
     for r in weights:
         if r.meta.dtype != "float32":
             raise ValueError(f"{r.meta.name}: expected float32, got {r.meta.dtype}")
-        cast = torch.from_numpy(np.frombuffer(r.data, dtype="<f4").copy()).to(torch.bfloat16)
+        w = torch.from_numpy(np.frombuffer(r.data, dtype="<f4").copy())
+        cast = w.to(torch.bfloat16)
+        max_abs_err = max(max_abs_err, float((cast.float() - w).abs().max()))
         meta = TensorMeta(name=r.meta.name, dtype="bfloat16", shape=r.meta.shape, role="weight_bf16_cast")
         out.append(TensorRecord(meta, cast.view(torch.int16).numpy()))
-    return out
+    return out, max_abs_err
+
+
+def cast_section(weights: list[TensorRecord], cfg: CompareConfig) -> CastSection:
+    cast, max_abs_err = bf16_cast(weights)
+    candidates = {f"{CAST_PREFIX}{codec}": assigner for codec, assigner in candidates_for().items()}
+    report = compare(cast, candidates, threads=cfg.threads, repeats=cfg.repeats)
+    out = []
+    for candidate in candidates:
+        rows = [r for r in report.rows if r.candidate == candidate]
+        out.append(
+            CastTotals(
+                candidate=candidate,
+                label=f"cast to bfloat16, then {candidate.removeprefix(CAST_PREFIX)}",
+                raw_bytes=sum(r.meta.nbytes for r in weights),
+                stored_bytes=sum(r.stored_bytes for r in rows),
+                lossless=False,
+                max_abs_err=max_abs_err,
+                coding_bit_exact=all(r.bit_exact for r in rows),
+            )
+        )
+    logger.info("  bf16_cast done")
+    return CastSection(report=report, totals=out)
 
 
 def totals(report: BenchReport) -> list[Totals]:
@@ -258,7 +311,6 @@ def compare_checkpoint(train: TrainResult, index: int, cfg: CompareConfig) -> Ch
         plan.append(("delta_prev", records, candidates_for(DELTAS), index - 1))
     if index >= 2:
         plan.append(("delta_first", records, candidates_for(DELTAS), 0))
-    plan.append(("bf16_cast", bf16_cast(weights), candidates_for(), None))
     sections = []
     for name, tensors, candidates, base_index in plan:
         base = (
@@ -266,13 +318,16 @@ def compare_checkpoint(train: TrainResult, index: int, cfg: CompareConfig) -> Ch
         )
         report = compare(tensors, candidates, base=base, threads=cfg.threads, repeats=cfg.repeats)
         sections.append(_section(name, None if base_index is None else steps[base_index], report))
-    return CheckpointComparison(step=steps[index], sections=sections, tar_zstd=tar_zstd(src, cfg))
+    return CheckpointComparison(
+        step=steps[index], sections=sections, bf16_cast=cast_section(weights, cfg), tar_zstd=tar_zstd(src, cfg)
+    )
 
 
 def failures(ckpt: CheckpointComparison) -> list[str]:
     """What makes a comparison unusable: a lossless row that is not bit-exact, a failed decode, a delta tensor that
     fell back to a non-delta codec, or a tar | zstd round trip that changed the bytes."""
-    rows = [(s.name, r) for s in ckpt.sections for r in s.report.rows]
+    rows: list[tuple[str, BenchRow]] = [(s.name, r) for s in ckpt.sections for r in s.report.rows]
+    rows += [("bf16_cast", r) for r in ckpt.bf16_cast.report.rows]
     bad = [
         f"step {ckpt.step} {s} {r.candidate} {r.role}: not bit-exact"
         for s, r in rows
