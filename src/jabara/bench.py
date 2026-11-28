@@ -8,7 +8,9 @@ No memory number is reported: a `tracemalloc` peak counts mostly the payloads he
 allocates, and grows with `threads`, so it does not compare codecs.
 
 Parallelism is across the chunks of one tensor; tensors run one after another, and with `threads=1` or a tensor
-of one chunk nothing runs in parallel.
+of one chunk nothing runs in parallel. A row's thread scaling is the codec's own behaviour under a Python thread
+pool: a codec that holds the GIL while it works (`zipnn/1` does) gains nothing from `threads > 1`, even when its
+package has threads of its own that would.
 """
 
 from __future__ import annotations
