@@ -1,6 +1,6 @@
 """Sphinx configuration for the Japanese documentation. It reuses docs/conf.py and changes only what is Japanese.
 
-The site is built into ja/ of the English site, so one deployment serves both. docs/ja/README.md has the commands.
+The site is built into ja/ of the English site, so one deployment serves both. docs/README.md has the commands.
 """
 
 import runpy

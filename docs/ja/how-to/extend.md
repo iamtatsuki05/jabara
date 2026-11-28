@@ -5,7 +5,7 @@
 
 ## コーデックを追加する
 
-コーデックは、一つのテンソルの一つのチャンクをバイト列に変換し、元に戻す。`Codec` のサブクラスを作り、`id` と `lossless` を設定し、`encode` と `decode` を実装して、そのクラスを `@register_codec` で登録する。このコーデックは、各チャンクをバイトプレーンに分け、標準ライブラリの `lzma` で各プレーンを圧縮する。
+コーデックは、テンソルのチャンクを一つずつバイト列に変換し、元に戻す。`Codec` のサブクラスを作り、`id` と `lossless` を設定し、`encode` と `decode` を実装して、そのクラスを `@register_codec` で登録する。このコーデックは、各チャンクをバイトプレーンに分け、標準ライブラリの `lzma` で各プレーンを圧縮する。
 
 ```{literalinclude} ../../../examples/extend/custom_codec.py
 :language: python

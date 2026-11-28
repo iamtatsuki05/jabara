@@ -111,7 +111,7 @@ print(sorted(n for n in os.listdir(best.state.best_model_checkpoint) if n.endswi
 
 ## 中断した保存や再開からの復旧
 
-保存の最中に `Exception`、`KeyboardInterrupt`、`SystemExit` が発生すると、各モデルファイルと `optimizer.pt` は、次の三つの形のどれかで残る。ディスク上のアーカイブはすべて完全で検証済みであり、一時ファイルは残らない。
+保存の最中に `Exception`、`KeyboardInterrupt`、`SystemExit` が発生すると、各モデルファイルと `optimizer.pt` は、三つの形のいずれかで残る。ディスク上のアーカイブはすべて完全で検証済みであり、一時ファイルは残らない。
 
 - **元のファイルだけがある。** アーカイブを書いている途中で中断した。この保存が書いたアーカイブは Jabara が削除したので、通常の `Trainer` でそのディレクトリを読み込める。
 - **元のファイルとアーカイブが並んでいる。** すべてのアーカイブを書いて検証し終え、元のファイルを削除している途中で中断した。アーカイブは、`Trainer` が保存した元のファイルを符号化したものである。

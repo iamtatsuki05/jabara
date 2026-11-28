@@ -1,7 +1,7 @@
 % translated-from: blob 32049a6c4dae
 # 組み込みコーデック
 
-コーデックは、一つのテンソルの一つのチャンクをバイト列に変換し、元に戻す。コーデックの ID は `<name>/<version>` の形で、アーカイブには、テンソルごとにコーデックの ID と全パラメータが記録される。下の表と各節は、コーデックのレジストリから生成している。dtype の列は、そのコーデックが符号化できる dtype を示す。それ以外の dtype では `UnsupportedDtypeError` が発生する。
+コーデックは、テンソルのチャンクを一つずつバイト列に変換し、元に戻す。コーデックの ID は `<name>/<version>` の形で、アーカイブには、テンソルごとにコーデックの ID と全パラメータが記録される。下の表と各節は、コーデックのレジストリから生成している。dtype の列は、そのコーデックが符号化できる dtype を示す。それ以外の dtype では `UnsupportedDtypeError` が発生する。
 
 - Assigner を指定しないと、Jabara は `DefaultAssigner` を使う。`float16`、`bfloat16`、`float32`、`float64` には `bytegroup-zstd/1` を、それ以外のすべての dtype には `zstd/1` を選ぶ。
 - 可逆なコーデックは、すべてのチャンクを、符号化したバイト列と同一のバイト列に復号する。
