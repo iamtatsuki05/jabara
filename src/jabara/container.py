@@ -274,12 +274,13 @@ def write_archive(
     allow_lossy: bool = False,
 ) -> ArchiveInfo:
     """Write `tensors` to an archive at `path` and return its sizes. Each tensor is coded chunk by chunk with the
-    codec that `assign` picks, `DefaultAssigner` if None. The file is written to `path` plus `.tmp`, synced to
-    stable storage, and renamed at the end. Raises `LossyNotAllowedError` for a lossy codec unless `allow_lossy`, `MissingBaseError` for a
-    delta tensor with no base match and no fallback, `BaseMismatchError` if `base` is a delta archive, and
-    `ValueError` for a `path` that is the base archive itself, a duplicate tensor name, a wrong data length, a lossy decode of the wrong length, a
-    `max_abs_err` that is not finite, a `skeleton` or `source` that would not read back, `threads` below 1, or
-    `chunk_size` above `MAX_CHUNK_SIZE`.
+    codec that `assign` picks, `DefaultAssigner` if None. The file is written to a new temporary file next to
+    `path`, synced to stable storage, and renamed at the end. Raises `LossyNotAllowedError` for a lossy codec
+    unless `allow_lossy`, `MissingBaseError` for a delta tensor with no base match and no fallback,
+    `BaseMismatchError` if `base` is a delta archive, and `ValueError` for a `path` that is the base archive itself,
+    a duplicate tensor name, a wrong data length, a lossy decode of the wrong length, a `max_abs_err` that is not
+    finite, a `skeleton` or `source` that would not read back, `threads` below 1, or `chunk_size` above
+    `MAX_CHUNK_SIZE`.
     """
     start = time.perf_counter()
     if chunk_size > MAX_CHUNK_SIZE:
@@ -287,7 +288,6 @@ def write_archive(
     _check_reads_back(skeleton, source)
     assign = assign or DefaultAssigner()
     final = os.fspath(path)
-    tmp = final + ".tmp"
     n_threads = _thread_count(threads)
     if base is not None and base.index.base is not None:
         raise BaseMismatchError(f"{base.path}: a delta archive cannot be used as a base")
@@ -299,6 +299,7 @@ def write_archive(
     seen: set[str] = set()
     raw_total = stored_total = 0
     uses_delta = False
+    tmp = _durable.new_tmp(final)
     try:
         with open(tmp, "wb") as f:
             f.write(MAGIC)

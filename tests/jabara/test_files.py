@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
 import pytest
@@ -10,7 +12,14 @@ from safetensors.torch import load_file, save_file
 from jabara.assign import CodecChoice, UniformAssigner
 from jabara.codecs import Codec, register_codec
 from jabara.container import Archive, write_archive
-from jabara.errors import ArchiveFormatError, BaseMismatchError, ChecksumError, JabaraError, MissingBaseError
+from jabara.errors import (
+    ArchiveFormatError,
+    BaseMismatchError,
+    ChecksumError,
+    JabaraError,
+    LossyNotAllowedError,
+    MissingBaseError,
+)
 from jabara.files import compress_dir, compress_file, decompress_dir, decompress_file, export_weights, load_records
 from jabara.schemas import WeightsSchema
 from jabara.torch import save_state
@@ -400,3 +409,68 @@ def test_source_is_kept_when_the_base_is_missing_or_a_delta_archive(tmp_path: Pa
     with pytest.raises(BaseMismatchError):
         compress_file(nxt, base=delta)  # a delta always refers to a full archive, never to another delta
     assert sha(nxt) == before and [p.name for p in nxt.parent.iterdir()] == ["model.safetensors"]
+
+
+def restorable_archive(tmp_path: Path, name: str) -> Path:
+    src = tmp_path / name
+    if name.endswith(".pt"):
+        torch.save({"w": torch.ones(3)}, src)
+    else:
+        write_safetensors_file(src)
+    compress_file(src)
+    return tmp_path / (name + ".jbr")
+
+
+def archive_that_fails_to_restore(tmp_path: Path, name: str) -> Path:
+    archive = tmp_path / (name + ".jbr")
+    if name.endswith(".pt"):
+        record = TensorRecord(TensorMeta(name="w", dtype="int64", shape=(1,)), bytes(8))
+        write_archive(archive, [record], skeleton={"$t": ["w", {"requires_grad": True}]}, source={"kind": "torch"})
+    else:
+        archive_with_source(archive, {"kind": "safetensors", "header": '{"w":{"data_offsets":[0,8]}}'})
+    return archive
+
+
+@pytest.mark.parametrize("name", ["optimizer.pt", "model.safetensors"])
+@pytest.mark.parametrize("make", [restorable_archive, archive_that_fails_to_restore])
+def test_decompress_leaves_a_users_file_named_like_a_temporary(
+    tmp_path: Path, name: str, make: Callable[[Path, str], Path]
+) -> None:
+    archive = make(tmp_path, name)
+    user = tmp_path / (name + ".tmp")
+    user.write_bytes(b"mine")
+    fails = make is archive_that_fails_to_restore
+    expect: AbstractContextManager[object] = pytest.raises(ArchiveFormatError) if fails else nullcontext()
+    with expect:
+        decompress_file(archive)
+    assert user.read_bytes() == b"mine"
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([user.name, archive.name if fails else name])
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_compress_leaves_a_users_file_named_like_a_temporary(tmp_path: Path, fails: bool) -> None:
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    user = tmp_path / "model.safetensors.jbr.tmp"
+    user.write_bytes(b"mine")
+    if fails:
+        with pytest.raises(LossyNotAllowedError):
+            compress_file(src, assign=UniformAssigner(CodecChoice(codec_id="quant8-linear/1")))
+    else:
+        compress_file(src)
+    assert user.read_bytes() == b"mine"
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([user.name, src.name if fails else src.name + ".jbr"])
+
+
+def test_written_files_get_the_permissions_open_would_give(tmp_path: Path) -> None:
+    (tmp_path / "plain").write_bytes(b"")
+    mode = (tmp_path / "plain").stat().st_mode
+    write_safetensors_file(tmp_path / "model.safetensors")
+    torch.save({"w": torch.ones(3)}, tmp_path / "optimizer.pt")
+    compress_file(tmp_path / "model.safetensors")
+    compress_file(tmp_path / "optimizer.pt", keep=True)
+    decompress_file(tmp_path / "model.safetensors.jbr", keep=True)
+    (tmp_path / "optimizer.pt").unlink()
+    decompress_file(tmp_path / "optimizer.pt.jbr", keep=True)
+    for name in ("model.safetensors.jbr", "optimizer.pt.jbr", "model.safetensors", "optimizer.pt"):
+        assert (tmp_path / name).stat().st_mode == mode, name

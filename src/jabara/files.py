@@ -125,7 +125,7 @@ def decompress_file(
         elif kind == "torch":
             import torch
 
-            tmp = out.with_name(out.name + ".tmp")
+            tmp = Path(_durable.new_tmp(out))
             try:
                 torch.save(load_state(src, threads=threads, base=base_archive), tmp)
                 _durable.replace(tmp, out)
