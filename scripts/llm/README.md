@@ -355,7 +355,7 @@ It writes, under `out_dir`:
 | `generated/numbers.tex` | `\jbrset{<key>}{<value>}` for each key the paper cites (`in_paper`), the 30 keys of the paper's `NUMBERS-NEEDED.md` |
 | `generated/numbers-extra.tex` | the same for every other key |
 | `generated/table-lossless.tex`, `generated/table-lossy.tex` | the body rows of Tables 2 and 3: no rules, one row per line ending in `\\` |
-| `numbers.json` | every key and every table cell with its printed value, its unrounded `number`, unit, format, definition, `formula`, and `fields` (each result file and field it reads); the config; every result file read, with its SHA-256, commit, device, and start time |
+| `numbers.json` | every key and every table cell with its printed value, its unrounded `number`, unit, format, definition, `formula`, and `fields` (each result file and field it reads); the config; every result file read, with its SHA-256, commit, device, start time, and the committed config file its config equals (`config_file`) |
 | `summary.md` | the runs, the keys, the tables, and the sources, as Markdown tables for a reader |
 | `site/data/` | every `BenchReport` of every `compare.json`, unchanged, one file per run, checkpoint, and section, and a `manifest.json` that lists each with `synthetic: false` and a note that says it was measured, on which CPU, with how many threads and repeats, from which run and commit |
 
@@ -377,6 +377,11 @@ The report writes nothing and exits with an error that names each file and the r
   every stage of every run at one commit into empty output directories. `setup-commit` is that commit, and the
   `loc-*` keys come from `examples/extend/README.md` as that commit holds it (`git show <commit>:<path>`), not from
   the working tree;
+- a result's config, as it records it, equals no config file committed at that commit under
+  `config/llm/<stage>/run_<stage>/`, compared as validated configs, not as file bytes. A run made with command-line
+  overrides or with an uncommitted config file is such a run. The message names the run, the closest committed file,
+  and each field that differs. The report validates the committed configs as the stages do, so for the paper's
+  overhead configs it needs `JABARA_LOCAL_SCRATCH` set to the value the overhead stage had;
 - a stage read another `train.json` than the run's, or the resume stage ran other codecs than `quant8-linear/1` and
   `quant8-log/1` on other roles than `adam_m` and `adam_v` (and `momentum` for Muon);
 - a model lacks its AdamW or Muon run, two runs share a directory name, or two models share a name;
@@ -388,7 +393,9 @@ The report writes nothing and exits with an error that names each file and the r
   for `ratio-whole-best-codec`.
 
 No option skips a check. The smoke config, `config/llm/report/run_report/smoke_cpu.json`, lists the smoke runs of
-both optimizers, and the tests run it on the output of the four smoke stages.
+both optimizers. The tests run it on the output of the four smoke stages, which they run with a local model and text
+in place of the Hub model and the download. The tests therefore count the configs they ran with as committed, and a
+test of the script itself checks that it refuses those runs.
 
 ### Keys and cells
 

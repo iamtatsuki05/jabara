@@ -29,7 +29,7 @@ import re
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 from fractions import Fraction
 from functools import partial
@@ -43,10 +43,10 @@ from jabara_experiments.common.config import Frozen
 from jabara_experiments.common.environment import REPO
 from jabara_experiments.common.results import RunResult, StaleResultError, read_result, sha256_file
 from jabara_experiments.llm import compare, overhead, resume
-from jabara_experiments.llm.compare import QUANTIZERS, CompareResult, SectionName
-from jabara_experiments.llm.overhead import OverheadResult, PageCache
-from jabara_experiments.llm.resume import LossDiff, ResumeResult
-from jabara_experiments.llm.train import TrainResult
+from jabara_experiments.llm.compare import QUANTIZERS, CompareConfig, CompareResult, SectionName
+from jabara_experiments.llm.overhead import OverheadConfig, OverheadResult, PageCache
+from jabara_experiments.llm.resume import LossDiff, ResumeConfig, ResumeResult
+from jabara_experiments.llm.train import TrainConfig, TrainResult
 
 logger = logging.getLogger(__name__)
 
@@ -292,7 +292,8 @@ class ReportConfig(Frozen):
 
 @dataclass(frozen=True)
 class Run:
-    """The validated results of one training run: the four result files, their paths and SHA-256."""
+    """The validated results of one training run: the four result files, their paths and SHA-256, and the committed
+    config file each result's config equals (filled in by `load_runs` once the results agree on their commit)."""
 
     name: str
     paths: dict[Stage, Path]
@@ -301,6 +302,7 @@ class Run:
     compare: CompareResult
     resume: ResumeResult
     overhead: OverheadResult
+    configs: dict[Stage, str] | None = None
 
     def result(self, stage: Stage) -> RunResult:
         result: RunResult = getattr(self, stage)
@@ -339,6 +341,12 @@ MODELS: dict[Stage, type[RunResult]] = {
     "compare": CompareResult,
     "resume": ResumeResult,
     "overhead": OverheadResult,
+}
+STAGE_CONFIGS: dict[Stage, type[BaseModel]] = {
+    "train": TrainConfig,
+    "compare": CompareConfig,
+    "resume": ResumeConfig,
+    "overhead": OverheadConfig,
 }
 
 
@@ -417,6 +425,8 @@ def load_runs(cfg: ReportConfig) -> list[Run]:
         problems += _run_list_problems(cfg, runs)
     if not problems:
         problems += _commit_problems(runs)
+    if not problems:
+        runs = _with_configs(runs, problems)
     if problems:
         raise ReportRefused("the report refuses to write anything:\n" + "\n".join(f"- {p}" for p in problems))
     return runs
@@ -471,6 +481,65 @@ def _commit_problems(runs: list[Run]) -> list[str]:
         )
         return [message]
     return []
+
+
+def config_dir(stage: Stage) -> str:
+    return f"config/llm/{stage}/run_{stage}/"
+
+
+def committed_configs(stage: Stage, commit: str) -> dict[str, BaseModel | str]:
+    """Every config file of `stage` committed at `commit`, by its path in the repository, validated as the stage's
+    script validates it (environment variables in `work_dir` expanded here), or the reason it does not validate."""
+    out: dict[str, BaseModel | str] = {}
+    for path in (_git("ls-tree", "--name-only", commit, config_dir(stage)) or b"").decode().splitlines():
+        try:
+            out[path] = STAGE_CONFIGS[stage].model_validate(json.loads(committed_file(commit, path)))
+        except ValidationError as e:
+            out[path] = "; ".join(f"{'.'.join(map(str, err['loc']))}: {err['msg']}" for err in e.errors())
+        except ValueError as e:  # not JSON
+            out[path] = str(e)
+    return out
+
+
+def _with_configs(runs: list[Run], problems: list[str]) -> list[Run]:
+    """`runs` with the committed config file each result's config equals; a problem for each result whose config
+    equals none: the paper's numbers must be reproducible from committed configs."""
+    commit = measured_commit(runs)
+    committed = {stage: committed_configs(stage, commit) for stage in MODELS}
+    out = []
+    for r in runs:
+        matched: dict[Stage, str] = {}
+        for stage in MODELS:
+            result = r.result(stage)
+            assert isinstance(result, (TrainResult, CompareResult, ResumeResult, OverheadResult))
+            recorded = result.config.model_dump(mode="json")
+            files = {p: c.model_dump(mode="json") for p, c in committed[stage].items() if isinstance(c, BaseModel)}
+            same = sorted(p for p, c in files.items() if c == recorded)
+            if same:
+                matched[stage] = same[0]
+                continue
+            message = f"{r.paths[stage]}: run {r.name}: its {stage} config matches no config committed at {commit} in "
+            message += config_dir(stage)
+            if files:
+                closest = min(files, key=lambda p: (len(_differing(recorded, files[p])), p))
+                diffs = ", ".join(
+                    f"{f} (recorded {json.dumps(recorded[f])}, committed {json.dumps(files[closest][f])})"
+                    for f in _differing(recorded, files[closest])
+                )
+                message += f"; the closest, {closest}, differs in {diffs}"
+            invalid = [f"{p} ({c})" for p, c in committed[stage].items() if isinstance(c, str)]
+            if invalid:
+                message += f"; these do not validate here: {', '.join(invalid)}"
+            problems.append(
+                message + ". The paper's numbers must be reproducible from committed configs: commit the config the "
+                "run used, or run the stage again with a committed config and no command-line overrides"
+            )
+        out.append(replace(r, configs=matched))
+    return out
+
+
+def _differing(a: dict[str, Any], b: dict[str, Any]) -> list[str]:
+    return [f for f in a if a[f] != b.get(f)]
 
 
 def measured_commit(runs: Sequence[Run]) -> str:
@@ -974,9 +1043,12 @@ class Table(BaseModel, frozen=True):
 
 
 class Source(BaseModel, frozen=True):
+    """A file the report read. `config_file` is the committed config file the result's config equals."""
+
     path: str
     stage: str
     run: str
+    config_file: str | None
     sha256: str
     git_commit: str
     git_dirty: bool
@@ -1104,6 +1176,7 @@ def _sources(runs: list[Run]) -> list[Source]:
                     path=str(r.paths[stage]),
                     stage=stage,
                     run=r.name,
+                    config_file=(r.configs or {}).get(stage),
                     sha256=r.sha256[stage],
                     git_commit=env.git_commit,
                     git_dirty=env.git_dirty,
@@ -1118,6 +1191,7 @@ def _sources(runs: list[Run]) -> list[Source]:
             path=EXTEND_README,
             stage="examples",
             run="",
+            config_file=None,
             sha256=hashlib.sha256(committed_file(commit, EXTEND_README)).hexdigest(),
             git_commit=commit,
             git_dirty=False,

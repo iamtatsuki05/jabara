@@ -334,7 +334,7 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smol
 | `generated/numbers.tex` | 論文が引用するキー（`in_paper`）ごとの `\jbrset{<key>}{<value>}`。論文の `NUMBERS-NEEDED.md` にある 30 個のキーである |
 | `generated/numbers-extra.tex` | それ以外のキーについて同じもの |
 | `generated/table-lossless.tex`、`generated/table-lossy.tex` | 表 2 と表 3 の本体の行。罫線はなく、1 行に 1 行ずつ書き、各行は `\\` で終わる |
-| `numbers.json` | すべてのキーと表のすべてのセルについて、印字する値、丸める前の `number`、単位、書式、定義、`formula`、`fields`（読んだ結果ファイルとフィールド）。設定。読んだすべての結果ファイルと、その SHA-256、コミット、デバイス、開始時刻 |
+| `numbers.json` | すべてのキーと表のすべてのセルについて、印字する値、丸める前の `number`、単位、書式、定義、`formula`、`fields`（読んだ結果ファイルとフィールド）。設定。読んだすべての結果ファイルと、その SHA-256、コミット、デバイス、開始時刻、その設定と一致したコミット済みの設定ファイル（`config_file`） |
 | `summary.md` | 実行、キー、表、出典を、人が読むための Markdown の表にしたもの |
 | `site/data/` | すべての `compare.json` のすべての `BenchReport` を手を加えずに、実行、チェックポイント、セクションごとに 1 ファイル。それぞれを `synthetic: false` で並べ、計測したものであること、CPU、スレッド数と反復回数、実行とコミットを注記に書いた `manifest.json` |
 
@@ -354,6 +354,11 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smol
   ない。メッセージはコミットごとにそのファイルを挙げ、どうすればよいか（すべての実行のすべての段階を一つのコミットで、空の
   出力ディレクトリに対して実行し直す）を示す。`setup-commit` はそのコミットであり、`loc-*` のキーは作業ツリーではなく、
   そのコミットにある `examples/extend/README.md`（`git show <commit>:<path>`）から読む。
+- 結果ファイルが記録する設定が、そのコミットの `config/llm/<stage>/run_<stage>/` にあるどの設定ファイルとも一致しない。
+  比べるのはファイルのバイト列ではなく、検証した後の設定である。コマンドラインで上書きした実行や、コミットしていない設定
+  ファイルでの実行がこれにあたる。メッセージは実行、最も近いコミット済みのファイル、異なるフィールドをすべて挙げる。
+  レポートはコミット済みの設定を各段階と同じように検証するので、論文用の overhead の設定には、overhead の段階のときと同じ
+  `JABARA_LOCAL_SCRATCH` が要る。
 - 段階がその実行のものとは別の `train.json` を読んだ。または再開の段階が、`quant8-linear/1` と `quant8-log/1` 以外の
   コーデックを、`adam_m` と `adam_v`（Muon では `momentum` も）以外のロールにかけた。
 - あるモデルに AdamW か Muon の実行がない。二つの実行のディレクトリ名が同じである。二つのモデルの名前が同じである。
@@ -364,7 +369,9 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smol
   基準なしでテンソルを符号化した。復号が失敗した。可逆な再開が発散した。`ratio-whole-best-codec` で二つのコーデックが並んだ。
 
 検査を省く選択肢はない。スモーク用の設定 `config/llm/report/run_report/smoke_cpu.json` は両方の最適化手法の
-スモーク用の実行を並べており、テストは四つのスモーク段階の出力に対してこれを実行する。
+スモーク用の実行を並べている。テストは四つのスモーク段階の出力に対してこれを実行するが、その段階は Hub のモデルと
+ダウンロードするテキストの代わりにローカルのものを使う。そのためテストでは実行に使った設定もコミット済みとみなし、
+スクリプト自体がそれらの実行を受け付けないことは別のテストで確かめる。
 
 ### キーとセル
 

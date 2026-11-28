@@ -47,7 +47,7 @@ from .conftest import REPO
 M = TypeVar("M", bound=BaseModel)
 
 VARIANTS = ("smoke_cpu", "smoke_cpu_muon")
-STAGES = ("train", "compare", "resume", "overhead")
+STAGES: tuple[report.Stage, ...] = ("train", "compare", "resume", "overhead")
 # The 30 inline keys of the paper's NUMBERS-NEEDED.md, which its scripts/check_numbers.py requires numbers.tex to hold,
 # no more and no fewer.
 PAPER_KEYS = {
@@ -129,7 +129,7 @@ def _committed(cls: type[M], stage: str, variant: str, /, **fields: Any) -> M:
 
 
 @pytest.fixture(scope="session")
-def smoke(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Smoke:
+def smoke_runs(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Smoke:
     """The smoke runs and their report, built once per test session. pytest-xdist workers share the parent of their
     base temporary directories; the first worker to take the lock builds the runs there and the others wait for it.
     Tests must not change these files: `copied` gives a test copies to break."""
@@ -150,6 +150,32 @@ def smoke(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFacto
     return Smoke(root, config_file, ReportConfig.model_validate(raw), _smoke_dirs(root))
 
 
+@pytest.fixture
+def smoke(smoke_runs: Smoke, monkeypatch: pytest.MonkeyPatch) -> Smoke:
+    """The smoke runs, with the stage configs they ran with taken for committed ones (see `_test_configs`)."""
+    _test_configs(monkeypatch, smoke_runs.root)
+    return smoke_runs
+
+
+def _test_configs(m: pytest.MonkeyPatch, root: Path) -> None:
+    """The report requires each result's config to equal a config committed for its stage. The smoke runs replace the
+    Hub model, the downloaded text, and the directories of the committed smoke configs by local ones, so here the
+    configs they ran with, which `_build_smoke` saved under root/configs/, count as committed as well. The script in
+    a fresh process sees only the committed ones (`test_the_script_refuses_runs_no_committed_config_describes`)."""
+    real = report.committed_configs
+
+    def committed(stage: report.Stage, commit: str) -> dict[str, BaseModel | str]:
+        saved = {
+            f"tests: configs/{stage}/{v}.json": report.STAGE_CONFIGS[stage].model_validate_json(
+                (root / "configs" / stage / f"{v}.json").read_bytes()
+            )
+            for v in VARIANTS
+        }
+        return {**real(stage, commit), **saved}
+
+    m.setattr(report, "committed_configs", committed)
+
+
 def _smoke_dirs(root: Path) -> dict[str, dict[str, Path]]:
     return {v: {s: root / s / v for s in STAGES} for v in VARIANTS}
 
@@ -157,29 +183,35 @@ def _smoke_dirs(root: Path) -> dict[str, dict[str, Path]]:
 def _build_smoke(root: Path, tiny_model: Path, text_file: Path, zstd_cli: str) -> None:
     """The committed smoke configs of the four stages, AdamW and Muon, with the Hub model and the downloaded text
     replaced by local files and every output under `root`; then the committed smoke report config, with the same
-    directories, through scripts/llm/report/run_report.py in a fresh process."""
+    directories."""
     local = {"model": str(tiny_model), "revision": None, "dataset_path": text_file}
     local["dataset_sha256"] = sha256_file(text_file)
     dirs = _smoke_dirs(root)
+
+    def save(stage: str, variant: str, config: M) -> M:
+        path = root / "configs" / stage / f"{variant}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(config.model_dump_json(), encoding="utf-8")
+        return config
+
     with pytest.MonkeyPatch.context() as m:
         _clean_tree(m)
         _builtin_codecs(m)
+        _test_configs(m, root)
         for variant, d in dirs.items():
             train = d["train"] / "train.json"
-            run_train(_committed(TrainConfig, "train", variant, **local, out_dir=d["train"]))
+            run_train(save("train", variant, _committed(TrainConfig, "train", variant, **local, out_dir=d["train"])))
             fields = {"train_result": train, "out_dir": d["compare"], "zstd": zstd_cli}
-            run_compare(_committed(CompareConfig, "compare", variant, **fields))
-            run_resume(_committed(ResumeConfig, "resume", variant, train_result=train, out_dir=d["resume"]))
-            work = root / "work" / variant
-            fields = {"train_result": train, "out_dir": d["overhead"], "work_dir": work}
-            run_overhead(_committed(OverheadConfig, "overhead", variant, **fields))
-    raw = json.loads(_config("report", "smoke_cpu").read_text(encoding="utf-8"))
-    raw["runs"] = [{s: str(p) for s, p in dirs[v].items()} for v in VARIANTS]
-    raw["out_dir"] = str(root / "out")
-    building = root / "report.json.tmp"
-    building.write_text(json.dumps(raw), encoding="utf-8")
-    subprocess.run([sys.executable, "-I", "scripts/llm/report/run_report.py", str(building)], cwd=REPO, check=True)
-    building.rename(root / "report.json")
+            run_compare(save("compare", variant, _committed(CompareConfig, "compare", variant, **fields)))
+            fields = {"train_result": train, "out_dir": d["resume"]}
+            run_resume(save("resume", variant, _committed(ResumeConfig, "resume", variant, **fields)))
+            fields = {"train_result": train, "out_dir": d["overhead"], "work_dir": root / "work" / variant}
+            run_overhead(save("overhead", variant, _committed(OverheadConfig, "overhead", variant, **fields)))
+        raw = json.loads(_config("report", "smoke_cpu").read_text(encoding="utf-8"))
+        raw["runs"] = [{s: str(p) for s, p in dirs[v].items()} for v in VARIANTS]
+        raw["out_dir"] = str(root / "out")
+        report.run_report(ReportConfig.model_validate(raw))
+    (root / "report.json").write_text(json.dumps(raw), encoding="utf-8")
 
 
 # --- an independent recomputation from the raw JSON -------------------------------------------------------------
@@ -450,15 +482,66 @@ def test_the_site_data_are_the_measured_bench_reports(smoke: Smoke) -> None:
 
 
 def test_the_report_is_the_same_when_run_again(smoke: Smoke, tmp_path: Path) -> None:
-    config_file = tmp_path / "report.json"
-    config_file.write_text(smoke.config.model_copy(update={"out_dir": tmp_path / "out"}).model_dump_json())
+    cfg = smoke.config.model_copy(update={"out_dir": tmp_path / "out"})
     runs = []
     for _ in range(2):
-        subprocess.run(
-            [sys.executable, "-I", "scripts/llm/report/run_report.py", str(config_file)], cwd=REPO, check=True
-        )
-        runs.append(written(tmp_path / "out"))
+        report.run_report(cfg)
+        runs.append(written(cfg.out_dir))
     assert runs[0] == runs[1]
+
+
+def test_each_result_names_the_committed_config_it_matched(smoke: Smoke) -> None:
+    sources = json.loads(written(smoke.config.out_dir)["numbers.json"])["sources"]
+    matched = {(s["run"], s["stage"]): s["config_file"] for s in sources if s["stage"] != "examples"}
+    assert matched == {(v, s): f"tests: configs/{s}/{v}.json" for v in VARIANTS for s in STAGES}
+
+
+def test_the_committed_configs_are_read_at_the_commit(smoke_runs: Smoke, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JABARA_LOCAL_SCRATCH", "/local/scratch")  # the paper's overhead configs read it
+    commit = smoke_commit(smoke_runs)
+    for stage in STAGES:
+        configs = report.committed_configs(stage, commit)
+        listed = subprocess.run(
+            ["git", "ls-tree", "--name-only", commit, f"config/llm/{stage}/run_{stage}/"],
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.split()
+        assert sorted(configs) == sorted(listed) and all(isinstance(c, BaseModel) for c in configs.values())
+
+
+def test_a_committed_config_that_is_not_json_is_named_not_raised(
+    smoke_runs: Smoke, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = report.committed_file
+    broken = "config/llm/compare/run_compare/smoke_cpu.json"
+    monkeypatch.setattr(report, "committed_file", lambda c, p: b"{not json" if p == broken else real(c, p))
+    configs = report.committed_configs("compare", smoke_commit(smoke_runs))
+    assert isinstance(configs[broken], str) and "Expecting property name" in configs[broken]
+
+
+def test_the_script_refuses_runs_no_committed_config_describes(smoke: Smoke, tmp_path: Path) -> None:
+    """Without the test's configs: the smoke runs replaced the committed configs' model, text, and directories."""
+    config_file = tmp_path / "report.json"
+    config_file.write_text(smoke.config.model_copy(update={"out_dir": tmp_path / "out"}).model_dump_json())
+    done = subprocess.run(
+        [sys.executable, "-I", "scripts/llm/report/run_report.py", str(config_file)],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode != 0
+    train = smoke.dirs["smoke_cpu"]["train"] / "train.json"
+    pattern = (
+        rf"{re.escape(str(train))}: run smoke_cpu: its train config matches no config committed at "
+        rf"{smoke_commit(smoke)} in config/llm/train/run_train/; the closest, "
+        r"config/llm/train/run_train/smoke_cpu\.json, differs in model \(recorded .*, committed "
+        r'"HuggingFaceTB/SmolLM2-135M"\), revision'
+    )
+    assert re.search(pattern, done.stderr), done.stderr
+    assert not (tmp_path / "out").exists()
 
 
 # --- refusals ----------------------------------------------------------------------------------------------------
@@ -604,6 +687,21 @@ def test_results_from_a_commit_the_repository_lacks_are_refused(
         for stage in STAGES:
             set_commit(copied, variant, stage, missing, tmp_path)
     refused(config_for(smoke, copied, tmp_path), rf"has no commit {missing}")
+
+
+def test_a_run_no_committed_config_describes_is_refused(
+    smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path
+) -> None:
+    """As a run with a command-line override records it: its config, which no committed config file holds."""
+    path = copied["smoke_cpu_muon"]["compare"] / "compare.json"
+    edit(path, lambda d: d["config"].update(repeats=3))
+    refused(
+        config_for(smoke, copied, tmp_path),
+        rf"{re.escape(str(path))}: run smoke_cpu_muon: its compare config matches no config committed at "
+        rf"{smoke_commit(smoke)} in config/llm/compare/run_compare/; the closest, "
+        r"tests: configs/compare/smoke_cpu_muon\.json, differs in repeats \(recorded 3, committed 2\)\.",
+        r"commit the config the run used, or run the stage again with a committed config",
+    )
 
 
 def test_a_result_from_a_dirty_tree_is_refused(
