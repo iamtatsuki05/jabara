@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import platform
 import sys
+import threading
 import time
 import tracemalloc
 import zlib
@@ -19,6 +20,7 @@ from jabara.codecs import Codec, register_codec
 from jabara.errors import MissingBaseError, MissingDependencyError
 from jabara.types import TensorMeta, TensorRecord
 from tests.jabara.conftest import make_record
+from tests.jabara.threadcodecs import ThreadsInside
 
 
 @register_codec
@@ -492,3 +494,11 @@ def test_each_candidate_decodes_its_own_payloads_even_with_one_codec_id(threads:
     report = compare(one_chunk(), cands, threads=threads, repeats=3)
     assert [r.candidate for r in report.rows] == list(cands)
     assert all(r.decode_error is None and r.bit_exact for r in report.rows)
+
+
+def test_a_codec_with_threads_inside_is_measured_with_the_whole_budget() -> None:
+    recs = [make_record("w", "float32", (3001,), seed=1, role="weight")]
+    ThreadsInside.calls.clear()
+    row = compare(recs, {"t": uniform(ThreadsInside.id)}, threads=4).rows[0]
+    assert row.bit_exact
+    assert set(ThreadsInside.calls) == {(4, threading.get_ident())}

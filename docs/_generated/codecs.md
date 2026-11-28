@@ -100,6 +100,10 @@ Lossless. Handles float16, bfloat16 and float32; any other dtype raises `Unsuppo
 The third-party `zipnn` package is imported on first use. It imports torch, so the first call loads torch into
 the process, and torch's `torch.jit.script` `FutureWarning` comes from that import.
 
+`zipnn` holds the GIL for a whole call and runs the call on threads of its own, so the container's thread pool
+cannot run two chunks at once. `with_threads` hands it the caller's thread budget instead; the bytes it writes
+are the same for every thread count. An instance from `get_codec` uses one thread.
+
 (codec-zstd-1)=
 ## `zstd/1`
 

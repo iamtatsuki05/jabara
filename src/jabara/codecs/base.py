@@ -16,7 +16,8 @@ class NoParams(BaseModel, frozen=True, extra="forbid"):
 
 class Codec(ABC):
     """Base class of every codec. A subclass sets `id` and `lossless`, optionally `needs_ref` and `Params`, and
-    implements `encode` and `decode` for one chunk of one tensor.
+    implements `encode` and `decode` for one chunk of one tensor. A codec with threads of its own also overrides
+    `with_threads`.
     """
 
     #: `<name>/<version>`, the key in the registry and in the archive index. Change the version when the payload
@@ -43,3 +44,11 @@ class Codec(ABC):
         """Return the `raw_length` bytes that were encoded. A lossless codec returns its input byte for byte. A
         lossy codec returns the same bytes every time for the same payload.
         """
+
+    def with_threads(self, threads: int) -> Codec | None:
+        """Return a copy of this codec that codes one chunk with at most `threads` threads of its own, or None for a
+        codec that has none (the default). The container then codes the chunks one after another with the copy
+        instead of on its thread pool. The copy must produce the same payloads, so an archive's bytes do not depend on
+        `threads`. Override it for a codec that holds the GIL while it works, which a pool cannot run in parallel.
+        """
+        return None

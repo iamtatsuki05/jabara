@@ -3,15 +3,19 @@ from __future__ import annotations
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
 
-from jabara.assign import CodecChoice
+from jabara.assign import CodecChoice, UniformAssigner
+from jabara.bench import compare
 from jabara.codecs import get_codec
+from jabara.codecs.zipnn import ZIPNN_DTYPES
+from jabara.container import Archive, write_archive
 from jabara.errors import MissingDependencyError, UnsupportedDtypeError
 from jabara.types import DTYPE_ITEMSIZE, TensorMeta
-from tests.jabara.conftest import special_floats
+from tests.jabara.conftest import make_record, special_floats
 
 PLAIN = ["raw/1", "zstd/1", "bytegroup-zstd/1", "zipnn/1"]
 
@@ -82,17 +86,56 @@ def test_zipnn_missing_package_names_the_extra(monkeypatch: pytest.MonkeyPatch) 
         get_codec("zipnn/1").encode(memoryview(bytes(8)), meta)
 
 
-def test_zipnn_in_a_threaded_multi_chunk_archive(tmp_path: Path) -> None:
-    from jabara.assign import UniformAssigner
-    from jabara.container import Archive, write_archive
-    from tests.jabara.conftest import make_record
+ZIPNN = UniformAssigner(CodecChoice(codec_id="zipnn/1"))
 
-    recs = [make_record("a", "float32", (3001,), seed=1), make_record("b", "bfloat16", (2001,), seed=2)]
-    write_archive(
-        tmp_path / "z.jbr", recs, assign=UniformAssigner(CodecChoice(codec_id="zipnn/1")), chunk_size=1000, threads=4
-    )
+
+@pytest.mark.parametrize("chunk_size", [1000, 1 << 20])
+def test_zipnn_archives_are_the_same_bytes_for_every_thread_count(tmp_path: Path, chunk_size: int) -> None:
+    pytest.importorskip("zipnn")
+    # A 1 MiB chunk spans several of zipnn's 256 KiB blocks, which its threads code in parallel.
+    recs = [make_record(dtype, dtype, (600_001,), seed=i) for i, dtype in enumerate(sorted(ZIPNN_DTYPES))]
+    files = {}
+    for threads in (1, 2, 4, 8):
+        path = tmp_path / f"{threads}.jbr"
+        write_archive(path, recs, assign=ZIPNN, chunk_size=chunk_size, threads=threads)
+        files[threads] = path.read_bytes()
+        with Archive.open(path) as ar:
+            assert [ar.read(r.meta.name, threads=threads) for r in recs] == [bytes(r.data) for r in recs]
+    assert len(set(files.values())) == 1
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_zipnn_codes_with_the_threads_the_caller_asked_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, threads: int
+) -> None:
+    zipnn = pytest.importorskip("zipnn")
+    built: list[int] = []
+    real = zipnn.ZipNN
+
+    def spy(**kwargs: Any) -> Any:
+        built.append(kwargs["threads"])
+        return real(**kwargs)
+
+    monkeypatch.setattr(zipnn, "ZipNN", spy)
+    recs = [make_record("w", "float32", (3001,), seed=1, role="weight")]
+    write_archive(tmp_path / "z.jbr", recs, assign=ZIPNN, chunk_size=1000, threads=threads)
     with Archive.open(tmp_path / "z.jbr") as ar:
-        assert [ar.read(r.meta.name, threads=4) for r in recs] == [bytes(r.data) for r in recs]
+        ar.read("w", threads=threads)
+        ar.verify(threads=threads)
+    compare(recs, {"z": ZIPNN}, threads=threads)
+    assert len(built) > 3 * 13 and set(built) == {threads}
+
+
+def test_zipnn_bench_rows_agree_across_thread_counts() -> None:
+    pytest.importorskip("zipnn")
+    recs = [make_record("w", "bfloat16", (600_001,), seed=1, role="weight")]
+    one, four = (compare(recs, {"z": ZIPNN}, threads=t, repeats=2) for t in (1, 4))
+    assert (one.environment.threads, four.environment.threads) == (1, 4)
+    for report in (one, four):
+        (row,) = report.rows
+        assert row.lossless and row.bit_exact and row.max_abs_err == 0.0 and row.decode_error is None
+        assert len(row.encode_seconds_all) == len(row.decode_seconds_all or []) == 2
+    assert one.rows[0].stored_bytes == four.rows[0].stored_bytes
 
 
 def test_importing_jabara_and_codecs_does_not_import_zipnn_or_torch() -> None:

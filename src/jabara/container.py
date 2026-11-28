@@ -164,6 +164,12 @@ def _map(fn: Callable[[T], R], items: Sequence[T], pool: ThreadPoolExecutor | No
     return list(pool.map(fn, items))
 
 
+def _threads_inside(codec: Codec, pool: ThreadPoolExecutor | None) -> tuple[Codec, ThreadPoolExecutor | None]:
+    """A codec with threads of its own gets the pool's thread budget and codes the chunks one after another."""
+    threaded = codec.with_threads(pool._max_workers) if pool is not None else None
+    return (codec, pool) if threaded is None else (threaded, None)
+
+
 def _chunk_lengths(nbytes: int, chunk_size: int, itemsize: int) -> list[int]:
     step = max(itemsize, chunk_size // itemsize * itemsize)
     return [min(step, nbytes - start) for start in range(0, nbytes, step)]
@@ -195,6 +201,7 @@ def encode_chunks(
     pool: ThreadPoolExecutor | None,
 ) -> list[bytes]:
     """Encode each chunk of one tensor with `codec`; `ref_all` is the whole base tensor, if the codec needs one."""
+    codec, pool = _threads_inside(codec, pool)
 
     def encode(span: tuple[int, int]) -> bytes:
         lo, n = span
@@ -238,6 +245,7 @@ def decode_chunks(
     where: str,
 ) -> list[bytes]:
     """Decode `(payload, raw_length, crc32)` chunks and check each length and checksum."""
+    codec, pool = _threads_inside(codec, pool)
 
     def decode(item: tuple[int, tuple[int, int], tuple[bytes, int, int]]) -> bytes:
         i, (lo, n), (payload, _, crc) = item
@@ -555,7 +563,7 @@ class Archive:
             ref_all = memoryview(self._base.read(name, threads=threads))
         jobs = [(self._read_at(c.offset, c.length), c.raw_length, c.crc32) for c in entry.chunks]
         where = f"{self.path}: tensor {name!r}"
-        if n_threads > 1 and len(jobs) > 1:
+        if n_threads > 1:
             with ThreadPoolExecutor(n_threads) as pool:
                 return b"".join(decode_chunks(codec, meta, jobs, ref_all, pool, where))
         return b"".join(decode_chunks(codec, meta, jobs, ref_all, None, where))
