@@ -257,6 +257,18 @@ def _resolve(meta: TensorMeta, choice: CodecChoice, has_base: bool) -> tuple[Cod
     return choice, codec
 
 
+def _check_reads_back(skeleton: JsonValue, source: JsonValue) -> None:
+    """Raise `ValueError` unless an index holding `skeleton` and `source` serializes and parses back. The reader's
+    JSON parser limits nesting depth, so JSON nested deeper than that would make an archive no reader can open.
+    """
+    try:
+        probe = ArchiveIndex(format=FORMAT, writer="", tensors=[], skeleton=skeleton, source=source, base=None)
+        ArchiveIndex.model_validate_json(probe.model_dump_json())
+    except ValueError as e:
+        reason = e.errors()[0]["msg"] if isinstance(e, ValidationError) else str(e)
+        raise ValueError(f"skeleton or source cannot be stored in an archive that reads back: {reason}") from e
+
+
 def write_archive(
     path: str | os.PathLike[str],
     tensors: Iterable[TensorRecord],
@@ -279,6 +291,7 @@ def write_archive(
     start = time.perf_counter()
     if chunk_size > MAX_CHUNK_SIZE:
         raise ValueError(f"chunk_size {chunk_size} exceeds the format limit MAX_CHUNK_SIZE ({MAX_CHUNK_SIZE})")
+    _check_reads_back(skeleton, source)
     assign = assign or DefaultAssigner()
     final = os.fspath(path)
     tmp = final + ".tmp"

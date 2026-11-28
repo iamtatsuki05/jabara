@@ -169,6 +169,35 @@ def test_skeleton_and_source_are_kept(tmp_path: Path) -> None:
         assert ar.index.base is None
 
 
+def nested(depth: int) -> Any:
+    value: Any = 0
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+def test_deep_skeleton_that_reads_back_is_kept(tmp_path: Path) -> None:
+    write_archive(tmp_path / "a.jbr", records()[:1], skeleton=nested(100))
+    with Archive.open(tmp_path / "a.jbr") as ar:
+        assert ar.index.skeleton == nested(100)
+
+
+@pytest.mark.parametrize("field", ["skeleton", "source"])
+@pytest.mark.parametrize("depth", [200, 300])
+def test_skeleton_or_source_too_deep_to_read_back_is_refused_at_write(tmp_path: Path, field: str, depth: int) -> None:
+    seen: list[str] = []
+
+    def tensors():  # type: ignore[no-untyped-def]
+        for r in records():
+            seen.append(r.meta.name)
+            yield r
+
+    with pytest.raises(ValueError, match="skeleton or source"):
+        write_archive(tmp_path / "a.jbr", tensors(), **{field: nested(depth)})
+    assert seen == []  # refused before any tensor is coded
+    assert os.listdir(tmp_path) == []
+
+
 def test_stats_add_up_to_file_size(tmp_path: Path) -> None:
     recs = records()
     path = tmp_path / "a.jbr"
