@@ -64,7 +64,8 @@ class JabaraCheckpointIO(CheckpointIO):
 
     def load_checkpoint(self, path: Any, map_location: Any | None = None, weights_only: bool | None = None) -> Any:
         """Return the checkpoint dict that was saved at `path`, with tensors on `map_location` (CPU if None).
-        `weights_only` is ignored. Raises `ValueError` if `map_location` is not None, a `str`, or a `torch.device`.
+        `weights_only` is ignored. Raises `ValueError` if `map_location` is not None, a `str`, or a `torch.device`,
+        or names the meta device.
         """
         return load_state(_local(path), map_location=map_location, threads=self.threads)
 

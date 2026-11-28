@@ -109,9 +109,10 @@ def save_state(
     )
 
 
-def check_map_location(map_location: object) -> torch.device:
+def _device(map_location: object) -> torch.device:
     """`map_location` as a `torch.device`: None means CPU. Raises `ValueError` for anything but None, a `str`, or a
-    `torch.device`, since `Tensor.to` would also take a dtype and cast; PyTorch's `RuntimeError` for a bad string.
+    `torch.device`, since `Tensor.to` would also take a dtype and cast, and for the meta device, which holds no data;
+    PyTorch's `RuntimeError` for a bad string.
     """
     import torch
 
@@ -122,7 +123,10 @@ def check_map_location(map_location: object) -> torch.device:
             f"map_location must be None, a str or a torch.device, not {type(map_location).__name__}: "
             "a dtype, dict or callable is not a device, and tensors are restored bit for bit"
         )
-    return torch.device(map_location)
+    device = torch.device(map_location)
+    if device.type == "meta":
+        raise ValueError("map_location must be a device that holds data: the meta device would drop the saved bytes")
+    return device
 
 
 def load_state(
@@ -136,12 +140,12 @@ def load_state(
     the device `map_location` names (None is CPU), `nn.Parameter` leaves as `nn.Parameter`, `requires_grad` as saved,
     and every `OrderedDict` with the `_metadata` it had (a module `state_dict` loads with its module versions). A
     delta archive needs `base`, the open archive it was written against. Raises `ValueError` for a `map_location`
-    that is not None, a `str`, or a `torch.device`, before the archive is opened, and `ArchiveFormatError` for an
-    archive that `save_state` did not write.
+    that is not None, a `str`, or a `torch.device`, or that names the meta device, before the archive is opened, and
+    `ArchiveFormatError` for an archive that `save_state` did not write.
     """
     import torch
 
-    device = check_map_location(map_location)
+    device = _device(map_location)
     with Archive.open(path, base=base) as archive:
         if archive.index.source != SOURCE:
             raise ArchiveFormatError(f"{path}: not an archive written by save_state")

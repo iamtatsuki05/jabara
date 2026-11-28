@@ -40,7 +40,7 @@ def _zipnn_class() -> Any:
                 except ImportError as e:
                     raise MissingDependencyError(
                         "codec zipnn/1 needs the zipnn package; "
-                        'install the zipnn extra (uv sync --extra zipnn, or pip install ".[zipnn]")'
+                        'install the zipnn extra (add --extra zipnn to your "uv sync --no-dev" command, or run pip install ".[zipnn]")'
                     ) from e
                 _ZIPNN = ZipNN
     return _ZIPNN

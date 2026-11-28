@@ -379,6 +379,13 @@ def test_map_location_that_is_not_a_device_is_refused_before_reading(tmp_path: P
         load_state(tmp_path / "missing.jbr", map_location=map_location)
 
 
+@pytest.mark.parametrize("map_location", ["meta", torch.device("meta")], ids=["str", "device"])
+def test_map_location_meta_is_refused_before_reading(tmp_path: Path, map_location: Any) -> None:
+    # A meta tensor has no data, so loading onto it would not restore the saved bytes; `save_state` refuses them too.
+    with pytest.raises(ValueError, match="meta"):
+        load_state(tmp_path / "missing.jbr", map_location=map_location)
+
+
 def test_map_location_string_that_is_not_a_device_is_refused(tmp_path: Path) -> None:
     save_state({"w": torch.ones(2)}, tmp_path / "w.jbr")
     with pytest.raises(RuntimeError, match="not-a-device"):
