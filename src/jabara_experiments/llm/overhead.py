@@ -6,8 +6,9 @@ in-memory state `saves` times per arm, in the order plain, jabara, jabara, plain
 `out_dir`. A save sample is the wall time of one `Trainer._save_checkpoint` call, the method the `Trainer` calls for a
 checkpoint and `attach` wraps: the `Trainer`'s own serialisation of the model, optimizer, scheduler, RNG and trainer
 state, and with `attach` also the compression of `model.safetensors` and `optimizer.pt`, the fsync and verification
-of every archive, and the deletion of the originals. Before each sample the previous checkpoint is deleted and
-`os.sync()` writes every dirty page to storage, so no sample pays for another's writeback. After each sample,
+of every archive, and the deletion of the originals. Each save writes a new directory (the previous save's was moved
+aside), and `os.sync()` before it writes every dirty page to storage, so no sample pays for another's writeback. One
+untimed save per arm runs before the samples, so no arm's first sample pays for a first call. After each sample,
 untimed, `sync_seconds` is the time to fsync every file of the checkpoint: the plain `Trainer` leaves its files in
 the page cache, while `attach` has already fsynced its archives.
 
@@ -64,6 +65,11 @@ ORIGINALS = ("model.safetensors", "optimizer.pt")
 
 Arm = Literal["plain", "jabara"]
 PageCache = Literal["warm", "cold"]
+# One untimed save and one untimed load per arm before the samples, so the first sample of neither arm pays for what
+# the first call in a process costs (imports, allocator growth, page faults).
+WARMUP: list[tuple[None, Arm]] = [(None, "plain"), (None, "jabara")]
+# A `cold` sample is refused when more of its pages than this were still cached: dropping them did not work there.
+COLD_RESIDENT_LIMIT = 0.01
 
 
 class OverheadConfig(Frozen):
@@ -285,7 +291,8 @@ def _timed(fn: Callable[..., Any], seconds: list[float], device: str) -> Callabl
 
 
 def measure_saves(cfg: OverheadConfig, run: HFRun, root: Path, device: str) -> list[SaveSample]:
-    """The save samples; the last checkpoint of each arm stays in `root / "checkpoints" / arm`."""
+    """The save samples, after one untimed save per arm (`WARMUP`); the last checkpoint of each arm stays in
+    `root / "checkpoints" / arm`."""
     import torch
 
     from jabara.hf import attach, detach
@@ -293,7 +300,7 @@ def measure_saves(cfg: OverheadConfig, run: HFRun, root: Path, device: str) -> l
     trainer = run.trainer
     written = root / "trainer" / f"checkpoint-{cfg.train_steps}"
     samples = []
-    for order, arm in enumerate(alternating(cfg.saves)):
+    for order, arm in [*WARMUP, *enumerate(alternating(cfg.saves))]:
         if arm == "jabara":
             attach(trainer, threads=cfg.threads)
         else:
@@ -306,8 +313,9 @@ def measure_saves(cfg: OverheadConfig, run: HFRun, root: Path, device: str) -> l
         seconds = time.perf_counter() - start
         sync_seconds = _sync_files(written)
         files = {p.name: p.stat().st_size for p in sorted(written.iterdir())}
-        samples.append(SaveSample(order=order, arm=arm, seconds=seconds, sync_seconds=sync_seconds, files=files))
-        logger.info("save %d %s: %.3f s", order, arm, seconds)
+        if order is not None:
+            samples.append(SaveSample(order=order, arm=arm, seconds=seconds, sync_seconds=sync_seconds, files=files))
+            logger.info("save %d %s: %.3f s", order, arm, seconds)
         kept = root / "checkpoints" / arm
         shutil.rmtree(kept, ignore_errors=True)
         kept.parent.mkdir(parents=True, exist_ok=True)
@@ -316,55 +324,68 @@ def measure_saves(cfg: OverheadConfig, run: HFRun, root: Path, device: str) -> l
     return samples
 
 
-def measure_loads(cfg: OverheadConfig, train: TrainResult, tokens: torch.Tensor, root: Path) -> list[LoadSample]:
+def _load(
+    cfg: OverheadConfig, train: TrainResult, tokens: torch.Tensor, root: Path, arm: Arm, mode: PageCache, name: str
+) -> tuple[float | None, float, float, str]:
+    """One resume from the arm's checkpoint: the resident fraction before it, the seconds of the two loaders, and the
+    SHA-256 of the state it loaded."""
     from jabara.hf import attach
     from jabara_experiments.llm.frameworks import HFRun, free_memory
 
+    checkpoint = root / "checkpoints" / arm
+    run = HFRun(train.config, tokens, cfg.train_steps + 1, root / "runs" / name)
+    if arm == "jabara":
+        attach(run.trainer, threads=cfg.threads)
+    model_seconds: list[float] = []
+    optimizer_seconds: list[float] = []
+    for method, seconds in (
+        ("_load_from_checkpoint", model_seconds),
+        ("_load_optimizer_and_scheduler", optimizer_seconds),
+    ):
+        setattr(run.trainer, method, _timed(getattr(run.trainer, method), seconds, train.config.device))
+    files = sorted(p for p in checkpoint.iterdir() if p.is_file())
+    set_page_cache(files, mode)
+    fraction = resident_fraction(files)
+    run.trainer.train(resume_from_checkpoint=str(checkpoint))
+    sha256 = run.loaded.sha256
+    if len(model_seconds) != 1 or len(optimizer_seconds) != 1 or sha256 is None:
+        raise RuntimeError(f"load {name}: {len(model_seconds)} weight and {len(optimizer_seconds)} optimizer loads")
+    del run
+    free_memory()
+    return fraction, model_seconds[0], optimizer_seconds[0], sha256
+
+
+def measure_loads(cfg: OverheadConfig, train: TrainResult, tokens: torch.Tensor, root: Path) -> list[LoadSample]:
+    """The load samples, after one untimed load per arm (`WARMUP`) in the first page cache state."""
+    for _, arm in WARMUP:
+        _load(cfg, train, tokens, root, arm, cfg.page_cache[0], f"warmup-{arm}")
     samples = []
     order = 0
     for mode in cfg.page_cache:
         for arm in alternating(cfg.loads):
-            checkpoint = root / "checkpoints" / arm
-            run = HFRun(train.config, tokens, cfg.train_steps + 1, root / "runs" / f"{order}")
-            if arm == "jabara":
-                attach(run.trainer, threads=cfg.threads)
-            model_seconds: list[float] = []
-            optimizer_seconds: list[float] = []
-            for name, seconds in (
-                ("_load_from_checkpoint", model_seconds),
-                ("_load_optimizer_and_scheduler", optimizer_seconds),
-            ):
-                setattr(run.trainer, name, _timed(getattr(run.trainer, name), seconds, train.config.device))
-            files = sorted(p for p in checkpoint.iterdir() if p.is_file())
-            set_page_cache(files, mode)
-            fraction = resident_fraction(files)
-            run.trainer.train(resume_from_checkpoint=str(checkpoint))
-            if len(model_seconds) != 1 or len(optimizer_seconds) != 1 or run.loaded.sha256 is None:
-                raise RuntimeError(
-                    f"load {order}: {len(model_seconds)} weight and {len(optimizer_seconds)} optimizer loads"
-                )
+            fraction, model_seconds, optimizer_seconds, sha256 = _load(cfg, train, tokens, root, arm, mode, str(order))
             samples.append(
                 LoadSample(
                     order=order,
                     arm=arm,
                     page_cache=mode,
                     resident_fraction=fraction,
-                    seconds=model_seconds[0] + optimizer_seconds[0],
-                    model_seconds=model_seconds[0],
-                    optimizer_seconds=optimizer_seconds[0],
-                    loaded_state_sha256=run.loaded.sha256,
+                    seconds=model_seconds + optimizer_seconds,
+                    model_seconds=model_seconds,
+                    optimizer_seconds=optimizer_seconds,
+                    loaded_state_sha256=sha256,
                 )
             )
             logger.info("load %d %s %s: %.3f s, %s resident", order, mode, arm, samples[-1].seconds, fraction)
-            del run
-            free_memory()
             order += 1
     return samples
 
 
 def failures(result: OverheadResult) -> list[str]:
     """What makes the measurement wrong: a plain save that wrote an archive or lacks an original, a jabara save that
-    left an original or lacks an archive, or a load that restored a state other than the one saved."""
+    left an original or lacks an archive, a load that restored a state other than the one saved, a `warm` load with
+    a page of its checkpoint not cached, or a `cold` load with more than `COLD_RESIDENT_LIMIT` of its pages cached
+    (or no `mincore` to tell)."""
     bad = []
     for s in result.saves:
         originals = [name for name in ORIGINALS if name in s.files]
@@ -372,11 +393,15 @@ def failures(result: OverheadResult) -> list[str]:
         expected = (list(ORIGINALS), []) if s.arm == "plain" else ([], list(ORIGINALS))
         if (originals, archives) != expected:
             bad.append(f"save {s.order} {s.arm}: originals {originals}, archives of {archives}")
-    bad += [
-        f"load {s.order} {s.arm}: loaded another state"
-        for s in result.loads
-        if s.loaded_state_sha256 != result.saved_state_sha256
-    ]
+    for load in result.loads:
+        if load.loaded_state_sha256 != result.saved_state_sha256:
+            bad.append(f"load {load.order} {load.arm}: loaded another state")
+        warm_ok = load.resident_fraction is None or load.resident_fraction == 1.0
+        cold_ok = load.resident_fraction is not None and load.resident_fraction <= COLD_RESIDENT_LIMIT
+        if not (warm_ok if load.page_cache == "warm" else cold_ok):
+            bad.append(
+                f"load {load.order} {load.arm}: {load.page_cache} with {load.resident_fraction} of its pages cached"
+            )
     return bad
 
 

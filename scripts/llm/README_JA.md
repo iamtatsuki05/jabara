@@ -231,19 +231,23 @@ uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overh
 
 - 保存時間: `Trainer` がチェックポイントのたびに呼ぶメソッド `Trainer._save_checkpoint` 1 回の実時間。どちらのアームも
   `Trainer` によるモデル、オプティマイザ、スケジューラ、乱数状態、トレーナー状態の書き出しを含む。`jabara` はさらに
-  `model.safetensors` と `optimizer.pt` の圧縮、各アーカイブの fsync と検証、元ファイルの削除を含む。各保存の前に直前の
-  チェックポイントを消し、`os.sync()` で未書き込みのページをすべてストレージに書き出すので、別の保存の書き戻しを
-  負担する標本はない。`sync_seconds` は `seconds` に含めずに、保存後に全ファイルを fsync した時間を記録する。plain の
-  `Trainer` はファイルをページキャッシュに残したまま戻るが、`attach` はアーカイブを fsync 済みである。CUDA では
+  `model.safetensors` と `optimizer.pt` の圧縮、各アーカイブの fsync と検証、元ファイルの削除を含む。各保存は新しい
+  チェックポイントのディレクトリに書き（直前の保存のディレクトリは別の場所に移してある）、その前に `os.sync()` で
+  未書き込みのページをすべてストレージに書き出すので、別の保存の書き戻しを負担する標本はない。`sync_seconds` は
+  `seconds` に含めずに、保存後に全ファイルを fsync した時間を記録する。plain の `Trainer` はファイルをページキャッシュに
+  残したまま戻るが、`attach` はアーカイブを fsync 済みなので、永続化までを比べるなら `seconds + sync_seconds` を使う。CUDA では
   計測する各呼び出しの最後に `torch.cuda.synchronize()` を行う。
 - 読み込み時間: 新しい `Trainer` がそのアームの最後のチェックポイントから再開し（`jabara` は `attach` 付き）、
   `attach` が包む二つの読み込み処理の時間を測る。`_load_from_checkpoint`（`model_seconds`）と
-  `_load_optimizer_and_scheduler`（`optimizer_seconds`）で、Jabara の場合は元ファイルの復元と削除を含む。
-  アームと `page_cache` の状態ごとに `loads` 回、順序を交互にして測る。
+  `_load_optimizer_and_scheduler`（`optimizer_seconds`）で、Jabara の場合はアーカイブからの元ファイルの復元
+  （アーカイブの隣に書いて fsync する）と、読み込み後の削除を含む。アームと `page_cache` の状態ごとに `loads` 回、
+  順序を交互にして測る。
+- 標本の前に、アームごとに計測しない保存と読み込みを 1 回ずつ行う。プロセス内の最初の呼び出しにかかる費用を、
+  どちらのアームの最初の標本も負担しないようにするためである。
 - ページキャッシュ: `warm` は読み込みの前にチェックポイントの全ファイルを 1 回読む。`cold` は `os.sync()` の後、
   `posix_fadvise(POSIX_FADV_DONTNEED)` でファイルのページを捨てる（Linux のみ）。`resident_fraction` は読み込みの直前に
-  `mincore(2)` がキャッシュ済みと報告したページの割合で、ページを捨てきれなかった `cold` の標本はここに表れる。
-  論文用の設定は両方の状態を測る。
+  `mincore(2)` がキャッシュ済みと報告したページの割合である。`warm` で 1.0 未満、`cold` で 0.01 を超える標本があれば
+  段階は失敗する（ページを捨てても効かないファイルシステムなど）。論文用の設定は両方の状態を測る。
 
 `overhead.json` は全標本（`saves`、`loads`。それぞれ `order` と `arm` を持つ）、要約（`save_seconds[arm]`、
 `load_seconds[page_cache][arm]`。`samples`、`mean`、標本標準偏差 `stdev`、`min`、`max`）、保存した各チェックポイントの
@@ -253,7 +257,7 @@ uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overh
 `save-seconds-jabara` は `save_seconds[arm].mean`、`load-seconds-plain` と `load-seconds-jabara` は
 `load_seconds[state][arm].mean`、`setup-threads` の `attach` の分は `config.threads` である。plain の保存がアーカイブを
 書いたか元ファイルを欠く、jabara の保存が元ファイルを残したかアーカイブを欠く、読み込みが保存したものと異なる状態を復元した、
-のいずれかで段階は `overhead.failed.json` を書いて失敗する。省略と再実行の規則は `resume` と同じである。
+読み込み時のページキャッシュが標本の示す状態になかった、のいずれかで段階は `overhead.failed.json` を書いて失敗する。省略と再実行の規則は `resume` と同じである。
 
 計測値はマシン次第である。論文用の設定はノート PC ではなくクラスタのノードで実行し、`environment`（CPU、GPU、
 ロードアベレージ）と `storage` を添えて引用する。

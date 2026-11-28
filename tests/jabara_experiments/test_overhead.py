@@ -53,11 +53,11 @@ def test_samples_alternate_and_every_load_restores_the_saved_state(
     assert [(s.order, s.arm) for s in result.saves] == list(enumerate(arms))
     assert [(s.page_cache, s.arm) for s in result.loads] == [(mode, arm) for mode in MODES for arm in arms]
     assert all(s.loaded_state_sha256 == result.saved_state_sha256 for s in result.loads)
-    # Each jabara load restored the jabara checkpoint's two archives; no plain load touched an archive.
+    # Each jabara load, the untimed warm-up included, restored the jabara checkpoint's two archives; no plain load
+    # touched an archive.
     jabara = result.config.out_dir / "hf" / "checkpoints" / "jabara"
-    assert restored == [
-        jabara / f for _ in range(2 * len(MODES)) for f in ("model.safetensors.jbr", "optimizer.pt.jbr")
-    ]
+    loads = 1 + 2 * len(MODES)
+    assert restored == [jabara / f for _ in range(loads) for f in ("model.safetensors.jbr", "optimizer.pt.jbr")]
     for s in result.saves:
         names = set(s.files)
         if s.arm == "plain":
@@ -70,9 +70,8 @@ def test_samples_alternate_and_every_load_restores_the_saved_state(
         assert s.seconds > 0 and s.sync_seconds > 0
     assert {s.page_cache: s.resident_fraction for s in result.loads if s.page_cache == "warm"} == {"warm": 1.0}
     if LINUX:
-        assert all(
-            s.resident_fraction is not None and s.resident_fraction < 1 for s in result.loads if s.page_cache == "cold"
-        )
+        cold = [s.resident_fraction for s in result.loads if s.page_cache == "cold"]
+        assert all(f is not None and f <= overhead.COLD_RESIDENT_LIMIT for f in cold)
     assert result.storage.path == result.config.out_dir.resolve()
     assert result.storage.filesystem and result.storage.mount_point
 
@@ -123,6 +122,10 @@ def test_failures_finds_a_jabara_save_without_archives_and_swapped_arms(
     assert len(failures(result.model_copy(update={"saves": swapped}))) == len(result.saves)
     other = result.loads[0].model_copy(update={"loaded_state_sha256": "0" * 64})
     assert failures(result.model_copy(update={"loads": [other]})) == ["load 0 plain: loaded another state"]
+    cached = result.loads[0].model_copy(update={"page_cache": "cold", "resident_fraction": 0.5})
+    assert failures(result.model_copy(update={"loads": [cached]})) == [
+        "load 0 plain: cold with 0.5 of its pages cached"
+    ]
 
 
 def test_overhead_skips_the_same_run_and_reruns_a_changed_one(train_config: TrainConfig, tmp_path: Path) -> None:
@@ -154,6 +157,33 @@ def test_an_interrupted_overhead_run_leaves_no_older_result(
     with pytest.raises(KeyboardInterrupt):
         run_overhead(cfg.model_copy(update={"threads": 1}))
     assert not (tmp_path / "overhead.json").exists()
+
+
+def test_the_seconds_cover_compression_and_restore(
+    train_config: TrainConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With `attach`'s compression and restore slowed by a known delay, every jabara sample includes the delay: the
+    timers sit outside `attach`, not between it and the `Trainer`."""
+    import time
+
+    import jabara.hf
+
+    delay = 0.3
+    compress, restore = jabara.hf.compress_dir, jabara.hf.decompress_file
+
+    def slow_compress(*args: Any, **kwargs: Any) -> Any:
+        time.sleep(delay)
+        return compress(*args, **kwargs)
+
+    def slow_restore(*args: Any, **kwargs: Any) -> Any:
+        time.sleep(delay)
+        return restore(*args, **kwargs)
+
+    monkeypatch.setattr(jabara.hf, "compress_dir", slow_compress)
+    monkeypatch.setattr(jabara.hf, "decompress_file", slow_restore)
+    result = run_overhead(overhead_config(run_train(train_config), tmp_path, page_cache=["warm"]))
+    assert all(s.seconds >= delay for s in result.saves if s.arm == "jabara")
+    assert all(s.model_seconds >= delay and s.optimizer_seconds >= delay for s in result.loads if s.arm == "jabara")
 
 
 @pytest.mark.skipif(LINUX, reason="posix_fadvise exists on Linux")

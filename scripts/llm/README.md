@@ -245,18 +245,22 @@ A `Trainer` trains `train_steps` steps, then saves the same in-memory state `sav
 - Save seconds: the wall time of one `Trainer._save_checkpoint` call, the method a `Trainer` calls for a checkpoint.
   Both arms include the `Trainer`'s serialisation of the model, optimizer, scheduler, RNG, and trainer state; `jabara`
   also includes compressing `model.safetensors` and `optimizer.pt`, fsyncing and verifying every archive, and
-  deleting the originals. Before each save the previous checkpoint is deleted and `os.sync()` writes every dirty page to
-  storage, so no sample pays for another's writeback. `sync_seconds`, untimed in `seconds`, is the time to fsync every file
-  afterwards: the plain `Trainer` returns with its files still in the page cache, while `attach` has fsynced its
-  archives. On CUDA each timed call ends with `torch.cuda.synchronize()`.
+  deleting the originals. Each save writes a new checkpoint directory (the previous save's was moved aside), and
+  `os.sync()` runs before it, so no sample pays for another's writeback. `sync_seconds`, untimed in `seconds`, is the
+  time to fsync every file afterwards: the plain `Trainer` returns with its files still in the page cache, while
+  `attach` has fsynced its archives, so `seconds + sync_seconds` compares durable saves. On CUDA each timed call ends
+  with `torch.cuda.synchronize()`.
 - Load seconds: a fresh `Trainer` resumes from the last checkpoint of the arm (`jabara` with `attach`) and the two
   loaders `attach` wraps are timed: `_load_from_checkpoint` (`model_seconds`) and `_load_optimizer_and_scheduler`
-  (`optimizer_seconds`), with Jabara including the restore of the originals and their deletion. `loads` samples per
-  arm and per `page_cache` state, order alternated.
+  (`optimizer_seconds`). With Jabara they include restoring the originals from the archives (written and fsynced
+  next to them) and deleting them afterwards. `loads` samples per arm and per `page_cache` state, order alternated.
+- Before the samples, one untimed save and one untimed load run per arm, so neither arm's first sample pays for what
+  the first call in a process costs.
 - Page cache: `warm` reads every file of the checkpoint once before the load; `cold` runs `os.sync()` and drops the
   files' pages with `posix_fadvise(POSIX_FADV_DONTNEED)` (Linux only). `resident_fraction` is the share of the
-  files' pages that `mincore(2)` reports cached just before the load, so a `cold` sample whose pages were not
-  dropped shows it. The paper's configs measure both states.
+  files' pages that `mincore(2)` reports cached just before the load. The stage fails on a `warm` sample below 1.0
+  and on a `cold` sample above 0.01 (as on a file system where the drop has no effect). The paper's configs measure
+  both states.
 
 `overhead.json` holds every sample (`saves`, `loads`, each with its `order` and `arm`), the summaries
 (`save_seconds[arm]`, `load_seconds[page_cache][arm]`: `samples`, `mean`, sample `stdev`, `min`, `max`), the file
@@ -266,8 +270,8 @@ source device), and `config.threads`. The paper's `save-checkpoint-gb` is `raw_t
 `save-seconds-plain` and `save-seconds-jabara` are `save_seconds[arm].mean`, `load-seconds-plain` and
 `load-seconds-jabara` are `load_seconds[state][arm].mean`, and the `attach` part of `setup-threads` is
 `config.threads`. The stage fails, writing `overhead.failed.json`, when a plain save wrote an archive or lacks an
-original, a jabara save left an original or lacks an archive, or a load restored a state other than the one saved.
-It is skipped and rerun under the same rule as `resume`.
+original, a jabara save left an original or lacks an archive, a load restored a state other than the one saved, or
+a load's page cache was not in the state its sample names. It is skipped and rerun under the same rule as `resume`.
 
 The timings are only as good as the machine: run the paper's configs on the cluster node, not on a laptop, and quote
 `environment` (CPU, GPU, load average) and `storage` with them.
