@@ -10,7 +10,8 @@ from jabara_experiments.common.config import load_cli_config
 from jabara_experiments.llm.compare import CompareConfig
 from jabara_experiments.llm.train import TrainConfig
 
-REPO = Path(__file__).resolve().parents[2]
+from .conftest import REPO
+
 COMPARE = {"train_result": "t/train.json", "out_dir": "c", "threads": 2, "repeats": 3, "zstd": "zstd"}
 
 

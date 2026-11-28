@@ -21,8 +21,8 @@ commit recorded in it.
 
 Each script writes one JSON result file, a pydantic model that is validated when read. It holds the config, the run
 environment (package versions, CPU, device, git commit and whether the source differed from it, seed, load
-average), and a `run_key` computed from the config and the inputs. A second run with the same `run_key` finds the
-file and does nothing; a run with another config or other inputs runs again and replaces it. A result file that
+average, a hash of the code), and a `run_key` computed from the config, the code, and the inputs. A second run with the same `run_key` finds the
+file and does nothing; a run with another config, other code, or other inputs runs again and replaces it. A result file that
 does not validate stops the run with an error instead of being overwritten.
 
 Outputs go under `data/outputs/`, which git ignores. Results that the paper reads are committed under `results/`

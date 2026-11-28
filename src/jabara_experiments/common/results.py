@@ -1,31 +1,40 @@
 """Result files: one pydantic model per stage, written atomically and validated when read.
 
-A stage is finished when its result file exists, validates, and records the run key the stage computes from its
-config and inputs; running the stage again then does nothing.
+A stage is finished when its result file exists, validates, and records the run key of the current run: the config,
+the code (`code_fingerprint`), and the inputs. Running the stage again then does nothing.
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import tempfile
 from pathlib import Path
 from typing import TypeVar
 
-from jabara_experiments.common.config import Frozen
-from jabara_experiments.common.environment import RunEnvironment
+from pydantic import BaseModel
+
+from jabara_experiments.common.config import Frozen, config_hash
+from jabara_experiments.common.environment import RunEnvironment, code_fingerprint
 
 logger = logging.getLogger(__name__)
 
 
 class RunResult(Frozen):
-    """Fields every result file has. `run_key` is a SHA-256 over the config and the inputs of the run."""
+    """Fields every result file has. `run_key` is what `run_key()` returned for the run."""
 
     run_key: str
     environment: RunEnvironment
 
 
 R = TypeVar("R", bound=RunResult)
+
+
+def run_key(config: BaseModel, *inputs: str) -> str:
+    """SHA-256 over the config, the code that runs it, and `inputs` (digests of the files the run reads). A change
+    to any of them makes the stage run again."""
+    return hashlib.sha256("\0".join([config_hash(config), code_fingerprint(), *inputs]).encode()).hexdigest()
 
 
 def write_result(path: Path, result: RunResult) -> None:
@@ -57,7 +66,7 @@ def finished(path: Path, model: type[R], run_key: str) -> R | None:
         return None
     result = read_result(path, model)
     if result.run_key != run_key:
-        logger.info("%s: recorded for another config or input; running again", path)
+        logger.info("%s: recorded for another config, code, or input; running again", path)
         return None
-    logger.info("%s: finished with this config and input; skipping", path)
+    logger.info("%s: finished with this config, code, and input; skipping", path)
     return result

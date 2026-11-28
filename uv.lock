@@ -1374,15 +1374,10 @@ docs = [
     { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
 ]
 experiments = [
-    { name = "safetensors" },
-    { name = "tokenizers" },
     { name = "torch", version = "2.14.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' and sys_platform != 'linux'" },
     { name = "torch", version = "2.14.1+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "python_full_version < '3.11' and sys_platform == 'linux'" },
     { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and sys_platform != 'linux'" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "python_full_version >= '3.11' and sys_platform == 'linux'" },
-    { name = "transformers", version = "5.20.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "transformers", version = "5.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "zipnn" },
 ]
 integrations = [
     { name = "datasets" },
@@ -1432,12 +1427,8 @@ docs = [
     { name = "sphinx", specifier = ">=8.1" },
 ]
 experiments = [
-    { name = "safetensors", specifier = ">=0.4" },
-    { name = "tokenizers", specifier = ">=0.21" },
     { name = "torch", marker = "sys_platform != 'linux'", specifier = ">=2.9" },
     { name = "torch", marker = "sys_platform == 'linux'", specifier = ">=2.9", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "transformers", specifier = ">=5.0" },
-    { name = "zipnn", specifier = ">=0.5" },
 ]
 integrations = [
     { name = "datasets", specifier = ">=2.14.0" },

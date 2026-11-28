@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,8 @@ import numpy as np
 import pytest
 
 from jabara_experiments.llm.train import TrainConfig
+
+REPO = Path(__file__).resolve().parents[2]
 
 WORDS = ["the", "checkpoint", "optimizer", "state", "weight", "moment", "step", "loss", "delta"]
 
@@ -83,5 +86,18 @@ def make_train_config(model: Path, text: Path, out_dir: Path, **overrides: Any) 
 def zstd_cli() -> str:
     path = shutil.which("zstd")
     if path is None:
-        pytest.skip("the zstd command line tool is not on PATH; the tar | zstd baseline needs it")
+        message = "the zstd command line tool is not on PATH; the tar | zstd baseline needs it"
+        if os.environ.get("CI"):
+            pytest.fail(message)
+        pytest.skip(message)
     return path
+
+
+@pytest.fixture
+def builtin_codecs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only Jabara's own codecs in the registry: tests/jabara registers broken test codecs in the same process, and
+    the compare stage runs every registered codec."""
+    from jabara.codecs import registry
+
+    builtin = {i: c for i, c in registry._CODECS.items() if c.__module__.startswith("jabara.codecs.")}
+    monkeypatch.setattr(registry, "_CODECS", builtin)

@@ -16,9 +16,9 @@ from typing import TYPE_CHECKING, Literal
 import numpy as np
 from pydantic import Field, NonNegativeFloat, PositiveFloat, PositiveInt, model_validator
 
-from jabara_experiments.common.config import Frozen, config_hash
+from jabara_experiments.common.config import Frozen
 from jabara_experiments.common.environment import Device, run_environment
-from jabara_experiments.common.results import RunResult, finished, write_result
+from jabara_experiments.common.results import RunResult, finished, run_key, write_result
 
 if TYPE_CHECKING:
     import torch
@@ -196,21 +196,21 @@ def _checkpoints_present(result: TrainResult) -> bool:
     out = result.config.out_dir
     return all(
         (checkpoint_dir(out, c.step) / f.name).is_file()
-        and (checkpoint_dir(out, c.step) / f.name).stat().st_size == f.bytes
+        and sha256_file(checkpoint_dir(out, c.step) / f.name) == f.sha256
         for c in result.checkpoints
         for f in c.files
     )
 
 
 def run_train(cfg: TrainConfig) -> TrainResult:
-    """Train as `cfg` says and write `train.json` in `cfg.out_dir`. Skipped when that file records the same config
-    and the checkpoint files it lists are in place with their recorded sizes."""
+    """Train as `cfg` says and write `train.json` in `cfg.out_dir`. Skipped when that file records the same run key
+    (config and code) and the checkpoint files it lists are in place with their recorded SHA-256."""
     import torch
     from transformers import AutoModelForCausalLM
 
     path = cfg.out_dir / RESULT_FILE
-    run_key = config_hash(cfg)
-    done = finished(path, TrainResult, run_key)
+    key = run_key(cfg)
+    done = finished(path, TrainResult, key)
     if done is not None and _checkpoints_present(done):
         return done
     environment = run_environment(cfg.device, cfg.seed)
@@ -240,7 +240,7 @@ def run_train(cfg: TrainConfig) -> TrainResult:
             checkpoints.append(Checkpoint(step=step, files=files))
     params = list(model.parameters())
     result = TrainResult(
-        run_key=run_key,
+        run_key=key,
         environment=environment,
         config=cfg,
         dataset=dataset,

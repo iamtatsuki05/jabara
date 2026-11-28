@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import platform
 import subprocess
@@ -24,7 +26,7 @@ Device = Literal["cpu", "mps", "cuda"]
 class RunEnvironment(Frozen):
     """Recorded once, when a run starts. `device_name` is the GPU name for `cuda` and `None` otherwise (`mps` runs on
     the CPU's own GPU, named by `cpu_model`). `git_dirty` is true when files under `SOURCE_PATHS` differ from
-    `git_commit`, untracked files included."""
+    `git_commit`, untracked files included. `code_sha256` is `code_fingerprint()`."""
 
     started_at: str
     python: str
@@ -37,12 +39,24 @@ class RunEnvironment(Frozen):
     device_name: str | None
     git_commit: str
     git_dirty: bool
+    code_sha256: str
     seed: int | None
     load_average_1m: float | None
 
 
 def _git(*args: str) -> str:
     return subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def code_fingerprint() -> str:
+    """SHA-256 over the Python sources under `src/` (paths and contents) and the versions of `PACKAGES`: what a
+    number can depend on besides its config and inputs, committed or not."""
+    h = hashlib.sha256()
+    for path in sorted((REPO / "src").rglob("*.py")):
+        h.update(f"{path.relative_to(REPO)}\0".encode())
+        h.update(path.read_bytes())
+    h.update(json.dumps({name: version(name) for name in PACKAGES}, sort_keys=True).encode())
+    return h.hexdigest()
 
 
 def run_environment(device: Device, seed: int | None) -> RunEnvironment:
@@ -61,6 +75,7 @@ def run_environment(device: Device, seed: int | None) -> RunEnvironment:
         device_name=torch.cuda.get_device_name(device) if device == "cuda" else None,
         git_commit=_git("rev-parse", "HEAD"),
         git_dirty=bool(_git("status", "--porcelain", "--", *SOURCE_PATHS)),
+        code_sha256=code_fingerprint(),
         seed=seed,
         load_average_1m=os.getloadavg()[0] if hasattr(os, "getloadavg") else None,
     )

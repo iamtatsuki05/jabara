@@ -13,7 +13,6 @@ Each section of a checkpoint is one `jabara.bench.compare` call on the same in-m
 
 from __future__ import annotations
 
-import hashlib
 import io
 import logging
 import subprocess
@@ -30,9 +29,9 @@ from jabara.bench import BenchReport, candidates_for, compare
 from jabara.formats.safetensors import read_safetensors
 from jabara.schemas import MuonSchema, OptimizerSchema
 from jabara.types import TensorMeta, TensorRecord
-from jabara_experiments.common.config import Frozen, config_hash
+from jabara_experiments.common.config import Frozen
 from jabara_experiments.common.environment import run_environment
-from jabara_experiments.common.results import RunResult, finished, read_result, write_result
+from jabara_experiments.common.results import RunResult, finished, read_result, run_key, write_result
 from jabara_experiments.llm.train import MODEL_FILE, OPTIMIZER_FILE, TrainResult, checkpoint_dir, sha256_file
 
 logger = logging.getLogger(__name__)
@@ -78,7 +77,8 @@ class Section(Frozen):
 
 class TarZstd(Frozen):
     """`tar` of the two checkpoint files as saved, piped through the zstd tool. Seconds are wall time of the zstd
-    process on the in-memory tar stream, pipes in and out included, one entry per run."""
+    process on the in-memory tar stream, pipes in and out included, one entry per run. `threads` is the `-T` of the
+    compression; decompression runs on one thread."""
 
     level: int
     threads: int
@@ -255,29 +255,33 @@ def _verify_checkpoints(train: TrainResult, train_result: Path) -> None:
 
 def run_compare(cfg: CompareConfig) -> CompareResult:
     """Compare every checkpoint of `cfg.train_result` and write `compare.json` in `cfg.out_dir`. Skipped when that file
-    records the same config and the same checkpoint files. Writes `compare.failed.json` instead and raises
-    `RuntimeError` when `failures` finds anything."""
+    records the same run key: config, code, and the SHA-256 of every checkpoint file. The checkpoint files are checked
+    against `train.json` before and after the measurement. When `failures` finds anything, it removes `compare.json`,
+    writes `compare.failed.json` instead, and raises `RuntimeError`."""
     train = read_result(cfg.train_result, TrainResult)
-    files = "".join(f.sha256 for c in train.checkpoints for f in c.files)
-    run_key = hashlib.sha256(f"{config_hash(cfg)}:{files}".encode()).hexdigest()
-    path = cfg.out_dir / RESULT_FILE
-    done = finished(path, CompareResult, run_key)
+    key = run_key(cfg, *(f.sha256 for c in train.checkpoints for f in c.files))
+    path, failed = cfg.out_dir / RESULT_FILE, cfg.out_dir / FAILED_FILE
+    done = finished(path, CompareResult, key)
     if done is not None:
         return done
     environment = run_environment("cpu", None)
     zstd_version = subprocess.run([cfg.zstd, "--version"], capture_output=True, text=True, check=True).stdout.strip()
     _verify_checkpoints(train, cfg.train_result)
+    checkpoints = [compare_checkpoint(train, i, cfg) for i in range(len(train.checkpoints))]
+    _verify_checkpoints(train, cfg.train_result)
     result = CompareResult(
-        run_key=run_key,
+        run_key=key,
         environment=environment,
         config=cfg,
         train=train,
         zstd_version=zstd_version,
-        checkpoints=[compare_checkpoint(train, i, cfg) for i in range(len(train.checkpoints))],
+        checkpoints=checkpoints,
     )
     bad = [b for c in result.checkpoints for b in failures(c)]
     if bad:
-        write_result(cfg.out_dir / FAILED_FILE, result)
+        path.unlink(missing_ok=True)
+        write_result(failed, result)
         raise RuntimeError("compare failed:\n" + "\n".join(bad))
+    failed.unlink(missing_ok=True)
     write_result(path, result)
     return result

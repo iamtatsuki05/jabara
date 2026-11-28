@@ -27,15 +27,16 @@ uv run python scripts/llm/train/run_train.py config/llm/train/run_train/smollm2_
 
 `train.json` の中身は次のとおり。
 
-- `config`、`environment`（各パッケージのバージョン、CPU、デバイス、git のコミットとソースがそこから変わっていたか、シード、ロードアベレージ）、
-  設定の SHA-256 である `run_key`。
+- `config`、`environment`（各パッケージのバージョン、CPU、デバイス、git のコミットとソースがそこから変わっていたか、シード、ロードアベレージ、
+  `code_sha256`）と、設定と `code_sha256` から求めた SHA-256 である `run_key`。
+  `code_sha256` は `src/` 以下の Python ソースと、`environment.packages` に並ぶパッケージのバージョンから求める。
 - `loss`: ステップごとに一つ。そのステップの更新前に計算した、バッチ内の予測トークンに対する交差エントロピーの平均（単位は nat）。
 - `dataset`: テキストの URL、SHA-256、バイト数、トークン数。
 - `parameters`: 重複を除いたパラメータの要素数（共有された埋め込みは一度だけ数える）。
   `tied_aliases`: 他の名前と記憶領域を共有しているため `model.safetensors` に入らない `state_dict` の名前。
 - `checkpoints`: 保存したステップごとの、各ファイルのバイト数と SHA-256。
 
-`train.json` が同じ `run_key` を記録し、そこに並ぶチェックポイントファイルがすべて記録どおりのサイズで存在すれば、実行を省く。
+`train.json` が同じ `run_key` を記録し、そこに並ぶチェックポイントファイルがすべて記録どおりの SHA-256 で存在すれば、実行を省く。
 CPU では同じ設定の二回の実行が同一のファイルを生む。MPS と CUDA では一致しないことがある。
 
 ## compare/run_compare.py
@@ -62,12 +63,13 @@ uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/
 
 最初のチェックポイントには差分のセクションがない。二つ目は直前のチェックポイントが最初のものと同じなので、`delta_prev` だけを持つ。
 `bf16_cast` は保存した重みをキャストしたもので、学習が書いたファイルではない。
+その `raw_bytes` は bfloat16 のバイト数で、`weight` の行の半分になる。
 これに加えて、保存されたままの二つのファイルを `tar` でまとめ、`-T<threads>` を付けた `zstd -3` と `zstd -19` に通す。
 
-`compare.json` が同じ `run_key`（設定の SHA-256 とチェックポイントファイルの SHA-256 から求めた値）を記録していれば、実行を省く。
-したがって学習をやり直すと比較も再実行される。可逆な行がビット単位で一致しない、デコードが失敗する、
+`compare.json` が同じ `run_key`（設定、`code_sha256`、チェックポイントファイルの SHA-256 から求めた値）を記録していれば、実行を省く。
+したがってコードを変えるか学習をやり直すと、比較も再実行される。チェックポイントファイルは計測の前後に `train.json` と照合する。可逆な行がビット単位で一致しない、デコードが失敗する、
 差分コーデックのテンソルが差分なしのコーデックにフォールバックした、`tar | zstd` の往復でバイト列が変わった、のいずれかが起きると、
-代わりに `compare.failed.json` を書いてエラーで終了する。
+`compare.json` を消し、代わりに `compare.failed.json` を書いてエラーで終了する。
 
 ## compare.json の読み方
 
@@ -78,7 +80,7 @@ uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/
 
 - `raw_bytes`、`stored_bytes`: 単位はバイト。stored/raw は `stored_bytes / raw_bytes` で、元のサイズに対して残る割合を表す（小さいほど縮んでいる）。
   `stored_bytes` はチャンクのペイロードの合計で、アーカイブのインデックスは含まない。
-  そのため `step` ロールの比は 1 を超える。4 バイトのテンソルに対してフレームが 4 バイトより大きいからである。
+  `step` のテンソルは 4 バイトしかなく、コーデックのフレームより小さい。そのため `step` ロールの比は `raw/1` 以外のどのコーデックでも 1 を超える。
 - `encode_seconds_all`、`decode_seconds_all`: 単位は秒。計測したパス（`repeats` 回）ごとに一つで、
   それぞれ `threads` スレッドのプール上で、ロールの全テンソルの全チャンクをコーデックが処理した経過時間である。
   チャンクは 16 MiB なので、それより小さいテンソルは一つのスレッドで処理される。
@@ -96,7 +98,7 @@ uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/
 - `files_bytes` はディスク上の二つのファイル、`tar_bytes` は tar ストリーム、`stored_bytes` は zstd の出力のバイト数である。
   stored/raw は `stored_bytes / tar_bytes` なので、コーデックの行が含まない safetensors のヘッダと pickle のフレームも数える。
 - `encode_seconds_all`、`decode_seconds_all`: 単位は秒。メモリ上の tar ストリームに対する zstd プロセスの経過時間で、
-  プロセスの起動とパイプを含む。レベル 3 は `repeats` 回実行する。レベル 19 は一回だけ実行する。
+  プロセスの起動とパイプを含む。`threads` は圧縮時の `-T` で、展開は 1 スレッドで行う。レベル 3 は `repeats` 回実行する。レベル 19 は一回だけ実行する。
   見たいのはサイズであり、1.6 GB のチェックポイントでは一回に数分かかるからである。
 - `bit_exact`: 展開すると元の tar ストリームに戻るか。
 
