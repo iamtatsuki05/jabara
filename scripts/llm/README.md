@@ -198,7 +198,8 @@ in-memory state:
 
 `lossy_roles` are named as `jabara.files` names the tensors of `optimizer.pt`: `adam_m`, `adam_v`, and `momentum`
 for Muon's `momentum_buffer` (the compare stage reads the same buffers as `muon_momentum`). The paper's configs list
-`adam_m` and `adam_v`, and for Muon also `momentum`.
+`adam_m` and `adam_v`, and for Muon also `momentum`: every moment the optimizer keeps gets the same codec, and the
+weights and `step` stay lossless.
 
 Then a fresh trainer per run resumes to `from_step + resume_steps`: `original_a` and `original_b` from `original`
 without Jabara, and every other arm from its own checkpoint with Jabara. `original_a` and `original_b` load the same
@@ -229,10 +230,18 @@ files, so their difference is the device's run-to-run floor. `resume.json` holds
 `expected_bit_reproducible` says whether this run is expected to repeat its numbers bit for bit, from the resume
 stage's own device and determinism switches (`train.expected_bit_reproducible` is the training run's).
 
-The paper's numbers come from these fields: `resume-steps` is `config.resume_steps`; `resume-maxdiff-hf` and
-`resume-maxdiff-lightning` are `max_abs` of `jabara` in `hf.diffs` and `lightning.diffs`; `resume-maxdiff-baseline`
-is `max_abs` of `original_b` (one per framework); `quant-resume-loss-diff` is `final_abs` of the lossy codec's run in
-`hf.diffs`, beside its `max_abs`.
+The paper's numbers come from these fields. Single-valued keys come from the AdamW config, with the Muon config's
+value beside them.
+
+- `resume-steps` is `config.resume_steps`.
+- `resume-maxdiff-hf` and `resume-maxdiff-lightning` are `max_abs` of `jabara` in `hf.diffs` and `lightning.diffs`,
+  cited together with that run's `restored_state.identical`: on a small model a changed tensor can leave every loss
+  equal.
+- `resume-maxdiff-baseline` is `max_abs` of `original_b`, recorded per framework; the paper quotes the larger.
+- `quant-resume-codec` and `quant-resume-loss-diff`: both `lossy_codecs` run, and the paper states what the data
+  shows for each. The loss difference quoted is `max_abs` of the lossy run in `hf.diffs`, the largest over the
+  resumed steps; `final_abs` is recorded beside it. A run with `diverged_at_step` set has no difference to quote:
+  the paper says it diverged at that step.
 
 The stage fails, writing `resume.failed.json` instead of `resume.json`, when a loss is NaN or infinite in
 `train.json`, before the checkpoint, or in `original_a`, `original_b`, or `jabara` (a lossy run may diverge, and
@@ -290,7 +299,7 @@ sizes of every saved checkpoint (`saves[i].files`, before and after compression)
 and device), and `config.threads`. The paper's `save-checkpoint-gb` is `raw_tensor_bytes / 1e9`,
 `save-seconds-plain` and `save-seconds-jabara` are `save_blocking_seconds[arm].mean`, the time the `Trainer`
 blocks, quoted with `save_durable_seconds[arm].mean` beside them, `load-seconds-plain` and
-`load-seconds-jabara` are `load_seconds[state][arm].mean`, and the `attach` part of `setup-threads` is
+`load-seconds-jabara` are `load_seconds[state][arm].mean`, recorded `warm` and `cold` on a node-local `work_dir`, and the `attach` part of `setup-threads` is
 `config.threads`. The stage fails, writing `overhead.failed.json`, when a plain save wrote an archive or lacks an
 original, a jabara save left an original or lacks an archive, a load restored a state other than the one saved, or
 a load's page cache was not in the state its sample names. It is skipped and rerun under the same rule as `resume`.

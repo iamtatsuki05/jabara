@@ -187,7 +187,8 @@ uv run python scripts/llm/resume/run_resume.py config/llm/resume/run_resume/smol
 
 `lossy_roles` のロール名は、`jabara.files` が `optimizer.pt` のテンソルに付ける名前に従う。`adam_m`、`adam_v`、
 そして Muon の `momentum_buffer` は `momentum` になる（比較段階では同じバッファを `muon_momentum` として読む）。
-論文用の設定は `adam_m` と `adam_v`、Muon ではさらに `momentum` を指定する。
+論文用の設定は `adam_m` と `adam_v`、Muon ではさらに `momentum` を指定する。オプティマイザが持つすべてのモーメントに
+同じコーデックを使い、重みと `step` は可逆のままにする。
 
 続いて、実行ごとに新しいトレーナーが `from_step + resume_steps` まで学習を再開する。`original_a` と `original_b` は
 `original` から Jabara なしで、他のアームはそれぞれ自分のチェックポイントから Jabara 付きで再開する。`original_a` と
@@ -214,10 +215,16 @@ uv run python scripts/llm/resume/run_resume.py config/llm/resume/run_resume/smol
 `expected_bit_reproducible` は、この実行が数値をビット単位で再現すると見込めるかを、再開段階自身のデバイスと決定性の
 設定から示す（`train.expected_bit_reproducible` は学習の実行についての値）。
 
-論文の数値はこれらのフィールドから取る。`resume-steps` は `config.resume_steps`、`resume-maxdiff-hf` と
-`resume-maxdiff-lightning` は `hf.diffs` と `lightning.diffs` の `jabara` の `max_abs`、`resume-maxdiff-baseline` は
-`original_b` の `max_abs`（フレームワークごとに一つ）、`quant-resume-loss-diff` は `hf.diffs` の非可逆コーデックの実行の
-`final_abs` で、その `max_abs` も併記できる。
+論文の数値はこれらのフィールドから取る。値が一つのキーは AdamW の設定から取り、Muon の設定の値を併記する。
+
+- `resume-steps` は `config.resume_steps`。
+- `resume-maxdiff-hf` と `resume-maxdiff-lightning` は `hf.diffs` と `lightning.diffs` の `jabara` の `max_abs` で、
+  その実行の `restored_state.identical` と合わせて引用する。小さなモデルでは、テンソルが変わってもすべての損失が
+  一致することがあるからである。
+- `resume-maxdiff-baseline` は `original_b` の `max_abs` で、フレームワークごとに記録する。論文は大きい方を引用する。
+- `quant-resume-codec` と `quant-resume-loss-diff`: `lossy_codecs` の両方を実行し、論文はそれぞれについてデータが示す
+  ことを述べる。引用する損失の差は `hf.diffs` の非可逆の実行の `max_abs`（再開後のステップでの最大）で、`final_abs` も
+  併せて記録する。`diverged_at_step` が設定された実行には引用できる差がないので、論文はそのステップで発散したと書く。
 
 次の場合、段階は `resume.json` の代わりに `resume.failed.json` を書いて失敗する。`train.json`、チェックポイントより前、
 または `original_a`、`original_b`、`jabara` で損失が NaN か無限大になった（非可逆の実行は発散してよく、どこで発散したかを
@@ -275,7 +282,7 @@ uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overh
 `config.threads` を持つ。論文の `save-checkpoint-gb` は `raw_tensor_bytes / 1e9`、`save-seconds-plain` と
 `save-seconds-jabara` は `Trainer` が待つ時間 `save_blocking_seconds[arm].mean` で、`save_durable_seconds[arm].mean` を
 併記する。`load-seconds-plain` と `load-seconds-jabara` は
-`load_seconds[state][arm].mean`、`setup-threads` の `attach` の分は `config.threads` である。plain の保存がアーカイブを
+`load_seconds[state][arm].mean` で、ノードローカルの `work_dir` 上で `warm` と `cold` の両方を記録する。`setup-threads` の `attach` の分は `config.threads` である。plain の保存がアーカイブを
 書いたか元ファイルを欠く、jabara の保存が元ファイルを残したかアーカイブを欠く、読み込みが保存したものと異なる状態を復元した、
 読み込み時のページキャッシュが標本の示す状態になかった、のいずれかで段階は `overhead.failed.json` を書いて失敗する。省略と再実行の規則は `resume` と同じである。
 
