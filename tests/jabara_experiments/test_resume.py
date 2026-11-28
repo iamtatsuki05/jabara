@@ -167,6 +167,18 @@ def test_failures_finds_a_wrong_batch_an_original_file_and_a_swapped_codec(
         "hf jabara: originals ['optimizer.pt'], "
         in failures(result.model_copy(update={"hf": hf.model_copy(update={"checkpoints": broken})}))[0]
     )
+    # A lossy run whose measured optimizer error is not the error its archive recorded: here the two lossy runs'
+    # errors swapped.
+    linear, log = hf.run(LOSSY[0]), hf.run(LOSSY[1])
+    runs = [
+        *hf.runs[:3],
+        linear.model_copy(update={"optimizer_max_abs_err": log.optimizer_max_abs_err}),
+        log.model_copy(update={"optimizer_max_abs_err": linear.optimizer_max_abs_err}),
+    ]
+    found = failures(result.model_copy(update={"hf": hf.model_copy(update={"runs": runs})}))
+    for codec in LOSSY:
+        for role in result.config.lossy_roles:
+            assert any(b.startswith(f"hf {codec} {role}: error after the load ") for b in found)
     swapped = [*hf.checkpoints[:2], hf.checkpoints[3].model_copy(update={"arm": LOSSY[0]})]
     assert any(
         "codecs ['quant8-log/1']" in b

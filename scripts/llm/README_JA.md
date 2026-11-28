@@ -223,7 +223,8 @@ uv run python scripts/llm/resume/run_resume.py config/llm/resume/run_resume/smol
 `diffs` が記録する）、あるステップが別のバッチで学習した、
 実行のステップ数が違う、可逆の実行が保存した状態と異なる状態を読み込んだ、非可逆の実行が保存した状態をそのまま読み込んだ、
 Jabara のチェックポイントに元の `model.safetensors` や `optimizer.pt` が残っているかアームと異なるコーデックが入っている、
-`lossy_roles` のロールにテンソルがない、保存後にチェックポイントのファイルが変わった、実行の名前が読んだものと合わない
+`lossy_roles` のロールにテンソルがない、非可逆の実行の読み込み後のオプティマイザの誤差（`optimizer_max_abs_err`）が
+`lossy_roles` のロールについてアーカイブの記録した誤差と異なる、保存後にチェックポイントのファイルが変わった、実行の名前が読んだものと合わない
 （`original_a` と `original_b` はアーカイブを読まず、他の実行は自分の名前のチェックポイントのアーカイブだけを読む）。チェックポイントは
 `<out_dir>/hf/checkpoints` と `<out_dir>/lightning/checkpoints` に残る。`resume.json` が同じ `run_key`（設定、環境、
 `train.json` の SHA-256）を記録していれば実行を省略し、そうでなければ先に `resume.json`、`resume.failed.json`、

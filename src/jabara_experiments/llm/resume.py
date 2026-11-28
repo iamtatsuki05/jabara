@@ -445,13 +445,14 @@ def run_lightning(cfg: ResumeConfig, train: TrainResult, tokens: torch.Tensor) -
 
 def failures(result: ResumeResult) -> list[str]:
     """What makes a resume comparison wrong rather than a measurement: a NaN or infinite loss in the training stage,
-    before the checkpoint, or in a run without a lossy codec, a step trained on a batch other than the training
-    stage's batch of that step, a run with the wrong number of steps, a lossless run that loaded a state other than
-    the one saved, a lossy run that loaded exactly the saved state, a Jabara checkpoint that holds an original file or
-    a codec other than the one configured, a configured role with no tensor, or a checkpoint file that changed after
-    it was saved, or a run whose name names another checkpoint than the one it resumed from or whose loaders read
-    other archives than that checkpoint's (none for `original`). A lossy run may diverge: its `diffs` entry records
-    where."""
+    before the checkpoint, or in a run without a lossy codec; a step trained on a batch other than the training
+    stage's batch of that step, or a run with the wrong number of steps; a run whose name names another checkpoint
+    than the one it resumed from, or whose loaders read other archives than that checkpoint's (none for
+    `original`); a lossless run that loaded a state other than the one saved, or a lossy run that loaded exactly the
+    saved state; a Jabara checkpoint that holds an original file or a codec other than the one configured, or no
+    tensor of a configured role; a lossy run whose optimizer error after the load differs from the error its archive
+    recorded; or a checkpoint file that changed after it was saved. A lossy run may diverge: its `diffs` entry
+    records where."""
     cfg = result.config
     end = cfg.from_step + cfg.resume_steps
     pinned = result.pinned_batch_sha256
@@ -493,6 +494,14 @@ def failures(result: ResumeResult) -> list[str]:
                     bad.append(f"{name} {ckpt.arm} {role}: codecs {archived.codecs}")
             if ckpt.arm in cfg.lossy_codecs:
                 bad += [f"{name} {ckpt.arm}: no tensor has role {r}" for r in cfg.lossy_roles if r not in roles]
+                measured = fw.run(ckpt.arm).optimizer_max_abs_err
+                for role in cfg.lossy_roles:
+                    recorded = roles[role].max_abs_err if role in roles else None
+                    if measured.get(role) != recorded:
+                        bad.append(
+                            f"{name} {ckpt.arm} {role}: error after the load {measured.get(role)}, "
+                            f"the archive recorded {recorded}"
+                        )
             if _files(ckpt.path) != ckpt.files:
                 bad.append(f"{name} {ckpt.arm}: checkpoint files changed after the save")
     return bad

@@ -238,7 +238,8 @@ The stage fails, writing `resume.failed.json` instead of `resume.json`, when a l
 its `diffs` entry says where), when a step trained on another batch, a run
 has the wrong number of steps, a lossless run loaded a state other than the one saved, a lossy run loaded exactly
 the saved state, a Jabara checkpoint holds an original `model.safetensors` or `optimizer.pt` or another codec than
-its arm says, a role in `lossy_roles` has no tensor, a checkpoint file changed after its save, or a run's name does not match what
+its arm says, a role in `lossy_roles` has no tensor, a lossy run's optimizer error after the load (`optimizer_max_abs_err`)
+differs from the error its archive recorded for a role in `lossy_roles`, a checkpoint file changed after its save, or a run's name does not match what
 it read (`original_a` and `original_b` must read no archive, every other run exactly the archives of the checkpoint
 of its name). The checkpoints
 stay under `<out_dir>/hf/checkpoints` and `<out_dir>/lightning/checkpoints`. The run is skipped when `resume.json`
