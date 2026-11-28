@@ -373,7 +373,13 @@ or `0`, it is printed with two significant digits, half up, instead: 0.0432 s pr
 such as `0.043` typesets as written. Losses and errors (`sci2`) never round a non-zero value to zero, so they need no
 such rule.
 
-The report writes nothing and exits with an error that names each file and the reason when:
+The report owns `out_dir`. It writes every file into a new directory beside `out_dir` and, once all are written,
+puts that directory in the place of `out_dir`, so `out_dir` holds exactly the files of this report. When it refuses,
+it removes `out_dir` (the result files stay), so the copy steps below cannot pick up the numbers of an earlier report.
+It refuses to touch an `out_dir` that is a symbolic link, or that exists and is neither empty nor a report's output: a
+report's `numbers.json` and nothing but `numbers.json`, `summary.md`, `generated/`, and `site/`.
+
+The report writes nothing, removes `out_dir`, and exits with an error that names each file and the reason when:
 
 - a result file is missing, or its stage left `<stage>.failed.json`;
 - a result file does not validate, or a file it covers (`train.json`, a checkpoint file) changed since it was written;

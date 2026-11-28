@@ -740,6 +740,56 @@ def test_the_copies_report_like_the_originals(
     assert mismatches(files, smoke) == []
 
 
+def test_a_refusal_removes_the_output_of_an_earlier_report(
+    smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path
+) -> None:
+    """Otherwise the copy step would copy the earlier report's numbers as if they were this one's."""
+    cfg = config_for(smoke, copied, tmp_path)
+    report.run_report(cfg)
+    assert (cfg.out_dir / "generated" / "numbers.tex").is_file()
+    path = copied["smoke_cpu"]["resume"] / "resume.json"
+    path.unlink()
+    refused(cfg, rf"{re.escape(str(path))}: missing")
+
+
+def test_a_report_leaves_no_file_of_an_earlier_report(
+    smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path
+) -> None:
+    """Such as the site files of a run the report config no longer lists."""
+    cfg = config_for(smoke, copied, tmp_path)
+    report.run_report(cfg)
+    (cfg.out_dir / "site" / "data" / "gone-step-000002-lossless.json").write_text("{}", encoding="utf-8")
+    report.run_report(cfg)
+    assert written(cfg.out_dir) == produced(cfg)
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(["compare", "out", "overhead", "resume"])
+
+
+@pytest.mark.parametrize("with_report", [False, True], ids=["other-files", "a-report-and-other-files"])
+def test_an_output_directory_the_report_did_not_write_is_left_alone(
+    smoke: Smoke, tmp_path: Path, with_report: bool
+) -> None:
+    """Such as a paper checkout an earlier version of the report wrote its numbers.json into."""
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "notes.txt").write_text("mine", encoding="utf-8")
+    if with_report:
+        shutil.copy(smoke.config.out_dir / "numbers.json", out)
+    before = sorted(p.name for p in out.iterdir())
+    with pytest.raises(ReportRefused, match=r"exists and is not the output of a report"):
+        report.run_report(smoke.config.model_copy(update={"out_dir": out}))
+    assert sorted(p.name for p in out.iterdir()) == before
+
+
+def test_an_output_directory_that_is_a_link_is_left_alone(smoke: Smoke, tmp_path: Path) -> None:
+    target = tmp_path / "target"
+    report.run_report(smoke.config.model_copy(update={"out_dir": target}))
+    link = tmp_path / "out"
+    link.symlink_to(target, target_is_directory=True)
+    with pytest.raises(ReportRefused, match=r"or is a symbolic link"):
+        report.run_report(smoke.config.model_copy(update={"out_dir": link}))
+    assert link.is_symlink() and (target / "numbers.json").is_file()
+
+
 def test_a_missing_result_is_refused(smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path) -> None:
     path = copied["smoke_cpu_muon"]["compare"] / "compare.json"
     path.unlink()

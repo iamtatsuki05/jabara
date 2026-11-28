@@ -15,7 +15,8 @@ and `Fraction`s of the recorded floats), formats each value once (`format_value`
   measured, in the format the results page under `web/` reads.
 
 The report refuses (`ReportRefused`) before it writes anything when a result file is missing, failed, does not
-validate, is stale, was measured on a dirty tree, or disagrees with the others.
+validate, is stale, was measured on a dirty tree, or disagrees with the others, and then removes `out_dir`. A report
+that succeeds replaces `out_dir` as a whole, so `out_dir` never holds a file of another report.
 """
 
 from __future__ import annotations
@@ -27,8 +28,8 @@ import logging
 import math
 import os
 import re
+import shutil
 import subprocess
-import tempfile
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from decimal import ROUND_HALF_UP, Decimal, localcontext
@@ -1431,26 +1432,62 @@ def outputs(report: Report, runs: list[Run]) -> dict[str, str]:
     return out
 
 
-def _write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+# What the report writes at the top of out_dir.
+OUTPUT_ENTRIES = frozenset({"numbers.json", "summary.md", "generated", "site"})
+
+
+def _owned(out_dir: Path) -> bool:
+    """Whether the report may replace or remove `out_dir`: it does not exist, is empty, or holds a report's output
+    and nothing else (a report's numbers.json, and no entry the report does not write)."""
+    if out_dir.is_symlink() or (out_dir.exists() and not out_dir.is_dir()):
+        return False
+    entries = {p.name for p in out_dir.iterdir()} if out_dir.exists() else set()
+    if not entries:
+        return True
+    if "numbers.json" not in entries or not entries <= OUTPUT_ENTRIES:
+        return False
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+        data = json.loads((out_dir / "numbers.json").read_bytes())
+    except ValueError:
+        return False
+    return isinstance(data, dict) and data.get("report") == 1
 
 
 def run_report(cfg: ReportConfig) -> Report:
-    """Compute everything in memory, then write every file under `cfg.out_dir`. Nothing is written when the report
-    refuses."""
-    report, runs = build(cfg)
-    files = outputs(report, runs)
-    for name, text in files.items():
-        _write(cfg.out_dir / name, text)
-    logger.info("wrote %d files under %s", len(files), cfg.out_dir)
+    """Compute everything in memory, write every file into a new directory beside `cfg.out_dir`, and put it in the
+    place of `cfg.out_dir`, so `out_dir` holds exactly the files of this report. When the report refuses or fails
+    before that, it removes `out_dir`, so no file of an earlier report can be taken for this one. It refuses to touch
+    an `out_dir` that is a symbolic link or holds anything but a report's output."""
+    out_dir = cfg.out_dir
+    if not _owned(out_dir):
+        raise ReportRefused(
+            f"{out_dir}: exists and is not the output of a report (a report's numbers.json and only "
+            f"{', '.join(sorted(OUTPUT_ENTRIES))}), or is a symbolic link; the report replaces its output directory as "
+            "a whole, so give it a directory of its own"
+        )
+    new = out_dir.with_name(f".{out_dir.name}.new-{os.getpid()}")
+    old = out_dir.with_name(f".{out_dir.name}.old-{os.getpid()}")
+    for leftover in (new, old):
+        shutil.rmtree(leftover, ignore_errors=True)
+    try:
+        report, runs = build(cfg)
+        files = outputs(report, runs)
+        for name, text in files.items():
+            path = new / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+    except Exception:
+        shutil.rmtree(new, ignore_errors=True)
+        shutil.rmtree(out_dir, ignore_errors=True)
+        raise
+    try:
+        if out_dir.exists():
+            out_dir.rename(old)
+        new.rename(out_dir)
+    finally:
+        shutil.rmtree(new, ignore_errors=True)
+        shutil.rmtree(old, ignore_errors=True)
+    logger.info("wrote %d files under %s", len(files), out_dir)
     return report
 
 
