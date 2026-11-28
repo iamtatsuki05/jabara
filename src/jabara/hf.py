@@ -92,12 +92,14 @@ def attach(
     """Compress every checkpoint `trainer` saves, and restore it for resume and `load_best_model_at_end`.
 
     Compression runs synchronously at the end of each save. Attaching again replaces the earlier settings. Raises
-    `ValueError`, before changing anything, for a Hub upload strategy that uploads checkpoint folders, more than
-    one process, DeepSpeed, or FSDP.
+    `ValueError`, before changing anything, for `threads` below 1, a Hub upload strategy that uploads checkpoint
+    folders, more than one process, DeepSpeed, or FSDP.
     """
     from transformers.trainer_utils import PREFIX_CHECKPOINT_DIR, HubStrategy
 
     args = trainer.args
+    if threads is not None and threads < 1:
+        raise ValueError(f"threads must be at least 1, got {threads}")
     if args.push_to_hub and args.hub_strategy in (HubStrategy.CHECKPOINT, HubStrategy.ALL_CHECKPOINTS):
         raise ValueError(
             f"hub_strategy={args.hub_strategy.value!r} uploads checkpoint folders in the background, "

@@ -481,6 +481,14 @@ def test_hub_strategies_that_upload_checkpoint_folders_are_refused(tmp_path: Pat
     assert "_jabara" not in trainer.__dict__ and "_save_checkpoint" not in trainer.__dict__
 
 
+@pytest.mark.parametrize("threads", [0, -1])
+def test_threads_below_one_are_refused_before_anything_changes(tmp_path: Path, threads: int) -> None:
+    trainer = make_trainer(tmp_path, jabara=False)
+    with pytest.raises(ValueError, match="threads"):
+        attach(trainer, threads=threads)
+    assert "_jabara" not in trainer.__dict__ and "_save_checkpoint" not in trainer.__dict__
+
+
 @pytest.mark.parametrize("strategy", ["every_save", "end"])
 def test_hub_strategies_that_do_not_upload_checkpoint_folders_are_accepted(tmp_path: Path, strategy: str) -> None:
     trainer = make_trainer(tmp_path, jabara=False)

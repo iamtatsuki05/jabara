@@ -65,6 +65,8 @@ class JabaraCheckpointIO(CheckpointIO):
     """
 
     def __init__(self, *, threads: int | None = None, assign: Assigner | None = None) -> None:
+        if threads is not None and threads < 1:
+            raise ValueError(f"threads must be at least 1, got {threads}")
         self.threads = threads
         self.assign = assign
 
