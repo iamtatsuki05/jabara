@@ -97,7 +97,7 @@ function speedCell(label: string, speed: Speed, kind: Kind, max: number, identit
     const range_ = runs > 1 ? `${fmtRate(slowest)} to ${fmtRate(best)}, ${runs} runs` : '1 run'
     const val = el('span', 'val', `${fmtRate(best)} MiB/s`)
     // The identity baseline is a memory copy: its number is a reference, and drawing it would set the scale.
-    val.append(el('small', '', identity ? `reference, a memory copy, not charted; ${range_}` : range_))
+    val.append(el('small', '', identity ? `reference, not charted; ${range_}` : range_))
     td.append(val)
     if (!identity) {
       td.append(range(slowest, best, max, kind, `${label} ${fmtRate(slowest)} to ${fmtRate(best)} MiB/s over ${runs} runs`))

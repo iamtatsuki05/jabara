@@ -298,6 +298,7 @@ select {
   display: block;
   color: var(--ink-2);
   font-size: 0.75rem;
+  white-space: normal;
 }
 
 .fail {
