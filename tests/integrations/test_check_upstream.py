@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -36,7 +35,9 @@ def test_every_script_matches_its_upstream_file() -> None:
 
 @pytest.mark.parametrize("script", SCRIPTS)
 def test_an_edit_outside_a_jabara_block_fails(tmp_path: Path, script: str) -> None:
-    shutil.copy(INTEGRATIONS / "upstream.json", tmp_path)
+    manifest = json.loads((INTEGRATIONS / "upstream.json").read_text())
+    manifest["scripts"] = [entry for entry in manifest["scripts"] if entry["script"] == script]
+    (tmp_path / "upstream.json").write_text(json.dumps(manifest))
     copy = tmp_path / script
     copy.parent.mkdir(parents=True)
     lines = (INTEGRATIONS / script).read_text().splitlines(keepends=True)
@@ -87,3 +88,13 @@ def test_a_changed_line_ending_fails(tmp_path: Path) -> None:
     result = check_one(tmp_path, b"a\r\n# >>> jabara: x\n# <<< jabara\nb\n", b"a\nb\n")
     assert result.returncode == 1
     assert "FAIL s.py: restored file does not have the recorded sha256" in result.stderr
+
+
+def test_an_entry_without_a_tag_is_checked_by_its_commit(tmp_path: Path) -> None:
+    entry = {"script": "s.py", "repository": "o/r", "path": "s.py", "commit": "0" * 40}
+    entry["sha256"] = hashlib.sha256(b"a\n").hexdigest()
+    (tmp_path / "upstream.json").write_text(json.dumps({"scripts": [entry]}))
+    (tmp_path / "s.py").write_bytes(b"a\n# >>> jabara: x\n# <<< jabara\n")
+    result = check(tmp_path / "upstream.json")
+    assert result.returncode == 0, result.stderr
+    assert f"ok s.py: o/r@{'0' * 12}:s.py plus 1 jabara blocks" in result.stdout

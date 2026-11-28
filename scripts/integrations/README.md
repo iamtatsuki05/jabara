@@ -9,8 +9,9 @@ Each script in this directory is a framework's official example, copied unchange
 | Script | Upstream file | Framework adapter |
 | --- | --- | --- |
 | [`transformers/run_clm.py`](transformers/README.md) | `huggingface/transformers` `examples/pytorch/language-modeling/run_clm.py` at `v5.19.0` | `jabara.hf.attach` |
+| [`pytorch_imagenet/main.py`](pytorch_imagenet/README.md) | `pytorch/examples` `imagenet/main.py` at commit `42068585f7da` | `jabara.torch.save_state`, `jabara.torch.load_state` |
 
-[`upstream.json`](upstream.json) records, for each script, the upstream repository, path, release tag, commit SHA, and the SHA-256 of the upstream file. [`THIRD_PARTY.md`](THIRD_PARTY.md) lists the upstream licenses, and each script directory holds the full text of its upstream license.
+[`upstream.json`](upstream.json) records, for each script, the upstream repository, path, release tag (if the repository has one), commit SHA, and the SHA-256 of the upstream file. [`THIRD_PARTY.md`](THIRD_PARTY.md) lists the upstream licenses, and each script directory holds the full text of its upstream license.
 
 ## Jabara blocks
 
@@ -51,9 +52,16 @@ ok transformers/run_clm.py: huggingface/transformers@v5.19.0:examples/pytorch/la
   line 319: receive the Jabara options from the command line
   line 323: refuse unsupported options before the Trainer creates a Hub repository
   line 680: compress the checkpoints this Trainer saves, and restore them on resume
+ok pytorch_imagenet/main.py: pytorch/examples@42068585f7da:imagenet/main.py plus 6 jabara blocks
+  line 1: keep the upstream copyright notice, which BSD-3-Clause requires of a source redistribution
+  line 27: import Jabara's torch layer, and give the model weights of a checkpoint the role "weight"
+  line 95: define the --jabara option, which save_checkpoint reads through use_jabara
+  line 126: refuse distributed training before anything is trained, and tell save_checkpoint that --jabara is on
+  line 238: read a Jabara archive with load_state, mapped to the device torch.load maps to below
+  line 461: write the checkpoint with save_state in place of torch.save, and copy that archive as the best model
 ```
 
-The check proves that no line outside the blocks changed. It does not judge what the blocks do. The check runs offline, and `tests/integrations/test_check_upstream.py` runs it on every script in the manifest. With `--fetch`, the checker also downloads each upstream file at the recorded commit, confirms the recorded SHA-256 and that the tag points to the recorded commit, and names the first line where a script differs from its upstream file. Offline, a mismatch reports only that the hashes differ. The exit status is 0 when every script matches and 1 otherwise.
+The check proves that no line outside the blocks changed. It does not judge what the blocks do. The check runs offline, and `tests/integrations/test_check_upstream.py` runs it on every script in the manifest. With `--fetch`, the checker also downloads each upstream file at the recorded commit, confirms the recorded SHA-256 and, for an entry with a tag, that the tag points to the recorded commit, and names the first line where a script differs from its upstream file. Offline, a mismatch reports only that the hashes differ. The exit status is 0 when every script matches and 1 otherwise.
 
 ## Run the scripts
 

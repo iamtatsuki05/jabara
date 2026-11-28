@@ -33,7 +33,9 @@ class UpstreamFile(BaseModel):
     script: str = Field(description="Path of the script, relative to the manifest's directory.")
     repository: str = Field(pattern=r"^[\w.-]+/[\w.-]+$", description="GitHub repository, as owner/name.")
     path: str = Field(description="Path of the upstream file in that repository.")
-    tag: str = Field(description="Release tag the file was copied from.")
+    tag: str | None = Field(
+        default=None, description="Release tag the file was copied from, if the repository has one."
+    )
     commit: str = Field(pattern=r"^[0-9a-f]{40}$", description="Commit the tag points to.")
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$", description="SHA-256 of the upstream file at that commit.")
 
@@ -111,16 +113,19 @@ def check(entry: UpstreamFile, root: Path, *, online: bool) -> list[str]:
         upstream = fetch(f"https://raw.githubusercontent.com/{entry.repository}/{entry.commit}/{entry.path}")
         if hashlib.sha256(upstream).hexdigest() != entry.sha256:
             problems.append(f"upstream file at {entry.commit} does not have the recorded sha256")
-        api = json.loads(fetch(f"https://api.github.com/repos/{entry.repository}/commits/{entry.tag}"))
-        if api["sha"] != entry.commit:
-            problems.append(f"tag {entry.tag} points to {api['sha']}, not the recorded commit {entry.commit}")
+        if entry.tag is not None:
+            api = json.loads(fetch(f"https://api.github.com/repos/{entry.repository}/commits/{entry.tag}"))
+            if api["sha"] != entry.commit:
+                problems.append(f"tag {entry.tag} points to {api['sha']}, not the recorded commit {entry.commit}")
     if hashlib.sha256(restored.encode("utf-8")).hexdigest() != entry.sha256:
         if upstream is None:
             problems.append("restored file does not have the recorded sha256 (run with --fetch to see the line)")
         else:
             problems.append(f"restored file differs from upstream: {first_difference(restored, upstream.decode())}")
     if not problems:
-        print(f"ok {entry.script}: {entry.repository}@{entry.tag}:{entry.path} plus {len(blocks)} jabara blocks")
+        print(
+            f"ok {entry.script}: {entry.repository}@{entry.tag or entry.commit[:12]}:{entry.path} plus {len(blocks)} jabara blocks"
+        )
         for block in blocks:
             print(f"  line {block.line}: {block.description}")
     return problems
