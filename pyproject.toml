@@ -74,8 +74,8 @@ integrations = [
     "jsonargparse[signatures]>=4.27.7",
 ]
 # src/jabara_experiments and scripts/llm need the dev group plus this: torch.optim.Muon arrived in torch 2.9, and the
-# scripts are fire entry points.
-experiments = ["torch>=2.9", "fire>=0.7"]
+# scripts are fire entry points. scripts/vision builds torchvision's resnet18 and reads CIFAR-10 through torchvision.
+experiments = ["torch>=2.9", "torchvision", "fire>=0.7"]
 
 [tool.uv]
 default-groups = ["dev", "experiments"]

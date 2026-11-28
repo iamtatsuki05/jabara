@@ -1,0 +1,7 @@
+{
+  "train_result": "data/outputs/vision/train/resnet18_cifar10_sgd/train.json",
+  "out_dir": "data/outputs/vision/compare/resnet18_cifar10_sgd",
+  "threads": 8,
+  "repeats": 3,
+  "zstd": "zstd"
+}

@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-import io
 import json
 import math
+import os
 import subprocess
 import sys
-import tarfile
 from pathlib import Path
 
+import numpy as np
 import pytest
 import torch
 
@@ -25,6 +25,7 @@ from jabara_experiments.llm.compare import (
     Section,
     failures,
     run_compare,
+    tar_zstd,
 )
 from jabara_experiments.llm.train import (
     MODEL_FILE,
@@ -37,7 +38,7 @@ from jabara_experiments.llm.train import (
     run_train,
 )
 
-from .conftest import REPO, make_train_config
+from .conftest import REPO, baseline_stream, make_train_config
 
 LOSSLESS = ["bytegroup-zstd/1", "raw/1", "zipnn/1", "zstd/1"]
 DELTAS = ["xor-delta/1", "sub-delta/1"]
@@ -135,6 +136,11 @@ def test_compare_rows_are_exact_and_totals_add_up(
 ) -> None:
     result = run_compare(compare_config(trained, tmp_path, zstd_cli))
     assert read_result(tmp_path / "compare.json", CompareResult) == result
+    # The parameter-only errors exist for vision runs: a language-model comparison has no such key in its JSON.
+    assert all(
+        "weight_parameters" not in c for c in json.loads((tmp_path / "compare.json").read_text())["checkpoints"]
+    )
+    assert all(c.weight_parameters is None for c in result.checkpoints)
     assert result.train == trained
     assert not failures(result.checkpoints[0])
     sections = [[s.name for s in c.sections] for c in result.checkpoints]
@@ -277,16 +283,37 @@ def test_compare_numbers_match_a_recomputation_from_the_files(
         files = trained.checkpoints[i].files
         assert [f.name for f in files] == [MODEL_FILE, OPTIMIZER_FILE]
         on_disk = sum((dirs[i] / f.name).stat().st_size for f in files)
-        buf = io.BytesIO()
-        with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as tar:
-            for f in files:
-                tar.add(dirs[i] / f.name, arcname=f"{dirs[i].name}/{f.name}")
-        stream = buf.getvalue()
+        stream = baseline_stream(dirs[i], [f.name for f in files])
         for row in ckpt.tar_zstd:
             assert row.files_bytes == sum(f.bytes for f in files) == on_disk
             assert row.tar_bytes == len(stream)
             cmd = [zstd_cli, f"-{row.level}", f"-T{cfg.threads}", "-q", "-c"]
             assert row.stored_bytes == len(subprocess.run(cmd, input=stream, capture_output=True, check=True).stdout)
+
+
+def test_the_baseline_is_a_function_of_file_names_and_contents(zstd_cli: str, tmp_path: Path) -> None:
+    """Two checkpoint directories with the same names and bytes and different modification times give the same tar,
+    and so the same zstd sizes."""
+    rng = np.random.default_rng(0)
+    contents = {MODEL_FILE: rng.bytes(5000), OPTIMIZER_FILE: rng.bytes(3000)}
+    cfg = CompareConfig(
+        train_result=tmp_path / "t.json", out_dir=tmp_path / "out", threads=2, repeats=1, zstd=zstd_cli
+    )
+    rows = []
+    for i, mtime in enumerate((1_000_000_000, 1_700_000_123.456789)):
+        src = tmp_path / str(i) / "step-000002"
+        src.mkdir(parents=True)
+        for name, data in contents.items():
+            (src / name).write_bytes(data)
+            os.utime(src / name, (mtime, mtime))
+        rows.append(tar_zstd(src, cfg))
+        assert rows[-1][0].tar_bytes == len(baseline_stream(src, [MODEL_FILE, OPTIMIZER_FILE]))
+    assert [(r.level, r.tar_bytes, r.stored_bytes) for r in rows[0]] == [
+        (r.level, r.tar_bytes, r.stored_bytes) for r in rows[1]
+    ]
+    assert baseline_stream(tmp_path / "0" / "step-000002", [MODEL_FILE, OPTIMIZER_FILE]) == baseline_stream(
+        tmp_path / "1" / "step-000002", [MODEL_FILE, OPTIMIZER_FILE]
+    )
 
 
 def test_failures_finds_a_lossless_row_that_is_not_exact(

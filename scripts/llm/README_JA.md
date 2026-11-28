@@ -112,7 +112,7 @@ uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/
 - `bf16_cast`: 重みを bfloat16 にキャストしてから、可逆な各コーデックで符号化した結果。これは非可逆な変換で、学習が書いたファイルではない。
   各要素は `lossless: false` を持ち、FP32 の重みに対するキャストの `max_abs_err` と、何であるかを示す `label` を持つ。
   `raw_bytes` は `quant8` の行と同じく FP32 の重みのバイト数である。セクションにもセクションの合計にも含めない。
-- `tar_zstd`: 保存されたままの二つのファイルを `tar` でまとめ、`-T<threads>` を付けた `zstd -3` と `zstd -19` に通した結果。
+- `tar_zstd`: ベースライン。保存されたままの二つのファイルを `model.safetensors`、`optimizer.pt` の順に tar へまとめ、更新時刻・所有者・グループを 0 に正規化する。そのため tar のバイト列はファイルの名前と内容だけで決まる。これを `zstd` コマンドがレベル 3 とレベル 19 で、`-T<threads>` を付けて圧縮する。
 - `dtypes`: ファイルに保存されたとおりの、ロールごとのテンソルの dtype。
 
 `compare.json` が同じ `run_key` を記録し、対象のファイル（`train.json` と全チェックポイントファイル）が記録どおりの SHA-256 のままなら、実行を省く。

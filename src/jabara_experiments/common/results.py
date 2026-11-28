@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 from typing import TypeVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 
 from jabara_experiments.common.config import Frozen, config_hash
 from jabara_experiments.common.environment import RunEnvironment
@@ -83,11 +83,15 @@ def write_result(path: Path, result: RunResult) -> None:
     logger.info("wrote %s", path)
 
 
-def read_result(path: Path, model: type[R]) -> R:
-    """The result in `path`, validated as `model`, whose covered files still have their recorded SHA-256. Raises
+def read_result(path: Path, model: type[R] | TypeAdapter[R]) -> R:
+    """The result in `path`, validated as `model` (a result class, or a `TypeAdapter` of a union of them), whose covered files still have their recorded SHA-256. Raises
     `pydantic.ValidationError` for a file that does not match `model` and `StaleResultError` for a covered file that
     is missing or changed."""
-    result = model.model_validate_json(path.read_bytes())
+    result = (
+        model.validate_json(path.read_bytes())
+        if isinstance(model, TypeAdapter)
+        else model.model_validate_json(path.read_bytes())
+    )
     stale = result.stale_files()
     if stale:
         raise StaleResultError(f"{path} no longer describes its inputs:\n" + "\n".join(stale))

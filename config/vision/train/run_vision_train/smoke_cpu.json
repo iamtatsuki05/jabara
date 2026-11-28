@@ -1,0 +1,16 @@
+{
+  "data": {
+    "kind": "synthetic",
+    "images": 16
+  },
+  "optimizer": "sgd",
+  "steps": 3,
+  "saves": 3,
+  "device": "cpu",
+  "seed": 0,
+  "batch_size": 4,
+  "lr": 0.05,
+  "momentum": 0.9,
+  "weight_decay": 0.0001,
+  "out_dir": "data/outputs/vision/train/smoke_cpu"
+}

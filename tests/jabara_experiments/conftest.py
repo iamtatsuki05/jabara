@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import shutil
+import tarfile
 from pathlib import Path
 from typing import Any
 
@@ -92,6 +94,21 @@ def zstd_cli() -> str:
             pytest.fail(message)
         pytest.skip(message)
     return path
+
+
+def baseline_stream(directory: Path, names: list[str]) -> bytes:
+    """The tar of the baseline, built independently of the compare stage: the files in the order given, named
+    `<directory name>/<file>`, with modification time, owner, and group zeroed."""
+
+    def normalise(info: tarfile.TarInfo) -> tarfile.TarInfo:
+        info.mtime, info.uid, info.gid, info.uname, info.gname = 0, 0, 0, "", ""
+        return info
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as tar:
+        for name in names:
+            tar.add(directory / name, arcname=f"{directory.name}/{name}", filter=normalise)
+    return buf.getvalue()
 
 
 @pytest.fixture

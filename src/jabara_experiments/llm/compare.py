@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import filecmp
 import logging
+import math
 import shutil
 import subprocess
 import tarfile
@@ -28,7 +29,7 @@ from pathlib import Path
 from typing import Literal
 
 import numpy as np
-from pydantic import Field, PositiveInt, model_validator
+from pydantic import Field, PositiveInt, SerializerFunctionWrapHandler, TypeAdapter, model_serializer, model_validator
 
 from jabara.assign import Assigner
 from jabara.bench import BenchReport, BenchRow, candidates_for, compare
@@ -49,6 +50,7 @@ from jabara_experiments.common.results import (
     write_result,
 )
 from jabara_experiments.llm.train import MODEL_FILE, OPTIMIZER_FILE, TrainResult, checkpoint_dir
+from jabara_experiments.vision.train import VisionTrainResult
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +61,11 @@ DELTAS = ("xor-delta/1", "sub-delta/1")
 # zstd -19 runs once per checkpoint: its size is the point, and one run takes minutes on a 1.6 GB checkpoint.
 ZSTD_LEVELS = (3, 19)
 TIMED_ZSTD_LEVEL = 3
+
+# What a training stage writes and this stage reads: it needs `config.out_dir`, `config.optimizer`, `checkpoints`, and
+# `covered_files()`, and the layout of `jabara_experiments.llm.train` (`model.safetensors`, `optimizer.pt`).
+TrainRun = TrainResult | VisionTrainResult
+TRAIN_RUN: TypeAdapter[TrainRun] = TypeAdapter(TrainRun)
 
 SectionName = Literal["lossless", "quant8", "delta_prev", "delta_first"]
 CAST_PREFIX = "bf16-cast+"
@@ -157,10 +164,12 @@ class CastSection(Frozen):
 
 
 class TarZstd(Frozen):
-    """`tar` of the two checkpoint files as saved, through the zstd tool as `tar | zstd` would run it: the tar is a
-    temporary file given to zstd on stdin, so zstd sees a stream of unknown size, and zstd writes to a temporary file
-    on stdout. `encode_process_seconds_all` holds the wall time of each `zstd -<level> -T<threads>` process from start
-    to exit, `decode_process_seconds_all` that of each `zstd -d` (one thread); both files are in the page cache. These
+    """`tar` of the two checkpoint files as saved, with modification time, owner, and group zeroed and the members in
+    the fixed order `model.safetensors`, `optimizer.pt`, so its bytes depend only on the names and contents of the files.
+    It goes through the zstd tool as `tar | zstd` would run it: the tar is a temporary file given to zstd on stdin, so
+    zstd sees a stream of unknown size, and zstd writes to a temporary file on stdout. `encode_process_seconds_all`
+    holds the wall time of each `zstd -<level> -T<threads>` process from start to exit, `decode_process_seconds_all`
+    that of each `zstd -d` (one thread); both files are in the page cache. These
     seconds include starting the process and reading and writing the files, unlike the codec seconds of the sections.
     `bit_exact` is true when every decompressed output equals the tar."""
 
@@ -188,8 +197,22 @@ class ArchiveCheck(Frozen):
     errors: list[str]
 
 
+class ParameterErrors(Frozen):
+    """The largest error of the lossy `weight` rows over the trained parameters alone, for a run whose `weight` role
+    also holds tensors that gradients do not train (a vision run: BatchNorm running statistics and step counters). The
+    same code as the rows computes it, on the parameters' tensors only: `jabara.bench.compare` with the quantizers
+    for `quant8`, and `bf16_cast` for the bfloat16 cast. `quant8` maps each quantizer to the `max_abs_err` of its
+    `weight` row restricted to those tensors; `bf16_cast` is the cast's `max_abs_err` over them."""
+
+    tensors: int
+    elements: int
+    quant8: dict[str, float]
+    bf16_cast: float
+
+
 class CheckpointComparison(Frozen):
-    """`dtypes` maps each role to the dtypes of its tensors as stored in the checkpoint files."""
+    """`dtypes` maps each role to the dtypes of its tensors as stored in the checkpoint files. `weight_parameters` is
+    present for a vision run and left out of the JSON otherwise."""
 
     step: int
     dtypes: dict[str, list[str]]
@@ -197,14 +220,23 @@ class CheckpointComparison(Frozen):
     archive_checks: list[ArchiveCheck]
     bf16_cast: CastSection
     tar_zstd: list[TarZstd]
+    weight_parameters: ParameterErrors | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_parameters(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        # A language-model comparison keeps the exact JSON it had before this field existed.
+        out: dict[str, object] = handler(self)
+        if out.get("weight_parameters") is None:
+            out.pop("weight_parameters", None)
+        return out
 
 
 class CompareResult(RunResult):
-    """`train` is the `train.json` it compared, whose bytes had the SHA-256 `train_sha256`. `zstd_version` is what
+    """`train` is the `train.json` it compared (a language-model or a vision run), whose bytes had the SHA-256 `train_sha256`. `zstd_version` is what
     `zstd --version` printed and `zstd_sha256` the SHA-256 of the executable it ran."""
 
     config: CompareConfig
-    train: TrainResult
+    train: TrainRun
     train_sha256: str
     zstd_version: str
     zstd_sha256: str
@@ -283,6 +315,12 @@ def _zstd(cmd: list[str], src: Path, out: Path) -> float:
         return time.perf_counter() - start
 
 
+def _normalised(info: tarfile.TarInfo) -> tarfile.TarInfo:
+    # Modification time and owner would make the baseline's size depend on when and by whom the stage ran.
+    info.mtime, info.uid, info.gid, info.uname, info.gname = 0, 0, 0, "", ""
+    return info
+
+
 def tar_zstd(src: Path, cfg: CompareConfig) -> list[TarZstd]:
     cfg.out_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=cfg.out_dir, prefix=".tar-zstd-") as tmp_dir:
@@ -290,7 +328,7 @@ def tar_zstd(src: Path, cfg: CompareConfig) -> list[TarZstd]:
         tar, payload, other = tmp / "checkpoint.tar", tmp / "checkpoint.tar.zst", tmp / "out"
         with tarfile.open(tar, mode="w", format=tarfile.PAX_FORMAT) as archive:
             for name in (MODEL_FILE, OPTIMIZER_FILE):
-                archive.add(src / name, arcname=f"{src.name}/{name}")
+                archive.add(src / name, arcname=f"{src.name}/{name}", filter=_normalised)
         rows = []
         for level in ZSTD_LEVELS:
             runs = cfg.repeats if level == TIMED_ZSTD_LEVEL else 1
@@ -371,7 +409,37 @@ def archive_checks(
     return out
 
 
-def compare_checkpoint(train: TrainResult, index: int, cfg: CompareConfig) -> CheckpointComparison:
+def trained_parameter_names(train: TrainRun) -> set[str] | None:
+    """The `model.safetensors` tensor names that gradients train, for a run whose `weight` role holds more than that;
+    `None` for a language-model run, whose weights are all parameters."""
+    if not isinstance(train, VisionTrainResult):
+        return None
+    from jabara_experiments.vision.train import build_model
+
+    return {f"{MODEL_FILE}/{name}" for name, _ in build_model().named_parameters()}
+
+
+def parameter_errors(records: list[TensorRecord], names: set[str], cfg: CompareConfig) -> ParameterErrors:
+    """The lossy `weight` errors of `records` restricted to the tensors named in `names`."""
+    chosen = [r for r in records if r.meta.role == "weight" and r.meta.name in names]
+    if len(chosen) != len(names):
+        raise ValueError(f"{len(names) - len(chosen)} trained parameters are not float32 weights of the checkpoint")
+    report = compare(chosen, candidates_for(QUANTIZERS), threads=cfg.threads, repeats=1)
+    return ParameterErrors(
+        tensors=len(chosen),
+        elements=sum(math.prod(r.meta.shape) for r in chosen),
+        quant8={r.candidate: _error(r) for r in report.rows},
+        bf16_cast=bf16_cast(chosen)[1],
+    )
+
+
+def _error(row: BenchRow) -> float:
+    if row.max_abs_err is None:
+        raise RuntimeError(f"{row.candidate} {row.role}: {row.decode_error}")
+    return row.max_abs_err
+
+
+def compare_checkpoint(train: TrainRun, index: int, cfg: CompareConfig) -> CheckpointComparison:
     """All sections, archive checks, the bfloat16 cast, and the tar | zstd baseline for checkpoint `index` of `train`.
     At most the checkpoint's tensors and one base checkpoint's tensors are in memory at once."""
     out_dir, optimizer = train.config.out_dir, train.config.optimizer
@@ -403,7 +471,11 @@ def compare_checkpoint(train: TrainResult, index: int, cfg: CompareConfig) -> Ch
                 checks += archive_checks(records, base, base_step, candidates, Path(tmp), cfg.threads)
                 logger.info("  %s archive checks done", name)
             del base
-    cast = cast_section([r for r in records if r.meta.role == "weight"], cfg)
+    # The bfloat16 cast is defined for float32 only: a vision checkpoint's integer `num_batches_tracked` counters
+    # (role `weight`, as safetensors names them) are not cast.
+    cast = cast_section([r for r in records if r.meta.role == "weight" and r.meta.dtype == "float32"], cfg)
+    parameters = trained_parameter_names(train)
+    weight_parameters = None if parameters is None else parameter_errors(records, parameters, cfg)
     del records
     return CheckpointComparison(
         step=steps[index],
@@ -412,6 +484,7 @@ def compare_checkpoint(train: TrainResult, index: int, cfg: CompareConfig) -> Ch
         archive_checks=checks,
         bf16_cast=cast,
         tar_zstd=tar_zstd(src, cfg),
+        weight_parameters=weight_parameters,
     )
 
 
@@ -456,7 +529,7 @@ def run_compare(cfg: CompareConfig) -> CompareResult:
     anything, it writes `compare.failed.json` instead of `compare.json` and raises `RuntimeError`."""
     path, failed = cfg.out_dir / RESULT_FILE, cfg.out_dir / FAILED_FILE
     train_sha256 = sha256_file(cfg.train_result)
-    train = read_result(cfg.train_result, TrainResult)
+    train = read_result(cfg.train_result, TRAIN_RUN)
     environment = run_environment("cpu", None)
     zstd_version = subprocess.run([cfg.zstd, "--version"], capture_output=True, text=True, check=True).stdout.strip()
     zstd_sha256 = sha256_file(_which(cfg.zstd))

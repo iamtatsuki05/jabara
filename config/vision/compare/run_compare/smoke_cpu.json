@@ -1,0 +1,7 @@
+{
+  "train_result": "data/outputs/vision/train/smoke_cpu/train.json",
+  "out_dir": "data/outputs/vision/compare/smoke_cpu",
+  "threads": 2,
+  "repeats": 2,
+  "zstd": "zstd"
+}
