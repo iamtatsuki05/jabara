@@ -213,7 +213,8 @@ files, so their difference is the device's run-to-run floor. `resume.json` holds
   defines it; a NaN or infinite loss is kept and written as the JSON constant `NaN`, `Infinity`, or `-Infinity`,
   which Python's `json` reads back), `batch_sha256`, `read_archives` (every archive the Jabara loaders read during the
   resume, recorded by the stage; empty for a resume from the original files), `loaded_state_sha256` (the state when
-  training began, after the load), and
+  training began, after the load), `restored_state` (that state compared tensor by tensor with the saved one,
+  which `original_a` loads: `tensors` compared, the names of the `differing` ones, and `identical`), and
   `optimizer_max_abs_err` (per role, the largest absolute difference between the optimizer state it loaded and the
   one `original_a` loaded).
 - `diffs`: every run against `original_a` (`max_abs`, the largest absolute loss difference over the resumed steps;

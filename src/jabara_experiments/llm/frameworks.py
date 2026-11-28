@@ -77,6 +77,17 @@ def state_sha256(model: torch.nn.Module, optimizer: torch.optim.Optimizer) -> st
     return h.hexdigest()
 
 
+def tensor_sha256(model: torch.nn.Module, optimizer: torch.optim.Optimizer) -> dict[str, str]:
+    """Per tensor of the model's and the optimizer's `state_dict()`, by its `jabara.torch.tensor_records` name
+    (`model/...`, `optimizer/...`): the SHA-256 of its dtype, shape, and bytes."""
+    out = {}
+    for r in tensor_records({"model": model.state_dict(), "optimizer": optimizer.state_dict()}):
+        h = hashlib.sha256(f"{r.meta.dtype}\0{r.meta.shape}\0".encode())
+        h.update(as_memoryview(r.data))
+        out[r.meta.name] = h.hexdigest()
+    return out
+
+
 class BatchLog:
     """Records `batch_sha256` of the `input_ids` of every forward call of `model` while training."""
 
@@ -155,13 +166,16 @@ def cpu_copy(state: Any) -> Any:
 
 class Loaded:
     """The model and optimizer state when training began, after a resume has loaded its checkpoint: `sha256` is
-    `state_sha256` of both and `optimizer` a CPU copy of the optimizer's `state_dict()`."""
+    `state_sha256` of both, `tensors` their `tensor_sha256`, and `optimizer` a CPU copy of the optimizer's
+    `state_dict()`."""
 
     sha256: str | None = None
+    tensors: dict[str, str] | None = None
     optimizer: Any = None
 
     def record(self, model: torch.nn.Module, optimizer: torch.optim.Optimizer) -> None:
         self.sha256 = state_sha256(model, optimizer)
+        self.tensors = tensor_sha256(model, optimizer)
         self.optimizer = cpu_copy(optimizer.state_dict())
 
 
@@ -221,6 +235,9 @@ class HFRun:
     def state_sha256(self) -> str:
         return state_sha256(self.trainer.model, self.trainer.optimizer)
 
+    def tensor_sha256(self) -> dict[str, str]:
+        return tensor_sha256(self.trainer.model, self.trainer.optimizer)
+
 
 class LightningRun(L.LightningModule):
     """The training stage's step as a `LightningModule`. `loss` holds the loss of each step it trained."""
@@ -254,6 +271,9 @@ class LightningRun(L.LightningModule):
 
     def state_sha256(self) -> str:
         return state_sha256(self.net, self.trainer.optimizers[0])
+
+    def tensor_sha256(self) -> dict[str, str]:
+        return tensor_sha256(self.net, self.trainer.optimizers[0])
 
 
 def lightning_trainer(cfg: TrainConfig, steps: int, plugins: list[Any] | None = None) -> L.Trainer:

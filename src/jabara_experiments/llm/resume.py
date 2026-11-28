@@ -98,6 +98,28 @@ class SavedCheckpoint(Frozen):
     archives: list[RoleArchive]
 
 
+class RestoredState(Frozen):
+    """A run's model and optimizer tensors when training began, after its load, compared one by one with the
+    tensors of the state the checkpoints were saved from (the state `saved_state_sha256` hashes, which `original_a`,
+    the run of the original checkpoint, must load): `tensors` counts the saved tensors, `differing` names those whose
+    dtype, shape, or bytes differ or that are missing on one side, and `identical` is true when none does."""
+
+    tensors: int
+    differing: list[str]
+    identical: bool
+
+    @model_validator(mode="after")
+    def _identical_when_none_differs(self) -> RestoredState:
+        if self.identical == bool(self.differing):
+            raise ValueError(f"identical is {self.identical} with {len(self.differing)} differing tensors")
+        return self
+
+    @classmethod
+    def of(cls, loaded: dict[str, str], saved: dict[str, str]) -> RestoredState:
+        differing = sorted(n for n in loaded.keys() | saved.keys() if loaded.get(n) != saved.get(n))
+        return cls(tensors=len(saved), differing=differing, identical=not differing)
+
+
 class ResumedRun(Frozen):
     """`loss[i]` is the loss of step `from_step + 1 + i`, as the framework logged it, and `batch_sha256[i]` the
     SHA-256 of that step's `input_ids`. A NaN or infinite loss is kept, written as the JSON constants `NaN`,
@@ -105,13 +127,15 @@ class ResumedRun(Frozen):
     optimizer when training began, after the checkpoint was loaded. `optimizer_max_abs_err` is, per role, the largest
     absolute difference between the optimizer state this run loaded and the one `original_a` loaded. `read_archives`
     lists, in call order, every archive the Jabara loaders read during this run's resume (`frameworks.archive_reads`),
-    and is empty for a resume that read the original files."""
+    and is empty for a resume that read the original files. `restored_state` compares the loaded state with the saved
+    one tensor by tensor, apart from the losses: a changed weight need not change a loss."""
 
     name: str
     checkpoint: str
     jabara: bool
     read_archives: list[Path]
     loaded_state_sha256: str
+    restored_state: RestoredState
     optimizer_max_abs_err: dict[str, float]
     batch_sha256: list[str]
     loss: list[float]
@@ -301,11 +325,12 @@ def _resumed(
     arm: str,
     read: list[Path],
     loaded: Loaded,
+    saved: dict[str, str],
     reference: Loaded | None,
     batches: list[str],
     loss: list[float],
 ) -> ResumedRun:
-    if loaded.sha256 is None:
+    if loaded.sha256 is None or loaded.tensors is None:
         raise RuntimeError(f"{name}: training never began")
     return ResumedRun(
         name=name,
@@ -313,6 +338,7 @@ def _resumed(
         jabara=arm != "original",
         read_archives=read,
         loaded_state_sha256=loaded.sha256,
+        restored_state=RestoredState.of(loaded.tensors, saved),
         optimizer_max_abs_err=optimizer_errors(loaded.optimizer, (reference or loaded).optimizer),
         batch_sha256=batches,
         loss=loss,
@@ -340,7 +366,7 @@ def run_hf(cfg: ResumeConfig, train: TrainResult, tokens: torch.Tensor) -> Frame
     end = cfg.from_step + cfg.resume_steps
     first = HFRun(t, tokens, cfg.from_step, root / "trainer")
     first.trainer.train()
-    saved_state = first.state_sha256()
+    saved_state, saved_tensors = first.state_sha256(), first.tensor_sha256()
     lossy = {
         codec: RoleAssigner({role: CodecChoice(codec_id=codec) for role in cfg.lossy_roles})
         for codec in cfg.lossy_codecs
@@ -374,7 +400,7 @@ def run_hf(cfg: ResumeConfig, train: TrainResult, tokens: torch.Tensor) -> Frame
         with archive_reads() as read:
             run.trainer.train(resume_from_checkpoint=str(paths[arm]))
         loss = run.loss(after=cfg.from_step)
-        runs.append(_resumed(name, arm, read, run.loaded, reference, run.batches.sha256, loss))
+        runs.append(_resumed(name, arm, read, run.loaded, saved_tensors, reference, run.batches.sha256, loss))
         reference = reference or run.loaded
         logger.info("hf: resumed %s", name)
         del run
@@ -408,7 +434,7 @@ def run_lightning(cfg: ResumeConfig, train: TrainResult, tokens: torch.Tensor) -
     first = LightningRun(t, tokens)
     trainer = lightning_trainer(t, cfg.from_step)
     trainer.fit(first, lightning_batches(end))
-    saved_state = first.state_sha256()
+    saved_state, saved_tensors = first.state_sha256(), first.tensor_sha256()
     paths = {"original": root / "checkpoints" / "original.ckpt", "jabara": root / "checkpoints" / "jabara.ckpt"}
     trainer.save_checkpoint(paths["original"])
     trainer.strategy.checkpoint_io = JabaraCheckpointIO(threads=cfg.threads)
@@ -426,7 +452,9 @@ def run_lightning(cfg: ResumeConfig, train: TrainResult, tokens: torch.Tensor) -
         plugins = [JabaraCheckpointIO(threads=cfg.threads)] if arm != "original" else None
         with archive_reads() as read:
             lightning_trainer(t, end, plugins).fit(module, lightning_batches(end), ckpt_path=str(paths[arm]))
-        runs.append(_resumed(name, arm, read, module.loaded, reference, module.batches.sha256, module.loss))
+        runs.append(
+            _resumed(name, arm, read, module.loaded, saved_tensors, reference, module.batches.sha256, module.loss)
+        )
         reference = reference or module.loaded
         logger.info("lightning: resumed %s", name)
         del module
@@ -478,6 +506,9 @@ def failures(result: ResumeResult) -> list[str]:
                 )
             if exact != (run.loaded_state_sha256 == fw.saved_state_sha256):
                 bad.append(f"{name} {run.name}: loaded state {'differs from' if exact else 'equals'} the saved one")
+            if exact and not run.restored_state.identical:
+                differing = run.restored_state.differing
+                bad.append(f"{name} {run.name}: restored tensors differ from the saved state: {differing[:5]}")
         for ckpt in fw.checkpoints:
             if ckpt.arm == "original":
                 continue

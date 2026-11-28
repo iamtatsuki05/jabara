@@ -210,6 +210,56 @@ def test_each_run_name_matches_what_its_resume_read(
     assert [p.name for p in failed.hf.run("original_b").read_archives] == ["model.safetensors.jbr", "optimizer.pt.jbr"]
 
 
+def flip_top_mantissa_bit(t: torch.Tensor) -> None:
+    t.view(-1)[:1].view(torch.int32).bitwise_xor_(1 << 22)
+
+
+def test_the_restored_state_is_compared_tensor_by_tensor(
+    train_config: TrainConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One flipped bit in one weight of each framework's jabara run, after the restore: the losses need not show it,
+    and `restored_state` names the tensor."""
+    from safetensors.torch import load_file, save_file
+
+    import jabara.hf
+    import jabara.lightning
+
+    weight = "model.layers.0.self_attn.q_proj.weight"
+    hf_restore, lightning_load = jabara.hf.decompress_file, jabara.lightning.load_state
+
+    def restore(path: Path, **kwargs: Any) -> Any:
+        out = hf_restore(path, **kwargs)
+        if path.name == "model.safetensors.jbr" and path.parent.parent.name == "jabara":
+            restored = path.with_suffix("")
+            tensors = load_file(restored)
+            flip_top_mantissa_bit(tensors[weight])
+            save_file(tensors, restored, metadata={"format": "pt"})
+        return out
+
+    def load(path: Any, **kwargs: Any) -> Any:
+        state: Any = lightning_load(path, **kwargs)
+        flip_top_mantissa_bit(state["state_dict"][f"net.{weight}"])
+        return state
+
+    monkeypatch.setattr(jabara.hf, "decompress_file", restore)
+    monkeypatch.setattr(jabara.lightning, "load_state", load)
+    with pytest.raises(RuntimeError, match="resume failed") as raised:
+        run_resume(resume_config(run_train(train_config), tmp_path, lossy_codecs=LOSSY[:1]))
+    failed = read_result(tmp_path / "resume.failed.json", ResumeResult)
+    for fw in (failed.hf, failed.lightning):
+        assert f"{fw.framework} jabara: restored tensors differ from the saved state: ['model/{weight}']" in str(
+            raised.value
+        )
+        flipped = fw.run("jabara").restored_state
+        assert (flipped.identical, flipped.differing) == (False, [f"model/{weight}"])
+        for name in ("original_a", "original_b"):
+            state = fw.run(name).restored_state
+            assert (state.identical, state.differing) == (True, [])
+            assert state.tensors == flipped.tensors > len(fw.run(name).optimizer_max_abs_err)
+    lossy = failed.hf.run(LOSSY[0]).restored_state
+    assert not lossy.identical and all(n.startswith("optimizer/") for n in lossy.differing)
+
+
 def inject_losses(
     monkeypatch: pytest.MonkeyPatch, hf: dict[str, dict[int, float]], lightning: dict[str, dict[int, float]]
 ) -> None:

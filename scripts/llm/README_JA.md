@@ -201,7 +201,8 @@ uv run python scripts/llm/resume/run_resume.py config/llm/resume/run_resume/smol
 - `runs`: 再開した実行ごとの `loss`（ステップ `from_step + 1` 以降に記録した損失。定義は `train.json` と同じ。NaN や
   無限大の損失もそのまま残し、JSON の定数 `NaN`、`Infinity`、`-Infinity` として書く。Python の `json` はこれを読み戻せる）、
   `batch_sha256`、`read_archives`（再開中に Jabara の読み込み処理が読んだすべてのアーカイブを段階自身が記録したもの。元の
-  ファイルからの再開では空）、`loaded_state_sha256`（読み込み後、学習開始時の状態）、`optimizer_max_abs_err`（読み込んだオプティマイザの
+  ファイルからの再開では空）、`loaded_state_sha256`（読み込み後、学習開始時の状態）、`restored_state`（その状態を、`original_a` が読み込む保存時の状態と
+  テンソルごとに比べた結果。比べた数 `tensors`、異なるテンソルの名前 `differing`、すべて一致したかを示す `identical`）、`optimizer_max_abs_err`（読み込んだオプティマイザの
   状態と `original_a` が読み込んだ状態との、ロールごとの最大絶対差）。
 - `diffs`: 各実行と `original_a` の比較（`max_abs` は再開後の各ステップの損失の差の絶対値の最大、`final_abs` は最後の
   ステップでの差、`identical_steps` は損失が一致したステップ数）。最後に、`loss_before` と `original_a` の損失をつないだものと
