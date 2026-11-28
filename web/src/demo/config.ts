@@ -10,11 +10,19 @@ export const PYODIDE_HOST = new URL(PYODIDE_BASE).host
 export const DOWNLOAD_MB = 12
 
 export const MIB = 2 ** 20
-/**
- * The largest `.safetensors` file the page reads. The wasm heap grows to about five times the file during a run
- * (measured, see the pull request), and a 32-bit wasm heap tops out at 2 GiB, so 64 MiB leaves a wide margin.
- */
+
+/** The largest `.safetensors` file the page reads. */
 export const MAX_FILE_BYTES = 64 * MIB
+
+/**
+ * The most values one tensor of a dropped file may hold. The wasm heap grows with the number of values in the
+ * largest tensor, whatever its dtype: with all five codecs, one tensor filling a 64 MiB file grew it to 1190 MiB as
+ * float32 and to 1948 MiB as float16, and one uint8 tensor of 16 MiB to 902 MiB. With no tensor above this cap, the
+ * largest heap measured for a 64 MiB file was 574 MiB, for two float64 tensors at the cap. Measured on a desktop in
+ * Chromium; the float32 and the 574 MiB figures were the same in Firefox and WebKit. Each of the three let one
+ * WebAssembly memory grow to 4 GiB.
+ */
+export const MAX_TENSOR_VALUES = 2 ** 22
 
 /** Below this many raw bytes a run repeats three times, so that the chart shows a spread; above it, once. */
 export const REPEAT_BELOW_BYTES = 16 * MIB

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CANDIDATES, MAX_FILE_BYTES } from '../src/demo/config'
+import { CANDIDATES, MAX_FILE_BYTES, MAX_TENSOR_VALUES } from '../src/demo/config'
 import { classify, isFatal, messageFor, type ErrorCode } from '../src/demo/errors'
 import { baseOf, environmentRows, type Manifest } from '../src/demo/page'
 import { roleFor, rolesFor } from '../src/demo/roles'
@@ -53,7 +53,26 @@ describe('size limit', () => {
 describe('safetensors header', () => {
   it('lists tensor names and skips __metadata__', () => {
     const { bytes, size } = safetensors({ __metadata__: { a: 'b' }, w: {}, 'x.exp_avg': {} })
-    expect(readHeader(bytes, size)).toEqual(['w', 'x.exp_avg'])
+    expect(readHeader(bytes, size)).toEqual([
+      { name: 'w', values: 0 },
+      { name: 'x.exp_avg', values: 0 },
+    ])
+  })
+  it('counts the values of each tensor from its shape', () => {
+    const { bytes, size } = safetensors({ w: { shape: [3, 4] }, s: { shape: [] } })
+    expect(readHeader(bytes, size)).toEqual([
+      { name: 'w', values: 12 },
+      { name: 's', values: 1 },
+    ])
+  })
+  it('refuses a file with a tensor over the limit from its header alone and accepts one at the limit', async () => {
+    const file = (values: number) => {
+      const { bytes } = safetensors({ small: { dtype: 'F32', shape: [2] }, big: { dtype: 'U8', shape: [values] } })
+      return Object.assign(new Blob([new Uint8Array(bytes)]), { name: 'big.safetensors' })
+    }
+    const over = await inspect(file(MAX_TENSOR_VALUES + 1))
+    expect(isError(over) && over.code).toBe('tensor-too-large')
+    expect(isError(await inspect(file(MAX_TENSOR_VALUES)))).toBe(false)
   })
   it.each([
     ['too short', new Uint8Array(3), 3],
@@ -116,7 +135,7 @@ describe('state machine', () => {
 })
 
 describe('messages', () => {
-  const codes: ErrorCode[] = ['unsupported-browser', 'offline', 'runtime-load', 'library-install', 'stalled', 'file-too-large', 'unreadable-file', 'not-safetensors', 'unsupported-dtype', 'out-of-memory', 'run-failed']
+  const codes: ErrorCode[] = ['unsupported-browser', 'offline', 'runtime-load', 'library-install', 'stalled', 'file-too-large', 'tensor-too-large', 'unreadable-file', 'not-safetensors', 'unsupported-dtype', 'out-of-memory', 'run-failed']
   it('has a title and something to do for every code', () => {
     for (const code of codes) {
       const m = messageFor({ code, detail: '' })

@@ -1,4 +1,4 @@
-import { MAX_FILE_BYTES } from './config'
+import { MAX_FILE_BYTES, MAX_TENSOR_VALUES } from './config'
 import type { DemoError } from './errors'
 import { rolesFor } from './roles'
 
@@ -12,12 +12,24 @@ const notSafetensors = (detail: string): DemoError => ({ code: 'not-safetensors'
 /** The most header bytes the page will parse; the reference implementation allows 100 MB, a checkpoint needs far less. */
 const MAX_HEADER_BYTES = 16 * 2 ** 20
 
+export interface Tensor {
+  name: string
+  /** The product of the shape, or 0 when the header gives no valid shape: the library refuses such a file. */
+  values: number
+}
+
+const valuesOf = (entry: unknown): number => {
+  const shape = (entry as { shape?: unknown } | null)?.shape
+  if (!Array.isArray(shape) || !shape.every((d) => Number.isSafeInteger(d) && d >= 0)) return 0
+  return shape.reduce((a: number, d: number) => a * d, 1)
+}
+
 /**
- * The tensor names in the header of a safetensors file: eight bytes of little-endian length, then that many bytes of
+ * The tensors in the header of a safetensors file: eight bytes of little-endian length, then that many bytes of
  * JSON. `head` holds the file's first bytes, at least the eight and the header when the file has that many. Returns
  * an error when the bytes cannot be a safetensors file. The library checks the rest when it reads the file.
  */
-export function readHeader(head: Uint8Array, size: number): string[] | DemoError {
+export function readHeader(head: Uint8Array, size: number): Tensor[] | DemoError {
   if (size < 8 || head.length < 8) return notSafetensors('shorter than the 8-byte header length')
   const length = new DataView(head.buffer, head.byteOffset, 8).getBigUint64(0, true)
   if (length > BigInt(Math.min(size - 8, MAX_HEADER_BYTES))) return notSafetensors('the header length does not fit the file')
@@ -30,7 +42,9 @@ export function readHeader(head: Uint8Array, size: number): string[] | DemoError
     return notSafetensors('the header is not JSON')
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return notSafetensors('the header is not a JSON object')
-  return Object.keys(parsed).filter((k) => k !== '__metadata__')
+  return Object.entries(parsed)
+    .filter(([k]) => k !== '__metadata__')
+    .map(([name, entry]) => ({ name, values: valuesOf(entry) }))
 }
 
 export interface Picked {
@@ -40,9 +54,9 @@ export interface Picked {
 }
 
 /**
- * Validate a file the visitor picked: size first, without reading it, then the header only. A read the browser
- * refuses, as for a dropped folder (`NotFoundError`) or a file changed since it was picked (`NotReadableError`),
- * becomes `unreadable-file`.
+ * Validate a file the visitor picked: size first, without reading it, then the header only, which must list no
+ * tensor of more than MAX_TENSOR_VALUES values. A read the browser refuses, as for a dropped folder (`NotFoundError`)
+ * or a file changed since it was picked (`NotReadableError`), becomes `unreadable-file`.
  */
 export async function inspect(file: Blob & { name: string }): Promise<Picked | DemoError> {
   const tooLarge = checkSize(file.size)
@@ -55,9 +69,11 @@ export async function inspect(file: Blob & { name: string }): Promise<Picked | D
   } catch (e) {
     return { code: 'unreadable-file', detail: e instanceof Error ? `${e.name}: ${e.message}` : String(e) }
   }
-  const names = readHeader(head, file.size)
-  if (!Array.isArray(names)) return names
-  return { name: file.name, size: file.size, roles: rolesFor(names) }
+  const tensors = readHeader(head, file.size)
+  if (!Array.isArray(tensors)) return tensors
+  const largest = tensors.reduce<Tensor | null>((a, t) => (a === null || t.values > a.values ? t : a), null)
+  if (largest && largest.values > MAX_TENSOR_VALUES) return { code: 'tensor-too-large', detail: `${largest.name}: ${largest.values.toLocaleString('en')} values` }
+  return { name: file.name, size: file.size, roles: rolesFor(tensors.map((t) => t.name)) }
 }
 
 export const isError = (v: Picked | DemoError): v is DemoError => 'code' in v

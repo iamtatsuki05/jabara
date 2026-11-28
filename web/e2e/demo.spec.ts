@@ -76,6 +76,16 @@ test('a file over the limit is refused before it is read', async ({ page }) => {
   await expect(page.locator('#file-error')).toContainText('larger than the demo accepts')
 })
 
+test('a file with a tensor over the cap is refused from its header', async ({ page }) => {
+  await page.goto('/demo/')
+  await page.getByLabel('Your own file').check()
+  const header = Buffer.from(JSON.stringify({ embed: { dtype: 'F16', shape: [32_000, 256], data_offsets: [0, 16_384_000] } }))
+  const length = Buffer.alloc(8)
+  length.writeBigUInt64LE(BigInt(header.length))
+  await page.locator('#file').setInputFiles({ name: 'embed.safetensors', mimeType: 'application/octet-stream', buffer: Buffer.concat([length, header]) })
+  await expect(page.locator('#file-error')).toContainText('holds more values than the demo accepts')
+})
+
 test('a file that is not safetensors is named as such', async ({ page }) => {
   await page.goto('/demo/')
   await page.getByLabel('Your own file').check()

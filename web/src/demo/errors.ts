@@ -1,4 +1,4 @@
-import { MAX_FILE_BYTES, MIB, PYODIDE_HOST } from './config'
+import { MAX_FILE_BYTES, MAX_TENSOR_VALUES, MIB, PYODIDE_HOST } from './config'
 
 /** Every way the demo can fail, each with a message that says what to do. */
 export type ErrorCode =
@@ -8,6 +8,7 @@ export type ErrorCode =
   | 'library-install'
   | 'stalled'
   | 'file-too-large'
+  | 'tensor-too-large'
   | 'unreadable-file'
   | 'not-safetensors'
   | 'unsupported-dtype'
@@ -73,6 +74,11 @@ export function messageFor(e: DemoError): Message {
       return {
         title: `This file is larger than the demo accepts (${limit}).`,
         hint: 'The file was not read. Pick a smaller one, or use the Python library on your own machine for a full checkpoint.',
+      }
+    case 'tensor-too-large':
+      return {
+        title: `A tensor in this file holds more values than the demo accepts (${MAX_TENSOR_VALUES.toLocaleString('en')}).`,
+        hint: 'Only the header was read. Pick a file with smaller tensors, or use the Python library on your own machine for a full checkpoint.',
       }
     case 'unreadable-file':
       return {

@@ -1,6 +1,6 @@
 import { parseBench, type BenchReport } from '../bench'
 import { fmtSeconds, renderReport } from '../results'
-import { CANDIDATES, DOWNLOAD_MB, MAX_FILE_BYTES, MIB, PYODIDE_HOST, PYODIDE_PACKAGES, PYODIDE_VERSION, TIMED_TICKS, UNAVAILABLE, type Group } from './config'
+import { CANDIDATES, DOWNLOAD_MB, MAX_FILE_BYTES, MAX_TENSOR_VALUES, MIB, PYODIDE_HOST, PYODIDE_PACKAGES, PYODIDE_VERSION, TIMED_TICKS, UNAVAILABLE, type Group } from './config'
 import { messageFor, type DemoError } from './errors'
 import { Runtime } from './client'
 import type { LoadStage } from './protocol'
@@ -323,11 +323,15 @@ export async function init(): Promise<void> {
 
   $('load-text').textContent =
     `Nothing is downloaded until you press the button. The load fetches about ${DOWNLOAD_MB} MB: the Python runtime and its packages from ${PYODIDE_HOST}, then the Jabara wheel from this site.`
-  $('drop-note').textContent = `Up to ${MAX_FILE_BYTES / MIB} MiB. The size is checked before the file is read. The file stays in this browser and is not uploaded.`
+  const cap = MAX_TENSOR_VALUES.toLocaleString('en')
+  $('drop-note').textContent =
+    `Up to ${MAX_FILE_BYTES / MIB} MiB, with at most ${cap} values in any one tensor (${(MAX_TENSOR_VALUES * 4) / MIB} MiB of float32). ` +
+    'The size is checked before the file is read, and the tensors from its header alone. The file stays in this browser and is not uploaded.'
   $('about').textContent =
     `The page calls jabara.bench.compare on the tensors you choose, one codec at a time, inside a Web Worker, with Pyodide ${PYODIDE_VERSION}. The sizes and the bit-exact flag are the library's own and do not depend on the device.`
   const limits = [
-    `A dropped file may be at most ${MAX_FILE_BYTES / MIB} MiB. The runtime holds the file several times over in WebAssembly memory.`,
+    `A dropped file may be at most ${MAX_FILE_BYTES / MIB} MiB, with at most ${cap} values in any one tensor. The memory a run takes grows with the largest tensor. ` +
+      'Within these limits, the largest WebAssembly heap measured was 574 MiB, for a 64 MiB file of two float64 tensors at the cap, in Chromium, Firefox, and WebKit on a desktop computer. Phones were not measured.',
     `${Object.keys(UNAVAILABLE).join(', ')} is not available: its package has no WebAssembly build, so the library skips it here.`,
     'One thread. The WebAssembly build cannot start a second one, so every run uses a single thread.',
     'Times come from this browser and device and are slower than native code; compare them with each other, not with other reports.',
