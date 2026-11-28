@@ -59,7 +59,7 @@ def smoke_config(out_dir: Path, **overrides: Any) -> VisionTrainConfig:
 def smoke_compare_config(trained: VisionTrainResult, out_dir: Path, zstd: str, **overrides: Any) -> CompareConfig:
     return load_cli_config(
         CompareConfig,
-        CONFIG / "compare/run_vision_compare/smoke_cpu.json",
+        CONFIG / "compare/run_compare/smoke_cpu.json",
         train_result=trained.config.out_dir / "train.json",
         out_dir=out_dir,
         zstd=zstd,
@@ -108,7 +108,7 @@ def test_every_train_config_validates(path: Path) -> None:
     cfg = load_cli_config(VisionTrainConfig, path)
     assert cfg.optimizer == "sgd" and cfg.steps % cfg.saves == 0
     assert path.stem == cfg.out_dir.name
-    compare = load_cli_config(CompareConfig, CONFIG / "compare/run_vision_compare" / path.name)
+    compare = load_cli_config(CompareConfig, CONFIG / "compare/run_compare" / path.name)
     assert compare.train_result == cfg.out_dir / "train.json" and compare.out_dir.name == path.stem
 
 

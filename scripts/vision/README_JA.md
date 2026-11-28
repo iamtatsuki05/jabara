@@ -2,7 +2,7 @@
 
 [English](README.md) / 日本語
 
-論文では、Jabara を小さな画像ネットワークにも使って見せる。`train/run_vision_train.py` は torchvision の `resnet18` を SGD とモーメンタムで学習し、LLM パイプラインと同じ配置でチェックポイントを保存する。`compare/run_vision_compare.py` は LLM パイプラインの比較段階（[`llm/compare`](../llm/README_JA.md)）そのもので、どちらの `train.json` でも読める点だけが違う。画像の数値は言語モデルの数値と同じコードで測る。どちらもリポジトリのルートで実行する。
+論文では、Jabara を小さな画像ネットワークにも使って見せる。`train/run_vision_train.py` は torchvision の `resnet18` を SGD とモーメンタムで学習し、LLM パイプラインと同じ配置でチェックポイントを保存する。比較段階は LLM パイプラインのもの（[`llm/compare/run_compare.py`](../llm/README_JA.md)）に画像用の設定を渡して実行する。言語モデルの実行との違いは三つで、どちらの `train.json` も読むこと、bfloat16 キャストが float32 の重みだけを対象にすること、画像の実行ではチェックポイントごとに `weight_parameters` を持つことである。画像の数値は言語モデルの数値と同じコードで測る。どちらもリポジトリのルートで実行する。
 
 | バリアント | デバイス | 内容 |
 |---|---|---|
@@ -11,14 +11,14 @@
 
 ```bash
 uv run python scripts/vision/train/run_vision_train.py config/vision/train/run_vision_train/smoke_cpu.json
-uv run python scripts/vision/compare/run_vision_compare.py config/vision/compare/run_vision_compare/smoke_cpu.json
+uv run python scripts/llm/compare/run_compare.py config/vision/compare/run_compare/smoke_cpu.json
 ```
 
 論文の実行（最初のコマンドが CIFAR-10（163 MB）をダウンロードして検査する）:
 
 ```bash
 uv run python scripts/vision/train/run_vision_train.py config/vision/train/run_vision_train/resnet18_cifar10_sgd.json
-uv run python scripts/vision/compare/run_vision_compare.py config/vision/compare/run_vision_compare/resnet18_cifar10_sgd.json
+uv run python scripts/llm/compare/run_compare.py config/vision/compare/run_compare/resnet18_cifar10_sgd.json
 ```
 
 比較段階には、LLM の README にあるとおり `zstd` コマンドラインツールが `PATH` に必要である。
@@ -72,8 +72,8 @@ for r in a b; do uv run python scripts/vision/train/run_vision_train.py config/v
 
 `train.json` の中身は、`config`、`expected_bit_reproducible`、`environment`、`run_key`、`torchvision_version`、`cudnn_conv_fp32_precision`、`data`、`parameters`（11,181,642 要素）、`loss` と `learning_rate`（ステップごとに 1 件。損失はそのステップの更新前）、`checkpoints`（各ファイルのサイズと SHA-256）である。
 
-## compare/run_vision_compare.py
+## 比較段階
 
-[LLM の比較段階](../llm/README_JA.md)そのものである。どちらの `train.json` も読み、`config/vision/compare/run_vision_compare/` の設定は LLM のものとパスだけが違う。セクション、`archive_checks`、`bf16_cast`、`tar_zstd`、`dtypes` の意味は LLM の README のとおりで、ロールは `weight` と `momentum` である。視覚モデルの実行では、各チェックポイントにフィールドを一つ加える。`weight_parameters` は、`quant8-linear/1` と `quant8-log/1`（`quant8`）の `weight` 行と bfloat16 キャスト（`bf16_cast`）の `max_abs_err` を、学習される 62 個のパラメータだけについて求めた値である（`tensors`、`elements` も持つ）。同じコード（量子化器を指定した `jabara.bench.compare` と `bf16_cast`）を、それらのテンソルだけに適用している。言語モデルの `compare.json` にこのフィールドはない。共有コードへのもう一つの変更として、bfloat16 キャストの対象を、`weight` のテンソルすべてから float32 の重みに改めた。
+画像用の比較スクリプトはない。[LLM の比較段階](../llm/README_JA.md)そのものを使う。どちらの `train.json` も読み、`config/vision/compare/run_compare/` の設定は LLM のものとパスだけが違う。セクション、`archive_checks`、`bf16_cast`、`tar_zstd`、`dtypes` の意味は LLM の README のとおりで、ロールは `weight` と `momentum` である。視覚モデルの実行では、各チェックポイントにフィールドを一つ加える。`weight_parameters` は、`quant8-linear/1` と `quant8-log/1`（`quant8`）の `weight` 行と bfloat16 キャスト（`bf16_cast`）の `max_abs_err` を、学習される 62 個のパラメータだけについて求めた値である（`tensors`、`elements` も持つ）。同じコード（量子化器を指定した `jabara.bench.compare` と `bf16_cast`）を、それらのテンソルだけに適用している。言語モデルの `compare.json` にこのフィールドはない。共有コードへのもう一つの変更として、bfloat16 キャストの対象を、`weight` のテンソルすべてから float32 の重みに改めた。
 
 `tar | zstd` のベースラインは、`model.safetensors` と `optimizer.pt` を更新時刻・所有者・グループを 0 に正規化して tar にまとめ、`zstd` コマンドでレベル 3 と 19、`-T<threads>` を付けて圧縮したものである。チェックポイントのバイト列が同じなら、何度実行しても同じサイズになる。

@@ -2,7 +2,7 @@
 
 English / [日本語](README_JA.md)
 
-The paper also shows Jabara on a small vision network. `train/run_vision_train.py` trains torchvision's `resnet18` with SGD and momentum and saves checkpoints in the layout of the LLM pipeline. `compare/run_vision_compare.py` is the LLM pipeline's compare stage ([`llm/compare`](../llm/README.md#comparerun_comparepy)), unchanged apart from reading either kind of `train.json`: the vision numbers come from the same code as the language-model numbers. Run both from the repository root.
+The paper also shows Jabara on a small vision network. `train/run_vision_train.py` trains torchvision's `resnet18` with SGD and momentum and saves checkpoints in the layout of the LLM pipeline. The compare stage is the LLM pipeline's, [`llm/compare/run_compare.py`](../llm/README.md#comparerun_comparepy), run with a vision config. It differs from the language-model run in three ways: it reads either kind of `train.json`, its bfloat16 cast takes the float32 weights only, and each checkpoint of a vision run carries `weight_parameters`. The vision numbers come from the same code as the language-model numbers. Run both from the repository root.
 
 | variant | device | what it is |
 |---|---|---|
@@ -11,14 +11,14 @@ The paper also shows Jabara on a small vision network. `train/run_vision_train.p
 
 ```bash
 uv run python scripts/vision/train/run_vision_train.py config/vision/train/run_vision_train/smoke_cpu.json
-uv run python scripts/vision/compare/run_vision_compare.py config/vision/compare/run_vision_compare/smoke_cpu.json
+uv run python scripts/llm/compare/run_compare.py config/vision/compare/run_compare/smoke_cpu.json
 ```
 
 The paper chain (the first command downloads and checks CIFAR-10, 163 MB):
 
 ```bash
 uv run python scripts/vision/train/run_vision_train.py config/vision/train/run_vision_train/resnet18_cifar10_sgd.json
-uv run python scripts/vision/compare/run_vision_compare.py config/vision/compare/run_vision_compare/resnet18_cifar10_sgd.json
+uv run python scripts/llm/compare/run_compare.py config/vision/compare/run_compare/resnet18_cifar10_sgd.json
 ```
 
 The compare stage needs the `zstd` command line tool on `PATH`, as described in the LLM README.
@@ -72,8 +72,8 @@ The run is skipped, and `train.json` is deleted before a rerun, by the rules in 
 
 `train.json` holds `config`, `expected_bit_reproducible`, `environment`, `run_key`, `torchvision_version`, `cudnn_conv_fp32_precision`, `data`, `parameters` (11,181,642 elements), `loss` and `learning_rate` (one entry per step; the loss is before that step's update), and `checkpoints` (each file's size and SHA-256).
 
-## compare/run_vision_compare.py
+## Compare stage
 
-It is [the LLM compare stage](../llm/README.md#comparerun_comparepy). It reads either kind of `train.json`, and the configs under `config/vision/compare/run_vision_compare/` differ from the LLM ones only in the paths. Its sections, `archive_checks`, `bf16_cast`, `tar_zstd`, and `dtypes` mean what the LLM README says, with roles `weight` and `momentum`. For a vision run it adds one field to each checkpoint, `weight_parameters`: the `max_abs_err` of the `weight` rows of `quant8-linear/1` and `quant8-log/1` (`quant8`) and of the bfloat16 cast (`bf16_cast`) over the 62 trained parameters only (`tensors`, `elements`). The same code computes them on those tensors alone: `jabara.bench.compare` with the quantizers, and `bf16_cast`. A language-model `compare.json` has no such field. One change was made to the shared code before that: the bfloat16 cast takes the float32 weights, where it took every `weight` tensor.
+There is no vision compare script. [The LLM compare stage](../llm/README.md#comparerun_comparepy). It reads either kind of `train.json`, and the configs under `config/vision/compare/run_compare/` differ from the LLM ones only in the paths. Its sections, `archive_checks`, `bf16_cast`, `tar_zstd`, and `dtypes` mean what the LLM README says, with roles `weight` and `momentum`. For a vision run it adds one field to each checkpoint, `weight_parameters`: the `max_abs_err` of the `weight` rows of `quant8-linear/1` and `quant8-log/1` (`quant8`) and of the bfloat16 cast (`bf16_cast`) over the 62 trained parameters only (`tensors`, `elements`). The same code computes them on those tensors alone: `jabara.bench.compare` with the quantizers, and `bf16_cast`. A language-model `compare.json` has no such field. One change was made to the shared code before that: the bfloat16 cast takes the float32 weights, where it took every `weight` tensor.
 
 The `tar | zstd` baseline is a tar of `model.safetensors` and `optimizer.pt` with modification time, owner, and group zeroed, compressed by the `zstd` command at levels 3 and 19 with `-T<threads>`; two runs on identical checkpoint bytes report the same sizes.
