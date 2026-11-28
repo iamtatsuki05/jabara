@@ -58,7 +58,7 @@ def main() -> None:
         "quant8-linear/1": UniformAssigner(CodecChoice(codec_id="quant8-linear/1")),
         "quant8-log/1": UniformAssigner(CodecChoice(codec_id="quant8-log/1")),
     }
-    report = compare(records, candidates, base=base_records, threads=1, repeats=5)
+    report = compare(records, candidates, base=base_records, threads=1, repeats=9)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(report.model_dump_json(indent=2) + "\n")
 

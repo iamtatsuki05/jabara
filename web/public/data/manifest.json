@@ -4,7 +4,7 @@
       "file": "bench-synthetic.json",
       "title": "Synthetic checkpoint",
       "synthetic": true,
-      "note": "Seeded random tensors shaped like a small model and its AdamW state, produced by web/scripts/make_synthetic_report.py. Not a trained checkpoint."
+      "note": "Seeded random tensors shaped like a small model and its AdamW state, produced by web/scripts/make_synthetic_report.py. Not a trained checkpoint. The Adam moments of the base are drawn independently, so the delta rows of adam_m and adam_v code noise against unrelated noise."
     }
   ]
 }
