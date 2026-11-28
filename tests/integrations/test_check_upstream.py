@@ -590,3 +590,56 @@ def test_http_client_would_echo_a_token_with_a_line_break_so_it_never_gets_that_
     with pytest.raises(cu.FetchError) as raised:
         cu.fetch("https://api.github.com/repos/o/r/tags")
     assert "zq9" not in "".join(traceback.format_exception(raised.value))
+
+
+def test_every_entry_is_fetched_and_compared_and_a_match_exits_zero(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    commit = "1" * 40
+    upstream = {"a.py": b"a = 1\n", "b.py": b"b = 2\n", "c.py": b"c = 3\n"}
+    tags = {"a.py": "v1", "b.py": "v2", "c.py": None}  # c.py's repository has no tags
+    entries = [
+        {
+            "script": name,
+            "repository": f"o/{name[0]}",
+            "path": f"src/{name}",
+            "tag": tags[name],
+            "commit": commit,
+            "sha256": hashlib.sha256(body).hexdigest(),
+        }
+        for name, body in upstream.items()
+    ]
+    for name, body in upstream.items():
+        (tmp_path / name).write_bytes(b"# >>> jabara: extra\n# <<< jabara\n" + body)
+    (tmp_path / "upstream.json").write_text(json.dumps({"scripts": entries}))
+    urls: list[str] = []
+
+    def answer(request: urllib.request.Request) -> bytes:
+        urls.append(request.full_url)
+        if "raw." in request.full_url:
+            return upstream[request.full_url.rsplit("/", 1)[1]]
+        return b"[]" if "/tags" in request.full_url else json.dumps({"sha": commit}).encode()
+
+    monkeypatch.setattr(cu, "_open", answer)
+    out, err = io.StringIO(), io.StringIO()
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", err)
+
+    assert cu.main(["--fetch", f"--manifest={tmp_path / 'upstream.json'}"]) == 0
+    assert err.getvalue() == ""
+    assert out.getvalue().splitlines() == [
+        "ok a.py: o/a@v1:src/a.py plus 1 jabara blocks",
+        "  line 1: extra",
+        "ok b.py: o/b@v2:src/b.py plus 1 jabara blocks",
+        "  line 1: extra",
+        f"ok c.py: o/c@{commit[:12]}:src/c.py plus 1 jabara blocks",
+        "  line 1: extra",
+    ]
+    assert urls == [
+        f"https://raw.githubusercontent.com/o/a/{commit}/src/a.py",
+        "https://api.github.com/repos/o/a/commits/v1",
+        f"https://raw.githubusercontent.com/o/b/{commit}/src/b.py",
+        "https://api.github.com/repos/o/b/commits/v2",
+        f"https://raw.githubusercontent.com/o/c/{commit}/src/c.py",
+        "https://api.github.com/repos/o/c/tags?per_page=1",
+    ]
