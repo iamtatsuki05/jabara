@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, RoleAssigner, UniformAssigner
 from jabara.bench import WARMUP_PASSES, BenchReport, BenchRow, candidates_for, compare
@@ -68,6 +68,27 @@ class RandomizesTheLowBit(Codec):
 
     def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
         return bytes(payload)
+
+
+@register_codec
+class TagsItsPayload(Codec):
+    """Lossless; the payload starts with the codec's own `tag`, and decoding a payload with another tag raises."""
+
+    id = "test-tagged/1"
+    lossless = True
+
+    class Params(BaseModel, frozen=True, extra="forbid"):
+        tag: int = 0
+
+    params: Params
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        return bytes([self.params.tag]) + bytes(data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        if payload[0] != self.params.tag:
+            raise RuntimeError(f"tag {self.params.tag} decoded a payload tagged {payload[0]}")
+        return bytes(payload[1:])
 
 
 def uniform(codec_id: str) -> Assigner:
@@ -463,3 +484,11 @@ def test_a_lossy_codec_with_a_random_encode_still_decodes(threads: int) -> None:
     assert row.decode_error is None
     assert row.decode_seconds_all is not None and len(row.decode_seconds_all) == 3
     assert row.max_abs_err is not None and row.max_abs_err > 0
+
+
+@pytest.mark.parametrize("threads", [1, 2])
+def test_each_candidate_decodes_its_own_payloads_even_with_one_codec_id(threads: int) -> None:
+    cands = {f"tag{t}": UniformAssigner(CodecChoice(codec_id="test-tagged/1", params={"tag": t})) for t in (1, 2, 3)}
+    report = compare(one_chunk(), cands, threads=threads, repeats=3)
+    assert [r.candidate for r in report.rows] == list(cands)
+    assert all(r.decode_error is None and r.bit_exact for r in report.rows)
