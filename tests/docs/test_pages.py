@@ -3,7 +3,7 @@
 Shell examples are `console` blocks: each `$` line of a page runs, in page order, in one temporary directory that
 holds the scripts of docs/_snippets/ and the checkpoint that make_checkpoint.py writes; the lines after a command are
 its expected output, where `...` matches any text. Python examples on pages run in the Sphinx doctest build, so a
-page may not hold a plain Python block. The Python blocks of README.md run here.
+page may not hold a plain Python block. The Python blocks of README.md and README_JA.md run here.
 """
 
 from __future__ import annotations
@@ -27,8 +27,14 @@ from jabara.codecs import codec_ids, get_codec
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
 SNIPPETS = DOCS / "_snippets"
-PAGES = sorted(p for p in DOCS.rglob("*.md") if not p.relative_to(DOCS).parts[0].startswith("_"))
-USER_PAGES = [ROOT / "README.md", *(p for p in PAGES if p != DOCS / "README.md")]
+# The Japanese tree (docs/ja/) is checked against these pages by test_translation.py.
+PAGES = sorted(
+    p
+    for p in DOCS.rglob("*.md")
+    if not p.relative_to(DOCS).parts[0].startswith("_") and p.relative_to(DOCS).parts[0] != "ja"
+)
+READMES = [ROOT / "README.md", ROOT / "README_JA.md"]
+USER_PAGES = [*READMES, *(p for p in PAGES if p != DOCS / "README.md")]
 FENCE = re.compile(r"^(`{3,})[ \t]*(\{[\w-]+\}|[\w-]*)[^\n]*\n(.*?)^\1[ \t]*$", re.MULTILINE | re.DOTALL)
 NOT_RUN = ("git clone ", "cd jabara", "pip install ", "uv pip install ", "uv sync ", "python -m venv ", "source ")
 INSTALL_EXTRAS = set(metadata.metadata("jabara").get_all("Provides-Extra") or [])
@@ -110,11 +116,11 @@ def name(page: Path) -> str:
     return str(page.relative_to(ROOT))
 
 
-@pytest.mark.parametrize("page", PAGES + [ROOT / "README.md"], ids=name)
+@pytest.mark.parametrize("page", PAGES + READMES, ids=name)
 def test_no_unchecked_code_block(page: Path) -> None:
     allowed = {"console", "text", "json", "{testcode}", "{testoutput}", "{testsetup}", "{literalinclude}"}
     allowed |= {"{toctree}", "{include}", "{eval-rst}"}
-    if page == ROOT / "README.md":
+    if page in READMES:
         # GitHub renders the README, so it holds plain fences only; the Python blocks run in test_readme_python_runs.
         allowed = {"console", "text", "python"}
     langs = {lang for lang, _ in blocks(page)}
@@ -170,11 +176,11 @@ def page_scripts(page: Path) -> list[Path]:
 @pytest.mark.parametrize("page", [p for p in USER_PAGES if commands(p)], ids=name)
 def test_console_blocks_run(page: Path, tmp_path: Path) -> None:
     # The stated start is an empty directory with the scripts that the page itself shows or links. The top-level
-    # README works on a checkpoint that the reader has, so only it starts with one.
+    # READMEs work on a checkpoint that the reader has, so only they start with one.
     for script in page_scripts(page):
         shutil.copy(script, tmp_path)
     steps = [(c, out) for c, out in commands(page) if not c.startswith(NOT_RUN)]
-    if page == ROOT / "README.md":
+    if page in READMES:
         shutil.copy(SNIPPETS / "make_checkpoint.py", tmp_path)
         _run("python make_checkpoint.py", tmp_path)
     for command, shown in steps:
@@ -188,7 +194,7 @@ def test_console_blocks_run(page: Path, tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "page", [p for p in USER_PAGES[1:] if "make_checkpoint.py" in p.read_text(encoding="utf-8")], ids=name
+    "page", [p for p in USER_PAGES[len(READMES) :] if "make_checkpoint.py" in p.read_text(encoding="utf-8")], ids=name
 )
 def test_a_page_that_uses_the_checkpoint_says_how_to_start(page: Path) -> None:
     # Every example of such a page runs from an empty directory, so the page has to tell the reader to create the
@@ -267,8 +273,9 @@ def test_install_from_the_clone_needs_a_virtual_environment(page: Path) -> None:
             assert "cd jabara" in lines[:i], line
 
 
-def test_readme_relative_links_exist() -> None:
-    text = (ROOT / "README.md").read_text(encoding="utf-8")
+@pytest.mark.parametrize("readme", READMES, ids=name)
+def test_readme_relative_links_exist(readme: Path) -> None:
+    text = readme.read_text(encoding="utf-8")
     targets = re.findall(r"\]\(([^)\s]+)\)", re.sub(FENCE, "", text))
     assert targets
     for target in targets:
@@ -277,7 +284,7 @@ def test_readme_relative_links_exist() -> None:
         path = target.split("#")[0]
         if path.startswith("docs/") and path.endswith(".html"):  # a page of the built site
             path = path.removesuffix(".html") + ".md"
-        assert (ROOT / path).is_file(), f"README.md links to {target}, which does not exist"
+        assert (ROOT / path).is_file(), f"{readme.name} links to {target}, which does not exist"
         assert not path.startswith("docs/_"), target
 
 
@@ -291,9 +298,9 @@ def test_github_readers_can_reach_the_tutorial_script() -> None:
     assert (ROOT / link.group(1)).is_file()
 
 
-def test_readme_gives_the_site_build_command() -> None:
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert "sphinx-build -W --keep-going -b html docs docs/_build/html" in readme
+@pytest.mark.parametrize("readme", READMES, ids=name)
+def test_readme_gives_the_site_build_command(readme: Path) -> None:
+    assert "sphinx-build -W --keep-going -b html docs docs/_build/html" in readme.read_text(encoding="utf-8")
 
 
 def test_build_commands_run_in_ci() -> None:
@@ -305,8 +312,9 @@ def test_build_commands_run_in_ci() -> None:
         assert f"run: {command}\n" in workflow, f"docs/README.md shows {command!r}, which the docs job does not run"
 
 
-def test_readme_python_runs(tmp_path: Path) -> None:
-    code = [body for lang, body in blocks(ROOT / "README.md") if lang == "python"]
+@pytest.mark.parametrize("readme", READMES, ids=name)
+def test_readme_python_runs(readme: Path, tmp_path: Path) -> None:
+    code = [body for lang, body in blocks(readme) if lang == "python"]
     assert code
     for source in code:
         result = subprocess.run(
@@ -315,11 +323,16 @@ def test_readme_python_runs(tmp_path: Path) -> None:
         assert result.returncode == 0, result.stderr
 
 
-def test_readme_codec_table_matches_the_registry() -> None:
-    table = re.compile(r"^\| `([^`]+)` \| (lossless|lossy) \| (yes|no) \|$", re.MULTILINE)
-    rows = table.findall((ROOT / "README.md").read_text(encoding="utf-8"))
+@pytest.mark.parametrize("readme", READMES, ids=name)
+def test_readme_codec_table_matches_the_registry(readme: Path) -> None:
+    # The table is in the README's language: lossless or lossy, and whether the codec needs a base.
+    lossless, lossy, yes, no = {
+        "README.md": ("lossless", "lossy", "yes", "no"),
+        "README_JA.md": ("可逆", "非可逆", "はい", "いいえ"),
+    }[readme.name]
+    table = re.compile(rf"^\| `([^`]+)` \| ({lossless}|{lossy}) \| ({yes}|{no}) \|$", re.MULTILINE)
+    rows = table.findall(readme.read_text(encoding="utf-8"))
     expected = [
-        (i, "lossless" if get_codec(i).lossless else "lossy", "yes" if get_codec(i).needs_ref else "no")
-        for i in BUILT_IN
+        (i, lossless if get_codec(i).lossless else lossy, yes if get_codec(i).needs_ref else no) for i in BUILT_IN
     ]
     assert rows == expected

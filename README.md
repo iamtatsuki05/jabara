@@ -1,5 +1,7 @@
 # Jabara
 
+English / [日本語](README_JA.md)
+
 Jabara compresses training checkpoints: model weights and optimizer state. Lossless coders, differences against an earlier checkpoint, and quantizers all implement one codec interface. By default it restores every tensor bit for bit, checks a CRC-32 on every read, and writes an archive with a lossy codec only when you opt in.
 
 ## Install
@@ -76,7 +78,7 @@ Each extension point is an abstract base class. To extend Jabara, subclass one o
 
 ## Documentation
 
-The documentation is a Sphinx site. Its pages use MyST directives that GitHub shows as raw text, so read them on the built site. Until the site is deployed, build it from the clone with `uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html` and open `docs/_build/html/index.html`. The links below point to the pages of that site, and [docs/README.md](docs/README.md) states the address they assume.
+The documentation is a Sphinx site. Its pages use MyST directives that GitHub shows as raw text, so read them on the built site. Until the site is deployed, build it from the clone with `uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html` and open `docs/_build/html/index.html`. Build the Japanese site into the same folder with `uv run --group docs sphinx-build -W --keep-going -b html docs/ja docs/_build/html/ja`, and open `docs/_build/html/ja/index.html`. The links below point to the pages of the English site, and [docs/README.md](docs/README.md) states the address they assume.
 
 - [Installation](docs/getting-started/installation.html) and the [tutorial](docs/getting-started/tutorial.html)
 - [Command line reference](docs/reference/cli.html)

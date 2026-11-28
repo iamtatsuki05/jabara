@@ -1,0 +1,13 @@
+# Overrides one string of Sphinx's own Japanese catalog. Its "alias of" has no space after the role, and
+# reStructuredText ends an inline role only before a space or punctuation, so the API reference failed with
+# "Inline interpreted text or phrase reference start-string without end-string".
+msgid ""
+msgstr ""
+"Language: ja\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#, python-format
+msgid "alias of %s"
+msgstr "%s の別名です。"

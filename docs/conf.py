@@ -50,8 +50,9 @@ os.chdir(_docs_cwd)
 _docs_tmp.cleanup()
 """
 
-# _generated holds fragments that pages include; README.md is the maintainers' note.
-exclude_patterns = ["_build", "_generated", "README.md"]
+# _generated holds fragments that pages include; README.md is the maintainers' note; ja/ is the Japanese tree, which
+# ja/conf.py builds into ja/ of this site.
+exclude_patterns = ["_build", "_generated", "_templates", "ja", "README.md"]
 
 html_theme = "furo"
 html_title = "Jabara"
@@ -59,4 +60,17 @@ html_theme_options = {
     "source_repository": "https://github.com/iamtatsuki05/jabara",
     "source_branch": "main",
     "source_directory": "docs/",
+}
+
+# A link on every page to the same page of the Japanese site, which is built into ja/ of this site (docs/ja/conf.py).
+templates_path = ["_templates"]
+html_sidebars = {
+    "**": [
+        "sidebar/brand.html",
+        "sidebar/search.html",
+        "sidebar/scroll-start.html",
+        "sidebar/navigation.html",
+        "language-switch.html",
+        "sidebar/scroll-end.html",
+    ],
 }
