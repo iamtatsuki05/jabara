@@ -24,7 +24,6 @@ from jabara.errors import (
 from jabara.schemas import MuonSchema, OptimizerSchema, WeightsSchema
 from jabara.torch import load_state, save_state
 from tests.jabara.statecmp import assert_same_state
-from tests.jabara.test_container import ToyXorDelta  # noqa: F401  (registers toy-xor/1)
 
 HAS_MUON = hasattr(torch.optim, "Muon")
 
@@ -196,8 +195,7 @@ def test_model_state_dict_saves_without_a_cast(tmp_path: Path) -> None:
     assert_same_state(out, state)
 
 
-# The delta codecs are in a later pull request; the archive layer is exercised with the test-only xor codec.
-DELTA = UniformAssigner(CodecChoice(codec_id="toy-xor/1", fallback=CodecChoice(codec_id="zstd/1")))
+DELTA = UniformAssigner(CodecChoice(codec_id="xor-delta/1"))
 
 
 def adamw_pair() -> tuple[dict[str, Any], dict[str, Any]]:
@@ -217,7 +215,7 @@ def test_delta_state_round_trips_through_base(tmp_path: Path) -> None:
     with Archive.open(tmp_path / "new.jbr") as ar:
         codecs = {t.meta.name: t.codec for t in ar.stats()}
         assert ar.index.base is not None and ar.index.base.name == "old.jbr"
-    assert set(codecs.values()) == {"toy-xor/1"}
+    assert set(codecs.values()) == {"xor-delta/1"}
 
 
 def test_delta_state_needs_the_right_base(tmp_path: Path) -> None:

@@ -9,14 +9,14 @@ from safetensors.torch import load_file, save_file
 
 from jabara.assign import CodecChoice, UniformAssigner
 from jabara.codecs import Codec, register_codec
-from jabara.container import write_archive
-from jabara.errors import ArchiveFormatError, ChecksumError, JabaraError
+from jabara.container import Archive, write_archive
+from jabara.errors import ArchiveFormatError, BaseMismatchError, ChecksumError, JabaraError, MissingBaseError
 from jabara.files import compress_dir, compress_file, decompress_dir, decompress_file, export_weights, load_records
 from jabara.schemas import WeightsSchema
 from jabara.torch import save_state
 from jabara.types import TensorMeta, TensorRecord
 from tests.jabara.statecmp import assert_same_state
-from tests.jabara.test_torch import stepped
+from tests.jabara.test_torch import adamw_pair, stepped
 
 
 def sha(p: Path) -> str:
@@ -315,3 +315,88 @@ def test_export_weights_of_an_archive_without_weights_is_refused(tmp_path: Path)
     save_state({"w": torch.ones(2)}, tmp_path / "o.jbr")  # optimizer roles: nothing is a weight
     with pytest.raises(ArchiveFormatError, match="weight"):
         export_weights(tmp_path / "o.jbr", tmp_path / "w.safetensors")
+
+
+def two_checkpoints(tmp_path: Path) -> tuple[Path, Path]:
+    """step1/model.safetensors compressed to a full archive, and step2/model.safetensors, the next checkpoint."""
+    g = torch.Generator().manual_seed(0)
+    w = torch.randn(64, 32, generator=g)
+    b = torch.randn(64, generator=g).to(torch.bfloat16)
+    old = {"w": w, "b": b, "steps": torch.arange(4), "reshaped": torch.randn(4, 4, generator=g)}
+    new = {
+        "w": w + 1e-3 * torch.randn(64, 32, generator=g),
+        "b": (b.float() + 1e-2).to(torch.bfloat16),
+        "steps": torch.arange(4) + 1,
+        "reshaped": torch.randn(2, 8, generator=g),
+        "added": torch.randn(8, generator=g),
+    }
+    for step, tensors in (("step1", old), ("step2", new)):
+        (tmp_path / step).mkdir()
+        save_file(tensors, str(tmp_path / step / "model.safetensors"))
+    compress_file(tmp_path / "step1" / "model.safetensors")
+    return tmp_path / "step1" / "model.safetensors.jbr", tmp_path / "step2" / "model.safetensors"
+
+
+def test_safetensors_delta_round_trips_through_its_base(tmp_path: Path) -> None:
+    base, src = two_checkpoints(tmp_path)
+    digest = sha(src)
+    compress_file(src, base=base)
+    with Archive.open(src.parent / "model.safetensors.jbr") as archive:
+        assert archive.index.base is not None and archive.index.base.name == base.name
+    assert decompress_file(src.parent / "model.safetensors.jbr", base=base) == src
+    assert sha(src) == digest and base.exists()
+
+
+def test_torch_delta_round_trips_through_its_base(tmp_path: Path) -> None:
+    old, new = adamw_pair()
+    torch.save(old, tmp_path / "old.pt")
+    torch.save(new, tmp_path / "optimizer.pt")
+    compress_file(tmp_path / "old.pt")
+    compress_file(tmp_path / "optimizer.pt", base=tmp_path / "old.pt.jbr")
+    decompress_file(tmp_path / "optimizer.pt.jbr", base=tmp_path / "old.pt.jbr")
+    assert_same_state(torch.load(tmp_path / "optimizer.pt", weights_only=True), new)
+
+
+def test_default_delta_choice_falls_back_where_the_base_has_no_match(tmp_path: Path) -> None:
+    base, src = two_checkpoints(tmp_path)
+    compress_file(src, base=base)
+    with Archive.open(src.parent / "model.safetensors.jbr") as archive:
+        codecs = {s.meta.name: s.codec for s in archive.stats()}
+    assert codecs == {
+        "w": "xor-delta/1",
+        "b": "xor-delta/1",
+        "steps": "zstd/1",  # not a float tensor
+        "reshaped": "bytegroup-zstd/1",  # the base tensor has another shape
+        "added": "bytegroup-zstd/1",  # not in the base
+    }
+
+
+def test_delta_archive_is_kept_when_its_base_is_missing_or_wrong(tmp_path: Path) -> None:
+    base, src = two_checkpoints(tmp_path)
+    compress_file(src, base=base)
+    archive = src.parent / "model.safetensors.jbr"
+    write_safetensors_file(tmp_path / "other.safetensors")
+    compress_file(tmp_path / "other.safetensors")
+    before = sha(archive)
+    with pytest.raises(MissingBaseError):
+        decompress_file(archive)
+    with pytest.raises(BaseMismatchError):
+        decompress_file(archive, base=tmp_path / "other.safetensors.jbr")
+    with pytest.raises(FileNotFoundError):
+        decompress_file(archive, base=tmp_path / "absent.jbr")
+    assert sha(archive) == before and [p.name for p in src.parent.iterdir()] == ["model.safetensors.jbr"]
+
+
+def test_source_is_kept_when_the_base_is_missing_or_a_delta_archive(tmp_path: Path) -> None:
+    base, src = two_checkpoints(tmp_path)
+    compress_file(src, base=base)
+    delta = src.parent / "model.safetensors.jbr"
+    (tmp_path / "step3").mkdir()
+    nxt = tmp_path / "step3" / "model.safetensors"
+    write_safetensors_file(nxt)
+    before = sha(nxt)
+    with pytest.raises(FileNotFoundError):
+        compress_file(nxt, base=tmp_path / "absent.jbr")
+    with pytest.raises(BaseMismatchError):
+        compress_file(nxt, base=delta)  # a delta always refers to a full archive, never to another delta
+    assert sha(nxt) == before and [p.name for p in nxt.parent.iterdir()] == ["model.safetensors"]
