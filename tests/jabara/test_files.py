@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
@@ -9,6 +10,7 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 
+import jabara._durable
 from jabara.assign import CodecChoice, UniformAssigner
 from jabara.codecs import Codec, register_codec
 from jabara.container import Archive, write_archive
@@ -53,6 +55,7 @@ def test_safetensors_restores_identical_bytes(tmp_path: Path) -> None:
     info = compress_file(src)
     archive = tmp_path / "model.safetensors.jbr"
     assert archive.exists() and not src.exists() and info.raw_bytes > 0
+    assert info.path == str(archive)
     assert decompress_file(archive) == src
     assert sha(src) == digest and not archive.exists()
 
@@ -132,6 +135,63 @@ def test_archive_that_does_not_decode_to_the_source_leaves_the_source_and_no_arc
         compress_file(src, assign=UniformAssigner(CodecChoice(codec_id=WrongDecode.id)))
     assert src.read_bytes() == before
     assert [p.name for p in tmp_path.iterdir()] == ["model.safetensors"]
+
+
+INTERRUPTS = [RuntimeError, KeyboardInterrupt, SystemExit]
+
+
+def raise_after_rename(monkeypatch: pytest.MonkeyPatch, interrupt: type, to: Callable[[str], bool]) -> list[str]:
+    """Make the first `_durable.replace` whose destination matches `to` rename and then raise `interrupt`."""
+    real_replace = jabara._durable.replace
+    raised: list[str] = []
+
+    def interrupted(tmp: str, final: str) -> None:
+        real_replace(tmp, final)
+        if not raised and to(os.fspath(final)):
+            raised.append(os.fspath(final))
+            raise interrupt
+
+    monkeypatch.setattr(jabara._durable, "replace", interrupted)
+    return raised
+
+
+@pytest.mark.parametrize("interrupt", INTERRUPTS)
+@pytest.mark.parametrize("name", ["model.safetensors", "optimizer.pt"])
+def test_interrupt_after_the_archive_writer_renames_leaves_only_the_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, interrupt: type
+) -> None:
+    src = tmp_path / name
+    if name == "optimizer.pt":
+        torch.save(adamw_pair()[1]["optimizer"], src)
+    else:
+        write_safetensors_file(src)
+    before = src.read_bytes()
+    raised = raise_after_rename(monkeypatch, interrupt, lambda final: True)
+    with pytest.raises(interrupt):
+        compress_file(src)
+    assert raised
+    assert [p.name for p in tmp_path.iterdir()] == [name]
+    assert src.read_bytes() == before
+
+
+@pytest.mark.parametrize("interrupt", INTERRUPTS)
+@pytest.mark.parametrize("failing", ["model.safetensors", "optimizer.pt"])
+def test_directory_interrupted_once_an_archive_has_its_name_removes_only_the_archives_it_wrote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str, interrupt: type
+) -> None:
+    write_safetensors_file(tmp_path / "model.safetensors")
+    torch.save(adamw_pair()[1]["optimizer"], tmp_path / "optimizer.pt")
+    (tmp_path / "trainer_state.json").write_text('{"step": 3}')
+    # An archive this call does not replace may be the only copy of older tensors, so a failure must keep it.
+    (tmp_path / "optimizer.pt.jbr").write_bytes(b"older")
+    before = {p.name: sha(p) for p in tmp_path.iterdir()}
+    raised = raise_after_rename(monkeypatch, interrupt, lambda final: final == str(tmp_path / f"{failing}.jbr"))
+    with pytest.raises(interrupt):
+        compress_dir(tmp_path)
+    assert raised
+    if failing == "optimizer.pt":  # replaced by this call, so removed with the call's other archives
+        del before["optimizer.pt.jbr"]
+    assert {p.name: sha(p) for p in tmp_path.iterdir()} == before
 
 
 def test_unrecognised_file_is_refused_and_untouched(tmp_path: Path) -> None:
