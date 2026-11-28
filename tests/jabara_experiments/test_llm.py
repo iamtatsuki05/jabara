@@ -14,7 +14,7 @@ import torch
 from jabara.bench import BenchReport, candidates_for
 from jabara.bench import compare as bench_compare
 from jabara.files import load_records
-from jabara_experiments.common.results import read_result
+from jabara_experiments.common.results import StaleResultError, read_result, sha256_file
 from jabara_experiments.llm import compare
 from jabara_experiments.llm.compare import (
     QUANTIZERS,
@@ -32,7 +32,6 @@ from jabara_experiments.llm.train import (
     build_optimizers,
     checkpoint_dir,
     run_train,
-    sha256_file,
 )
 
 from .conftest import REPO, make_train_config
@@ -284,6 +283,46 @@ def test_compare_refuses_a_checkpoint_changed_after_training(
     with pytest.raises(RuntimeError, match="SHA-256 differs"):
         run_compare(compare_config(trained, tmp_path, zstd_cli, repeats=1))
     assert not (tmp_path / "compare.json").exists()
+
+
+def test_a_result_whose_inputs_changed_is_refused_on_read(
+    train_config: TrainConfig, zstd_cli: str, builtin_codecs: None, tmp_path: Path
+) -> None:
+    trained = run_train(train_config)
+    run_compare(compare_config(trained, tmp_path, zstd_cli, repeats=1))
+    run_train(train_config.model_copy(update={"lr": 2e-3}))
+    with pytest.raises(StaleResultError, match="SHA-256 differs"):
+        read_result(tmp_path / "compare.json", CompareResult)
+
+
+def test_an_interrupted_compare_leaves_no_older_result(
+    train_config: TrainConfig, zstd_cli: str, builtin_codecs: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trained = run_train(train_config)
+    cfg = compare_config(trained, tmp_path, zstd_cli, repeats=1)
+    run_compare(cfg)
+
+    def interrupted(*args: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(compare, "compare_checkpoint", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        run_compare(cfg.model_copy(update={"repeats": 2}))
+    assert not (tmp_path / "compare.json").exists()
+
+
+def test_an_interrupted_training_leaves_no_older_result(
+    train_config: TrainConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_train(train_config)
+
+    def interrupted(*args: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("jabara_experiments.llm.train._save", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        run_train(train_config.model_copy(update={"lr": 2e-3}))
+    assert not (train_config.out_dir / "train.json").exists()
 
 
 def test_a_failed_compare_replaces_the_result_with_the_failure_file(

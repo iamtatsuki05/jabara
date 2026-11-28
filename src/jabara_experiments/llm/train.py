@@ -20,7 +20,7 @@ from pydantic import Field, NonNegativeFloat, PositiveFloat, PositiveInt, model_
 from jabara.formats.safetensors import read_safetensors
 from jabara_experiments.common.config import Frozen
 from jabara_experiments.common.environment import Device, run_environment
-from jabara_experiments.common.results import RunResult, finished, run_key, write_result
+from jabara_experiments.common.results import RunResult, finished, run_key, sha256_file, write_result
 
 if TYPE_CHECKING:
     import torch
@@ -100,6 +100,11 @@ class TrainResult(RunResult):
     loss: list[float]
     checkpoints: list[Checkpoint]
 
+    def covered_files(self) -> dict[Path, str]:
+        return {
+            checkpoint_dir(self.config.out_dir, c.step) / f.name: f.sha256 for c in self.checkpoints for f in c.files
+        }
+
     @model_validator(mode="after")
     def _complete(self) -> TrainResult:
         if len(self.loss) != self.config.steps:
@@ -109,14 +114,6 @@ class TrainResult(RunResult):
                 f"checkpoints at {[c.step for c in self.checkpoints]}, config saves at {self.config.save_steps}"
             )
         return self
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        while chunk := f.read(16 << 20):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _load_text(cfg: TrainConfig) -> bytes:
@@ -187,16 +184,6 @@ def _save(model: torch.nn.Module, opts: dict[str, torch.optim.Optimizer], out: P
     ]
 
 
-def _checkpoints_present(result: TrainResult) -> bool:
-    out = result.config.out_dir
-    return all(
-        (checkpoint_dir(out, c.step) / f.name).is_file()
-        and sha256_file(checkpoint_dir(out, c.step) / f.name) == f.sha256
-        for c in result.checkpoints
-        for f in c.files
-    )
-
-
 def model_fingerprint(cfg: TrainConfig) -> str:
     """What pins the model and tokenizer files: the Hub `revision`, or for a local directory the SHA-256 over the
     paths and contents of its files."""
@@ -211,8 +198,8 @@ def model_fingerprint(cfg: TrainConfig) -> str:
 
 def run_train(cfg: TrainConfig) -> TrainResult:
     """Train as `cfg` says and write `train.json` in `cfg.out_dir`. Skipped when that file records the same run key
-    (config, environment identity, and model files) and the checkpoint files it lists are in place with their
-    recorded SHA-256."""
+    (config, environment identity, and model files) and the checkpoint files it lists still have their recorded
+    SHA-256; otherwise the old `train.json` is deleted before training starts."""
     import torch
     from transformers import AutoModelForCausalLM
 
@@ -220,7 +207,7 @@ def run_train(cfg: TrainConfig) -> TrainResult:
     environment = run_environment(cfg.device, cfg.seed)
     key = run_key(cfg, environment, model_fingerprint(cfg))
     done = finished(path, TrainResult, key)
-    if done is not None and _checkpoints_present(done):
+    if done is not None:
         return done
     tokens, dataset = _tokens(cfg)
     torch.manual_seed(cfg.seed)

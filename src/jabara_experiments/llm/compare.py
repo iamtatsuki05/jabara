@@ -32,8 +32,16 @@ from jabara.schemas import MuonSchema, OptimizerSchema
 from jabara.types import TensorMeta, TensorRecord
 from jabara_experiments.common.config import Frozen
 from jabara_experiments.common.environment import run_environment
-from jabara_experiments.common.results import RunResult, finished, read_result, run_key, write_result
-from jabara_experiments.llm.train import MODEL_FILE, OPTIMIZER_FILE, TrainResult, checkpoint_dir, sha256_file
+from jabara_experiments.common.results import (
+    RunResult,
+    StaleResultError,
+    finished,
+    read_result,
+    run_key,
+    sha256_file,
+    write_result,
+)
+from jabara_experiments.llm.train import MODEL_FILE, OPTIMIZER_FILE, TrainResult, checkpoint_dir
 
 logger = logging.getLogger(__name__)
 
@@ -98,13 +106,18 @@ class CheckpointComparison(Frozen):
 
 
 class CompareResult(RunResult):
-    """`zstd_version` is what `zstd --version` printed and `zstd_sha256` the SHA-256 of the executable it ran."""
+    """`train` is the `train.json` it compared, whose bytes had the SHA-256 `train_sha256`. `zstd_version` is what
+    `zstd --version` printed and `zstd_sha256` the SHA-256 of the executable it ran."""
 
     config: CompareConfig
     train: TrainResult
+    train_sha256: str
     zstd_version: str
     zstd_sha256: str
     checkpoints: list[CheckpointComparison]
+
+    def covered_files(self) -> dict[Path, str]:
+        return {self.config.train_result: self.train_sha256, **self.train.covered_files()}
 
 
 def checkpoint_records(src: Path, optimizer: str) -> list[TensorRecord]:
@@ -254,54 +267,39 @@ def _which(command: str) -> Path:
     return Path(found).resolve()
 
 
-def _verify_checkpoints(train: TrainResult, train_result: Path) -> None:
-    for c in train.checkpoints:
-        for f in c.files:
-            path = checkpoint_dir(train.config.out_dir, c.step) / f.name
-            if sha256_file(path) != f.sha256:
-                raise RuntimeError(
-                    f"{path}: SHA-256 differs from the one in {train_result}; it changed after training"
-                )
-
-
 def run_compare(cfg: CompareConfig) -> CompareResult:
     """Compare every checkpoint of `cfg.train_result` and write `compare.json` in `cfg.out_dir`. Skipped when that file
-    records the same run key: config, code, and the SHA-256 of every checkpoint file. The checkpoint files are checked
-    against `train.json` before and after the measurement. When `failures` finds anything, it removes `compare.json`,
-    writes `compare.failed.json` instead, and raises `RuntimeError`."""
+    records the same run key (config, environment identity, the SHA-256 of `train.json`, and the zstd tool) and its
+    covered files are unchanged; otherwise `compare.json` and `compare.failed.json` are deleted before the run. The
+    checkpoint files are checked against `train.json` before and after the measurement. When `failures` finds
+    anything, it writes `compare.failed.json` instead of `compare.json` and raises `RuntimeError`."""
+    path, failed = cfg.out_dir / RESULT_FILE, cfg.out_dir / FAILED_FILE
+    train_sha256 = sha256_file(cfg.train_result)
     train = read_result(cfg.train_result, TrainResult)
     environment = run_environment("cpu", None)
     zstd_version = subprocess.run([cfg.zstd, "--version"], capture_output=True, text=True, check=True).stdout.strip()
     zstd_sha256 = sha256_file(_which(cfg.zstd))
-    key = run_key(
-        cfg,
-        environment,
-        sha256_file(cfg.train_result),
-        *(f.sha256 for c in train.checkpoints for f in c.files),
-        zstd_version,
-        zstd_sha256,
-    )
-    path, failed = cfg.out_dir / RESULT_FILE, cfg.out_dir / FAILED_FILE
+    key = run_key(cfg, environment, train_sha256, zstd_version, zstd_sha256)
     done = finished(path, CompareResult, key)
     if done is not None:
         return done
-    _verify_checkpoints(train, cfg.train_result)
+    failed.unlink(missing_ok=True)
     checkpoints = [compare_checkpoint(train, i, cfg) for i in range(len(train.checkpoints))]
-    _verify_checkpoints(train, cfg.train_result)
     result = CompareResult(
         run_key=key,
         environment=environment,
         config=cfg,
         train=train,
+        train_sha256=train_sha256,
         zstd_version=zstd_version,
         zstd_sha256=zstd_sha256,
         checkpoints=checkpoints,
     )
+    if stale := result.stale_files():
+        raise StaleResultError("inputs changed during the comparison:\n" + "\n".join(stale))
     bad = [b for c in result.checkpoints for b in failures(c)]
     if bad:
-        path.unlink(missing_ok=True)
         write_result(failed, result)
         raise RuntimeError("compare failed:\n" + "\n".join(bad))
-    failed.unlink(missing_ok=True)
     write_result(path, result)
     return result
