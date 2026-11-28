@@ -31,15 +31,14 @@ Files that are not pages:
 
 ## Build
 
-Run these from the repository root. The CI job `docs` runs the same three commands.
+Run these from the repository root. The CI job `docs` runs the same two commands.
 
 ```console
 $ uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html
 $ uv run --group docs sphinx-build -W --keep-going -b doctest docs docs/_build/doctest
-$ uv run --group docs sphinx-build -W --keep-going -b linkcheck docs docs/_build/linkcheck
 ```
 
-The site is written to `docs/_build/html`, which git ignores. Internal cross references are checked by the HTML build, where a missing target is a warning and `-W` makes it an error. The linkcheck build skips every `http` and `https` URL, so it does not depend on the network.
+The site is written to `docs/_build/html`, which git ignores. Internal cross references are checked by the HTML build, where a missing target is a warning and `-W` makes it an error. A `linkcheck` build would add nothing: it does not fetch external URLs, which keeps the build independent of the network, and the HTML build already fails on a broken internal link or anchor.
 
 ### Links from the top-level README
 

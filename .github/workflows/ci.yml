@@ -34,6 +34,3 @@ jobs:
 
       - name: Run the doctest blocks
         run: uv run --group docs sphinx-build -W --keep-going -b doctest docs docs/_build/doctest
-
-      - name: Check internal links
-        run: uv run --group docs sphinx-build -W --keep-going -b linkcheck docs docs/_build/linkcheck

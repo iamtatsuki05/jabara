@@ -51,10 +51,6 @@ _docs_tmp.cleanup()
 # _generated holds fragments that pages include; README.md is the maintainers' note.
 exclude_patterns = ["_build", "_generated", "README.md"]
 
-# The links that matter are internal. External sites (and the repository, which is private for now) are not
-# fetched, so the check does not depend on the network.
-linkcheck_ignore = [r"^https?://"]
-
 html_theme = "furo"
 html_title = "Jabara"
 html_theme_options = {
