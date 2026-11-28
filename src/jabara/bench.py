@@ -108,12 +108,14 @@ class BenchRow(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="constan
     """One candidate on all tensors of one role.
 
     `encode_seconds_all` holds each of `repeats` wall-clock runs (`time.perf_counter`), in run order, of
-    `Codec.encode` over every chunk of every tensor of the role on the container's thread pool, after
-    `warmup_passes` untimed passes; `encode_seconds` is the smallest. A run includes slicing the chunks and the
-    base reference and dispatching them to the pool, and nothing else. `decode_seconds_all` and `decode_seconds`
-    are the same for `Codec.decode` plus the length and CRC-32 check of each decoded chunk that `Archive.read`
-    also does. When any decode pass fails that check, `decode_error` holds the reader's message and both decode
-    fields are `None`, so a broken codec has no decode time to rank. Throughput is `raw_bytes / seconds`.
+    `Codec.encode` over every chunk of every tensor of the role, after `warmup_passes` untimed passes;
+    `encode_seconds` is the smallest. The chunks run as `write_archive` runs them: on the container's thread pool,
+    or one after another with the copy that `Codec.with_threads` returns. A run includes slicing the chunks and
+    the base reference and handing them to the pool or the copy, and nothing else. `decode_seconds_all` and
+    `decode_seconds` are the same for `Codec.decode` plus the length and CRC-32 check of each decoded chunk that
+    `Archive.read` also does. When any decode pass fails that check, `decode_error` holds the reader's message and
+    both decode fields are `None`, so a broken codec has no decode time to rank. Throughput is
+    `raw_bytes / seconds`.
 
     These seconds are the codec's share of a save or load, not its cost. A real save (`write_archive`) also
     computes the CRC-32 of the input, decodes the whole base tensor first when `needs_base`, decodes every chunk
