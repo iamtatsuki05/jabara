@@ -98,7 +98,7 @@ Class: {py:class}`jabara.codecs.zipnn.ZipNNCodec`.
 Lossless. Handles float16, bfloat16 and float32; any other dtype raises `UnsupportedDtypeError`.
 
 The third-party `zipnn` package is imported on first use. It imports torch, so the first call loads torch into
-the process, and torch's `torch.jit.script` `FutureWarning` comes from that import.
+the process, and torch's `torch.jit.script` `FutureWarning` comes from that import; the import hides it.
 
 `zipnn` holds the GIL for a whole call and runs the call on threads of its own, so the container's thread pool
 cannot run two chunks at once. `with_threads` hands it the caller's thread budget instead; the bytes it writes

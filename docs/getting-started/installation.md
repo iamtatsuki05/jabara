@@ -34,7 +34,7 @@ Each integration needs its extra. Name an extra after `--extra` for uv, or in br
 | `torch` | `torch` | `jabara.torch` (`save_state`, `load_state`), `jabara compress` and `jabara bench` on `.pt` and `.pth` files, and `jabara decompress` of their archives |
 | `hf` | `torch`, `transformers`, `accelerate` | `jabara.hf`, the Hugging Face `Trainer` adapter |
 | `lightning` | `torch`, `lightning` | `jabara.lightning`, the PyTorch Lightning plugin |
-| `zipnn` | `zipnn` | the `zipnn/1` codec, which raises `MissingDependencyError` without it |
+| `zipnn` | `zipnn` | the `zipnn/1` codec, which raises `MissingDependencyError` without it (`jabara bench` skips it with a notice on stderr) |
 
 ## Check the installation
 

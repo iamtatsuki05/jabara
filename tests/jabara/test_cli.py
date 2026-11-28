@@ -815,9 +815,9 @@ def test_bench_skips_a_candidate_whose_package_is_missing(
     model: Path, capsys: Capture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(sys.modules, "zipnn", None)  # makes `import zipnn` raise ImportError
-    with pytest.warns(UserWarning, match=r"skipped zipnn/1"):
-        run("bench", str(model), "--json", "--repeats", "1")
+    run("bench", str(model), "--json", "--repeats", "1")
     captured = capsys.readouterr()
+    assert captured.err.startswith("jabara: skipped zipnn/1: ")
     names = {r.candidate for r in BenchReport.model_validate_json(captured.out).rows}
     assert "zipnn/1" not in names and {"raw/1", "zstd/1"} <= names
 
@@ -887,3 +887,33 @@ def test_console_script_runs_in_a_subprocess(model: Path) -> None:
     assert done.returncode == 1 and done.stderr.startswith("jabara: ") and done.stdout == ""
     done = subprocess.run([script, "nope"], capture_output=True, text=True, check=False)
     assert done.returncode == 2
+
+
+def _bench_subprocess(model: Path, *, zipnn_importable: bool) -> subprocess.CompletedProcess[str]:
+    # A fresh interpreter, so `zipnn` has not been imported and Python's own warning display is in play.
+    block = "" if zipnn_importable else "sys.modules['zipnn'] = None; "
+    code = (
+        f"import sys; {block}from jabara.cli import main; main(['bench', {str(model)!r}, '--json', '--repeats', '1'])"
+    )
+    return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+
+
+def test_bench_without_zipnn_prints_one_notice_on_stderr(model: Path) -> None:
+    done = _bench_subprocess(model, zipnn_importable=False)
+    assert done.returncode == 0
+    assert done.stderr == (
+        "jabara: skipped zipnn/1: codec zipnn/1 needs the zipnn package; "
+        'install the zipnn extra (uv sync --extra zipnn, or pip install ".[zipnn]")\n'
+    )
+    assert len(done.stdout.splitlines()) == 1
+    names = {r.candidate for r in BenchReport.model_validate_json(done.stdout).rows}
+    assert "zipnn/1" not in names and {"raw/1", "zstd/1"} <= names
+
+
+def test_bench_with_zipnn_prints_nothing_on_stderr(model: Path) -> None:
+    pytest.importorskip("zipnn")
+    done = _bench_subprocess(model, zipnn_importable=True)
+    assert done.returncode == 0
+    assert done.stderr == ""
+    assert len(done.stdout.splitlines()) == 1
+    assert "zipnn/1" in {r.candidate for r in BenchReport.model_validate_json(done.stdout).rows}

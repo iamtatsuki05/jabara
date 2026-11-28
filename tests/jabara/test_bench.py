@@ -287,7 +287,7 @@ def test_data_length_must_match_the_metadata() -> None:
 
 def test_default_candidates_skip_a_codec_whose_package_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "zipnn", None)  # makes `import zipnn` raise ImportError
-    with pytest.warns(UserWarning, match=r"skipped zipnn/1: .*jabara\[zipnn\]"):
+    with pytest.warns(UserWarning, match=r"skipped zipnn/1: .*install the zipnn extra"):
         cands = candidates_for()
     assert "zipnn/1" not in cands and {"raw/1", "zstd/1", "bytegroup-zstd/1"} <= set(cands)
     compare(one_chunk(), {i: cands[i] for i in ("raw/1", "zstd/1")})

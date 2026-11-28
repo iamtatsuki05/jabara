@@ -92,7 +92,7 @@ def test_zipnn_writes_neither_the_callers_buffer_nor_the_payload(dtype: str, thr
 def test_zipnn_missing_package_names_the_extra(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "zipnn", None)
     meta = TensorMeta(name="t", dtype="float32", shape=(2,))
-    with pytest.raises(MissingDependencyError, match=r"jabara\[zipnn\]"):
+    with pytest.raises(MissingDependencyError, match=r"install the zipnn extra"):
         get_codec("zipnn/1").encode(memoryview(bytes(8)), meta)
 
 

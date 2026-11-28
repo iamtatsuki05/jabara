@@ -7,12 +7,14 @@ import functools
 import inspect
 import os
 import sys
+import warnings
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, TypeAdapter
 
+from jabara.assign import Assigner
 from jabara.bench import BenchReport, BenchRow, candidates_for, compare
 from jabara.codecs import codec_ids
 from jabara.container import Archive, ArchiveInfo, TensorStats
@@ -181,6 +183,19 @@ def export_weights_command(archive: str, out: str) -> None:
     export_weights(archive, out)
 
 
+def _candidates(names: list[str] | None, *, with_base: bool) -> dict[str, Assigner]:
+    """`candidates_for`, with each skipped-codec warning printed as a `jabara:` line on stderr."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        found = candidates_for(names, with_base=with_base)
+    for w in caught:
+        if issubclass(w.category, UserWarning) and str(w.message).startswith("candidates_for skipped "):
+            print(f"jabara: {_one_line(w.message).removeprefix('candidates_for ')}", file=sys.stderr)
+        else:
+            warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
+    return found
+
+
 @_guard
 def bench(
     path: str,
@@ -197,7 +212,7 @@ def bench(
     """
     report = compare(
         load_records(path, threads=threads),
-        candidates_for(candidates, with_base=base is not None),
+        _candidates(candidates, with_base=base is not None),
         base=load_records(base, threads=threads) if base is not None else None,
         threads=threads,
         repeats=repeats,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import warnings
 from typing import Any
 
 from pydantic import BaseModel
@@ -17,9 +18,15 @@ ZIPNN_DTYPES = frozenset({"float16", "bfloat16", "float32"})
 
 def _zipnn(dtype: str, threads: int) -> Any:
     try:
-        from zipnn import ZipNN
+        # Importing zipnn imports torch, whose `torch.jit.script` FutureWarning is not the caller's to act on.
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message=r".*torch\.jit\.script", category=FutureWarning)
+            from zipnn import ZipNN
     except ImportError as e:
-        raise MissingDependencyError("codec zipnn/1 needs the zipnn package: pip install 'jabara[zipnn]'") from e
+        raise MissingDependencyError(
+            "codec zipnn/1 needs the zipnn package; "
+            'install the zipnn extra (uv sync --extra zipnn, or pip install ".[zipnn]")'
+        ) from e
     # One instance per call: ZipNN keeps the header of the call in progress on the instance.
     return ZipNN(method="zstd", input_format="byte", bytearray_dtype=dtype, threads=threads)
 
@@ -29,7 +36,7 @@ class ZipNNCodec(Codec):
     """Lossless. Handles float16, bfloat16 and float32; any other dtype raises `UnsupportedDtypeError`.
 
     The third-party `zipnn` package is imported on first use. It imports torch, so the first call loads torch into
-    the process, and torch's `torch.jit.script` `FutureWarning` comes from that import.
+    the process, and torch's `torch.jit.script` `FutureWarning` comes from that import; the import hides it.
 
     `zipnn` holds the GIL for a whole call and runs the call on threads of its own, so the container's thread pool
     cannot run two chunks at once. `with_threads` hands it the caller's thread budget instead; the bytes it writes
