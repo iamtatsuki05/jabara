@@ -334,9 +334,9 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smol
 | `generated/numbers.tex` | 論文が引用するキー（`in_paper`）ごとの `\jbrset{<key>}{<value>}`。論文の `NUMBERS-NEEDED.md` にある 30 個のキーである |
 | `generated/numbers-extra.tex` | それ以外のキーについて同じもの |
 | `generated/table-lossless.tex`、`generated/table-lossy.tex` | 表 2 と表 3 の本体の行。罫線はなく、1 行に 1 行ずつ書き、各行は `\\` で終わる |
-| `numbers.json` | すべてのキーと表のすべてのセルについて、印字する値、丸める前の `number`、単位、書式、定義、`formula`、`fields`（読んだ結果ファイルとフィールド）。設定。読んだすべての結果ファイルと、その SHA-256、コミット、デバイス、開始時刻、その設定と一致したコミット済みの設定ファイル（`config_file`） |
+| `numbers.json` | すべてのキーと表のすべてのセルについて、印字する値、丸める前の `number`、単位、書式、定義、`formula`、`fields`（読んだ結果ファイルとフィールド）。設定（実行のディレクトリは出力ディレクトリからの相対パス）。読んだすべての結果ファイルと、その SHA-256、コミット、デバイス、開始時刻、その設定と一致したコミット済みの設定ファイル（`config_file`） |
 | `summary.md` | 実行、キー、表、出典を、人が読むための Markdown の表にしたもの |
-| `site/data/` | すべての `compare.json` のすべての `BenchReport` を手を加えずに、実行、チェックポイント、セクションごとに 1 ファイル。それぞれを `synthetic: false` で並べ、計測したものであること、CPU、スレッド数と反復回数、実行とコミットを注記に書いた `manifest.json` |
+| `site/data/` | すべての `compare.json` のすべての `BenchReport` を手を加えずに、実行、チェックポイント、セクションごとに 1 ファイル。それぞれを `synthetic: false` で並べ、計測したものであること、CPU、スレッド数と反復回数、実行とコミットを注記に書いた `manifest.json`。パスは書かない（下を参照） |
 
 値はすべて、結果ファイルの整数と浮動小数点数の正確な分数から厳密に計算し、`format_value` で一度だけ丸める。
 百分率、GB、秒は小数第 1 位に四捨五入する。MB/s は整数に四捨五入し、3 桁ごとに区切る。損失と誤差は有効数字 2 桁で
@@ -502,3 +502,20 @@ python3 <paper>/scripts/check_numbers.py
 cp data/outputs/llm/report/smollm2_135m/site/data/*.json web/public/data/
 uv run pytest tests/web
 ```
+
+サイトのデータで公開されるのは次のものだけである。
+
+- 各 `BenchReport` のファイルを手を加えずに。`environment` のすべてのフィールド（jabara、Python、NumPy、zstandard の
+  バージョンと `optional_packages`、OS とカーネルの文字列 `platform`、CPU アーキテクチャ `machine`、`cpu_model`、論理 CPU 数
+  `cpu_count`、`load_average_1m`、`threads`、`repeats`、`warmup_passes`、`chunk_size`）と、すべての行（候補、ロール、
+  コーデックの id とパラメータ、バイト数、秒数、誤差、フラグ）。結果のページはこれらのフィールドをすべて検証して表示するので、
+  `web/` を変えずにどれかを省くことはできない。
+- `manifest.json`。ファイルごとに、その名前、題名（モデル名、最適化手法、ステップ、セクション）、注記。注記には実行の
+  ディレクトリ名、モデルの Hub の id（ローカルのディレクトリなら名前だけ）、乱数での初期化、最適化手法、ステップ数、
+  シード、学習デバイス、CPU のモデル、スレッド数、反復回数、コミット、その実行の `compare.json` の SHA-256 を書く。
+
+サイトのファイルには、パスもユーザー名もホスト名も入らない。論文のリポジトリに入る `numbers.json` と `summary.md` は、
+すべてのパスを出力ディレクトリからの相対パスで書く。出力ディレクトリからの相対パスにユーザー名やホームディレクトリの
+名前が入る結果ディレクトリ（たとえば出力がリポジトリにあり、結果が `/scratch/<user>/` にある場合）は、レポートが受け付けない。
+結果と出力は `data/outputs/` のような一つのディレクトリの下に置く。レポートが書くすべてのファイルに、現在のユーザー名、
+ホームディレクトリ、ホスト名が含まれないことをテストで確かめる。

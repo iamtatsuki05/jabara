@@ -20,6 +20,7 @@ validate, is stale, was measured on a dirty tree, or disagrees with the others.
 
 from __future__ import annotations
 
+import getpass
 import hashlib
 import json
 import logging
@@ -295,11 +296,14 @@ class ReportConfig(Frozen):
 
 @dataclass(frozen=True)
 class Run:
-    """The validated results of one training run: the four result files, their paths and SHA-256, and the committed
-    config file each result's config equals (filled in by `load_runs` once the results agree on their commit)."""
+    """The validated results of one training run: the four result files, their paths as the report config gives them
+    (for messages) and relative to the report's output directory (`shown`, for the files it writes), their SHA-256,
+    and the committed config file each result's config equals (filled in by `load_runs` once the results agree on
+    their commit)."""
 
     name: str
     paths: dict[Stage, Path]
+    shown: dict[Stage, str]
     sha256: dict[Stage, str]
     train: TrainResult
     compare: CompareResult
@@ -398,10 +402,34 @@ def _chain(run_dirs: RunDirs, results: dict[Stage, RunResult], problems: list[st
         )
 
 
+def relative_to_output(path: Path, cfg: ReportConfig) -> str:
+    """`path` relative to the report's output directory: how the files the report writes name a path, so they hold
+    no absolute path."""
+    return os.path.relpath(os.path.abspath(path), os.path.abspath(cfg.out_dir))
+
+
+def _location_problems(cfg: ReportConfig) -> list[str]:
+    """A run directory whose path relative to the output directory names the user or the home directory, which
+    numbers.json and summary.md would print."""
+    private = {getpass.getuser(), Path.home().name}
+    problems = []
+    for run_dirs in cfg.runs:
+        for stage in MODELS:
+            directory = getattr(run_dirs, stage)
+            shown = relative_to_output(directory, cfg)
+            if private & set(Path(shown).parts):
+                problems.append(
+                    f"{directory}: relative to out_dir {cfg.out_dir} it is {shown}, which names your user or home "
+                    "directory, and numbers.json and summary.md would print it; put the result directories and "
+                    "out_dir under one directory, such as data/outputs of the repository"
+                )
+    return problems
+
+
 def load_runs(cfg: ReportConfig) -> list[Run]:
     """Every run of `cfg`, validated. Raises `ReportRefused` naming every file that is missing, failed, does not
     validate, is stale, was measured on a dirty tree, or disagrees with its run or with the run list."""
-    problems: list[str] = []
+    problems = _location_problems(cfg)
     runs = []
     for run_dirs in cfg.runs:
         results = {stage: _read(stage, getattr(run_dirs, stage), problems) for stage in MODELS}
@@ -417,6 +445,7 @@ def load_runs(cfg: ReportConfig) -> list[Run]:
             Run(
                 name=run_dirs.train.name,
                 paths=paths,
+                shown={s: relative_to_output(p, cfg) for s, p in paths.items()},
                 sha256={s: sha256_file(p) for s, p in paths.items()},
                 train=train,
                 compare=compared,
@@ -618,7 +647,7 @@ def _rows(runs: Sequence[Run], section: str, candidate: str, role: str | None = 
 def _row_fields(runs: Sequence[Run], section: str, candidate: str, role: str | None, names: str) -> tuple[str, ...]:
     where = f"candidate={candidate}" + (f",role={role}" if role else "")
     return tuple(
-        f"{r.paths['compare']}: checkpoints[*].sections[name={section}].report.rows[{where}].{names}" for r in runs
+        f"{r.shown['compare']}: checkpoints[*].sections[name={section}].report.rows[{where}].{names}" for r in runs
     )
 
 
@@ -673,7 +702,7 @@ def _models_text(runs: list[Run]) -> Value:
         millions = format_value(Fraction(params, 10**6), "decimal1")
         init = ", random init" if of_model[0].train.config.random_init is not None else ""
         parts.append(f"{of_model[0].model_name} ({millions}M parameters{init})")
-    fields = tuple(f"{r.paths['train']}: config.model, config.random_init, parameters" for r in runs)
+    fields = tuple(f"{r.shown['train']}: config.model, config.random_init, parameters" for r in runs)
     return Value(_join(parts), "model name (parameters / 1e6)", fields)
 
 
@@ -683,7 +712,7 @@ def _join(parts: list[str]) -> str:
 
 def _optimizers_text(runs: list[Run]) -> Value:
     names = list(dict.fromkeys(OPTIMIZER_NAMES[r.optimizer] for r in runs))
-    return Value(_join(names), "TrainConfig.optimizer", tuple(f"{r.paths['train']}: config.optimizer" for r in runs))
+    return Value(_join(names), "TrainConfig.optimizer", tuple(f"{r.shown['train']}: config.optimizer" for r in runs))
 
 
 def _dtypes_text(runs: list[Run]) -> Value:
@@ -698,7 +727,7 @@ def _dtypes_text(runs: list[Run]) -> Value:
     parts = [
         f"{'/'.join(sorted(DTYPE_NAMES.get(d, d.upper()) for d in phrases[p]))} {p}" for p in order if p in phrases
     ]
-    fields = tuple(f"{r.paths['compare']}: checkpoints[*].dtypes" for r in runs)
+    fields = tuple(f"{r.shown['compare']}: checkpoints[*].dtypes" for r in runs)
     return Value(_join(parts), "dtypes per role, as stored", fields)
 
 
@@ -748,7 +777,7 @@ def _delta_interval(runs: list[Run]) -> Value:
     ]
     if not intervals:
         raise ReportRefused(f"{', '.join(str(r.paths['compare']) for r in runs)}: no delta_prev section")
-    fields = tuple(f"{r.paths['compare']}: checkpoints[*].{{step,sections[name=delta_prev].base_step}}" for r in runs)
+    fields = tuple(f"{r.shown['compare']}: checkpoints[*].{{step,sections[name=delta_prev].base_step}}" for r in runs)
     return Value(one(intervals, "delta intervals"), "step - base_step", fields)
 
 
@@ -759,7 +788,7 @@ def _weight_delta(runs: list[Run]) -> Value:
 
 def _archive_sum(runs: list[Run], field: Literal["identical", "tensors"]) -> Value:
     total = sum(getattr(a, field) for r in runs for ckpt in r.compare.checkpoints for a in ckpt.archive_checks)
-    fields = tuple(f"{r.paths['compare']}: checkpoints[*].archive_checks[*].{field}" for r in runs)
+    fields = tuple(f"{r.shown['compare']}: checkpoints[*].archive_checks[*].{field}" for r in runs)
     return Value(total, f"sum({field})", fields)
 
 
@@ -770,7 +799,7 @@ POOLED: dict[str, Callable[[list[Run]], Value]] = {
     "setup-num-checkpoints": lambda runs: Value(
         sum(len(r.compare.checkpoints) for r in runs),
         "sum(len(checkpoints))",
-        tuple(f"{r.paths['compare']}: checkpoints" for r in runs),
+        tuple(f"{r.shown['compare']}: checkpoints" for r in runs),
     ),
     "setup-dtypes": _dtypes_text,
     "setup-raw-gb": _raw_gb,
@@ -804,7 +833,7 @@ def _lossless(
             f"{run.paths['resume']}: {framework} run {name} diverged at step {d.diverged_at_step}; a resume without a "
             "lossy codec must not"
         )
-    path = f"{run.paths['resume']}: {framework}.diffs[run={name}].{field}"
+    path = f"{run.shown['resume']}: {framework}.diffs[run={name}].{field}"
     return Value(Fraction(value), f"{field} of run {name} against {d.against}", (path,))
 
 
@@ -819,7 +848,7 @@ def _baseline(run: Run, field: Literal["max_abs", "final_abs"]) -> Value:
 
 def _lossy(run: Run, codec: str, field: Literal["max_abs", "final_abs"]) -> Value:
     d = _diff(run, "hf", codec)
-    path = f"{run.paths['resume']}: hf.diffs[run={codec}]"
+    path = f"{run.shown['resume']}: hf.diffs[run={codec}]"
     if d.diverged_at_step is not None:
         before = None if d.max_abs_before_divergence is None else Fraction(d.max_abs_before_divergence)
         fields = (f"{path}.diverged_at_step", f"{path}.max_abs_before_divergence")
@@ -834,7 +863,7 @@ def _restored(run: Run, framework: Literal["hf", "lightning"], field: Literal["i
     if len(found) != 1:
         raise ReportRefused(f"{run.paths['resume']}: {framework}.runs has {len(found)} runs named jabara")
     restored = found[0].restored_state
-    path = f"{run.paths['resume']}: {framework}.runs[name=jabara].restored_state.{field}"
+    path = f"{run.shown['resume']}: {framework}.runs[name=jabara].restored_state.{field}"
     return Value(getattr(restored, field), f"restored_state.{field}", (path,))
 
 
@@ -843,7 +872,7 @@ def _archive_error(run: Run, codec: str, role: str) -> Value:
     errors = [a.max_abs_err for a in ckpt.archives if a.role == role]
     if len(errors) != 1 or errors[0] is None:
         raise ReportRefused(f"{run.paths['resume']}: hf checkpoint {codec} records no error for role {role}")
-    path = f"{run.paths['resume']}: hf.checkpoints[arm={codec}].archives[role={role}].max_abs_err"
+    path = f"{run.shown['resume']}: hf.checkpoints[arm={codec}].archives[role={role}].max_abs_err"
     return Value(Fraction(errors[0]), "max_abs_err the archive recorded", (path,))
 
 
@@ -851,7 +880,7 @@ def _mean(run: Run, field: str, samples: list[float]) -> Value:
     return Value(
         Fraction(sum(Fraction(s) for s in samples), len(samples)),
         "mean of the samples",
-        (f"{run.paths['overhead']}: {field}.samples",),
+        (f"{run.shown['overhead']}: {field}.samples",),
     )
 
 
@@ -870,7 +899,7 @@ def _quant_codec(run: Run, field: Literal["max_abs", "final_abs"], cfg: ReportCo
 
 RUN: dict[str, Callable[..., Value]] = {
     "resume-steps": lambda run: Value(
-        run.resume.config.resume_steps, "config.resume_steps", (f"{run.paths['resume']}: config.resume_steps",)
+        run.resume.config.resume_steps, "config.resume_steps", (f"{run.shown['resume']}: config.resume_steps",)
     ),
     "resume-maxdiff-hf": partial(_lossless, framework="hf", name="jabara", field="max_abs"),
     "resume-maxdiff-lightning": partial(_lossless, framework="lightning", name="jabara", field="max_abs"),
@@ -899,7 +928,7 @@ RUN: dict[str, Callable[..., Value]] = {
     "save-checkpoint-gb": lambda run: Value(
         Fraction(run.overhead.raw_tensor_bytes, 10**9),
         "raw_tensor_bytes / 1e9",
-        (f"{run.paths['overhead']}: raw_tensor_bytes",),
+        (f"{run.shown['overhead']}: raw_tensor_bytes",),
     ),
     "save-seconds-plain": partial(_save, arm="plain", durable=False),
     "save-seconds-jabara": partial(_save, arm="jabara", durable=False),
@@ -933,9 +962,9 @@ def _threads(ctx: Context) -> Value:
     fields = sum(
         (
             (
-                f"{r.paths['compare']}: checkpoints[*].sections[*].report.environment.threads",
-                f"{r.paths['compare']}: config.threads",
-                f"{r.paths['overhead']}: config.threads",
+                f"{r.shown['compare']}: checkpoints[*].sections[*].report.environment.threads",
+                f"{r.shown['compare']}: config.threads",
+                f"{r.shown['overhead']}: config.threads",
             )
             for r in ctx.runs
         ),
@@ -946,7 +975,7 @@ def _threads(ctx: Context) -> Value:
 
 def _repeats(ctx: Context) -> Value:
     values = [(env.repeats, where) for env, where in _sections(ctx)]
-    fields = tuple(f"{r.paths['compare']}: checkpoints[*].sections[*].report.environment.repeats" for r in ctx.runs)
+    fields = tuple(f"{r.shown['compare']}: checkpoints[*].sections[*].report.environment.repeats" for r in ctx.runs)
     return Value(one(values, "repeats"), "the one value of every repeats", fields)
 
 
@@ -963,8 +992,8 @@ def _cpu(ctx: Context) -> Value:
     fields = sum(
         (
             (
-                f"{r.paths['compare']}: environment.{{cpu_model,cpu_count}}",
-                f"{r.paths['compare']}: checkpoints[*].sections[*].report.environment.{{cpu_model,cpu_count}}",
+                f"{r.shown['compare']}: environment.{{cpu_model,cpu_count}}",
+                f"{r.shown['compare']}: checkpoints[*].sections[*].report.environment.{{cpu_model,cpu_count}}",
             )
             for r in ctx.runs
         ),
@@ -983,7 +1012,7 @@ def _overhead_cpu(ctx: Context) -> Value:
         raise ReportRefused(
             f"{', '.join(str(r.paths['overhead']) for r in ctx.runs)}: the CPU model or count is unknown"
         )
-    fields = tuple(f"{r.paths['overhead']}: environment.{{cpu_model,cpu_count}}" for r in ctx.runs)
+    fields = tuple(f"{r.shown['overhead']}: environment.{{cpu_model,cpu_count}}" for r in ctx.runs)
     return Value(f"{model} ({count} logical CPUs)", "cpu_model (cpu_count logical CPUs)", fields)
 
 
@@ -993,18 +1022,18 @@ def _overhead_device(ctx: Context) -> Value:
         for r in ctx.runs
     ]
     device, name = one(values, "devices of the overhead measurements")
-    fields = tuple(f"{r.paths['overhead']}: environment.{{device,device_name}}" for r in ctx.runs)
+    fields = tuple(f"{r.shown['overhead']}: environment.{{device,device_name}}" for r in ctx.runs)
     return Value(device if name is None else f"{device} ({name})", "device (device_name)", fields)
 
 
 def _overhead_filesystem(ctx: Context) -> Value:
     values = [(r.overhead.storage.filesystem, str(r.paths["overhead"])) for r in ctx.runs]
-    fields = tuple(f"{r.paths['overhead']}: storage.filesystem" for r in ctx.runs)
+    fields = tuple(f"{r.shown['overhead']}: storage.filesystem" for r in ctx.runs)
     return Value(one(values, "file systems of the overhead measurements"), "storage.filesystem", fields)
 
 
 def _commit(ctx: Context) -> Value:
-    fields = tuple(f"{r.paths[s]}: environment.git_commit" for r in ctx.runs for s in MODELS)
+    fields = tuple(f"{r.shown[s]}: environment.git_commit" for r in ctx.runs for s in MODELS)
     return Value(measured_commit(ctx.runs), "the one git commit of every result", fields)
 
 
@@ -1097,13 +1126,21 @@ class Source(BaseModel, frozen=True):
     started_at: str
 
 
+class ConfigRecord(BaseModel, frozen=True):
+    """The report config as numbers.json records it: the run directories relative to the output directory."""
+
+    runs: list[dict[str, str]]
+    quant_resume_codec: str
+    page_cache: list[PageCache]
+
+
 class Report(BaseModel, frozen=True):
     """numbers.json."""
 
     report: Literal[1] = 1
     spec: str
     conventions: list[str]
-    config: ReportConfig
+    config: ConfigRecord
     sources: list[Source]
     keys: list[Key]
     tables: list[Table]
@@ -1215,7 +1252,7 @@ def _sources(runs: list[Run]) -> list[Source]:
             env = result.environment
             out.append(
                 Source(
-                    path=str(r.paths[stage]),
+                    path=str(r.shown[stage]),
                     stage=stage,
                     run=r.name,
                     config_file=(r.configs or {}).get(stage),
@@ -1253,7 +1290,11 @@ def build(cfg: ReportConfig, spec: ReportSpec | None = None) -> tuple[Report, li
     return Report(
         spec=spec.source,
         conventions=spec.conventions,
-        config=cfg,
+        config=ConfigRecord(
+            runs=[{s: relative_to_output(getattr(d, s), cfg) for s in MODELS} for d in cfg.runs],
+            quant_resume_codec=cfg.quant_resume_codec,
+            page_cache=cfg.page_cache,
+        ),
         sources=_sources(runs),
         keys=compute_keys(spec, runs, cfg),
         tables=compute_tables(spec, runs),
@@ -1312,11 +1353,14 @@ def summary_md(report: Report, runs: list[Run]) -> str:
 
 def site_files(runs: list[Run]) -> dict[str, str]:
     """`site/data/` for the results page: every BenchReport of every compare.json, unchanged, and a manifest that
-    labels each one measured and says where and how it was measured."""
+    labels each one measured and says where and how it was measured. These files are published, so they hold no
+    path: the run's directory name and the SHA-256 of its compare.json name the source, and a model loaded from a
+    local directory (no Hub revision) is named by the directory's name only."""
     files: dict[str, str] = {}
     entries = []
     for r in runs:
         env, cfg = r.compare.environment, r.train.config
+        model = cfg.model if cfg.revision is not None else r.model_name
         init = ", random init" if cfg.random_init is not None else ""
         for ckpt in r.compare.checkpoints:
             for s in ckpt.sections:
@@ -1331,7 +1375,7 @@ def site_files(runs: list[Run]) -> dict[str, str]:
                         f"{SECTION_TITLES[s.name]}",
                         "synthetic": False,
                         "note": f"Measured, not synthetic: section {s.name} of checkpoint step {ckpt.step}{base} in "
-                        f"{r.paths['compare']} (run {r.name}: {cfg.model}{init}, {cfg.optimizer}, {cfg.steps} steps, "
+                        f"compare.json of run {r.name} ({model}{init}, {cfg.optimizer}, {cfg.steps} steps, "
                         f"seed {cfg.seed}, trained on {r.train.environment.device}). {b.cpu_model}, {b.threads} "
                         f"threads, best of {b.repeats}; jabara commit {env.git_commit}, clean tree; compare.json "
                         f"SHA-256 {r.sha256['compare']}.",

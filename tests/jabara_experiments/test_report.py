@@ -4,12 +4,14 @@ JSON of the result files, against the paper checker's rules, and against broken 
 from __future__ import annotations
 
 import dataclasses
+import getpass
 import hashlib
 import json
 import math
 import os
 import re
 import shutil
+import socket
 import statistics
 import subprocess
 import sys
@@ -479,6 +481,33 @@ def test_the_site_data_are_the_measured_bench_reports(smoke: Smoke) -> None:
         assert entry["synthetic"] is False and entry["note"].startswith("Measured, not synthetic")
         text = (data / entry["file"]).read_text(encoding="utf-8")
         assert BenchReport.model_validate_json(text).model_dump(mode="json") == section["report"]
+
+
+def test_no_file_names_the_user_the_home_directory_or_the_host(smoke: Smoke) -> None:
+    """The site data are published, and the rest is copied into the paper's repository: paths are written relative
+    to the output directory, and the site data hold none."""
+    private = {getpass.getuser(), str(Path.home()), socket.gethostname()}
+    files = written(smoke.config.out_dir)
+    assert len(files) > 20
+    for name, text in files.items():
+        assert not [p for p in private if p in text], name
+        if name.startswith("site/data/"):
+            assert not re.search(r"(?<![\w.])/[A-Za-z]", text), name
+
+
+def test_results_whose_path_names_the_user_are_refused(
+    smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path
+) -> None:
+    """Relative to the output directory, a result directory elsewhere can read ../../<user>/...; numbers.json would
+    print it."""
+    for variant in VARIANTS:
+        target = tmp_path / getpass.getuser() / "compare" / variant
+        shutil.move(copied[variant]["compare"], target)
+        copied[variant]["compare"] = target
+    refused(
+        config_for(smoke, copied, tmp_path),
+        rf"{re.escape(str(copied['smoke_cpu']['compare']))}: relative to out_dir .* names your user or home directory",
+    )
 
 
 def test_the_report_is_the_same_when_run_again(smoke: Smoke, tmp_path: Path) -> None:

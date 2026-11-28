@@ -355,9 +355,9 @@ It writes, under `out_dir`:
 | `generated/numbers.tex` | `\jbrset{<key>}{<value>}` for each key the paper cites (`in_paper`), the 30 keys of the paper's `NUMBERS-NEEDED.md` |
 | `generated/numbers-extra.tex` | the same for every other key |
 | `generated/table-lossless.tex`, `generated/table-lossy.tex` | the body rows of Tables 2 and 3: no rules, one row per line ending in `\\` |
-| `numbers.json` | every key and every table cell with its printed value, its unrounded `number`, unit, format, definition, `formula`, and `fields` (each result file and field it reads); the config; every result file read, with its SHA-256, commit, device, start time, and the committed config file its config equals (`config_file`) |
+| `numbers.json` | every key and every table cell with its printed value, its unrounded `number`, unit, format, definition, `formula`, and `fields` (each result file and field it reads); the config, with the run directories relative to the output directory; every result file read, with its SHA-256, commit, device, start time, and the committed config file its config equals (`config_file`) |
 | `summary.md` | the runs, the keys, the tables, and the sources, as Markdown tables for a reader |
-| `site/data/` | every `BenchReport` of every `compare.json`, unchanged, one file per run, checkpoint, and section, and a `manifest.json` that lists each with `synthetic: false` and a note that says it was measured, on which CPU, with how many threads and repeats, from which run and commit |
+| `site/data/` | every `BenchReport` of every `compare.json`, unchanged, one file per run, checkpoint, and section, and a `manifest.json` that lists each with `synthetic: false` and a note that says it was measured, on which CPU, with how many threads and repeats, from which run and commit; no path (see below) |
 
 Every value is computed exactly, from the integers of the result files and the exact fractions of their floats, and
 rounded once, by `format_value`: one decimal place half up for percentages, GB, and seconds; a whole number with
@@ -526,3 +526,22 @@ commit. Then check the copied files:
 cp data/outputs/llm/report/smollm2_135m/site/data/*.json web/public/data/
 uv run pytest tests/web
 ```
+
+What the site data make public, and nothing else:
+
+- Each `BenchReport` file, unchanged: every field of `environment` (the jabara, Python, NumPy, and zstandard
+  versions and `optional_packages`; `platform`, the OS and kernel string; `machine`, the CPU architecture;
+  `cpu_model`; `cpu_count`, logical CPUs; `load_average_1m`; `threads`; `repeats`; `warmup_passes`; `chunk_size`)
+  and every row (candidate, role, codec ids and parameters, byte counts, seconds, errors, flags). The results page
+  validates and shows every one of these fields, so none can be left out without changing `web/`.
+- `manifest.json`: per file, its name, a title (model name, optimizer, step, section), and a note with the run's
+  directory name, the model's Hub id (or, for a local directory, only its name), the random init, the optimizer, the
+  steps, the seed, the training device, the CPU model, the threads, the repeats, the commit, and the SHA-256 of the
+  run's `compare.json`.
+
+No site file holds a path, a user name, or a host name. `numbers.json` and `summary.md`, which go into the paper's
+repository, name every path relative to the output directory. The report refuses a result directory whose path
+relative to the output directory names your user or home directory (results under `/scratch/<user>/` with the
+output in the repository, for example); keep the results and the output under one directory, such as
+`data/outputs/`. A test scans every file the report writes for the current user's name, home directory, and host
+name.
