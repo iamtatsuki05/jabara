@@ -112,7 +112,7 @@ def test_train_skips_the_same_run_and_reruns_a_changed_one(
     changed = run_train(train_config.model_copy(update={"lr": 2e-3}))
     assert changed.run_key != first.run_key and changed.loss != first.loss
     assert read_result(result_file, TrainResult) == changed
-    monkeypatch.setattr("jabara_experiments.common.results.code_fingerprint", lambda: "edited code")
+    monkeypatch.setattr("jabara_experiments.common.environment.code_fingerprint", lambda: "edited code")
     edited = run_train(train_config.model_copy(update={"lr": 2e-3}))
     assert edited.run_key != changed.run_key
     assert result_file.stat().st_mtime_ns != stamp
@@ -245,6 +245,32 @@ def test_compare_skips_the_same_run_and_reruns_a_changed_one(
     retrained = run_train(train_config.model_copy(update={"lr": 2e-3}))
     rerun = run_compare(cfg.model_copy(update={"repeats": 2}))
     assert rerun.run_key != changed.run_key and rerun.train == retrained
+
+
+def test_compare_reruns_with_another_zstd(
+    train_config: TrainConfig, zstd_cli: str, builtin_codecs: None, tmp_path: Path
+) -> None:
+    trained = run_train(train_config)
+    cfg = compare_config(trained, tmp_path / "compare", zstd_cli, repeats=1)
+    first = run_compare(cfg)
+    other = tmp_path / "bin" / "zstd"
+    other.parent.mkdir()
+    other.write_text(
+        f'#!/bin/sh\nif [ "$1" = --version ]; then echo "zstd v9.9.9"; exit 0; fi\nexec {zstd_cli} "$@"\n',
+        encoding="utf-8",
+    )
+    other.chmod(0o755)
+    again = run_compare(cfg.model_copy(update={"zstd": str(other)}))
+    assert again.run_key != first.run_key
+    assert again.zstd_version == "zstd v9.9.9"
+
+
+def test_run_key_covers_the_environment(train_config: TrainConfig, monkeypatch: pytest.MonkeyPatch) -> None:
+    first = run_train(train_config)
+    monkeypatch.setattr("jabara_experiments.common.environment._cpu_model", lambda: "another CPU")
+    again = run_train(train_config)
+    assert again.run_key != first.run_key
+    assert again.environment.cpu_model == "another CPU"
 
 
 def test_compare_refuses_a_checkpoint_changed_after_training(

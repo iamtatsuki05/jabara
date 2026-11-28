@@ -1,7 +1,8 @@
 """Result files: one pydantic model per stage, written atomically and validated when read.
 
 A stage is finished when its result file exists, validates, and records the run key of the current run: the config,
-the code (`code_fingerprint`), and the inputs. Running the stage again then does nothing.
+the environment's `identity()` (code, package versions, machine, device), and the inputs. Running the stage again
+then does nothing.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from typing import TypeVar
 from pydantic import BaseModel
 
 from jabara_experiments.common.config import Frozen, config_hash
-from jabara_experiments.common.environment import RunEnvironment, code_fingerprint
+from jabara_experiments.common.environment import RunEnvironment
 
 logger = logging.getLogger(__name__)
 
@@ -31,10 +32,11 @@ class RunResult(Frozen):
 R = TypeVar("R", bound=RunResult)
 
 
-def run_key(config: BaseModel, *inputs: str) -> str:
-    """SHA-256 over the config, the code that runs it, and `inputs` (digests of the files the run reads). A change
-    to any of them makes the stage run again."""
-    return hashlib.sha256("\0".join([config_hash(config), code_fingerprint(), *inputs]).encode()).hexdigest()
+def run_key(config: BaseModel, environment: RunEnvironment, *inputs: str) -> str:
+    """SHA-256 over the config, `environment.identity()`, and `inputs` (digests of the files and tools the run reads).
+    A change to any of them makes the stage run again."""
+    parts = [config_hash(config), environment.identity(), *inputs]
+    return hashlib.sha256("\0".join(parts).encode()).hexdigest()
 
 
 def write_result(path: Path, result: RunResult) -> None:

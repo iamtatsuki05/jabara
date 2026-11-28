@@ -197,18 +197,31 @@ def _checkpoints_present(result: TrainResult) -> bool:
     )
 
 
+def model_fingerprint(cfg: TrainConfig) -> str:
+    """What pins the model and tokenizer files: the Hub `revision`, or for a local directory the SHA-256 over the
+    paths and contents of its files."""
+    if cfg.revision is not None:
+        return cfg.revision
+    root = Path(cfg.model)
+    h = hashlib.sha256()
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        h.update(f"{path.relative_to(root)}\0{sha256_file(path)}\0".encode())
+    return h.hexdigest()
+
+
 def run_train(cfg: TrainConfig) -> TrainResult:
     """Train as `cfg` says and write `train.json` in `cfg.out_dir`. Skipped when that file records the same run key
-    (config and code) and the checkpoint files it lists are in place with their recorded SHA-256."""
+    (config, environment identity, and model files) and the checkpoint files it lists are in place with their
+    recorded SHA-256."""
     import torch
     from transformers import AutoModelForCausalLM
 
     path = cfg.out_dir / RESULT_FILE
-    key = run_key(cfg)
+    environment = run_environment(cfg.device, cfg.seed)
+    key = run_key(cfg, environment, model_fingerprint(cfg))
     done = finished(path, TrainResult, key)
     if done is not None and _checkpoints_present(done):
         return done
-    environment = run_environment(cfg.device, cfg.seed)
     tokens, dataset = _tokens(cfg)
     torch.manual_seed(cfg.seed)
     model = AutoModelForCausalLM.from_pretrained(cfg.model, revision=cfg.revision, dtype=torch.float32)

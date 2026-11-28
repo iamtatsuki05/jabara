@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import io
 import logging
+import shutil
 import subprocess
 import tarfile
 import time
@@ -97,9 +98,12 @@ class CheckpointComparison(Frozen):
 
 
 class CompareResult(RunResult):
+    """`zstd_version` is what `zstd --version` printed and `zstd_sha256` the SHA-256 of the executable it ran."""
+
     config: CompareConfig
     train: TrainResult
     zstd_version: str
+    zstd_sha256: str
     checkpoints: list[CheckpointComparison]
 
 
@@ -243,6 +247,13 @@ def failures(ckpt: CheckpointComparison) -> list[str]:
     return bad
 
 
+def _which(command: str) -> Path:
+    found = shutil.which(command)
+    if found is None:
+        raise FileNotFoundError(f"{command}: not found on PATH")
+    return Path(found).resolve()
+
+
 def _verify_checkpoints(train: TrainResult, train_result: Path) -> None:
     for c in train.checkpoints:
         for f in c.files:
@@ -259,13 +270,21 @@ def run_compare(cfg: CompareConfig) -> CompareResult:
     against `train.json` before and after the measurement. When `failures` finds anything, it removes `compare.json`,
     writes `compare.failed.json` instead, and raises `RuntimeError`."""
     train = read_result(cfg.train_result, TrainResult)
-    key = run_key(cfg, *(f.sha256 for c in train.checkpoints for f in c.files))
+    environment = run_environment("cpu", None)
+    zstd_version = subprocess.run([cfg.zstd, "--version"], capture_output=True, text=True, check=True).stdout.strip()
+    zstd_sha256 = sha256_file(_which(cfg.zstd))
+    key = run_key(
+        cfg,
+        environment,
+        sha256_file(cfg.train_result),
+        *(f.sha256 for c in train.checkpoints for f in c.files),
+        zstd_version,
+        zstd_sha256,
+    )
     path, failed = cfg.out_dir / RESULT_FILE, cfg.out_dir / FAILED_FILE
     done = finished(path, CompareResult, key)
     if done is not None:
         return done
-    environment = run_environment("cpu", None)
-    zstd_version = subprocess.run([cfg.zstd, "--version"], capture_output=True, text=True, check=True).stdout.strip()
     _verify_checkpoints(train, cfg.train_result)
     checkpoints = [compare_checkpoint(train, i, cfg) for i in range(len(train.checkpoints))]
     _verify_checkpoints(train, cfg.train_result)
@@ -275,6 +294,7 @@ def run_compare(cfg: CompareConfig) -> CompareResult:
         config=cfg,
         train=train,
         zstd_version=zstd_version,
+        zstd_sha256=zstd_sha256,
         checkpoints=checkpoints,
     )
     bad = [b for c in result.checkpoints for b in failures(c)]
