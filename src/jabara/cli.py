@@ -123,6 +123,10 @@ def decompress(path: str, keep: bool = False, threads: int | None = None, base: 
     if p.is_dir():
         archives = _archives(p)
         _refuse_pairs([(a.with_suffix(""), a) for a in archives])
+        for a in archives:
+            with Archive.open(a) as archive:
+                if archive.index.base is not None:
+                    raise ValueError(f"{a}: is a delta archive; decompress it on its own with --base ARCHIVE")
         outs = decompress_dir(p, keep=keep, threads=threads)
     else:
         outs = [decompress_file(p, keep=keep, threads=threads, base=base)]
