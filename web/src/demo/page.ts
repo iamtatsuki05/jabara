@@ -1,6 +1,6 @@
 import { parseBench, type BenchReport } from '../bench'
-import { renderReport } from '../results'
-import { CANDIDATES, DOWNLOAD_MB, MAX_FILE_BYTES, MIB, PYODIDE_HOST, PYODIDE_PACKAGES, PYODIDE_VERSION, UNAVAILABLE, type Group } from './config'
+import { fmtSeconds, renderReport } from '../results'
+import { CANDIDATES, DOWNLOAD_MB, MAX_FILE_BYTES, MIB, PYODIDE_HOST, PYODIDE_PACKAGES, PYODIDE_VERSION, TIMED_TICKS, UNAVAILABLE, type Group } from './config'
 import { messageFor, type DemoError } from './errors'
 import { Runtime } from './client'
 import type { LoadStage } from './protocol'
@@ -40,12 +40,18 @@ const GROUPS: [Group, string][] = [
 ]
 
 const mib = (bytes: number) => `${(bytes / MIB).toFixed(1)} MiB`
+/** A clock tick in seconds, as milliseconds or microseconds. */
+const fmtTick = (s: number) => (s >= 1e-3 ? `${+(s * 1e3).toFixed(1)} ms` : `${+(s * 1e6).toFixed(0)} µs`)
 
 /**
  * The rows of the demo's environment table: what the browser and the runtime report truthfully. The load average,
  * the CPU count, and the processor name are left out, because the WebAssembly build cannot see them.
  */
-export function environmentRows(e: BenchReport['environment'], browser: { userAgent: string; hardwareConcurrency?: number }): [string, string][] {
+export function environmentRows(
+  e: BenchReport['environment'],
+  browser: { userAgent: string; hardwareConcurrency?: number },
+  timerResolution: number,
+): [string, string][] {
   return [
     ['Browser (user agent)', browser.userAgent],
     ['Logical processors, as the browser reports them', browser.hardwareConcurrency ? String(browser.hardwareConcurrency) : 'not reported'],
@@ -59,6 +65,7 @@ export function environmentRows(e: BenchReport['environment'], browser: { userAg
     ['Repeats', String(e.repeats)],
     ['Warm-up passes', String(e.warmup_passes)],
     ['Chunk size', mib(e.chunk_size)],
+    ['Clock tick, measured before the run', fmtTick(timerResolution)],
   ]
 }
 
@@ -235,11 +242,17 @@ export async function init(): Promise<void> {
       $('outcome-summary').textContent =
         `${outcome.label}: ${mib(kb.rawBytes)} of tensors. ` +
         `The WebAssembly heap grew to ${mib(kb.heapBytes)}.`
-      renderReport(outcome.report, { seconds: true, environment: environmentRows(outcome.report.environment, navigator) })
+      const tick = kb.timerResolution
+      renderReport(outcome.report, {
+        timing: { resolution: tick, shortest: TIMED_TICKS * tick },
+        environment: environmentRows(outcome.report.environment, navigator, tick),
+      })
       $('outcome').dataset.report = JSON.stringify(outcome.report.rows)
       const e = outcome.report.environment
       $('throughput-note').textContent =
-        `Throughput is in MiB per second of raw data, with the best time beside it. Each value is the best of ${e.repeats} repeat(s); the line under it runs from the slowest repeat to the best. Each chart is scaled to the codecs of its role.`
+        `Throughput is in MiB per second of raw data, with the best time beside it. Each value is the best of ${e.repeats} repeat(s); the line under it runs from the slowest repeat to the best. Each chart is scaled to the codecs of its role. ` +
+        `The clock of this browser ticks every ${fmtTick(tick)}, so a time read off it can be off by one tick. ` +
+        `A cell whose best time is under ${TIMED_TICKS} ticks (${fmtSeconds(TIMED_TICKS * tick, tick)}) says "below timer resolution" instead of a time and a throughput. Sizes and the round-trip column do not depend on the clock.`
       $('env-note').textContent =
         `Each timing is the best of ${e.repeats} repeat(s) after ${e.warmup_passes} warm-up pass, on ${e.threads} thread. ` +
         'The browser reports no load average, no processor name, and no processor count that Python can see, so the table leaves them out. ' +

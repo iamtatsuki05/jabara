@@ -51,6 +51,16 @@ def test_the_report_leaves_out_what_the_browser_build_cannot_measure(demo: Any) 
     assert (environment["load_average_1m"], environment["cpu_count"], environment["cpu_model"]) == (None, None, None)
 
 
+def test_the_timer_resolution_is_the_tick_of_the_clock_compare_uses(
+    demo: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Firefox and WebKit give pages a clock that ticks once a millisecond; each reading here is 0.1 ms after the last."""
+    readings = iter(range(10**6))
+    # Emscripten turns the milliseconds into nanoseconds and Python divides by 1e9, so a tick is not exactly 0.001 s.
+    monkeypatch.setattr(demo.time, "perf_counter", lambda: (1_234_567 + next(readings) // 10) * 1_000_000 / 1e9)
+    assert demo.timer_resolution() == 0.001
+
+
 def test_delta_candidates_use_the_earlier_checkpoint_as_the_base(demo: Any) -> None:
     late = demo.load_archive(PRESETS / "tiny-gpt-step-100.jabara")
     early = demo.load_archive(PRESETS / "tiny-gpt-step-050.jabara")

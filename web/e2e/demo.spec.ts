@@ -59,6 +59,9 @@ test('a preset comparison in the browser matches the host library byte for byte'
   // Emscripten's constants (a load average of 0.1, one CPU) are not shown as facts about the device.
   await expect(page.locator('#env')).toContainText('Browser (user agent)')
   await expect(page.locator('#env')).not.toContainText(/load average|CPU count/i)
+  // A time is shown only when it spans enough ticks of the browser's clock to mean something.
+  await expect(page.locator('#env')).toContainText('Clock tick, measured before the run')
+  await expect(page.locator('#roles')).not.toContainText(/best 0(\.0)? ms/)
   // The wheel installs without its dependencies, so nothing is asked of PyPI.
   expect(requested.filter((u) => /pypi\.org|pythonhosted/.test(u))).toEqual([])
 })

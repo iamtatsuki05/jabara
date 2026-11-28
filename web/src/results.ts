@@ -1,5 +1,6 @@
 import {
   chartScale,
+  coarsen,
   codecSummary,
   decodeSpeed,
   encodeSpeed,
@@ -83,20 +84,28 @@ function sizeCell(row: BenchRow, kind: Kind, max: number): HTMLElement {
   return td
 }
 
+/** The clock the timings were taken with, in seconds: its tick, and the shortest best time worth showing. */
+export interface Timing {
+  resolution: number
+  shortest: number
+}
+
 /**
- * Options of `renderReport`. `seconds` adds the best time next to each throughput. `environment` replaces the rows
- * of the environment table.
+ * Options of `renderReport`. `timing` adds the best time next to each throughput, and replaces both with "below
+ * timer resolution" when the best time is under `timing.shortest`. `environment` replaces the rows of the
+ * environment table.
  */
 export interface RenderOptions {
-  seconds?: boolean
+  timing?: Timing
   environment?: [string, string][]
 }
 
-function fmtSeconds(s: number): string {
-  return s >= 1 ? `${s.toFixed(2)} s` : `${(s * 1000).toFixed(1)} ms`
+/** A time to the precision the clock has: tenths of a millisecond only when it ticks faster than a millisecond. */
+export function fmtSeconds(s: number, resolution: number): string {
+  return s >= 1 ? `${s.toFixed(2)} s` : `${(s * 1000).toFixed(resolution < 1e-3 ? 1 : 0)} ms`
 }
 
-function speedCell(label: string, speed: Speed, kind: Kind, max: number, identity: boolean, seconds?: number | null): HTMLElement {
+function speedCell(label: string, speed: Speed, kind: Kind, max: number, identity: boolean, seconds: number | null, timing?: Timing): HTMLElement {
   const td = el('td')
   td.dataset.label = label
   if (speed.kind === 'failed') {
@@ -105,12 +114,14 @@ function speedCell(label: string, speed: Speed, kind: Kind, max: number, identit
     td.append(box)
   } else if (speed.kind === 'untimed') {
     td.append(el('span', 'val', 'not timed'))
+  } else if (speed.kind === 'coarse') {
+    td.append(el('span', 'val', 'below timer resolution'))
   } else {
     const { best, slowest, runs } = speed.spread
     const range_ = runs > 1 ? `${fmtRate(slowest)} to ${fmtRate(best)}, ${runs} runs` : '1 run'
     const val = el('span', 'val', `${fmtRate(best)} MiB/s`)
     // The identity baseline is a memory copy: its number is a reference, and drawing it would set the scale.
-    const timed = seconds == null ? range_ : `best ${fmtSeconds(seconds)}; ${range_}`
+    const timed = timing && seconds !== null ? `best ${fmtSeconds(seconds, timing.resolution)}; ${range_}` : range_
     val.append(el('small', '', identity ? `reference, not charted; ${timed}` : timed))
     td.append(val)
     if (!identity) {
@@ -140,6 +151,16 @@ interface Scales {
   decode: number
 }
 
+/** The speeds a table shows: with `timing`, a best time too short for the clock becomes `coarse`. */
+function speeds(opts: RenderOptions): { encode: (r: BenchRow) => Speed; decode: (r: BenchRow) => Speed } {
+  const t = opts.timing
+  if (!t) return { encode: encodeSpeed, decode: decodeSpeed }
+  return {
+    encode: (r) => coarsen(encodeSpeed(r), r.encode_seconds, t.shortest),
+    decode: (r) => coarsen(decodeSpeed(r), r.decode_seconds, t.shortest),
+  }
+}
+
 function table(rows: BenchRow[], kind: Kind, scales: Scales, lossy: Set<string>, opts: RenderOptions): HTMLElement {
   const wrap = el('div', 'table-wrap')
   const t = el('table', 'results')
@@ -152,14 +173,15 @@ function table(rows: BenchRow[], kind: Kind, scales: Scales, lossy: Set<string>,
     head.append(th)
   }
   const body = t.createTBody()
+  const speed = speeds(opts)
   for (const row of rows) {
     const tr = body.insertRow()
     const identity = isIdentity(row)
     tr.append(
       nameCell(row, lossy),
       sizeCell(row, kind, scales.size),
-      speedCell('Encode', encodeSpeed(row), kind, scales.encode, identity, opts.seconds ? row.encode_seconds : null),
-      speedCell('Decode', decodeSpeed(row), kind, scales.decode, identity, opts.seconds ? row.decode_seconds : null),
+      speedCell('Encode', speed.encode(row), kind, scales.encode, identity, row.encode_seconds, opts.timing),
+      speedCell('Decode', speed.decode(row), kind, scales.decode, identity, row.decode_seconds, opts.timing),
       roundTripCell(row),
     )
   }
@@ -186,8 +208,8 @@ function roleSection(g: RoleGroups, lossy: Set<string>, opts: RenderOptions): HT
   const rows = [...g.lossless, ...g.lossy]
   const scales: Scales = {
     size: Math.max(1, ...rows.map((r) => ratio(r) ?? 0)),
-    encode: chartScale(rows, encodeSpeed),
-    decode: chartScale(rows, decodeSpeed),
+    encode: chartScale(rows, speeds(opts).encode),
+    decode: chartScale(rows, speeds(opts).decode),
   }
   const section = el('section')
   section.append(el('h2', '', `Role: ${g.role}`), group('lossless', g.lossless, scales, lossy, opts), group('lossy', g.lossy, scales, lossy, opts))

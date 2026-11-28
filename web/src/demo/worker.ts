@@ -83,6 +83,7 @@ async function run(source: Source, baseUrl: string | null, codecs: string[]): Pr
     }
     const rawBytes = Number(dc.raw_bytes(records))
     const repeats = rawBytes <= REPEAT_BELOW_BYTES ? REPEATS_SMALL : 1
+    const timerResolution = Number(dc.timer_resolution())
     let report: { rows: unknown[] } | null = null
     for (const [i, codec] of codecs.entries()) {
       post({ type: 'progress', done: i, total: codecs.length, codec })
@@ -95,7 +96,7 @@ async function run(source: Source, baseUrl: string | null, codecs: string[]): Pr
     post({
       type: 'result',
       report,
-      stats: { heapBytes: py._module.HEAPU8.length, rawBytes, seconds: (performance.now() - started) / 1000 },
+      stats: { heapBytes: py._module.HEAPU8.length, rawBytes, seconds: (performance.now() - started) / 1000, timerResolution },
     })
   } finally {
     owned.forEach((p) => p.destroy())

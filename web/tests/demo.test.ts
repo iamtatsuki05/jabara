@@ -81,7 +81,7 @@ describe('safetensors header', () => {
   })
 })
 
-const outcome = { report: { bench: 1, environment, rows: [] }, stats: { heapBytes: 1, rawBytes: 1, seconds: 1 }, label: 'x' } as Outcome
+const outcome = { report: { bench: 1, environment, rows: [] }, stats: { heapBytes: 1, rawBytes: 1, seconds: 1, timerResolution: 0.001 }, label: 'x' } as Outcome
 const run = (state: State, ...events: Event[]) => events.reduce(reduce, state)
 
 describe('state machine', () => {
@@ -163,11 +163,14 @@ describe('presets', () => {
 })
 
 describe('environment', () => {
-  const rows = environmentRows(environment, { userAgent: 'Mozilla/5.0 (test)', hardwareConcurrency: 8 })
+  const rows = environmentRows(environment, { userAgent: 'Mozilla/5.0 (test)', hardwareConcurrency: 8 }, 0.001)
   const labels = rows.map(([label]) => label)
   it('shows the browser and the versions of the runtime and the library', () => {
     expect(Object.fromEntries(rows)).toMatchObject({ 'Browser (user agent)': 'Mozilla/5.0 (test)', jabara: '0.0.1', Python: '3.13', numpy: '2' })
     expect(labels).toContain('Pyodide')
+  })
+  it('states the measured tick of the clock', () => {
+    expect(rows.at(-1)).toEqual(['Clock tick, measured before the run', '1 ms'])
   })
   it('labels the processor count as the browser\'s report', () => {
     expect(rows.find(([label]) => /processors/i.test(label))).toEqual(['Logical processors, as the browser reports them', '8'])

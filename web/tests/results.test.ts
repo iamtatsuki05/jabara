@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { environment } from './fixtures'
 import page from '../results/index.html?raw'
 import type { BenchReport, BenchRow } from '../src/bench'
-import { init, show } from '../src/results'
+import { init, renderReport, show } from '../src/results'
 import shipped from '../public/data/bench-synthetic.json'
 
 const text = (id: string) => document.getElementById(id)!.textContent
@@ -144,5 +144,25 @@ describe('results viewer', () => {
     expect([...document.querySelectorAll('#roles h2')].map((h) => h.textContent)).toEqual(['Role: weight', 'Role: adam_m', 'Role: adam_v'])
     expect(text('roles')).toContain('step (8 B)')
     expect(text('error')).toBe('')
+  })
+})
+
+describe('timings in the demo', () => {
+  const timing = { resolution: 0.001, shortest: 0.02 }
+  const cells = () => [...document.querySelectorAll<HTMLElement>('#roles tbody td')].filter((td) => /Encode|Decode/.test(td.dataset.label ?? ''))
+
+  it('shows neither a time nor a throughput for a best time under the shortest the clock can time', () => {
+    const coarse = row({ encode_seconds: 0, encode_seconds_all: [0.001, 0, 0], decode_seconds: 0.05, decode_seconds_all: [0.05, 0.06] })
+    renderReport({ bench: 1, environment, rows: [coarse] }, { timing })
+    const [encode, decode] = cells()
+    expect(encode.textContent).toBe('below timer resolution')
+    expect(decode.textContent).toContain('20.0 MiB/s')
+    expect(decode.textContent).toContain('best 50 ms')
+  })
+
+  it('shows tenths of a millisecond only when the clock resolves them', () => {
+    const timed = row({ encode_seconds: 0.0123, encode_seconds_all: [0.0123], decode_seconds: 0.0123, decode_seconds_all: [0.0123] })
+    renderReport({ bench: 1, environment, rows: [timed] }, { timing: { resolution: 0.0001, shortest: 0.002 } })
+    expect(cells()[0].textContent).toContain('best 12.3 ms')
   })
 })

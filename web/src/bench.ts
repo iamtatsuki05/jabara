@@ -110,6 +110,13 @@ export type Speed =
   | { kind: 'rate'; spread: Spread }
   | { kind: 'failed'; error: string }
   | { kind: 'untimed' }
+  /** The best time is too few ticks of the clock to give a time or a throughput. */
+  | { kind: 'coarse' }
+
+/** `speed`, or `coarse` when the best time `best` is under `shortest` seconds. A failed decode stays failed. */
+export function coarsen(speed: Speed, best: number | null, shortest: number): Speed {
+  return speed.kind !== 'failed' && best !== null && best < shortest ? { kind: 'coarse' } : speed
+}
 
 /** Encode speed. A role under MIN_TIMED_BYTES is untimed. */
 export function encodeSpeed(row: BenchRow): Speed {

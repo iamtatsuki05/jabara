@@ -15,6 +15,8 @@ export interface RunStats {
   heapBytes: number
   rawBytes: number
   seconds: number
+  /** The tick of the clock the library timed with, in seconds, measured in the worker before the run. */
+  timerResolution: number
 }
 
 export type Response =

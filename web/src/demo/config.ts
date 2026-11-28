@@ -21,6 +21,12 @@ export const REPEAT_BELOW_BYTES = 16 * MIB
 export const REPEATS_SMALL = 3
 
 /**
+ * A best time shorter than this many ticks of the browser's clock is shown as below timer resolution. A time read
+ * off a clock is off by up to one tick, so at 20 ticks the error is at most 5%.
+ */
+export const TIMED_TICKS = 20
+
+/**
  * No sign of progress for this long, neither a byte of a download nor a finished step, means the page reports a
  * failure instead of waiting for ever.
  */
