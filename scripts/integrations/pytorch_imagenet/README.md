@@ -66,7 +66,7 @@ To list the tensors of a checkpoint with their roles, codecs, and sizes, run `uv
 
 The Jabara run leaves no `.tar` file. Both files hold the same dictionary: `epoch`, `arch`, `state_dict`, `best_acc1`, `optimizer`, and `scheduler`.
 
-`save_state` stores every value of that dictionary without pickle. The `int`, `str`, and `float` values, the nested `dict` and `list` values of the optimizer and scheduler state, and the `OrderedDict` of the model all come back equal and of the same type. `best_acc1` is a 0-dimensional tensor and comes back with its dtype and bits. `state_dict` loses one thing: the `_metadata` attribute of the `OrderedDict`, which `torch.load` keeps. `load_state_dict` reads it only to upgrade checkpoints of older module versions, and `BatchNorm`'s `num_batches_tracked` is in the dictionary already.
+`save_state` stores every value of that dictionary without pickle. The `int`, `str`, and `float` values, the nested `dict` and `list` values of the optimizer and scheduler state, and the `OrderedDict` of the model all come back equal and of the same type. `best_acc1` is a 0-dimensional tensor and comes back with its dtype and bits. The `OrderedDict` of the model keeps its `_metadata` attribute, so the restored checkpoint equals what `torch.load` returns, and `load_state_dict` accepts it for the `mnasnet*` models, which require it. The test resumes `resnet18` and `mnasnet0_5`.
 
 Roles, as `jabara ls` shows them for `resnet18`: the 122 tensors under `state_dict` (weights, `BatchNorm` buffers, and `num_batches_tracked`) are `weight`, the 62 momentum buffers under `optimizer/state/<n>/momentum_buffer` are `momentum`, and `best_acc1` is `other`.
 

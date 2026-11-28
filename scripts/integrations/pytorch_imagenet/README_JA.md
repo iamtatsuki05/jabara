@@ -66,7 +66,7 @@ Jabara の実行を再開するには、同じコマンドに `--jabara` と、�
 
 Jabara の実行では、`.tar` のファイルは残らない。どちらのファイルにも、同じ辞書（`epoch`、`arch`、`state_dict`、`best_acc1`、`optimizer`、`scheduler`）が入る。
 
-`save_state` は、この辞書の値をすべて pickle なしで保存する。`int`、`str`、`float` の値、オプティマイザとスケジューラの状態に含まれる入れ子の `dict` と `list`、モデルの `OrderedDict` は、等しい値、同じ型で戻る。`best_acc1` は 0 次元のテンソルで、dtype もビットも保って戻る。戻らないものが 1 つある。`state_dict` の `OrderedDict` の `_metadata` 属性で、`torch.load` はこれを保つ。`load_state_dict` がこの属性を読むのは古いバージョンのモジュールのチェックポイントを更新するときだけで、`BatchNorm` の `num_batches_tracked` は辞書にすでに入っている。
+`save_state` は、この辞書の値をすべて pickle なしで保存する。`int`、`str`、`float` の値、オプティマイザとスケジューラの状態に含まれる入れ子の `dict` と `list`、モデルの `OrderedDict` は、等しい値、同じ型で戻る。`best_acc1` は 0 次元のテンソルで、dtype もビットも保って戻る。モデルの `OrderedDict` は `_metadata` 属性も保つので、復元したチェックポイントは `torch.load` が返すものと等しく、`_metadata` を必須とする `mnasnet*` でも `load_state_dict` が通る。テストは `resnet18` と `mnasnet0_5` を再開する。
 
 `resnet18` の場合、`jabara ls` が示すロールは次のとおりである。`state_dict` 配下の 122 個のテンソル（重み、`BatchNorm` のバッファ、`num_batches_tracked`）は `weight`、`optimizer/state/<n>/momentum_buffer` の 62 個のモーメンタムバッファは `momentum`、`best_acc1` は `other` になる。
 
