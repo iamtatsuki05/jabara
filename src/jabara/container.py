@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import struct
 import threading
@@ -146,8 +147,11 @@ def _to_float64(buf: bytes | memoryview, dtype: str) -> np.ndarray[Any, Any]:
 
 
 def _max_abs_diff(a: memoryview, b: bytes, dtype: str) -> float:
-    diff = np.abs(_to_float64(a, dtype) - _to_float64(b, dtype))
-    diff = diff[~np.isnan(diff)]
+    """The largest absolute difference. Equal items, and NaN against NaN, count 0; NaN against a number counts inf."""
+    x, y = _to_float64(a, dtype), _to_float64(b, dtype)
+    with np.errstate(invalid="ignore"):
+        diff = np.abs(x - y)
+    diff = np.where((x == y) | (np.isnan(x) & np.isnan(y)), 0.0, np.where(np.isnan(diff), np.inf, diff))
     return float(diff.max()) if diff.size else 0.0
 
 
@@ -357,6 +361,10 @@ def _write_tensor(
         f.write(payload)
         stored += len(payload)
         max_err = max(max_err, err)
+    if not math.isfinite(max_err):
+        raise ValueError(
+            f"tensor {meta.name!r}: codec {choice.codec_id} gives max_abs_err {max_err}, not a finite number"
+        )
     entry = TensorEntry(
         **meta.model_dump(),
         codec=choice.codec_id,

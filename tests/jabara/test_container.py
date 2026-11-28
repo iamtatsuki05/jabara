@@ -74,6 +74,34 @@ class ToyShort(Codec):
         return bytes(payload[: meta.itemsize])
 
 
+@register_codec
+class ToyZero(Codec):
+    """A lossy float32 codec that decodes every item to 0.0."""
+
+    id = "toy-zero/1"
+    lossless = False
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        return b""
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        return bytes(raw_length)
+
+
+@register_codec
+class ToyNan(Codec):
+    """A lossy float32 codec that decodes every item to NaN."""
+
+    id = "toy-nan/1"
+    lossless = False
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        return b""
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        return np.full(raw_length // 4, np.nan, "<f4").tobytes()
+
+
 class Fixed(Assigner):
     def __init__(self, choice: CodecChoice) -> None:
         self.choice = choice
@@ -428,6 +456,27 @@ def test_lossy_decode_of_the_wrong_length_is_refused_at_write(tmp_path: Path) ->
     with pytest.raises(ValueError, match="'s' chunk 0"):
         write_archive(tmp_path / "a.jbr", [rec], assign=Fixed(CodecChoice(codec_id="toy-short/1")), allow_lossy=True)
     assert os.listdir(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    ("codec_id", "values"),
+    [("toy-nan/1", [1.0, 2.0]), ("toy-zero/1", [np.inf, 1.0]), ("toy-zero/1", [np.nan, 1.0])],
+    ids=["finite-decoded-to-nan", "inf-decoded-to-zero", "nan-decoded-to-zero"],
+)
+def test_lossy_error_that_is_not_finite_is_refused_at_write(
+    tmp_path: Path, codec_id: str, values: list[float]
+) -> None:
+    rec = TensorRecord(TensorMeta(name="e", dtype="float32", shape=(2,)), np.array(values, "<f4"))
+    with pytest.raises(ValueError, match="'e'.*max_abs_err"):
+        write_archive(tmp_path / "a.jbr", [rec], assign=Fixed(CodecChoice(codec_id=codec_id)), allow_lossy=True)
+    assert os.listdir(tmp_path) == []
+
+
+def test_nan_decoded_to_nan_is_an_exact_item(tmp_path: Path) -> None:
+    rec = TensorRecord(TensorMeta(name="e", dtype="float32", shape=(2,)), np.full(2, np.nan, "<f4"))
+    write_archive(tmp_path / "a.jbr", [rec], assign=Fixed(CodecChoice(codec_id="toy-nan/1")), allow_lossy=True)
+    with Archive.open(tmp_path / "a.jbr") as ar:
+        assert ar.index.tensors[0].max_abs_err == 0.0
 
 
 delta_assign = Fixed(CodecChoice(codec_id="toy-xor/1", fallback=CodecChoice(codec_id="zstd/1")))
