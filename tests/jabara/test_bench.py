@@ -5,6 +5,7 @@ import platform
 import sys
 import time
 import tracemalloc
+import zlib
 from importlib.metadata import version
 from pathlib import Path
 
@@ -14,9 +15,9 @@ from pydantic import ValidationError
 
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, RoleAssigner, UniformAssigner
 from jabara.bench import BenchReport, BenchRow, candidates_for, compare
-from jabara.codecs import Codec, get_codec, register_codec
+from jabara.codecs import Codec, register_codec
 from jabara.errors import MissingBaseError, MissingDependencyError
-from jabara.types import TensorMeta, TensorRecord, as_memoryview
+from jabara.types import TensorMeta, TensorRecord
 from tests.jabara.conftest import make_record
 
 
@@ -145,49 +146,54 @@ def test_repeats_must_be_positive() -> None:
         compare(tensors(), {"d": DefaultAssigner()}, repeats=0)
 
 
-@register_codec
-class Sleepy(Codec):
-    """Lossless identity whose encode and decode each take a known time per chunk."""
+# Seconds per chunk of each stage the timed regions must leave out or keep. Every sum the tests tell apart differs by
+# more than SLACK, which covers sleep overshoot and the loop around the codec.
+ENCODE, DECODE, CHECKSUM, SLACK = 0.08, 0.12, 0.06, 0.045
 
-    id = "test-sleepy/1"
+
+@register_codec
+class Metered(Codec):
+    """Lossless identity whose encode and decode each sleep a known, different time per chunk."""
+
+    id = "test-metered/1"
     lossless = True
-    encode_delay = 0.03
-    decode_delay = 0.0
 
     def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
-        time.sleep(self.encode_delay)
+        time.sleep(ENCODE)
         return bytes(data)
 
     def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
-        time.sleep(self.decode_delay)
+        time.sleep(DECODE)
         return bytes(payload)
 
 
 @register_codec
-class SlowCheck(Sleepy):
-    """Lossy and instant to encode; decoding is slow, and the writer's error check decodes once."""
+class MeteredLossy(Metered):
+    """The same, claiming to be lossy, so the writer's check decodes every chunk once more."""
 
-    id = "test-slowcheck/1"
+    id = "test-metered-lossy/1"
     lossless = False
-    encode_delay = 0.0
-    decode_delay = 0.2
 
 
 def one_chunk() -> list[TensorRecord]:
     return [make_record("w", "float32", (100,), seed=1, role="weight")]
 
 
-def test_seconds_measure_the_codec_and_nothing_else() -> None:
-    row = compare(one_chunk(), {"s": uniform("test-sleepy/1")}, threads=1, repeats=2).rows[0]
-    assert 0.03 <= row.encode_seconds < 0.03 + 0.02
-    assert row.decode_seconds is not None and row.decode_seconds < 0.02
+@pytest.mark.parametrize("codec_id", ["test-metered/1", "test-metered-lossy/1"])
+def test_seconds_are_the_codecs_share_and_nothing_else(codec_id: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Every CRC-32 sleeps too. Timing the input checksum or the check decode with the encode, encoding twice, or
+    # decoding twice moves a number out of its band. The reader's CRC-32 of each decoded chunk is part of decode.
+    crc32 = zlib.crc32
 
+    def slow_crc32(data: memoryview | bytes, value: int = 0) -> int:
+        time.sleep(CHECKSUM)
+        return crc32(data, value)
 
-def test_lossy_error_check_is_not_timed() -> None:
-    row = compare(one_chunk(), {"s": uniform("test-slowcheck/1")}, threads=1).rows[0]
-    assert row.encode_seconds < 0.05
-    assert row.decode_seconds is not None and 0.2 <= row.decode_seconds < 0.25
-    assert row.max_abs_err == 0.0 and not row.lossless
+    monkeypatch.setattr(zlib, "crc32", slow_crc32)
+    row = compare(one_chunk(), {"m": uniform(codec_id)}, threads=1, repeats=3).rows[0]
+    assert ENCODE <= row.encode_seconds < ENCODE + SLACK
+    assert row.decode_seconds is not None and DECODE + CHECKSUM <= row.decode_seconds < DECODE + CHECKSUM + SLACK
+    assert row.bit_exact and row.check_decode != row.lossless
 
 
 def test_bench_does_not_touch_the_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -230,27 +236,6 @@ def test_delta_candidate_with_no_reference_is_an_error(base: list[TensorRecord] 
     # A delta candidate whose every tensor fell back measures the fallback codec, not the delta codec.
     with pytest.raises(MissingBaseError, match="xor-delta/1"):
         compare(tensors(), candidates_for(["xor-delta/1"], with_base=True), base=base)
-
-
-def test_encode_seconds_match_a_direct_timing_of_the_same_codec() -> None:
-    # Guards what `encode_seconds` times: a change that times something else (the CRC, a check decode, the
-    # whole archive) moves it far outside this generous band around timing `Codec.encode` on the same bytes.
-    record = make_record("w", "float32", (1 << 20,), seed=5, role="weight")  # 4 MiB, one chunk
-    codec = get_codec("zstd/1")
-    data = as_memoryview(record.data)
-
-    def direct() -> float:
-        best = float("inf")
-        for _ in range(7):
-            start = time.perf_counter()
-            codec.encode(data, record.meta, None)
-            best = min(best, time.perf_counter() - start)
-        return best
-
-    direct()  # warm up
-    row = compare([record], {"z": uniform("zstd/1")}, threads=1, repeats=7).rows[0]
-    ratio = row.encode_seconds / direct()
-    assert 0.4 < ratio < 2.5, ratio
 
 
 def test_data_length_must_match_the_metadata() -> None:
