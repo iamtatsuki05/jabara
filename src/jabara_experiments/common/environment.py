@@ -15,7 +15,7 @@ from typing import Literal
 from jabara.bench import _cpu_model
 from jabara_experiments.common.config import Frozen
 
-REPO = Path(__file__).resolve().parents[3]
+REPO = Path(__file__).resolve().parents[3]  # the root that holds src/jabara_experiments
 PACKAGES = (
     "jabara",
     "torch",
@@ -93,6 +93,37 @@ def _git(*args: str) -> str:
         ) from e
 
 
+def _require_recorded_repository() -> None:
+    """Refuse to start unless this code is the working tree of the repository whose commit a run records.
+
+    `git rev-parse HEAD` answers for whichever repository encloses `REPO`, so a copy of the tree inside another
+    repository (a home directory under git, a vendored directory) would record that repository's commit and a clean
+    flag for code it does not hold. The report would refuse such a result, but only after the run's time is spent."""
+    import jabara
+
+    toplevel = Path(_git("rev-parse", "--show-toplevel")).resolve()
+    paths = (Path(__file__).resolve(), Path(jabara.__file__).resolve())
+    required = (
+        f"{REPO}: the experiment code must be the working tree of the git repository whose commit is recorded: the "
+        f"top level `git rev-parse --show-toplevel` reports must be {REPO}, the root that holds src/jabara_experiments "
+        "and src/jabara, and both packages must be tracked at that commit. Run the stage from a git checkout (or a "
+        "git worktree) of the repository, not from a copy of the files placed inside another repository"
+    )
+    if toplevel != REPO or not all(toplevel in p.parents for p in paths):
+        raise RuntimeError(f"{required}. `git rev-parse --show-toplevel` reports {toplevel}")
+    for path in paths:
+        tracked = subprocess.run(
+            ["git", "cat-file", "-e", f"HEAD:{path.relative_to(toplevel).as_posix()}"],
+            cwd=REPO,
+            capture_output=True,
+            check=False,
+        )
+        if tracked.returncode != 0:
+            raise RuntimeError(
+                f"{required}. {path.relative_to(toplevel)} is not tracked at that commit (it is untracked or ignored)"
+            )
+
+
 def _cuda_driver() -> str:
     # One driver serves every GPU of a machine, so the first line is the driver of the GPU the run uses.
     cmd = ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"]
@@ -120,6 +151,7 @@ def run_environment(device: Device, seed: int | None) -> RunEnvironment:
     """The environment of a run on `device` seeded with `seed` (`None` for a run that draws no random numbers)."""
     import torch
 
+    _require_recorded_repository()
     return RunEnvironment(
         started_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
         python=platform.python_version(),
