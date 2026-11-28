@@ -15,7 +15,7 @@
 - `compress` と `decompress` は、自分のアーカイブと並んでいるファイル（`model.safetensors` と `model.safetensors.jbr`）を、何かを変更する前に拒否する。先にどちらか一方を削除すること。
 - ディレクトリに対する `compress` と `decompress` は、すべてが成功するか、何も変わらないかのどちらかである。まずすべての出力を書いて検証し、`--keep` を渡さない限り、そのあとで入力を削除する。一つでもファイルが失敗すると、書き出した出力を削除し、すべての入力は元の場所に残る。
 - `ls` と `verify` は、アーカイブまたはディレクトリを受け取る。ディレクトリに対しては `*.jbr` ファイルを読み、アーカイブがないディレクトリはエラーになる。
-- `compress`、`decompress`、`verify` では、`--base` が以前のチェックポイントのアーカイブを指す。指定できるのは単一のファイルだけで、ディレクトリと組み合わせるとエラーになる。`compress --base` で書いたアーカイブには、`decompress` と `verify` でも同じ `--base` が必要である。`bench` では、`--base` は `bench` が読める任意の種類のパスである。
+- `compress`、`decompress`、`verify` では、`--base` が以前のチェックポイントのアーカイブを指す。`--base` を使えるのは `PATH` が単一のファイルのときだけで、`PATH` がディレクトリならエラーになる。`compress --base` で書いたアーカイブには、`decompress` と `verify` でも同じ `--base` が必要である。`bench` では、`--base` は `bench` が読める任意の種類のパスである。
 - `export-weights` は、役割が `weight` のテンソルを safetensors ファイルに書き出す。
   - safetensors ファイルのアーカイブでは、すべてのテンソルがこの役割を持ち、出力は元のファイルとバイト単位で同一になる。
   - それ以外のアーカイブでは、出力には役割が `weight` のテンソルが入り、残りは含まれない。`save_state` と `WeightsSchema` で作ったアーカイブには、そのようなテンソルしかない。

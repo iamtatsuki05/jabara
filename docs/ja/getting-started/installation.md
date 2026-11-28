@@ -28,9 +28,9 @@ Windows では、`source` の行の代わりに `.venv\Scripts\activate` を実�
 
 ## オプションの extra
 
-各アダプタには、それぞれの extra が必要である。uv では `--extra` の後に、pip では角括弧の中に extra の名前を書く。複数の extra はまとめて指定できる。`uv sync --no-dev --extra hf --extra zipnn` と `pip install ".[hf,zipnn]"` は、同じ組み合わせをインストールする。
+表の各機能を使うには、対応する extra が必要である。uv では `--extra` の後に、pip では角括弧の中に extra の名前を書く。複数の extra はまとめて指定できる。`uv sync --no-dev --extra hf --extra zipnn` と `pip install ".[hf,zipnn]"` は、同じ組み合わせをインストールする。
 
-| Extra | インストールされるもの | 必要になる場面 |
+| extra | インストールされるもの | 必要になる場面 |
 | --- | --- | --- |
 | `torch` | `torch` | `jabara.torch`（`save_state`、`load_state`）、`.pt` ファイルと `.pth` ファイルに対する `jabara compress` と `jabara bench`、およびそのアーカイブに対する `jabara decompress` |
 | `hf` | `torch`、`transformers`、`accelerate` | Hugging Face の `Trainer` のアダプタである `jabara.hf` |

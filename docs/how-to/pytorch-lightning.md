@@ -27,7 +27,7 @@ print(sorted(os.listdir("checkpoints")))
 ['epoch=0-step=4.ckpt', 'epoch=1-step=8.ckpt']
 ```
 
-The files keep the `.ckpt` names that Lightning gives them. They are Jabara archives, not files for `torch.load`. `JabaraCheckpointIO` reads them, and so do `jabara ls`, `jabara verify`, and `jabara.container.Archive` open them like any other archive.
+The files keep the `.ckpt` names that Lightning gives them. They are Jabara archives, not files for `torch.load`. `JabaraCheckpointIO` reads them, and `jabara ls`, `jabara verify`, and `jabara.container.Archive` open them like any other archive.
 
 The constructor takes `threads` (below 1 raises `ValueError`) and `assign`, an assigner (see {doc}`choose-codecs`). The plugin never writes a lossy tensor. It has no `allow_lossy`, and an assigner that picks a lossy codec makes the save fail with `LossyNotAllowedError`.
 

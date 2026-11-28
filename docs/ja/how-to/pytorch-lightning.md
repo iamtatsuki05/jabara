@@ -1,4 +1,4 @@
-% translated-from: c2a445abcc77
+% translated-from: 74f6a62b80bf
 # PyTorch Lightning で Jabara を使う
 
 このガイドでは、Lightning の `Trainer` のチェックポイントを Jabara のアーカイブとして保存する方法と、そこから再開する方法を説明する。前提は、Lightning のスクリプトがあること、Jabara を `lightning` extra 付きでインストールしてあることである（{doc}`../getting-started/installation` を参照）。
@@ -28,7 +28,7 @@ print(sorted(os.listdir("checkpoints")))
 ['epoch=0-step=4.ckpt', 'epoch=1-step=8.ckpt']
 ```
 
-ファイルには、Lightning が付けた `.ckpt` の名前がそのまま残る。これらは Jabara のアーカイブであり、`torch.load` で読むファイルではない。読めるのは `JabaraCheckpointIO` で、`jabara ls`、`jabara verify`、`jabara.container.Archive` も、ほかのアーカイブと同じように開く。
+ファイルには、Lightning が付けた `.ckpt` の名前がそのまま残る。これらは Jabara のアーカイブであり、`torch.load` で読むファイルではない。これらは `JabaraCheckpointIO` で読める。`jabara ls`、`jabara verify`、`jabara.container.Archive` も、ほかのアーカイブと同じようにこれらを開ける。
 
 コンストラクタは `threads`（1 未満は `ValueError`）と `assign`（Assigner。{doc}`choose-codecs` を参照）を受け取る。このプラグインは、非可逆なテンソルを書かない。`allow_lossy` がなく、非可逆なコーデックを選ぶ Assigner を渡すと、保存が `LossyNotAllowedError` で失敗する。
 
@@ -73,7 +73,7 @@ print(resumed.current_epoch, resumed.global_step)
 
 ## ローカルのパスのみ
 
-プラグインが読み書きするのは、ローカルのファイルである。URL スキームを持つパス（`s3://`、`gs://`、`memory://`、`file://`）は、何かに触れる前に `ValueError` を発生させる。`file://` のパスは、通常のパスとして書くこと。そのため、`default_root_dir` や `ModelCheckpoint(dirpath=...)` がリモートの `Trainer` は、最初の保存で失敗する。
+プラグインが読み書きするのは、ローカルのファイルである。URL スキームを持つパス（`s3://`、`gs://`、`memory://`、`file://`）を渡すと、ファイルを読み書きする前に `ValueError` が発生する。そのため、`default_root_dir` や `ModelCheckpoint(dirpath=...)` がリモートの `Trainer` は、最初の保存で失敗する。`file://` のパスは、通常のパスとして書くこと。
 
 ```{testcode}
 try:

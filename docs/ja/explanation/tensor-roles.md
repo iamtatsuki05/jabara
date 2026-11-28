@@ -15,6 +15,6 @@
 
 ## 役割の由来
 
-`OptimizerSchema` は、パスの最後の要素でテンソルを名付ける。`exp_avg` は `adam_m`、`exp_avg_sq` は `adam_v`、`max_exp_avg_sq` は `adam_vmax`、`momentum_buffer` は `momentum`、`step` は `step`、それ以外は `other` である。`MuonSchema` は、`momentum_buffer` に `muon_momentum` を与える。`WeightsSchema` は、すべてのテンソルに `weight` を与える。safetensors ファイルのテンソルは `weight` である。
+`OptimizerSchema` は、パスの最後の要素から、テンソルの役割を決める。`exp_avg` は `adam_m`、`exp_avg_sq` は `adam_v`、`max_exp_avg_sq` は `adam_vmax`、`momentum_buffer` は `momentum`、`step` は `step`、それ以外は `other` である。`MuonSchema` は、`momentum_buffer` に役割 `muon_momentum` を与える。`WeightsSchema` は、すべてのテンソルに `weight` を与える。safetensors ファイルのテンソルは `weight` である。
 
 `save_state` の既定のスキーマは `OptimizerSchema` なので、`WeightsSchema` を渡さない限り、モデルの `state_dict` は `other` になる（{doc}`../how-to/pytorch-loop` を参照）。
