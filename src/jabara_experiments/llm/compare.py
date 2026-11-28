@@ -371,44 +371,44 @@ def archive_checks(
 
 
 def compare_checkpoint(train: TrainResult, index: int, cfg: CompareConfig) -> CheckpointComparison:
-    """All sections and the tar | zstd baseline for checkpoint `index` of `train`."""
+    """All sections, archive checks, the bfloat16 cast, and the tar | zstd baseline for checkpoint `index` of `train`.
+    At most the checkpoint's tensors and one base checkpoint's tensors are in memory at once."""
     out_dir, optimizer = train.config.out_dir, train.config.optimizer
     steps = [c.step for c in train.checkpoints]
     src = checkpoint_dir(out_dir, steps[index])
     logger.info("step %d", steps[index])
     records = checkpoint_records(src, optimizer)
-    weights = [r for r in records if r.meta.role == "weight"]
-    # (section, tensors, candidates, index of the base checkpoint)
-    plan: list[tuple[SectionName, list[TensorRecord], dict[str, Assigner], int | None]] = [
-        ("lossless", records, candidates_for(), None),
-        ("quant8", records, candidates_for(QUANTIZERS), None),
-    ]
-    if index >= 1:
-        plan.append(("delta_prev", records, candidates_for(DELTAS), index - 1))
-    if index >= 2:
-        plan.append(("delta_first", records, candidates_for(DELTAS), 0))
-    sections = []
-    for name, tensors, candidates, base_index in plan:
-        base = (
-            None if base_index is None else checkpoint_records(checkpoint_dir(out_dir, steps[base_index]), optimizer)
-        )
-        report = compare(tensors, candidates, base=base, threads=cfg.threads, repeats=cfg.repeats)
-        sections.append(_section(name, None if base_index is None else steps[base_index], report))
-    cfg.out_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=cfg.out_dir, prefix=".archives-") as tmp:
-        checks = archive_checks(records, None, None, candidates_for(), Path(tmp), cfg.threads)
-        if index >= 1:
-            base = checkpoint_records(checkpoint_dir(out_dir, steps[index - 1]), optimizer)
-            checks += archive_checks(records, base, steps[index - 1], candidates_for(DELTAS), Path(tmp), cfg.threads)
     dtypes: dict[str, set[str]] = {}
     for r in records:
         dtypes.setdefault(r.meta.role, set()).add(r.meta.dtype)
+    sections = [
+        _section(name, None, compare(records, candidates, threads=cfg.threads, repeats=cfg.repeats))
+        for name, candidates in (("lossless", candidates_for()), ("quant8", candidates_for(QUANTIZERS)))
+    ]
+    # (section, index of the base checkpoint)
+    deltas: list[tuple[SectionName, int]] = [("delta_prev", index - 1)] if index >= 1 else []
+    if index >= 2:
+        deltas.append(("delta_first", 0))
+    cfg.out_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cfg.out_dir, prefix=".archives-") as tmp:
+        checks = archive_checks(records, None, None, candidates_for(), Path(tmp), cfg.threads)
+        for name, base_index in deltas:
+            base = checkpoint_records(checkpoint_dir(out_dir, steps[base_index]), optimizer)
+            report = compare(records, candidates_for(DELTAS), base=base, threads=cfg.threads, repeats=cfg.repeats)
+            sections.append(_section(name, steps[base_index], report))
+            if name == "delta_prev":
+                checks += archive_checks(
+                    records, base, steps[base_index], candidates_for(DELTAS), Path(tmp), cfg.threads
+                )
+            del base
+    cast = cast_section([r for r in records if r.meta.role == "weight"], cfg)
+    del records
     return CheckpointComparison(
         step=steps[index],
         dtypes={role: sorted(d) for role, d in sorted(dtypes.items())},
         sections=sections,
         archive_checks=checks,
-        bf16_cast=cast_section(weights, cfg),
+        bf16_cast=cast,
         tar_zstd=tar_zstd(src, cfg),
     )
 
