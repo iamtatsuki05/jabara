@@ -132,14 +132,15 @@ def _record(name: str, dtype: str, count: int, seed: int) -> TensorRecord:
 
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
 def test_linear_quantizer_decode_writes_the_chunk_once(dtype: str) -> None:
-    # The decoded array and the table lookup that feeds it; a `tobytes` copy of the chunk would add a third buffer.
+    # The output (n bytes) and the codes that feed the table lookup (n / itemsize bytes). A `tobytes` copy of the
+    # output would add another n, which is more than the slack; the bound is on bytes allocated, not on time.
     rec = _record("t", dtype, 1 << 20, seed=4)
     codec = get_codec("quant8-linear/1")
     payload = codec.encode(memoryview(bytes(rec.data)), rec.meta)
     n = len(rec.data)
     out, peak = traced_peak(lambda: codec.decode(memoryview(payload), rec.meta, n))
     assert isinstance(out, memoryview) and len(out) == n
-    assert peak <= 2 * n + (1 << 20) + (64 << 10), (peak, n)
+    assert peak <= n + n // rec.meta.itemsize + (128 << 10), (peak, n)
 
 
 PAYLOAD_DIGESTS = {
