@@ -33,7 +33,7 @@ Sizes are tensor bytes, not file sizes: `<raw>` counts the bytes of the tensors,
 - `verify` prints `ok <path>` for each archive.
 - `export-weights` prints nothing.
 - `codecs` prints one codec id per line.
-- `bench` prints a header line (threads, repeats, warm-up passes, and chunk size), then one line per candidate and role: sizes, encode and decode throughput in MB/s (10^6 bytes per second), and `exact` or `NOT EXACT`. A lossy row that decoded adds `max_abs_err=<value>`. When a decode failed, the line says `decode failed (<message>)` in place of the decode throughput. When a delta candidate fell back for some tensors, the line ends with `<n> tensors used the fallback`. A row that is `NOT EXACT` still exits 0. `bench --json` prints the report described in {doc}`schemas`.
+- `bench` prints a header line (threads, repeats, warm-up passes, and chunk size), then one line per candidate and role: sizes, encode and decode throughput in MB/s (10^6 bytes per second), and `exact` or `NOT EXACT`. A lossy row that decoded adds `max_abs_err=<value>`. When a decode failed, the line says `decode failed (<message>)` in place of the decode throughput. When a delta candidate fell back for some tensors, the line ends with `, 1 tensor used the fallback` for one tensor and `, <n> tensors used the fallback` for more. A row that is `NOT EXACT` still exits 0. `bench --json` prints the report described in {doc}`schemas`.
 
 ## Parsing rules
 
