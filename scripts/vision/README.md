@@ -6,7 +6,7 @@ The paper also shows Jabara on a small vision network. `train/run_vision_train.p
 
 | variant | device | what it is |
 |---|---|---|
-| `smoke_cpu` | CPU | 64 random 32 by 32 images, 6 steps, 3 checkpoints; both stages take about two minutes |
+| `smoke_cpu` | CPU | 16 random 32 by 32 images, 3 steps of batch 4, 3 checkpoints; both stages take about two minutes |
 | `resnet18_cifar10_sgd` | CUDA | the paper's run: CIFAR-10, 300 steps, 3 checkpoints, on one GPU of the lab cluster (RTX 3090) |
 
 ```bash

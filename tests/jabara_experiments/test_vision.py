@@ -67,21 +67,33 @@ def smoke_compare_config(trained: VisionTrainResult, out_dir: Path, zstd: str, *
     )
 
 
-@pytest.fixture(scope="module")
-def trained(tmp_path_factory: pytest.TempPathFactory) -> VisionTrainResult:
-    return run_vision_train(smoke_config(tmp_path_factory.mktemp("vision-train")))
+@pytest.fixture(scope="session")
+def vision_chain(tmp_path_factory: pytest.TempPathFactory, zstd_cli: str) -> tuple[VisionTrainResult, CompareResult]:
+    """The smoke training and the shared compare stage on it, run once per test session: under pytest-xdist the first
+    worker to take the file lock runs both, and the others find the finished `train.json` and `compare.json` and read
+    them back (both stages skip a finished run). Only Jabara's own codecs are registered, as in `builtin_codecs`:
+    tests/jabara registers broken test codecs in the same process."""
+    from filelock import FileLock
 
-
-@pytest.fixture(scope="module")
-def compared(trained: VisionTrainResult, zstd_cli: str, tmp_path_factory: pytest.TempPathFactory) -> CompareResult:
-    """The shared compare stage on the vision run: the one measurement the tests below read. Only Jabara's own codecs
-    are registered, as in `builtin_codecs`: tests/jabara registers broken test codecs in the same process."""
     from jabara.codecs import registry
 
+    shared = tmp_path_factory.getbasetemp().parent / "vision-chain"
+    shared.mkdir(exist_ok=True)
     builtin = {i: c for i, c in registry._CODECS.items() if c.__module__.startswith("jabara.codecs.")}
-    with pytest.MonkeyPatch.context() as mp:
+    with FileLock(shared / ".lock"), pytest.MonkeyPatch.context() as mp:
         mp.setattr(registry, "_CODECS", builtin)
-        return run_compare(smoke_compare_config(trained, tmp_path_factory.mktemp("vision-compare"), zstd_cli))
+        trained = run_vision_train(smoke_config(shared / "train"))
+        return trained, run_compare(smoke_compare_config(trained, shared / "compare", zstd_cli))
+
+
+@pytest.fixture
+def trained(vision_chain: tuple[VisionTrainResult, CompareResult]) -> VisionTrainResult:
+    return vision_chain[0]
+
+
+@pytest.fixture
+def compared(vision_chain: tuple[VisionTrainResult, CompareResult]) -> CompareResult:
+    return vision_chain[1]
 
 
 def stored_by_candidate(report: BenchReport) -> dict[str, int]:
@@ -112,20 +124,20 @@ def test_the_paper_config_pins_cifar10_and_the_gpu_switches() -> None:
 def test_the_config_refuses_a_run_that_cannot_save_evenly_or_draw_its_batch(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="multiple of saves"):
         smoke_config(tmp_path, steps=7)
-    with pytest.raises(ValueError, match="exceeds the 64 synthetic images"):
-        smoke_config(tmp_path, batch_size=65)
+    with pytest.raises(ValueError, match="exceeds the 16 synthetic images"):
+        smoke_config(tmp_path, batch_size=17)
 
 
 def test_train_writes_a_complete_result(trained: VisionTrainResult) -> None:
     cfg = trained.config
     assert read_result(cfg.out_dir / "train.json", VisionTrainResult) == trained
-    assert len(trained.loss) == 6 and all(math.isfinite(x) for x in trained.loss)
-    assert trained.learning_rate == [trained.config.lr] * trained.config.steps == [0.05] * 6
-    assert [c.step for c in trained.checkpoints] == [2, 4, 6]
+    assert len(trained.loss) == 3 and all(math.isfinite(x) for x in trained.loss)
+    assert trained.learning_rate == [trained.config.lr] * trained.config.steps == [0.05] * 3
+    assert [c.step for c in trained.checkpoints] == [1, 2, 3]
     assert trained.environment.device == "cpu" and trained.expected_bit_reproducible
     assert trained.cudnn_conv_fp32_precision is None
     assert trained.parameters == sum(p.numel() for p in build_model().parameters()) == 11_181_642
-    assert (trained.data.kind, trained.data.images, trained.data.archive_sha256) == ("synthetic", 64, None)
+    assert (trained.data.kind, trained.data.images, trained.data.archive_sha256) == ("synthetic", 16, None)
     assert trained.torchvision_version == __import__("torchvision").__version__
     for c in trained.checkpoints:
         assert [f.name for f in c.files] == [MODEL_FILE, OPTIMIZER_FILE]
@@ -218,17 +230,17 @@ def test_checkpoints_reload_into_the_model_and_the_optimizer(trained: VisionTrai
 def test_batches_are_a_function_of_the_data_the_seed_and_the_step(tmp_path: Path) -> None:
     cfg = smoke_config(tmp_path)
     images, labels, data = vision._load_data(cfg)
-    assert images.shape == (64, 32, 32, 3) and images.dtype == np.uint8 and labels.dtype == np.dtype("<i8")
+    assert images.shape == (16, 32, 32, 3) and images.dtype == np.uint8 and labels.dtype == np.dtype("<i8")
     assert vision._load_data(cfg)[2] == data
     x, y = vision._batch(images, labels, cfg, 3)
-    chosen = np.random.default_rng([0, 3]).choice(64, size=8, replace=False)
+    chosen = np.random.default_rng([0, 3]).choice(16, size=4, replace=False)
     mean, std = (
         np.array(vision.MEAN, dtype="f4").reshape(1, 3, 1, 1),
         np.array(vision.STD, dtype="f4").reshape(1, 3, 1, 1),
     )
     expected = (images[chosen].transpose(0, 3, 1, 2).astype("f4") / 255 - mean) / std
     assert np.allclose(x.numpy(), expected, atol=1e-6) and y.tolist() == labels[chosen].tolist()
-    assert len(set(chosen.tolist())) == 8
+    assert len(set(chosen.tolist())) == 4
     for other in (
         vision._batch(images, labels, cfg, 4)[0],
         vision._batch(images, labels, cfg.model_copy(update={"seed": 1}), 3)[0],
@@ -266,7 +278,7 @@ def test_train_skips_the_same_run_and_reruns_a_changed_one(tmp_path: Path, monke
 def test_train_reruns_when_a_checkpoint_changed(tmp_path: Path) -> None:
     cfg = smoke_config(tmp_path)
     run_vision_train(cfg)
-    target = checkpoint_dir(cfg.out_dir, 4) / OPTIMIZER_FILE
+    target = checkpoint_dir(cfg.out_dir, 2) / OPTIMIZER_FILE
     original = target.read_bytes()
     target.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
     run_vision_train(cfg)
@@ -321,7 +333,7 @@ def test_the_shared_compare_stage_runs_on_the_vision_run(trained: VisionTrainRes
         ["lossless", "quant8", "delta_prev"],
         ["lossless", "quant8", "delta_prev", "delta_first"],
     ]
-    assert [s.base_step for s in compared.checkpoints[2].sections] == [None, None, 4, 2]
+    assert [s.base_step for s in compared.checkpoints[2].sections] == [None, None, 2, 1]
     expected = {
         "lossless": LOSSLESS,
         "quant8": list(QUANTIZERS),
@@ -433,8 +445,12 @@ def test_compare_numbers_match_a_recomputation_from_the_files(
         tar_path = tmp_path / f"{i}.tar"
         tar_path.write_bytes(baseline_stream(dirs[i], [f.name for f in files]))
         for row in ckpt.tar_zstd:
+            # zstd -19 on an 89 MB tar takes tens of seconds: its sizes are recomputed for the last checkpoint only.
+            recompute = row.level != 19 or i == len(compared.checkpoints) - 1
             assert row.files_bytes == sum(f.bytes for f in files) == on_disk
             assert row.tar_bytes == tar_path.stat().st_size
+            if not recompute:
+                continue
             cmd = [zstd_cli, f"-{row.level}", f"-T{threads}", "-q", "-c"]
             with tar_path.open("rb") as stdin:
                 assert row.stored_bytes == len(
