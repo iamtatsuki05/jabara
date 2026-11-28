@@ -190,6 +190,14 @@ def test_max_abs_err_is_the_largest_over_chunks(tmp_path: Path, codec_id: str, d
     assert entry.max_abs_err == per_chunk.max()
 
 
+def test_bfloat16_entries_are_rounded_once(tmp_path: Path) -> None:
+    # lo = 0x3e5a, hi = 0x40b2: entry 85 is exactly the midpoint 1.99609375 between 0x3fff and 0x4000, and float64
+    # evaluates lo + 85 * scale to 0x1.fefffffffffffp+0, one float64 step below it. Rounded once, the entry is 0x3fff,
+    # the input itself. Rounded to float32 first, it lands on the midpoint and ties to even, 0x4000.
+    raw = np.array([0x3E5A, 0x3FFF, 0x40B2], dtype="<u2").tobytes()
+    assert roundtrip(tmp_path, "quant8-linear/1", "bfloat16", raw)[0] == raw
+
+
 def test_log_keeps_signs_and_signed_zeros(tmp_path: Path) -> None:
     raw = float_bytes("float32", [-0.0, 0.0, -2.0, 2.0, -1e-3, 1e-3, 7.0])
     out, _ = roundtrip(tmp_path, "quant8-log/1", "float32", raw)
