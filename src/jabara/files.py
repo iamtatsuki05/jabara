@@ -18,6 +18,7 @@ from jabara.formats.safetensors import _DTYPES, read_safetensors, write_safetens
 from jabara.torch import load_state, save_state, tensor_records
 from jabara.types import TensorMeta, TensorRecord
 
+#: The suffix an archive adds to the name of the file it restores.
 SUFFIX = ".jbr"
 _TORCH_SUFFIXES = {".pt", ".pth"}
 _SAFETENSORS_DTYPES = {name: code for code, name in _DTYPES.items()}

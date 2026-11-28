@@ -19,9 +19,14 @@ class Codec(ABC):
     implements `encode` and `decode` for one chunk of one tensor.
     """
 
+    #: `<name>/<version>`, the key in the registry and in the archive index. Change the version when the payload
+    #: format changes.
     id: ClassVar[str]
+    #: True when `decode(encode(x))` returns `x` byte for byte for every chunk.
     lossless: ClassVar[bool]
+    #: True for a delta codec: `encode` and `decode` then receive the same chunk of the base tensor as `ref`.
     needs_ref: ClassVar[bool] = False
+    #: The pydantic model of the codec's parameters (frozen, `extra="forbid"`). `NoParams` for a codec without any.
     Params: ClassVar[type[BaseModel]] = NoParams
 
     def __init__(self, params: BaseModel | None = None) -> None:

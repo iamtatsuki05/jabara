@@ -1,0 +1,132 @@
+"""Every example in the documentation runs as shown.
+
+Shell examples are `console` blocks: each `$` line of a page runs, in page order, in one temporary directory that
+holds the scripts of docs/_snippets/ and the checkpoint that make_checkpoint.py writes; the lines after a command are
+its expected output, where `...` matches any text. Python examples on pages run in the Sphinx doctest build, so a
+page may not hold a plain Python block. The Python blocks of README.md run here.
+"""
+
+from __future__ import annotations
+
+import doctest
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from jabara.codecs import codec_ids, get_codec
+
+ROOT = Path(__file__).resolve().parents[2]
+DOCS = ROOT / "docs"
+SNIPPETS = DOCS / "_snippets"
+PAGES = sorted(p for p in DOCS.rglob("*.md") if not p.relative_to(DOCS).parts[0].startswith("_"))
+USER_PAGES = [ROOT / "README.md", *(p for p in PAGES if p != DOCS / "README.md")]
+FENCE = re.compile(r"^(`{3,})[ \t]*(\{[\w-]+\}|[\w-]*)[^\n]*\n(.*?)^\1[ \t]*$", re.MULTILINE | re.DOTALL)
+NOT_RUN = ("git clone ", "cd jabara", "pip install ")
+BIN = Path(sys.executable).parent
+BUILT_IN = codec_ids()  # taken before tests/examples registers an example codec in this process
+
+
+def blocks(page: Path) -> list[tuple[str, str]]:
+    return [(m.group(2), m.group(3)) for m in FENCE.finditer(page.read_text(encoding="utf-8"))]
+
+
+def commands(page: Path) -> list[tuple[str, list[str]]]:
+    """The `$` lines of the page's console blocks, each with the output lines shown after it."""
+    found: list[tuple[str, list[str]]] = []
+    for lang, body in blocks(page):
+        if lang != "console":
+            continue
+        for line in body.splitlines():
+            if line.startswith("$ "):
+                found.append((line[2:], []))
+            else:
+                assert found, f"{page}: output before the first command"
+                found[-1][1].append(line)
+    return found
+
+
+def name(page: Path) -> str:
+    return str(page.relative_to(ROOT))
+
+
+@pytest.mark.parametrize("page", PAGES + [ROOT / "README.md"], ids=name)
+def test_no_unchecked_code_block(page: Path) -> None:
+    allowed = {"console", "text", "json", "{testcode}", "{testoutput}", "{testsetup}", "{literalinclude}"}
+    allowed |= {"{toctree}", "{include}", "{eval-rst}"}
+    if page == ROOT / "README.md":
+        allowed.add("python")  # run by test_readme_python_runs
+    langs = {lang for lang, _ in blocks(page)}
+    assert langs <= allowed, f"{name(page)}: unchecked code blocks {sorted(langs - allowed)}"
+    text = page.read_text(encoding="utf-8")
+    assert not re.search(r"^~~~", text, re.MULTILINE), f"{name(page)}: use backtick fences"
+    for lang, body in blocks(page):
+        if lang == "{eval-rst}":  # autodoc only: a code block in reStructuredText would escape the checks
+            assert all(line.startswith((".. auto", "   :")) for line in body.splitlines() if line.strip())
+    # Included files are ones a test runs, or generated files that test_reference.py checks.
+    for target in re.findall(r"^`{3,}\{literalinclude\}[ \t]+(\S+)", text, re.MULTILINE):
+        folder = (page.parent / target).resolve().parent
+        assert folder in (SNIPPETS, DOCS / "_generated", ROOT / "examples" / "extend"), f"{name(page)}: {target}"
+
+
+def _run(command: str, cwd: Path) -> str:
+    argv = shlex.split(command)
+    if argv[0] == "jabara":
+        argv[0] = str(BIN / "jabara")
+    elif argv[0] == "python":
+        argv[0] = sys.executable
+    else:
+        raise AssertionError(f"unexpected command {command!r}")
+    result = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, check=False)
+    assert result.returncode == 0, f"{command!r} exited {result.returncode}:\n{result.stdout}{result.stderr}"
+    return result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("page", [p for p in USER_PAGES if commands(p)], ids=name)
+def test_console_blocks_run(page: Path, tmp_path: Path) -> None:
+    for script in SNIPPETS.glob("*.py"):
+        shutil.copy(script, tmp_path)
+    steps = [(c, out) for c, out in commands(page) if not c.startswith(NOT_RUN)]
+    if "python make_checkpoint.py" not in [c for c, _ in steps]:
+        _run("python make_checkpoint.py", tmp_path)
+    checker = doctest.OutputChecker()
+    for command, shown in steps:
+        actual = _run(command, tmp_path)
+        if shown:
+            expected = "\n".join(shown) + "\n"
+            assert checker.check_output(expected, actual, doctest.ELLIPSIS), (
+                f"{name(page)}: {command!r} printed\n{actual}\nwhich does not match\n{expected}"
+            )
+
+
+def test_build_commands_run_in_ci() -> None:
+    # docs/README.md shows how to build the site; the CI job `docs` runs exactly those lines.
+    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    shown = [c for c, _ in commands(DOCS / "README.md")]
+    assert shown
+    for command in shown:
+        assert f"run: {command}\n" in workflow, f"docs/README.md shows {command!r}, which the docs job does not run"
+
+
+def test_readme_python_runs(tmp_path: Path) -> None:
+    code = [body for lang, body in blocks(ROOT / "README.md") if lang == "python"]
+    assert code
+    for source in code:
+        result = subprocess.run(
+            [sys.executable, "-c", source], cwd=tmp_path, capture_output=True, text=True, check=False
+        )
+        assert result.returncode == 0, result.stderr
+
+
+def test_readme_codec_table_matches_the_registry() -> None:
+    table = re.compile(r"^\| `([^`]+)` \| (lossless|lossy) \| (yes|no) \|$", re.MULTILINE)
+    rows = table.findall((ROOT / "README.md").read_text(encoding="utf-8"))
+    expected = [
+        (i, "lossless" if get_codec(i).lossless else "lossy", "yes" if get_codec(i).needs_ref else "no")
+        for i in BUILT_IN
+    ]
+    assert rows == expected

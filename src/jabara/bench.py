@@ -49,7 +49,9 @@ from jabara.container import (
 from jabara.errors import ChecksumError, MissingBaseError, MissingDependencyError
 from jabara.types import TensorMeta, TensorRecord, as_memoryview
 
+#: Untimed encode passes, and untimed decode passes, that each row runs before its timed ones.
 WARMUP_PASSES = 1
+#: The largest slice of a tensor, in bytes, that the warm-up before the first row codes with each codec.
 WARMUP_BYTES = 1 << 16
 OPTIONAL_PACKAGES = ("torch", "zipnn")
 _PROBE = TensorMeta(name="probe", dtype="float32", shape=(1,))

@@ -1,0 +1,179 @@
+{
+  "$defs": {
+    "BaseRef": {
+      "additionalProperties": false,
+      "description": "Names the base archive of a delta archive by file name and index CRC-32.",
+      "properties": {
+        "index_crc": {
+          "title": "Index Crc",
+          "type": "integer"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "index_crc"
+      ],
+      "title": "BaseRef",
+      "type": "object"
+    },
+    "ChunkEntry": {
+      "additionalProperties": false,
+      "description": "The index entry of one chunk: its offset, its stored length, its raw length (1 to `MAX_CHUNK_SIZE` bytes),\nand the CRC-32 of the bytes a reader must produce.",
+      "properties": {
+        "crc32": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Crc32",
+          "type": "integer"
+        },
+        "length": {
+          "minimum": 0,
+          "title": "Length",
+          "type": "integer"
+        },
+        "offset": {
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "raw_length": {
+          "maximum": 268435456,
+          "minimum": 1,
+          "title": "Raw Length",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "offset",
+        "length",
+        "raw_length",
+        "crc32"
+      ],
+      "title": "ChunkEntry",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "TensorEntry": {
+      "additionalProperties": false,
+      "description": "The index entry of one tensor: its metadata, the codec id and parameters, `lossless`, `max_abs_err`, and its\nchunks. Each chunk's raw length is a multiple of the item size, and together they are `nbytes`.",
+      "properties": {
+        "chunks": {
+          "items": {
+            "$ref": "#/$defs/ChunkEntry"
+          },
+          "title": "Chunks",
+          "type": "array"
+        },
+        "codec": {
+          "title": "Codec",
+          "type": "string"
+        },
+        "dtype": {
+          "title": "Dtype",
+          "type": "string"
+        },
+        "lossless": {
+          "title": "Lossless",
+          "type": "boolean"
+        },
+        "max_abs_err": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Max Abs Err"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "params": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Params",
+          "type": "object"
+        },
+        "role": {
+          "default": "other",
+          "title": "Role",
+          "type": "string"
+        },
+        "shape": {
+          "items": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title": "Shape",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "dtype",
+        "shape",
+        "codec",
+        "params",
+        "lossless",
+        "max_abs_err",
+        "chunks"
+      ],
+      "title": "TensorEntry",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "The JSON index at the end of an archive. `model_json_schema()` is the schema of the format.",
+  "properties": {
+    "base": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BaseRef"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "format": {
+      "const": 1,
+      "title": "Format",
+      "type": "integer"
+    },
+    "skeleton": {
+      "$ref": "#/$defs/JsonValue"
+    },
+    "source": {
+      "$ref": "#/$defs/JsonValue"
+    },
+    "tensors": {
+      "items": {
+        "$ref": "#/$defs/TensorEntry"
+      },
+      "title": "Tensors",
+      "type": "array"
+    },
+    "writer": {
+      "title": "Writer",
+      "type": "string"
+    }
+  },
+  "required": [
+    "format",
+    "writer",
+    "tensors",
+    "skeleton",
+    "source",
+    "base"
+  ],
+  "title": "ArchiveIndex",
+  "type": "object"
+}

@@ -1,0 +1,56 @@
+# Documentation sources
+
+This directory is the Sphinx project for the Jabara documentation. Pages are MyST Markdown, and the theme is furo. This note is for maintainers and is not part of the site.
+
+## Pages
+
+The page set and the file names are stable. A translation mirrors this tree page for page, with the same relative paths. `index.md` holds the toctrees, one per section, in this order:
+
+```text
+index.md
+getting-started/
+    installation.md
+    tutorial.md
+reference/
+    cli.md
+    codecs.md
+    archive-format.md
+    schemas.md
+    api.md
+```
+
+The sections follow Diátaxis. Getting started holds the installation page and a tutorial. Reference describes the command, the codecs, the archive format, the JSON schemas, and the Python API.
+
+Files that are not pages:
+
+- `_ext/jabara_reference.py` generates the reference fragments and is the Sphinx extension that refreshes them.
+- `_generated/` holds the generated fragments. Pages include them, and Sphinx does not read them as pages. They hold the text of the code itself (argparse help, docstrings, JSON schemas), so a translation includes the same files.
+- `_snippets/` holds scripts that pages include with `literalinclude` and that the tests run.
+
+## Build
+
+Run these from the repository root. The CI job `docs` runs the same three commands.
+
+```console
+$ uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html
+$ uv run --group docs sphinx-build -W --keep-going -b doctest docs docs/_build/doctest
+$ uv run --group docs sphinx-build -W --keep-going -b linkcheck docs docs/_build/linkcheck
+```
+
+The site is written to `docs/_build/html`, which git ignores. Internal cross references are checked by the HTML build, where a missing target is a warning and `-W` makes it an error. The linkcheck build skips every `http` and `https` URL, so it does not depend on the network.
+
+## Generated reference
+
+`python docs/_ext/jabara_reference.py` rewrites the files in `docs/_generated/` from the code:
+
+- `cli.md` from the argparse parser of `jabara.cli`.
+- `codecs.md` from the codec registry: flags, `Params` defaults, docstrings, and the dtypes each codec accepts, found by coding a chunk of every dtype.
+- `archive-index.schema.json` and `bench-report.schema.json` from `model_json_schema()`.
+
+The Sphinx build runs the generator when it starts, so the site always shows the current code. The generator imports every codec's package, so it needs the `dev` group, which `uv run --group docs` installs with the docs group. `tests/docs/test_reference.py` fails when a committed file differs from what the generator produces. Commit the regenerated files with the code change.
+
+## How the examples are tested
+
+- Python examples on pages are `{testcode}` blocks with `{testoutput}`, which the doctest build runs, or `literalinclude` of a file under `docs/_snippets/` or `examples/`. `tests/docs/test_pages.py` fails on a plain `python` block.
+- Shell examples are `console` blocks. `tests/docs/test_pages.py` runs every `$` line of a page, in order, in a temporary directory that holds `checkpoint-1000/` from `_snippets/make_checkpoint.py`, and compares the output with the lines shown. `...` in a shown line matches any text. Install and clone commands are not run, and the commands in this note are run by the CI job `docs`.
+- The Python blocks in the top-level `README.md` are run by the same test file.

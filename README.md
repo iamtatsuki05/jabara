@@ -1,49 +1,79 @@
 # Jabara
 
-A unified library for compressing training checkpoints: model weights and optimizer state.
+Jabara compresses training checkpoints, the model weights and the optimizer state, behind one codec interface for lossless coders, differences against an earlier checkpoint, and quantization. By default it restores every tensor bit for bit, checks a CRC-32 on every read, and writes an archive with a lossy codec only when you opt in.
 
-The library is being landed through reviewed pull requests. See the open and merged pull requests for the current state.
+## Install
 
-## Install from source
+Jabara is not on PyPI yet. Install it from source, with Python 3.10 or newer:
 
-```bash
-git clone https://github.com/iamtatsuki05/jabara
-cd jabara
-uv sync
+```console
+$ git clone https://github.com/iamtatsuki05/jabara
+$ cd jabara
+$ pip install ".[torch]"
 ```
 
-Python 3.10 or newer. `uv sync` installs the `dev` group, which includes the optional dependencies the tests use.
+The extras are `torch` (PyTorch state and `.pt` files), `hf` (the Hugging Face `Trainer` adapter), `lightning` (the PyTorch Lightning plugin), and `zipnn` (the `zipnn/1` codec). See [Installation](docs/getting-started/installation.md).
 
-## Development
+## Quickstart
 
-```bash
-uv sync          # install the locked dependencies
-uv run tox       # pytest, ruff check, ruff format --check, mypy
+Compress a checkpoint directory, check it, and restore it. `compress` replaces each `*.safetensors` file and `optimizer.pt` with a verified `.jbr` archive and leaves the other files alone.
+
+```console
+$ jabara compress checkpoint-1000
+$ jabara verify checkpoint-1000
+$ jabara decompress checkpoint-1000
 ```
 
-## Directory structure
+Save and load a PyTorch state from Python:
 
-```text
-./
-├── .github/workflows   # CI: tox on pull requests and on pushes to main
-├── config/             # JSON experiment configs
-├── data/
-│   ├── raw/            # input data
-│   ├── datasets/       # prepared datasets
-│   ├── models/         # model weights and checkpoints
-│   ├── outputs/        # experiment outputs
-│   └── misc/           # everything else
-├── docs/               # documentation
-├── scripts/            # thin entry-point scripts
-├── src/jabara/         # the library
-├── tests/
-├── DESIGN.md           # data shapes and module boundaries
-├── pyproject.toml
-├── tox.ini
-└── uv.lock
+```python
+import torch
+from jabara.torch import load_state, save_state
+
+model = torch.nn.Linear(16, 16)
+optimizer = torch.optim.AdamW(model.parameters())
+model(torch.randn(4, 16)).sum().backward()
+optimizer.step()
+
+save_state(optimizer.state_dict(), "optimizer.jbr")
+optimizer.load_state_dict(load_state("optimizer.jbr"))
 ```
 
-Only `.gitkeep` files under `data/` are tracked.
+The [tutorial](docs/getting-started/tutorial.md) walks through both.
+
+## Codecs
+
+| Codec | Kind | Needs a base |
+| --- | --- | --- |
+| `bytegroup-zstd/1` | lossless | no |
+| `quant8-linear/1` | lossy | no |
+| `quant8-log/1` | lossy | no |
+| `raw/1` | lossless | no |
+| `sub-delta/1` | lossless | yes |
+| `xor-delta/1` | lossless | yes |
+| `zipnn/1` | lossless | no |
+| `zstd/1` | lossless | no |
+
+A codec that needs a base stores a tensor as its difference from the same tensor in an earlier archive. The [codec reference](docs/reference/codecs.md) gives the dtypes, the parameters, and the error bounds of the lossy codecs.
+
+## Extend Jabara
+
+Each extension point is an abstract base class. You extend Jabara by subclassing one of them, and nothing else changes. Each example below is a complete script, and a test runs all three.
+
+- `Codec` turns one chunk of one tensor into bytes and back. Example: [examples/extend/custom_codec.py](examples/extend/custom_codec.py).
+- `Assigner` chooses the codec for each tensor. Example: [examples/extend/custom_assigner.py](examples/extend/custom_assigner.py).
+- `StateSchema` names the role of each tensor from its path in the nested state. Example: [examples/extend/custom_schema.py](examples/extend/custom_schema.py).
+
+## Documentation
+
+- [Installation](docs/getting-started/installation.md) and the [tutorial](docs/getting-started/tutorial.md)
+- [Command line reference](docs/reference/cli.md)
+- [Built-in codecs](docs/reference/codecs.md)
+- [Archive format](docs/reference/archive-format.md) and [JSON schemas](docs/reference/schemas.md)
+- [Python API](docs/reference/api.md)
+- [DESIGN.md](DESIGN.md) fixes the data shapes and module boundaries.
+
+[docs/README.md](docs/README.md) explains how to build the documentation site. To work on Jabara, run `uv sync` in the clone to install the locked dependencies of the `dev` group, and `uv run tox` to run the tests, ruff, and mypy.
 
 ## License
 

@@ -1,0 +1,290 @@
+{
+  "$defs": {
+    "BenchEnvironment": {
+      "additionalProperties": false,
+      "description": "Where and how the numbers were taken. `load_average_1m` is read once, before the first candidate runs.\n`cpu_model` is the processor name the OS reports (`None` where it reports none). `optional_packages` holds the\nversions of the optional packages a codec can load (`zipnn`, `torch`) that are loaded when the run ends.",
+      "properties": {
+        "chunk_size": {
+          "title": "Chunk Size",
+          "type": "integer"
+        },
+        "cpu_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Cpu Count"
+        },
+        "cpu_model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Cpu Model"
+        },
+        "jabara": {
+          "title": "Jabara",
+          "type": "string"
+        },
+        "load_average_1m": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Load Average 1M"
+        },
+        "machine": {
+          "title": "Machine",
+          "type": "string"
+        },
+        "numpy": {
+          "title": "Numpy",
+          "type": "string"
+        },
+        "optional_packages": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Optional Packages",
+          "type": "object"
+        },
+        "platform": {
+          "title": "Platform",
+          "type": "string"
+        },
+        "python": {
+          "title": "Python",
+          "type": "string"
+        },
+        "repeats": {
+          "title": "Repeats",
+          "type": "integer"
+        },
+        "threads": {
+          "title": "Threads",
+          "type": "integer"
+        },
+        "warmup_passes": {
+          "title": "Warmup Passes",
+          "type": "integer"
+        },
+        "zstandard": {
+          "title": "Zstandard",
+          "type": "string"
+        }
+      },
+      "required": [
+        "jabara",
+        "python",
+        "platform",
+        "machine",
+        "cpu_model",
+        "cpu_count",
+        "load_average_1m",
+        "threads",
+        "repeats",
+        "warmup_passes",
+        "chunk_size",
+        "numpy",
+        "zstandard",
+        "optional_packages"
+      ],
+      "title": "BenchEnvironment",
+      "type": "object"
+    },
+    "BenchRow": {
+      "additionalProperties": false,
+      "description": "One candidate on all tensors of one role.\n\n`encode_seconds_all` holds each of `repeats` wall-clock runs (`time.perf_counter`), in run order, of\n`Codec.encode` over every chunk of every tensor of the role on the container's thread pool, after\n`warmup_passes` untimed passes; `encode_seconds` is the smallest. A run includes slicing the chunks and the\nbase reference and dispatching them to the pool, and nothing else. `decode_seconds_all` and `decode_seconds`\nare the same for `Codec.decode` plus the length and CRC-32 check of each decoded chunk that `Archive.read`\nalso does. When any decode pass fails that check, `decode_error` holds the reader's message and both decode\nfields are `None`, so a broken codec has no decode time to rank. Throughput is `raw_bytes / seconds`.\n\nThese seconds are the codec's share of a save or load, not its cost. A real save (`write_archive`) also\ncomputes the CRC-32 of the input, decodes the whole base tensor first when `needs_base`, decodes every chunk\nonce more to check it when `check_decode`, and writes the file. A real load (`Archive.read`) also decodes the\nwhole base tensor first when `needs_base`, and reads the file. `needs_base` is true when a tensor of the row is\ncoded with a delta codec; `check_decode` is true when one is coded with a lossy codec, so it is `not lossless`.\n\n`codecs` lists each distinct codec id and full parameters (defaults filled in, as an archive index records\nthem) that coded the role's tensors, with the number of tensors each coded. `stored_bytes` is the sum of chunk\npayload lengths from one untimed encode pass, without the archive index and magic. `lossless` is the codecs'\nown claim; `bit_exact` compares the decoded bytes with the input and is false when decoding failed.\n`fallback_tensors` counts the tensors for which the candidate chose a delta codec but the base had no\nreference, so they were coded with the choice's `fallback`.",
+      "properties": {
+        "bit_exact": {
+          "title": "Bit Exact",
+          "type": "boolean"
+        },
+        "candidate": {
+          "title": "Candidate",
+          "type": "string"
+        },
+        "check_decode": {
+          "title": "Check Decode",
+          "type": "boolean"
+        },
+        "codecs": {
+          "items": {
+            "$ref": "#/$defs/CodecUse"
+          },
+          "title": "Codecs",
+          "type": "array"
+        },
+        "decode_error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Decode Error"
+        },
+        "decode_seconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Decode Seconds"
+        },
+        "decode_seconds_all": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Decode Seconds All"
+        },
+        "encode_seconds": {
+          "title": "Encode Seconds",
+          "type": "number"
+        },
+        "encode_seconds_all": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Encode Seconds All",
+          "type": "array"
+        },
+        "fallback_tensors": {
+          "title": "Fallback Tensors",
+          "type": "integer"
+        },
+        "lossless": {
+          "title": "Lossless",
+          "type": "boolean"
+        },
+        "max_abs_err": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Max Abs Err"
+        },
+        "needs_base": {
+          "title": "Needs Base",
+          "type": "boolean"
+        },
+        "raw_bytes": {
+          "title": "Raw Bytes",
+          "type": "integer"
+        },
+        "role": {
+          "title": "Role",
+          "type": "string"
+        },
+        "stored_bytes": {
+          "title": "Stored Bytes",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "candidate",
+        "role",
+        "codecs",
+        "raw_bytes",
+        "stored_bytes",
+        "encode_seconds",
+        "encode_seconds_all",
+        "decode_seconds",
+        "decode_seconds_all",
+        "decode_error",
+        "lossless",
+        "needs_base",
+        "check_decode",
+        "bit_exact",
+        "max_abs_err",
+        "fallback_tensors"
+      ],
+      "title": "BenchRow",
+      "type": "object"
+    },
+    "CodecUse": {
+      "additionalProperties": false,
+      "description": "A codec id and its full parameters, and how many tensors of a row it coded.",
+      "properties": {
+        "codec_id": {
+          "title": "Codec Id",
+          "type": "string"
+        },
+        "params": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Params",
+          "type": "object"
+        },
+        "tensors": {
+          "title": "Tensors",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "codec_id",
+        "params",
+        "tensors"
+      ],
+      "title": "CodecUse",
+      "type": "object"
+    },
+    "JsonValue": {}
+  },
+  "additionalProperties": false,
+  "description": "The result of `compare`: the environment of the run and one row per candidate and role. `model_dump_json()`\nwrites the file that the results viewer reads.",
+  "properties": {
+    "bench": {
+      "const": 1,
+      "title": "Bench",
+      "type": "integer"
+    },
+    "environment": {
+      "$ref": "#/$defs/BenchEnvironment"
+    },
+    "rows": {
+      "items": {
+        "$ref": "#/$defs/BenchRow"
+      },
+      "title": "Rows",
+      "type": "array"
+    }
+  },
+  "required": [
+    "bench",
+    "environment",
+    "rows"
+  ],
+  "title": "BenchReport",
+  "type": "object"
+}

@@ -14,8 +14,8 @@ Role = str
 JSON = Any
 Buffer = bytes | bytearray | memoryview | NDArray[Any]
 
-# Bytes per element for every dtype name an archive may carry. numpy has no bfloat16, so the
-# core treats tensors as raw bytes and only ever needs the item size.
+#: Bytes per element for every dtype name an archive may carry. numpy has no bfloat16, so the
+#: core treats tensors as raw bytes and only ever needs the item size.
 DTYPE_ITEMSIZE: dict[str, int] = {
     "bool": 1,
     "uint8": 1,
@@ -34,6 +34,7 @@ DTYPE_ITEMSIZE: dict[str, int] = {
     "complex128": 16,
 }
 
+#: The float dtypes: the ones `DefaultAssigner` sends to `bytegroup-zstd/1` and the quantizers accept.
 FLOAT_DTYPES: frozenset[str] = frozenset({"float16", "bfloat16", "float32", "float64"})
 
 

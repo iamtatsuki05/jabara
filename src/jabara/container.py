@@ -29,11 +29,15 @@ from jabara.errors import (
 )
 from jabara.types import TensorMeta, TensorRecord, as_memoryview
 
+#: The first 8 bytes of every archive.
 MAGIC = b"JABARA\x00\x01"
+#: The last 8 bytes of every archive.
 MAGIC_END = b"\x01\x00ARABAJ"
 FORMAT: Literal[1] = 1
 _TRAILER = 8 + 4 + len(MAGIC_END)  # index length, index crc, end magic
+#: The default `chunk_size` of `write_archive`, in bytes (16 MiB).
 CHUNK_SIZE = 16 << 20
+#: The largest raw chunk the format allows, in bytes (256 MiB).
 MAX_CHUNK_SIZE = 256 << 20
 
 T = TypeVar("T")
@@ -387,8 +391,12 @@ def _write_tensor(
 
 
 class Archive:
-    """A reader for one archive, usable as a context manager. `base` is the open full archive that a delta archive
-    was written against.
+    """A reader for one archive, usable as a context manager. Build it with `Archive.open`. `base` is the open full
+    archive that a delta archive was written against.
+
+    `path` is the path it was opened with, `index` the validated `ArchiveIndex`, `index_crc` the CRC-32 of the index
+    bytes (what a delta archive records of its base), and `index_by_name` maps each tensor name to its
+    `TensorEntry`.
     """
 
     def __init__(
