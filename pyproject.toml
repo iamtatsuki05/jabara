@@ -29,7 +29,6 @@ dependencies = [
     "numpy>=1.26",
     "zstandard>=0.23",
     "pydantic>=2.8",
-    "fire>=0.7",
 ]
 
 [project.scripts]
@@ -96,7 +95,7 @@ no_implicit_optional = true
 check_untyped_defs = true
 
 [[tool.mypy.overrides]]
-module = ["fire", "zipnn"]
+module = ["zipnn"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

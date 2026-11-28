@@ -16,7 +16,7 @@ Jabara is a unified library for compressing training checkpoints: model weights 
 
 - Extension points are abstract base classes (`abc.ABC`): `Codec`, `Assigner`, `StateSchema`. A user extends Jabara by subclassing one of them; nothing else changes.
 - Every value that crosses a boundary (archive index, codec parameters, codec choice, bench report, CLI output) is a pydantic v2 model with `frozen=True` and `extra="forbid"`. Reading a file means `Model.model_validate_json(...)`; a malformed file fails there, not deep in the code. `TensorRecord` stays a plain dataclass because it carries a buffer, not data to validate.
-- Prefer a library over hand-written code: `pydantic` for schemas and JSON, `zstandard` for entropy coding, `fire` for the CLI, `numpy` for byte plane and arithmetic transforms.
+- Prefer a library over hand-written code: `pydantic` for schemas and JSON, `zstandard` for entropy coding, `argparse` from the standard library for the CLI, `numpy` for byte plane and arithmetic transforms.
 
 ## Layers
 
@@ -26,7 +26,7 @@ torch      jabara.torch                         nested state <-> archive (import
 core       jabara.container, codecs, assign,    bytes + dtype names + shapes only; depends on
            skeleton, schemas, formats, bench    numpy and zstandard, never on torch
 files      jabara.files                         checkpoint files and directories <-> archives (imports torch lazily)
-cli        jabara.cli                           `fire` front end over the layers above
+cli        jabara.cli                           `argparse` front end over the layers above
 ```
 
 The core modules never import torch. (The optional `zipnn/1` codec is the one exception at run time: see its entry under the codecs.) The core depends on numpy, zstandard, and pydantic. It handles a tensor as raw little-endian bytes plus a `TensorMeta`. `bfloat16`, which numpy lacks, is carried as 2-byte items with the dtype name `"bfloat16"`.
@@ -369,13 +369,22 @@ def detach(trainer: Trainer) -> None: ...
 
 ## CLI (`jabara.cli`)
 
-Built with `fire`; the command is `jabara`. `PATH` is a file or a checkpoint directory.
+Built with `argparse`; the command is `jabara`. `PATH` is a file or a checkpoint directory.
+
+Parsing. The whole argument list is parsed and checked before any command runs, by one parser, so an argument list the command refuses or answers with help changes no file. `fire` is not used: it calls the command as soon as it has bound arguments and reports leftover arguments only afterwards, reads `--` as the start of its own flags, and fills a flag from a surplus positional argument.
+
+- Every argument is a string; nothing is read as a Python literal. `run#2`, `123`, `a,b`, `True`, and `x=y` are paths, and `--base 123` names the file `123`.
+- An unknown flag, a misspelled one, a prefix of one (`--kee`), and a flag of another command are usage errors, wherever they stand. So is a surplus positional argument, or a missing one.
+- `-h` or `--help` anywhere prints the help of the command named first (the overview if the first argument is not a command), exits 0, and runs nothing. No other short flag exists.
+- `--` is a usage error wherever it stands; argparse reads it differently across Python versions and positions. A path that starts with `-` is written `./-ckpt`. `-1` alone is a path, as argparse reads a negative number.
+- `--keep` and `--json` are switches: `--keep`, `--keep=true`, and `--keep=false` are accepted, and any other value (`--keep=0`, `--keep=FALSE`) is a usage error. A switch takes no separate value, so `--keep false` is a surplus argument.
+- `--threads` and `--repeats` take a positive decimal integer (`--threads 2` or `--threads=2`). `--candidates` takes one codec id or several, comma-separated. A flag given twice takes the last value.
 
 - `jabara compress PATH [--keep] [--threads N] [--base ARCHIVE]` and `jabara decompress PATH [--keep] [--threads N] [--base ARCHIVE]`: `compress_file` or `compress_dir`, and `decompress_file` or `decompress_dir`. `--base` works on a single file only; with a directory it is an error. Output: one line per archive, `<path>: <raw> -> <stored> bytes (<p>% of original)` with `p = 100 * stored / raw` (`empty` when `raw` is 0), and for `decompress` the restored path. Every command reports sizes as stored over raw, as `BenchRow`, the viewer, and the paper do.
 - `jabara ls PATH [--json]`, `jabara verify PATH [--threads N] [--base ARCHIVE]`: `PATH` is an archive or a directory (its `*.jbr` files); a directory with no archive exits 1 with a message. `verify --base` names the archive a delta archive was written against, as `decompress --base` does; without it a delta archive fails with `MissingBaseError`. It works on a single file only; with a directory it is an error. `--json` prints a list of `{path, tensors}` models. The text output of `ls` gives one line per archive, `<path>: <n> tensors, <raw> -> <stored> bytes (<p>% of original)`, then one line per tensor.
 - `jabara export-weights ARCHIVE OUT.safetensors`, `jabara codecs` (registered codec ids, one per line).
 - `jabara bench PATH [--json] [--base BASE] [--repeats N] [--threads N] [--candidates a,b,c]`: `PATH` is an archive, a safetensors file, a torch file, or a directory, read with `load_records`. `--base` is a path of the same kinds and supplies the base tensors. `--repeats` defaults to 3. `--threads` is the `threads` of `load_records` and `compare`, recorded in `BenchEnvironment.threads`. Candidates are `candidates_for`: with no `--candidates`, the lossless codecs that need no ref, plus the delta codecs when `--base` is given. `--candidates` names codecs instead, lossy ones included; a delta codec named without `--base`, or with a base that holds no reference for any of its tensors, fails with `MissingBaseError`. `--json` prints `BenchReport.model_dump_json()`. Without it, a header line (threads, repeats, warm-up, chunk size) and one line per row with sizes as above, encode and decode MB/s (`decode failed` in place of the decode MB/s when `decode_error` is set), `exact` or `NOT EXACT`, and `<n> tensors used the fallback` when `fallback_tensors` is not 0. A row that is not exact still exits 0; read it.
-- Exit codes: 0 on success. 1 when a `JabaraError`, `OSError`, or `ValueError` is raised, after one line `jabara: <message>` on stderr. 2 for a usage error that `fire` reports (unknown command or flag, missing argument). Any other exception is not caught.
+- Exit codes: 0 on success and for help. 1 when a command raises a `JabaraError`, `OSError`, or `ValueError`, after one line `jabara: <message>` on stderr. 2 for a usage error, after the usage line and one error line on stderr, before any command runs. Any other exception is not caught.
 
 ## Errors (`jabara.errors`)
 

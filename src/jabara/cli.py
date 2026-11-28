@@ -1,7 +1,8 @@
-"""Command-line interface built with fire. See DESIGN.md, "CLI"."""
+"""Command-line interface built with argparse. See DESIGN.md, "CLI"."""
 
 from __future__ import annotations
 
+import argparse
 import functools
 import inspect
 import os
@@ -9,7 +10,6 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-import fire
 from pydantic import BaseModel, TypeAdapter
 
 from jabara.bench import BenchReport, BenchRow, candidates_for, compare
@@ -48,16 +48,6 @@ def _guard(fn: Callable[..., None]) -> Callable[..., None]:
             raise SystemExit(1) from None
 
     return run
-
-
-def _count(flag: str, value: object, *, optional: bool = False) -> int | None:
-    """A positive integer flag; fire hands over whatever it could parse, so anything else is a usage error."""
-    if value is None and optional:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        print(f"jabara: --{flag} must be a positive integer, got {value!r}", file=sys.stderr)
-        raise SystemExit(2)
-    return value
 
 
 def _archives(path: str | os.PathLike[str]) -> list[Path]:
@@ -107,7 +97,6 @@ def compress(path: str, keep: bool = False, threads: int | None = None, base: st
 
     With --base ARCHIVE (an archive of an earlier checkpoint), float tensors are stored as differences from it.
     """
-    n = _count("threads", threads, optional=True)
     _no_base_for_dir(path, base)
     p = Path(path)
     targets = _compress_targets(p)
@@ -115,7 +104,9 @@ def compress(path: str, keep: bool = False, threads: int | None = None, base: st
         raise ValueError(f"{p}: no *.safetensors files or optimizer.pt to compress")
     _refuse_pairs([(t, t.with_name(t.name + SUFFIX)) for t in targets])
     infos = (
-        compress_dir(p, keep=keep, threads=n) if p.is_dir() else [compress_file(p, keep=keep, threads=n, base=base)]
+        compress_dir(p, keep=keep, threads=threads)
+        if p.is_dir()
+        else [compress_file(p, keep=keep, threads=threads, base=base)]
     )
     for info in infos:
         _report(info)
@@ -127,15 +118,14 @@ def decompress(path: str, keep: bool = False, threads: int | None = None, base: 
 
     An archive written with --base needs the same --base ARCHIVE here.
     """
-    n = _count("threads", threads, optional=True)
     _no_base_for_dir(path, base)
     p = Path(path)
     if p.is_dir():
         archives = _archives(p)
         _refuse_pairs([(a.with_suffix(""), a) for a in archives])
-        outs = decompress_dir(p, keep=keep, threads=n)
+        outs = decompress_dir(p, keep=keep, threads=threads)
     else:
-        outs = [decompress_file(p, keep=keep, threads=n, base=base)]
+        outs = [decompress_file(p, keep=keep, threads=threads, base=base)]
     for out in outs:
         print(out)
 
@@ -167,15 +157,14 @@ def verify(path: str, threads: int | None = None, base: str | None = None) -> No
 
     A directory without an archive is an error. A delta archive needs --base ARCHIVE, for a single file only.
     """
-    n = _count("threads", threads, optional=True)
     _no_base_for_dir(path, base)
     for p in _archives(path):
         if base is None:
             with Archive.open(p) as archive:
-                archive.verify(threads=n)
+                archive.verify(threads=threads)
         else:
             with Archive.open(base) as base_archive, Archive.open(p, base=base_archive) as archive:
-                archive.verify(threads=n)
+                archive.verify(threads=threads)
         print(f"ok {p}")
 
 
@@ -187,12 +176,6 @@ def export_weights_command(archive: str, out: str) -> None:
     export_weights(archive, out)
 
 
-def _names(candidates: str | list[str] | tuple[str, ...] | None) -> list[str] | None:
-    if candidates is None:
-        return None
-    return candidates.split(",") if isinstance(candidates, str) else [str(c) for c in candidates]
-
-
 @_guard
 def bench(
     path: str,
@@ -200,21 +183,19 @@ def bench(
     base: str | None = None,
     repeats: int = 3,
     threads: int | None = None,
-    candidates: str | list[str] | tuple[str, ...] | None = None,
+    candidates: list[str] | None = None,
 ) -> None:
     """Compare codecs in memory on the tensors of PATH: an archive, a safetensors or torch file, or a directory.
 
     Default candidates are the lossless codecs that need no base; with --base (a path of the same kinds) the
     delta codecs join them. --candidates a,b,c names codecs instead, lossy ones included.
     """
-    n_repeats = _count("repeats", repeats)
-    n = _count("threads", threads, optional=True)
     report = compare(
-        load_records(path, threads=n),
-        candidates_for(_names(candidates), with_base=base is not None),
-        base=load_records(base, threads=n) if base is not None else None,
-        threads=n,
-        repeats=n_repeats or 1,
+        load_records(path, threads=threads),
+        candidates_for(candidates, with_base=base is not None),
+        base=load_records(base, threads=threads) if base is not None else None,
+        threads=threads,
+        repeats=repeats,
     )
     if json:
         print(report.model_dump_json())
@@ -252,51 +233,91 @@ def codecs() -> None:
     print("\n".join(codec_ids()))
 
 
-COMMANDS = {
-    "compress": compress,
-    "decompress": decompress,
-    "ls": ls,
-    "verify": verify,
-    "export-weights": export_weights_command,
-    "bench": bench,
-    "codecs": codecs,
-}
+def _positive_int(text: str) -> int:
+    if not (text.isascii() and text.isdigit()) or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"must be a positive integer, got {text!r}")
+    return int(text)
 
 
-_BOOLS = ("true", "false")
+def _codec_list(text: str) -> list[str]:
+    return text.split(",")
 
 
-def _check_usage(argv: list[str]) -> None:
-    """Reject an unknown flag or a surplus argument before running anything. fire runs the command first and
-    reports leftovers afterwards, so a mistyped `--keep` would already have deleted the input."""
-    if not argv or argv[0] not in COMMANDS or "--" in argv:
-        return  # fire reports an unknown command itself, before it runs anything
-    params = inspect.signature(COMMANDS[argv[0]]).parameters
-    positional = [n for n, p in params.items() if p.default is inspect.Parameter.empty]
-    given, i = 0, 1
-    while i < len(argv):
-        token, i = argv[i], i + 1
-        if not token.startswith("--"):
-            given += 1
-            continue
-        name, has_value, _ = token[2:].partition("=")
-        name = name.replace("-", "_")
-        flag = name[2:] if name.startswith("no") and name[2:] in params else name
-        if flag not in params:
-            print(f"jabara {argv[0]}: unknown flag {token!r}", file=sys.stderr)
-            raise SystemExit(2)
-        takes_value = not isinstance(params[flag].default, bool) or (i < len(argv) and argv[i].lower() in _BOOLS)
-        if not has_value and takes_value:
-            i += 1
-    if given > len(positional):
-        print(f"jabara {argv[0]}: too many arguments", file=sys.stderr)
-        raise SystemExit(2)
+def _add_switch(parser: argparse.ArgumentParser, name: str, help: str) -> None:
+    parser.add_argument(f"--{name}", action="store_true", help=f"{help} (also --{name}=true or --{name}=false)")
+    # argparse matches a whole token against the option strings before it splits at "=", so these two spellings are
+    # the only values the switch takes; any other --name=VALUE is "ignored explicit argument", exit 2.
+    parser.add_argument(f"--{name}=true", dest=name, action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument(f"--{name}=false", dest=name, action="store_false", default=False, help=argparse.SUPPRESS)
+
+
+def _parsers() -> tuple[argparse.ArgumentParser, dict[str, argparse.ArgumentParser]]:
+    top = argparse.ArgumentParser(
+        prog="jabara", description="Compress and restore training checkpoints.", allow_abbrev=False
+    )
+    sub = top.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    commands: dict[str, argparse.ArgumentParser] = {}
+
+    def command(name: str, fn: Callable[..., None]) -> argparse.ArgumentParser:
+        doc = inspect.getdoc(fn) or ""
+        p = sub.add_parser(name, help=doc.splitlines()[0], description=doc, allow_abbrev=False)
+        p.set_defaults(run=fn)
+        commands[name] = p
+        return p
+
+    def threads(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--threads", type=_positive_int, metavar="N", help="worker threads (default: up to 8)")
+
+    for name, fn in (("compress", compress), ("decompress", decompress)):
+        p = command(name, fn)
+        p.add_argument("path", metavar="PATH", help="a file or a checkpoint directory")
+        _add_switch(p, "keep", "keep the input files")
+        threads(p)
+        p.add_argument("--base", metavar="ARCHIVE", help="the archive of an earlier checkpoint (a single file only)")
+
+    p = command("ls", ls)
+    p.add_argument("path", metavar="PATH", help="an archive or a directory")
+    _add_switch(p, "json", "print JSON")
+
+    p = command("verify", verify)
+    p.add_argument("path", metavar="PATH", help="an archive or a directory")
+    threads(p)
+    p.add_argument("--base", metavar="ARCHIVE", help="the base archive of a delta archive (a single file only)")
+
+    p = command("export-weights", export_weights_command)
+    p.add_argument("archive", metavar="ARCHIVE")
+    p.add_argument("out", metavar="OUT", help="the safetensors file to write; must not exist")
+
+    p = command("bench", bench)
+    p.add_argument("path", metavar="PATH", help="an archive, a safetensors or torch file, or a directory")
+    _add_switch(p, "json", "print the report as JSON")
+    p.add_argument("--base", metavar="BASE", help="the base tensors, a path of the same kinds")
+    p.add_argument("--repeats", type=_positive_int, default=3, metavar="N", help="timed runs per codec (default: 3)")
+    threads(p)
+    p.add_argument("--candidates", type=_codec_list, metavar="a,b,c", help="codec ids, comma-separated")
+
+    command("codecs", codecs)
+    return top, commands
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Run the `jabara` command with `argv`, or with `sys.argv` when `argv` is None. A `JabaraError`, `OSError`, or
-    `ValueError` prints one line to standard error and exits with status 1.
+    """Run the `jabara` command with `argv`, or with `sys.argv` when `argv` is None.
+
+    The whole argument list is parsed and checked before a command runs, so a usage error (exit 2) or a help
+    request (exit 0) changes nothing. A `JabaraError`, `OSError`, or `ValueError` from a command prints one line to
+    standard error and exits with status 1.
     """
     argv = sys.argv[1:] if argv is None else argv
-    _check_usage(argv)
-    fire.Fire(COMMANDS, command=argv, name="jabara")
+    top, commands = _parsers()
+    parser = commands.get(argv[0]) if argv else None
+    # Looked for before parsing: argparse would report an error in an earlier argument instead of the help.
+    if "-h" in argv or "--help" in argv:
+        (parser or top).print_help()
+        raise SystemExit(0)
+    # argparse reads "--" differently across Python versions and positions (on 3.10 `export-weights a -- --` binds
+    # OUT to an empty list; `-- compress ckpt` runs on 3.13 and is refused on 3.10), so no "--" reaches it.
+    if "--" in argv:
+        (parser or top).error("'--' is not accepted; write a path that starts with '-' as ./-name")
+    args = vars(top.parse_args(argv))
+    del args["command"]
+    args.pop("run")(**args)
