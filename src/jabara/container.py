@@ -42,6 +42,7 @@ MAX_CHUNK_SIZE = 256 << 20
 
 T = TypeVar("T")
 R = TypeVar("R")
+_DecodeItem = tuple[int, tuple[int, int], tuple[bytes, int, int]]  # chunk number, span, (payload, length, crc32)
 
 
 class ArchiveInfo(BaseModel, frozen=True, extra="forbid"):
@@ -164,12 +165,26 @@ def _map(fn: Callable[[T], R], items: Sequence[T], pool: ThreadPoolExecutor | No
     return list(pool.map(fn, items))
 
 
+def _threads_inside(codec: Codec, pool: ThreadPoolExecutor | None) -> tuple[Codec, ThreadPoolExecutor | None]:
+    """A codec with threads of its own gets the pool's thread budget and codes the chunks one after another."""
+    threaded = codec.with_threads(pool._max_workers) if pool is not None else None
+    if threaded is None:
+        return codec, pool
+    # The index records the original's id and params, and a reader at threads=1 decodes with the original.
+    if type(threaded) is not type(codec) or threaded.id != codec.id or threaded.params != codec.params:
+        raise TypeError(
+            f"codec {codec.id}: with_threads must return a copy of the same class with the same id and params, "
+            f"got {type(threaded).__qualname__} {threaded.id} with params {threaded.params!r}"
+        )
+    return threaded, None
+
+
 def _chunk_lengths(nbytes: int, chunk_size: int, itemsize: int) -> list[int]:
     step = max(itemsize, chunk_size // itemsize * itemsize)
     return [min(step, nbytes - start) for start in range(0, nbytes, step)]
 
 
-def _max_abs_diff(a: memoryview, b: bytes, dtype: str) -> float:
+def _max_abs_diff(a: memoryview, b: bytes | bytearray, dtype: str) -> float:
     """The largest absolute difference. Equal items, and NaN against NaN, count 0; NaN against a number counts inf."""
     x, y = to_float64(a, dtype), to_float64(b, dtype)
     with np.errstate(invalid="ignore"):
@@ -195,6 +210,7 @@ def encode_chunks(
     pool: ThreadPoolExecutor | None,
 ) -> list[bytes]:
     """Encode each chunk of one tensor with `codec`; `ref_all` is the whole base tensor, if the codec needs one."""
+    codec, pool = _threads_inside(codec, pool)
 
     def encode(span: tuple[int, int]) -> bytes:
         lo, n = span
@@ -236,23 +252,32 @@ def decode_chunks(
     ref_all: memoryview | None,
     pool: ThreadPoolExecutor | None,
     where: str,
-) -> list[bytes]:
-    """Decode `(payload, raw_length, crc32)` chunks and check each length and checksum."""
+) -> list[bytes | bytearray]:
+    """Decode `(payload, raw_length, crc32)` chunks and check each length and checksum. A codec with threads of its
+    own decodes every chunk before the checks run on the pool, so the two never hold threads at the same time.
+    """
+    threaded, decode_pool = _threads_inside(codec, pool)
 
-    def decode(item: tuple[int, tuple[int, int], tuple[bytes, int, int]]) -> bytes:
-        i, (lo, n), (payload, _, crc) = item
+    def decode(item: _DecodeItem) -> bytes | bytearray:
+        i, (lo, n), (payload, _, _) = item
         try:
-            out = codec.decode(memoryview(payload), meta, n, ref_all[lo : lo + n] if ref_all is not None else None)
+            return threaded.decode(memoryview(payload), meta, n, ref_all[lo : lo + n] if ref_all is not None else None)
         except MissingBaseError:
             raise
         except Exception as e:
             raise ChecksumError(f"{where} chunk {i}: decode failed ({e})") from e
+
+    def check(item: _DecodeItem, out: bytes | bytearray) -> bytes | bytearray:
+        i, (_, n), (_, _, crc) = item
         if len(out) != n or zlib.crc32(out) != crc:
             raise ChecksumError(f"{where} chunk {i}: checksum mismatch")
         return out
 
-    spans = _spans([n for _, n, _ in chunks])
-    return _map(decode, list(zip(range(len(chunks)), spans, chunks)), pool)
+    items: list[_DecodeItem] = list(zip(range(len(chunks)), _spans([n for _, n, _ in chunks]), chunks))
+    if decode_pool is pool:  # no copy: each pool thread decodes and checks its own chunks
+        return _map(lambda item: check(item, decode(item)), items, pool)
+    decoded = [decode(item) for item in items]
+    return _map(lambda pair: check(*pair), list(zip(items, decoded)), pool)
 
 
 def is_reference(base: TensorMeta, meta: TensorMeta) -> bool:
@@ -346,7 +371,7 @@ def write_archive(
                 if not codec.lossless and not allow_lossy:
                     raise LossyNotAllowedError(f"tensor {meta.name!r}: codec {choice.codec_id} is lossy")
                 uses_delta |= codec.needs_ref
-                entry, stored = _write_tensor(f, meta, data, choice, codec, base, chunk_size, pool)
+                entry, stored = _write_tensor(f, meta, data, choice, codec, base, chunk_size, pool, n_threads)
                 entries.append(entry)
                 raw_total += len(data)
                 stored_total += stored
@@ -384,12 +409,13 @@ def _write_tensor(
     base: Archive | None,
     chunk_size: int,
     pool: ThreadPoolExecutor | None,
+    n_threads: int,
 ) -> tuple[TensorEntry, int]:
     ref_all: memoryview | None = None
     if codec.needs_ref:
         assert base is not None
         lengths = base.chunk_lengths(meta.name)  # same boundaries as the base
-        ref_all = memoryview(base.read(meta.name))
+        ref_all = memoryview(base.read(meta.name, threads=n_threads))
     else:
         lengths = _chunk_lengths(len(data), chunk_size, meta.itemsize)
     payloads = encode_chunks(codec, meta, data, lengths, ref_all, pool)
@@ -555,7 +581,7 @@ class Archive:
             ref_all = memoryview(self._base.read(name, threads=threads))
         jobs = [(self._read_at(c.offset, c.length), c.raw_length, c.crc32) for c in entry.chunks]
         where = f"{self.path}: tensor {name!r}"
-        if n_threads > 1 and len(jobs) > 1:
+        if n_threads > 1:
             with ThreadPoolExecutor(n_threads) as pool:
                 return b"".join(decode_chunks(codec, meta, jobs, ref_all, pool, where))
         return b"".join(decode_chunks(codec, meta, jobs, ref_all, None, where))

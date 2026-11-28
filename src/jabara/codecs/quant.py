@@ -25,7 +25,7 @@ Array = np.ndarray[Any, Any]
 _UINT = {2: "<u2", 4: "<u4", 8: "<u8"}
 
 
-def to_float64(buf: bytes | memoryview, dtype: str) -> Array:
+def to_float64(buf: bytes | bytearray | memoryview, dtype: str) -> Array:
     """Widen little-endian float bytes to float64; bfloat16 goes through its float32 bit pattern."""
     if dtype == "bfloat16":
         wide = np.frombuffer(buf, dtype="<u2").astype(np.uint32) << 16

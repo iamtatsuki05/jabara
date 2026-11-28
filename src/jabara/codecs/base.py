@@ -16,7 +16,8 @@ class NoParams(BaseModel, frozen=True, extra="forbid"):
 
 class Codec(ABC):
     """Base class of every codec. A subclass sets `id` and `lossless`, optionally `needs_ref` and `Params`, and
-    implements `encode` and `decode` for one chunk of one tensor.
+    implements `encode` and `decode` for one chunk of one tensor. A codec with threads of its own also overrides
+    `with_threads`.
     """
 
     #: `<name>/<version>`, the key in the registry and in the archive index. Change the version when the payload
@@ -39,7 +40,20 @@ class Codec(ABC):
         """
 
     @abstractmethod
-    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
-        """Return the `raw_length` bytes that were encoded. A lossless codec returns its input byte for byte. A
-        lossy codec returns the same bytes every time for the same payload.
+    def decode(
+        self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None
+    ) -> bytes | bytearray:
+        """Return the `raw_length` bytes that were encoded, as `bytes` or as a new `bytearray` that the caller then
+        owns, so a codec whose library returns a `bytearray` needs no copy. A lossless codec returns its input byte
+        for byte. A lossy codec returns the same bytes every time for the same payload.
         """
+
+    def with_threads(self, threads: int) -> Codec | None:
+        """Return a copy of this codec that codes one chunk with at most `threads` threads of its own, or None for a
+        codec that has none (the default). The container then codes the chunks one after another with the copy
+        instead of on its thread pool. The copy must be the same class with the same `id` and `params` (the container
+        raises `TypeError` otherwise), encode every chunk to the same payload, and decode every payload to the same
+        bytes, so neither an archive's bytes nor whether it reads back depend on `threads`. Override it for a codec
+        that holds the GIL while it works, which a pool cannot run in parallel.
+        """
+        return None

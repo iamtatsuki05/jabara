@@ -3,7 +3,9 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import struct
+import threading
 import tracemalloc
 import zlib
 from pathlib import Path
@@ -12,9 +14,11 @@ from typing import Any
 import numpy as np
 import pytest
 import zstandard
+from pydantic import BaseModel
 
-from jabara.assign import Assigner, CodecChoice, DefaultAssigner
-from jabara.codecs import Codec, get_codec, register_codec
+from jabara.assign import Assigner, CodecChoice, DefaultAssigner, UniformAssigner
+from jabara.bench import compare
+from jabara.codecs import Codec, get_codec, register_codec, registry
 from jabara.container import MAGIC_END, MAX_CHUNK_SIZE, Archive, decode_chunks, write_archive
 from jabara.errors import (
     ArchiveFormatError,
@@ -26,6 +30,7 @@ from jabara.errors import (
 )
 from jabara.types import TensorMeta, TensorRecord
 from tests.jabara.conftest import make_record
+from tests.jabara.threadcodecs import NoThreadsInside, ThreadsInside, in_flight
 
 
 @register_codec
@@ -159,6 +164,148 @@ def test_threads_give_identical_content(tmp_path: Path) -> None:
             n = r.meta.name
             assert a.read(n, threads=1) == b.read(n, threads=4) == bytes(r.data)
     assert (tmp_path / "one.jbr").read_bytes() == (tmp_path / "four.jbr").read_bytes()
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_a_codec_with_threads_inside_gets_the_whole_budget_one_chunk_at_a_time(tmp_path: Path, threads: int) -> None:
+    # "b" is one chunk: a read of it gets the budget too, though there is nothing to spread over a pool.
+    recs = [make_record("a", "float32", (3001,), seed=1), make_record("b", "float32", (10,), seed=2)]
+    ThreadsInside.calls.clear()
+    path = tmp_path / "a.jbr"
+    write_archive(
+        path, recs, assign=UniformAssigner(CodecChoice(codec_id=ThreadsInside.id)), chunk_size=1000, threads=threads
+    )
+    with Archive.open(path) as ar:
+        assert [ar.read(r.meta.name, threads=threads) for r in recs] == [bytes(r.data) for r in recs]
+        ar.verify(threads=threads)
+    assert len(ThreadsInside.calls) == 3 * (13 + 1)  # encode, read, verify; 13 chunks of "a", 1 of "b"
+    assert set(ThreadsInside.calls) == {(threads, threading.get_ident())}
+
+
+def test_a_delta_write_decodes_its_base_within_the_budget(tmp_path: Path) -> None:
+    # Two budgets, because the default budget depends on the CPU count and can equal either one, but not both.
+    recs = [make_record("a", "float32", (3001,), seed=1)]
+    write_archive(tmp_path / "base.jbr", recs, assign=UniformAssigner(CodecChoice(codec_id=ThreadsInside.id)))
+    delta = UniformAssigner(CodecChoice(codec_id="xor-delta/1"))
+    with Archive.open(tmp_path / "base.jbr") as base:
+        for threads in (2, 3):
+            ThreadsInside.calls.clear()
+            write_archive(tmp_path / "delta.jbr", recs, assign=delta, base=base, threads=threads)
+            assert ThreadsInside.calls and {budget for budget, _ in ThreadsInside.calls} == {threads}
+
+
+class CopyWithOtherParams(Codec):
+    """Its copy writes at another level than the one the index records."""
+
+    id = "test-copy-other-params/1"
+    lossless = True
+
+    class Params(BaseModel, frozen=True, extra="forbid"):
+        level: int = 3
+
+    params: Params
+
+    def with_threads(self, threads: int) -> Codec:
+        return CopyWithOtherParams(self.Params(level=19))
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        return bytes([self.params.level]) + bytes(data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        return bytes(payload[1:])
+
+
+class CopyIsAnotherCodec(Codec):
+    id = "test-copy-another-codec/1"
+    lossless = True
+
+    def with_threads(self, threads: int) -> Codec:
+        return get_codec("raw/1")
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        return b"x" + bytes(data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        return bytes(payload[1:])
+
+
+class LossyCopyDecodesOtherBytes(Codec):
+    """A lossy codec whose copy encodes the same payloads but decodes them one bit differently."""
+
+    id = "test-lossy-copy-decodes-other/1"
+    lossless = False
+
+    def with_threads(self, threads: int) -> Codec:
+        return FlipLastBit()
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        return bytes(data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        return bytes(payload)
+
+
+class FlipLastBit(LossyCopyDecodesOtherBytes):
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        return bytes(payload[:-1]) + bytes([payload[-1] ^ 1])
+
+
+@pytest.mark.parametrize("cls", [CopyWithOtherParams, CopyIsAnotherCodec, LossyCopyDecodesOtherBytes])
+def test_a_with_threads_copy_of_another_class_or_params_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cls: type[Codec]
+) -> None:
+    # Registered for this test only, so that the default bench candidates elsewhere never include them.
+    monkeypatch.setitem(registry._CODECS, cls.id, cls)
+    codec_id = cls.id
+    recs = [make_record("a", "float32", (3001,))]
+    assign = UniformAssigner(CodecChoice(codec_id=codec_id))
+    write_archive(tmp_path / "one.jbr", recs, assign=assign, chunk_size=1000, threads=1, allow_lossy=True)
+    with Archive.open(tmp_path / "one.jbr") as ar:
+        assert ar.read("a", threads=1) == bytes(recs[0].data)
+        with pytest.raises(TypeError, match=re.escape(codec_id)):
+            ar.read("a", threads=4)
+    with pytest.raises(TypeError, match=re.escape(codec_id)):
+        write_archive(tmp_path / "four.jbr", recs, assign=assign, chunk_size=1000, threads=4, allow_lossy=True)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["one.jbr"]
+    with pytest.raises(TypeError, match=re.escape(codec_id)):
+        compare(recs, {"c": assign}, threads=4)
+
+
+def test_a_codec_without_threads_inside_still_runs_on_the_pool(tmp_path: Path) -> None:
+    NoThreadsInside.calls.clear()
+    path = tmp_path / "a.jbr"
+    assign = UniformAssigner(CodecChoice(codec_id=NoThreadsInside.id))
+    write_archive(path, [make_record("a", "float32", (3001,))], assign=assign, chunk_size=1000, threads=4)
+    with Archive.open(path) as ar:
+        ar.verify(threads=4)
+    assert len(NoThreadsInside.calls) == 2 * 13
+    assert threading.get_ident() not in NoThreadsInside.calls
+
+
+@pytest.mark.parametrize("codec_id", [ThreadsInside.id, NoThreadsInside.id])
+@pytest.mark.parametrize("threads", [2, 4])
+def test_checksums_run_on_the_pool_and_never_add_to_the_codec_threads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, codec_id: str, threads: int
+) -> None:
+    recs = [make_record("a", "float32", (3001,), seed=1)]
+    assign = UniformAssigner(CodecChoice(codec_id=codec_id))
+    crc_threads: list[int] = []
+    crc32 = zlib.crc32
+
+    def counted_crc32(data: bytes | bytearray | memoryview, value: int = 0) -> int:
+        with in_flight.hold(1):
+            crc_threads.append(threading.get_ident())
+            return crc32(data, value)
+
+    monkeypatch.setattr(zlib, "crc32", counted_crc32)
+    in_flight.reset()
+    write_archive(tmp_path / "a.jbr", recs, assign=assign, chunk_size=1000, threads=threads)
+    with Archive.open(tmp_path / "a.jbr") as ar:
+        crc_threads.clear()
+        assert ar.read("a", threads=threads) == bytes(recs[0].data)
+        assert crc_threads and threading.get_ident() not in crc_threads  # 13 chunks, so every check is on the pool
+    compare(recs, {"c": assign}, threads=threads)
+    assert in_flight.peak == threads
 
 
 def test_skeleton_and_source_are_kept(tmp_path: Path) -> None:
