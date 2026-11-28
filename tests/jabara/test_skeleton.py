@@ -6,6 +6,7 @@ import pytest
 
 from jabara.errors import ArchiveFormatError, UnsupportedStateError
 from jabara.skeleton import flatten, unflatten
+from jabara.types import JSON
 
 
 def is_tensor(x: object) -> bool:
@@ -128,6 +129,26 @@ def test_ordered_dict_subclass_is_unsupported() -> None:
 
     with pytest.raises(UnsupportedStateError, match="Mine"):
         flatten(Mine(a=1), is_tensor)
+
+
+@pytest.mark.parametrize(
+    ("skeleton", "path"),
+    [
+        ({"$dict": 5}, "$dict"),
+        ({"a": [{"$tuple": 5}]}, "a/0/$tuple"),
+        ({"$odict": 5}, "$odict"),
+        ({"$dict": [[1, 2, 3]]}, "$dict/0"),
+        ({"$odict": [1]}, "$odict/0"),
+        ({"$dict": [[[1], 2]]}, "$dict/0/0"),
+        ({"a": {"$odict": [[{"$t": "w"}, 1]]}}, "a/$odict/0/0"),
+        ({"$f": []}, "$f"),
+        ({"b": {"$f": "big"}}, "b/$f"),
+    ],
+)
+def test_malformed_skeleton_names_the_path(skeleton: JSON, path: str) -> None:
+    with pytest.raises(ArchiveFormatError) as e:
+        unflatten(skeleton, {"w": np.zeros(1)})
+    assert repr(path) in str(e.value)
 
 
 def test_tensor_attributes_reach_rebuild_and_are_required() -> None:

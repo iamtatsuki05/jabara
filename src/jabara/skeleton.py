@@ -85,48 +85,73 @@ def unflatten(
     rebuild: Callable[[object, dict[str, JSON]], object] | None = None,
 ) -> object:
     """Rebuild the nested state from a skeleton and a mapping of tensors by name. A tensor stored with attributes
-    becomes `rebuild(tensor, attrs)`. Raises `ArchiveFormatError` for a malformed skeleton, a tensor missing from
-    `tensors`, or attributes with no `rebuild`.
+    becomes `rebuild(tensor, attrs)`. Raises `ArchiveFormatError`, naming the path in the skeleton, for a malformed
+    skeleton, a tensor missing from `tensors`, or attributes with no `rebuild`.
     """
 
-    def bad(msg: str) -> ArchiveFormatError:
-        return ArchiveFormatError(f"malformed skeleton: {msg}")
+    def bad(path: tuple[object, ...], msg: str) -> ArchiveFormatError:
+        return ArchiveFormatError(f"malformed skeleton at {_path_str(path)!r}: {msg}")
 
-    def walk(node: Any) -> object:
+    def non_finite(value: object, path: tuple[object, ...]) -> float:
+        if not isinstance(value, str) or value not in _NON_FINITE:
+            raise bad(path, f"unknown float {value!r}")
+        return _NON_FINITE[value]
+
+    def key(node: object, path: tuple[object, ...]) -> object:
+        # flatten encodes keys as plain leaves; anything else, even a hashable tensor, is not a key it wrote.
+        if node is None or type(node) in (bool, int, float, str):
+            return node
+        if isinstance(node, dict) and list(node) == ["$f"]:
+            return non_finite(node["$f"], (*path, "$f"))
+        raise bad(path, f"a key must be a plain value, not {type(node).__name__}")
+
+    def items(value: object, path: tuple[object, ...]) -> list[tuple[object, object]]:
+        if not isinstance(value, list):
+            raise bad(path, f"expected a list of [key, value] pairs, not {type(value).__name__}")
+        out = []
+        for i, item in enumerate(value):
+            if not isinstance(item, list) or len(item) != 2:
+                raise bad((*path, i), "expected a [key, value] pair")
+            out.append((key(item[0], (*path, i, 0)), walk(item[1], (*path, i, 1))))
+        return out
+
+    def walk(node: Any, path: tuple[object, ...]) -> object:
         if isinstance(node, list):
-            return [walk(v) for v in node]
+            return [walk(v, (*path, i)) for i, v in enumerate(node)]
         if not isinstance(node, dict):
             return node
         if len(node) == 1:
-            ((key, value),) = node.items()
-            if key == "$t":
+            ((marker, value),) = node.items()
+            at = (*path, marker)
+            if marker == "$t":
                 name, extra = value if isinstance(value, list) and len(value) == 2 else (value, {})
                 if not isinstance(name, str) or not isinstance(extra, dict):
-                    raise bad(f"tensor marker {value!r}")
+                    raise bad(at, f"tensor marker {value!r}")
                 if name not in tensors:
-                    raise bad(f"tensor {name!r} is not in the archive")
+                    raise bad(at, f"tensor {name!r} is not in the archive")
                 if not extra:
                     return tensors[name]
                 if rebuild is None:
-                    raise bad(f"tensor {name!r} has attributes {extra!r} and no rebuild function was given")
+                    raise bad(at, f"tensor {name!r} has attributes {extra!r} and no rebuild function was given")
                 return rebuild(tensors[name], extra)
-            if key == "$f":
-                if value not in _NON_FINITE:
-                    raise bad(f"unknown float {value!r}")
-                return _NON_FINITE[value]
-            if key == "$tuple":
-                return tuple(walk(v) for v in value)
-            if key == "$dict":
-                return {walk(k): walk(v) for k, v in value}
-            if key == "$odict":
-                return OrderedDict((walk(k), walk(v)) for k, v in value)
+            if marker == "$f":
+                return non_finite(value, at)
+            if marker == "$tuple":
+                if not isinstance(value, list):
+                    raise bad(at, f"expected a list, not {type(value).__name__}")
+                return tuple(walk(v, (*at, i)) for i, v in enumerate(value))
+            if marker == "$dict":
+                return dict(items(value, at))
+            if marker == "$odict":
+                return OrderedDict(items(value, at))
         out: dict[str, object] = {}
         for k, v in node.items():
+            at = (*path, k)
             if k.startswith("$"):
                 if not k.startswith("$$"):
-                    raise bad(f"unknown marker {k!r}")
+                    raise bad(at, "unknown marker")
                 k = k[1:]
-            out[k] = walk(v)
+            out[k] = walk(v, at)
         return out
 
-    return walk(skeleton)
+    return walk(skeleton, ())
