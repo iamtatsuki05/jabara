@@ -39,3 +39,12 @@ jobs:
 
       - name: Run the doctest blocks
         run: uv run --group docs sphinx-build -W --keep-going -b doctest docs docs/_build/doctest
+
+      # Pages deploys this build (pages.yml).
+      - name: Upload the built site
+        uses: actions/upload-artifact@v4
+        with:
+          name: docs-html
+          path: docs/_build/html
+          include-hidden-files: false
+          if-no-files-found: error

@@ -1,12 +1,14 @@
 // Check every internal link and asset in the built pages. A link that resolves outside the base path, or to a
 // file that is not in the build, fails the run. External (https) links are listed but not fetched.
-// Usage: node scripts/check-links.mjs <dir> <base>
+// A target under an optional <deferred> prefix (for example docs/) is added to the site later, by assemble-site.mjs:
+// it must stay inside the base but is not looked up in <dir>. Run the check again on the assembled site without it.
+// Usage: node scripts/check-links.mjs <dir> <base> [<deferred prefix>]
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-const [dir, base] = process.argv.slice(2)
+const [dir, base, deferred] = process.argv.slice(2)
 if (!dir || !base?.startsWith('/') || !base.endsWith('/')) {
-  console.error('usage: check-links.mjs <dir> </base/>')
+  console.error('usage: check-links.mjs <dir> </base/> [deferred/]')
   process.exit(2)
 }
 const root = resolve(dir)
@@ -41,6 +43,7 @@ for (const page of pages) {
       problems.push(`${rel}: ${attr}="${value}" leaves ${base} (${url.pathname})`)
       continue
     }
+    if (deferred && url.pathname.startsWith(`${base}${deferred}`)) continue
     let file = join(root, decodeURIComponent(url.pathname.slice(base.length)))
     if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html')
     // A 404.html reached from a made-up depth links by absolute path, so its targets are checked the same way.

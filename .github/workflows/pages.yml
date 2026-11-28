@@ -50,20 +50,24 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Check links
-        run: node scripts/check-links.mjs dist "$JABARA_BASE"
+      # The documentation that ci.yml built and tested in this run, not a second build.
+      - name: Download the built documentation
+        uses: actions/download-artifact@v4
+        with:
+          name: docs-html
+          path: docs/_build/html
 
-      # Everything that is published goes into _site/. Add further parts here, for example
-      # `cp -R ../docs/_build/html _site/docs`.
+      # Everything that is published goes into _site/: the web build at the root, the documentation under docs/.
       - name: Assemble the site
-        working-directory: .
-        run: |
-          mkdir _site
-          cp -R web/dist/. _site/
+        run: node scripts/assemble-site.mjs dist ../docs/_build/html ../_site
+
+      - name: Check links
+        run: node scripts/check-links.mjs ../_site "$JABARA_BASE"
 
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
+      # v3 keeps the dotfile .nojekyll that the docs' _static directory needs; v4 drops dotfiles.
       - name: Upload the site
         uses: actions/upload-pages-artifact@v3
         with:
