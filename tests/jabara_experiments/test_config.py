@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from jabara_experiments.common.config import load_cli_config
 from jabara_experiments.llm.compare import CompareConfig
@@ -12,6 +12,7 @@ from jabara_experiments.llm.overhead import OverheadConfig
 from jabara_experiments.llm.report import ReportConfig
 from jabara_experiments.llm.resume import ResumeConfig
 from jabara_experiments.llm.train import TrainConfig
+from jabara_experiments.vision.train import VisionTrainConfig
 
 from .conftest import REPO
 
@@ -140,19 +141,24 @@ def test_the_paper_compare_configs_differ_only_in_the_paths() -> None:
         assert {f for f in base if base[f] != other[f]} == meant_to_differ, name
 
 
-@pytest.mark.parametrize("stage", list(STAGE_MODELS) + ["report"])
+@pytest.mark.parametrize(
+    ("path", "cls"),
+    [
+        *((f"config/llm/{s}/run_{s}/smoke_cpu.json", cls) for s, cls in STAGE_MODELS.items()),
+        ("config/llm/report/run_report/smoke_cpu.json", ReportConfig),
+        ("config/vision/train/run_vision_train/smoke_cpu.json", VisionTrainConfig),
+    ],
+)
 def test_every_field_of_every_config_can_be_overridden_from_the_command_line(
-    stage: str, monkeypatch: pytest.MonkeyPatch
+    path: str, cls: type[BaseModel], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`fire` passes `--field=value` as a keyword argument, so a field named like a parameter of `load_cli_config`
     (`model` once was one) fails with a `TypeError`. Each field of each config model is overridden in turn."""
     monkeypatch.setenv("JABARA_LOCAL_SCRATCH", "/local/scratch")
-    cls = ReportConfig if stage == "report" else STAGE_MODELS[stage]
-    path = REPO / f"config/llm/{stage}/run_{stage}/smoke_cpu.json"
-    base = load_cli_config(cls, path).model_dump(mode="json")
+    base = load_cli_config(cls, REPO / path).model_dump(mode="json")
     assert set(cls.model_fields) == set(base)
     for field in cls.model_fields:
-        assert load_cli_config(cls, path, **{field: base[field]}).model_dump(mode="json") == base, field
+        assert load_cli_config(cls, REPO / path, **{field: base[field]}).model_dump(mode="json") == base, field
 
 
 def test_a_model_override_replaces_the_model_of_the_file() -> None:
