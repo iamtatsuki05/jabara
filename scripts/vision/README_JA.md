@@ -25,15 +25,15 @@ uv run python scripts/llm/compare/run_compare.py config/vision/compare/run_compa
 
 ## train/run_vision_train.py
 
-`torchvision.models.resnet18(weights=None, num_classes=10)` を FP32 で学習する。オプティマイザは `torch.optim.SGD`（モーメンタムは `momentum`、全パラメータに L2 の `weight_decay`）、学習率は一定の `lr` である。スケジュールはないので、チェックポイント間のすべての差分を同じ条件で測れる。言語モデルの実行も一定の学習率を使う。論文用の設定は `lr` 0.01、モーメンタム 0.9、バッチサイズ 128 である。この構成で通常の初期値とされる 0.1 は、ここには合わない。モデルは ImageNet 用の stem を持ち、実行にウォームアップがないためである。論文用の設定で CPU 上の確認（300 ステップ、seed 0、`--device=cpu`）を 3 つの学習率で行い、ステップ 91〜100、191〜200、281〜300 の平均損失は次のとおりだった（初期化時の損失は 2.30、すなわち ln 10）。
+`torchvision.models.resnet18(weights=None, num_classes=10)` を FP32 で学習する。オプティマイザは `torch.optim.SGD`（モーメンタムは `momentum`、全パラメータに L2 の `weight_decay`）、学習率は一定の `lr` である。スケジュールはないので、チェックポイント間のすべての差分を同じ条件で測れる。言語モデルの実行も一定の学習率を使う。論文用の設定は `lr` 0.01、モーメンタム 0.9、バッチサイズ 128 である。0.01 は 3 つの学習率を短い確認で比べて選んだもので、精度のために調整した値ではない。論文用の設定で CPU 上の確認（300 ステップ、seed 0、`--device=cpu`）を 3 つの学習率で行い、ステップ 91〜100、191〜200、281〜300 の平均損失は次のとおりだった（初期化時の損失は 2.30、すなわち ln 10）。
 
 | `lr` | ステップ 91-100 | ステップ 191-200 | ステップ 281-300 | 最大の損失 |
 |---|---|---|---|---|
-| 0.01 | 1.61 | 1.37 | 1.27 | 2.53 |
-| 0.05 | 1.89 | 1.97 | 1.58 | 3.30 |
-| 0.1 | 2.36 | 1.83 | 1.69 | 11.91 |
+| 0.01 | 1.60 | 1.34 | 1.24 | 2.53 |
+| 0.05 | 1.76 | 1.51 | 1.52 | 3.06 |
+| 0.1 | 2.18 | 1.83 | 1.65 | 10.97 |
 
-0.01 では、設定したステップ数の間、損失はスパイクなく下がる。`train.json` は全ステップの学習率を `learning_rate` に記録する。損失はクロスエントロピーである。データ拡張、検証、勾配クリッピングはない。モデルへの変更は一つだけで、`AdaptiveAvgPool2d((1, 1))` を `AvgPool2d(1)` にしている。32×32 の入力では layer 4 の出力が 1×1 になるので、どちらも恒等写像であり、`state_dict` も出力も変わらない（テストが出力をビット単位で比べる）。PyTorch は決定的アルゴリズムを有効にすると、CUDA 上の `AdaptiveAvgPool2d` の逆伝播を拒否する。
+この確認は 1 つの seed、0.77 エポックなので、示すのは 0.01 が設定したステップ数の間安定して学習できること（損失はスパイクなく下がる。0.1 は損失が 11 に達する。原因は調べていない）だけである。0.01 が最良だとは示さない。`train.json` は全ステップの学習率を `learning_rate` に記録する。損失はクロスエントロピーである。データ拡張、検証、勾配クリッピングはない。モデルへの変更は一つだけで、`AdaptiveAvgPool2d((1, 1))` を `AvgPool2d(1)` にしている。32×32 の入力では layer 4 の出力が 1×1 になるので、どちらも恒等写像であり、`state_dict` も出力も変わらない（テストが出力をビット単位で比べる）。PyTorch は決定的アルゴリズムを有効にすると、CUDA 上の `AdaptiveAvgPool2d` の逆伝播を拒否する。
 
 `saves` 個の等間隔のステップで `<out_dir>/step-NNNNNN/model.safetensors` と `<out_dir>/step-NNNNNN/optimizer.pt` を LLM 段階と同じコードで書き、最後に `<out_dir>/train.json` を書く。`jabara compress <out_dir>/step-NNNNNN` や `jabara bench` は、これを他のチェックポイントと同じように読む。
 
@@ -49,7 +49,7 @@ uv run python scripts/llm/compare/run_compare.py config/vision/compare/run_compa
 | 各パラメータの `momentum_buffer` | `optimizer.pt` | 62 | float32 | `momentum` |
 | それ以外（`other`） | | 0 | | |
 
-そのため ResNet のチェックポイントの `weight` ロールは三種類のテンソルを含む。学習される 62 個のパラメータ（11,181,642 要素、44,726,568 バイト）、BatchNorm の running statistics（40 テンソル、38,400 バイト）、ステップカウンタ（20 テンソル、160 バイト）で、合計 44,765,128 バイトである。非可逆のセクション（`quant8` と `bf16_cast`）の `weight` 行の誤差はこれらすべてについての値なので、視覚モデルの実行では `weight` の最大誤差に running statistics が含まれる。running statistics は勾配では学習されず、多くのパラメータより値が大きい（`smoke_cpu` のステップ 6 で、`quant8-linear/1` の行は 0.0175、パラメータだけでは 0.0027 である）。学習されるパラメータだけの誤差は、`compare.json` の各チェックポイントの `weight_parameters` を読む（比較段階の節で説明する）。
+そのため ResNet のチェックポイントの `weight` ロールは三種類のテンソルを含む。学習される 62 個のパラメータ（11,181,642 要素、44,726,568 バイト）、BatchNorm の running statistics（40 テンソル、38,400 バイト）、ステップカウンタ（20 テンソル、160 バイト）で、合計 44,765,128 バイトである。非可逆のセクション（`quant8` と `bf16_cast`）の `weight` 行の誤差はこれらすべてについての値なので、視覚モデルの実行では `weight` の最大誤差に running statistics が含まれる。running statistics は勾配では学習されず、多くのパラメータより値が大きい（`smoke_cpu` のステップ 3 で、`quant8-linear/1` の行は 0.0616、パラメータだけでは 0.0078 であり、`bf16_cast` は 0.1168 に対して 0.0068 である）。学習されるパラメータだけの誤差は、`compare.json` の各チェックポイントの `weight_parameters` を読む（比較段階の節で説明する）。
 
 理由: `model.safetensors` の中身はすべてモデルの `state_dict` で、読み込んで同じモデルに戻すのに必要であり、Jabara は safetensors ファイルのテンソルをすべて `weight` と呼ぶ。移動統計は勾配で学習されないが、パラメータと同様にビット単位で復元すべき float テンソルである。`num_batches_tracked` はカウンタで（ステップ数と一致し、テストが確かめる）、モデルファイル 44.8 MB のうち 160 バイトである。float ではないので、比較段階の全候補が `zstd/1` で符号化する（8 バイトが 17 バイトになる）。そのため全候補の `weight` の行に 180 バイトが加わる。比較段階の bfloat16 キャストは float32 の重みだけが対象で、`compare.json` の `dtypes` は `weight` を `float32` と `int64` と記録する。モーメンタムバッファのロール `momentum` は `OptimizerSchema` が付ける。SGD はステップ数を持たないので `step` ロールはない。ロールはテスト `test_checkpoint_tensors_have_the_documented_roles` が確かめる。
 
