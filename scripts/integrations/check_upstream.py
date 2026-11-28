@@ -7,7 +7,12 @@ commit, checks the recorded tag and hash against it, and names the first line wh
 
     python scripts/integrations/check_upstream.py [--fetch] [--manifest PATH]
 
-Exit status 0 when every script matches, 1 otherwise.
+`--fetch` sends the GITHUB_TOKEN environment variable, when set, to api.github.com and raw.githubusercontent.com
+only, over HTTPS (and never follows a redirect to another host with it); without it the requests are anonymous.
+
+Exit status 0 when every script matches, 1 when a script differs from its upstream file or the manifest, 3 when
+`--fetch` could not reach the upstream (rate limit or network failure, after 3 attempts for a transient one): then
+the comparison was not made. 2 is left to argparse for a bad command line.
 """
 
 from __future__ import annotations
@@ -16,8 +21,12 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import sys
+import time
 import tokenize
+import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +36,14 @@ from pydantic import BaseModel, ConfigDict, Field
 OPEN = "# >>> jabara"
 CLOSE = "# <<< jabara"
 UPSTREAM = "# upstream: "
+
+EXIT_MISMATCH = 1
+EXIT_UNREACHABLE = 3
+# The only hosts that receive the token. The commit is part of the raw-content URL, and the REST API answers the tag
+# questions; a GITHUB_TOKEN in Actions raises the API limit from 60 requests an hour per IP address to 1,000 per repository.
+TOKEN_HOSTS = frozenset({"api.github.com", "raw.githubusercontent.com"})
+ATTEMPTS = 3
+RETRY_DELAY_SECONDS = 2.0
 
 
 class UpstreamFile(BaseModel):
@@ -121,10 +138,63 @@ def first_difference(restored: str, upstream: str) -> str:
     return f"line {min(len(want), len(got)) + 1}: {shorter} file ends here"
 
 
-def fetch(url: str) -> bytes:
-    with urllib.request.urlopen(url, timeout=30) as response:
+class FetchError(RuntimeError):
+    """The upstream could not be fetched, so nothing was compared."""
+
+
+def sends_token(url: str) -> bool:
+    parts = urllib.parse.urlsplit(url)
+    return parts.scheme == "https" and parts.hostname in TOKEN_HOSTS
+
+
+class _KeepTokenOnGitHub(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and not sends_token(newurl):
+            new.headers.pop("Authorization", None)
+            new.unredirected_hdrs.pop("Authorization", None)
+        return new
+
+
+_OPENER = urllib.request.build_opener(_KeepTokenOnGitHub)
+
+
+def _open(request: urllib.request.Request) -> bytes:
+    with _OPENER.open(request, timeout=30) as response:
         data: bytes = response.read()
     return data
+
+
+def is_rate_limited(error: urllib.error.HTTPError) -> bool:
+    if error.code not in (403, 429):
+        return False
+    return (
+        error.headers.get("x-ratelimit-remaining") == "0" or error.code == 429 or b"rate limit" in error.read().lower()
+    )
+
+
+def fetch(url: str) -> bytes:
+    """GET `url`; a transient failure is tried ATTEMPTS times, and a failure that stays is a FetchError."""
+    request = urllib.request.Request(url)
+    token = os.environ.get("GITHUB_TOKEN")
+    if token and sends_token(url):
+        request.add_header("Authorization", f"Bearer {token}")
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            return _open(request)
+        except urllib.error.HTTPError as e:
+            if is_rate_limited(e):
+                # The limit resets in minutes to an hour, so waiting seconds cannot help.
+                raise FetchError(f"rate limit exceeded fetching {url} (HTTP {e.code})") from e
+            if e.code < 500:
+                raise FetchError(f"HTTP {e.code} fetching {url}") from e
+            reason = f"HTTP {e.code}"
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            reason = str(getattr(e, "reason", e))
+        if attempt == ATTEMPTS:
+            raise FetchError(f"{reason} fetching {url}, after {ATTEMPTS} attempts")
+        time.sleep(RETRY_DELAY_SECONDS * attempt)
+    raise AssertionError("unreachable")
 
 
 def check(entry: UpstreamFile, root: Path, *, online: bool) -> list[str]:
@@ -169,10 +239,16 @@ def main(argv: list[str] | None = None) -> int:
     manifest = Manifest.model_validate_json(args.manifest.read_text(encoding="utf-8"))
     failed = False
     for entry in manifest.scripts:
-        for problem in check(entry, args.manifest.parent, online=args.fetch):
+        try:
+            problems = check(entry, args.manifest.parent, online=args.fetch)
+        except FetchError as e:
+            print(f"ERROR could not fetch the upstream for {entry.script}: {e}", file=sys.stderr)
+            print("The comparison with upstream was not made; this is not a mismatch.", file=sys.stderr)
+            return EXIT_MISMATCH if failed else EXIT_UNREACHABLE
+        for problem in problems:
             print(f"FAIL {entry.script}: {problem}", file=sys.stderr)
             failed = True
-    return 1 if failed else 0
+    return EXIT_MISMATCH if failed else 0
 
 
 if __name__ == "__main__":
