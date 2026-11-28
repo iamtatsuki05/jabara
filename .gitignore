@@ -10,6 +10,10 @@ dist/
 .tox/
 .mypy_cache/
 
+# Data: keep the directory skeleton, ignore the contents
+data/*/*
+!data/*/.gitkeep
+
 # OS / editor
 .DS_Store
 

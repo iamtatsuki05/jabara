@@ -1,0 +1,330 @@
+# Jabara design
+
+Jabara is a unified library for compressing training checkpoints: model weights and optimizer state. Compression methods sit behind one codec interface (lossless coders, checkpoint differences, quantization), so they can be used, compared, and extended in the same way. The default is lossless: a checkpoint is restored bit for bit and training resumes as if nothing happened. This file fixes the data shapes and module boundaries. Code follows it; change this file first when a shape has to change.
+
+## Goals and non-goals
+
+- One interface for many methods. Lossless coders, checkpoint differences (delta), and quantization are all codecs. A user picks a codec per tensor role; a method author adds one class.
+- Lossless by default. A restored tensor is bit-identical to the saved one, checked by a per-chunk checksum on every read. A lossy codec runs only when the caller opts in, and the archive records the error it introduced.
+- Fair comparison is built in. `jabara.bench` runs any set of codecs on the same tensors with the same measurement (ratio, speed, memory, round-trip check), in memory.
+- Works inside the training loop: it needs no GPU. `threads` sets the size of the pool that codes the chunks of one tensor in parallel; tensors and files are coded one after another, and the adapters compress inside the save call, so a save returns when the archive is written.
+- Three things are replaceable without touching the rest: the codec, the optimizer state schema, and the framework adapter.
+- Not a goal: a new compression method, beating existing codecs on ratio, GPU compression.
+- Open: codecs that code several tensors jointly (ExCP prunes weights and moments together). The interface below codes one tensor at a time. Revisit after the first comparison run.
+
+## Conventions
+
+- Extension points are abstract base classes (`abc.ABC`): `Codec`, `Assigner`, `StateSchema`. A user extends Jabara by subclassing one of them; nothing else changes.
+- Every value that crosses a boundary (archive index, codec parameters, codec choice, bench report, CLI output) is a pydantic v2 model with `frozen=True` and `extra="forbid"`. Reading a file means `Model.model_validate_json(...)`; a malformed file fails there, not deep in the code. `TensorRecord` stays a plain dataclass because it carries a buffer, not data to validate.
+- Prefer a library over hand-written code: `pydantic` for schemas and JSON, `zstandard` for entropy coding, `fire` for the CLI, `numpy` for byte plane and arithmetic transforms.
+
+## Layers
+
+```
+adapters   jabara.hf, jabara.lightning          framework glue (imports the framework lazily)
+torch      jabara.torch                         nested state <-> archive (imports torch lazily)
+core       jabara.container, codecs, assign,    bytes + dtype names + shapes only; depends on
+           skeleton, schemas, formats, bench    numpy and zstandard, never on torch
+files      jabara.files                         checkpoint files and directories <-> archives (imports torch lazily)
+cli        jabara.cli                           `fire` front end over the layers above
+```
+
+The core never imports torch. It depends on numpy, zstandard, and pydantic. It handles a tensor as raw little-endian bytes plus a `TensorMeta`. `bfloat16`, which numpy lacks, is carried as 2-byte items with the dtype name `"bfloat16"`.
+
+## Core types (`jabara.types`)
+
+```python
+Role = str  # "weight", "adam_m", "adam_v", "adam_vmax", "momentum", "muon_momentum", "step", "other"
+
+class TensorMeta(BaseModel, frozen=True, extra="forbid"):
+    name: str                 # unique within an archive, e.g. "state/0/exp_avg"
+    dtype: str                # validated against DTYPE_ITEMSIZE, e.g. "float32", "bfloat16", "int64"
+    shape: tuple[int, ...]    # non-negative sizes
+    role: Role = "other"
+    # itemsize and nbytes are derived properties
+
+@dataclass(frozen=True)
+class TensorRecord:
+    meta: TensorMeta
+    data: Buffer              # raw little-endian bytes, len == meta.nbytes (bytes, memoryview, or a C-contiguous ndarray)
+```
+
+## Codec interface (`jabara.codecs`)
+
+A codec turns one chunk of one tensor into bytes and back. It sees the tensor's metadata, so it can pick a strategy by dtype or role.
+
+```python
+class Codec(ABC):
+    id: ClassVar[str]              # "<name>/<version>", stored in the index, e.g. "bytegroup-zstd/1"
+    lossless: ClassVar[bool]       # True: decode(encode(x)) == x byte for byte
+    needs_ref: ClassVar[bool] = False   # True: a delta codec; encode and decode require `ref`
+    Params: ClassVar[type[BaseModel]]   # pydantic model of this codec's parameters (frozen, extra="forbid")
+
+    def __init__(self, params: BaseModel | None = None) -> None: ...   # self.params = params or self.Params()
+    @abstractmethod
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes: ...
+    @abstractmethod
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes: ...
+```
+
+Adding a codec is one subclass plus `@register_codec`:
+
+```python
+@register_codec
+class Zstd(Codec):
+    id = "zstd/1"
+    lossless = True
+    class Params(BaseModel, frozen=True, extra="forbid"):
+        level: int = 3
+    def encode(self, data, meta, ref=None): ...
+    def decode(self, payload, meta, raw_length, ref=None): ...
+```
+
+- `decode(encode(x)) == x` byte for byte for every lossless codec, for any chunk whose length is a multiple of `meta.itemsize` (including zero).
+- `ref` is the same chunk of the same tensor in a base checkpoint. Only codecs with `needs_ref` read it; the container passes `None` to the others. A delta codec given no `ref` raises `MissingBaseError`.
+- A lossy codec (`lossless = False`) must be deterministic: decoding the same payload always yields the same bytes. `params` carry its settings (for example the number of bits).
+- A codec instance is built with its parameters: `get_codec(codec_id, params)` validates `params` (a JSON object, for example `{"level": 3}`) with the codec's `Params` model and returns a configured instance. The index records the id and the full `params` dump, so a reader rebuilds the same instance. Invalid parameters raise `pydantic.ValidationError`.
+- Registry: `register_codec(cls)` is a class decorator keyed by `cls.id`; registering the same id twice raises `ValueError`. `get_codec(codec_id, params=None) -> Codec`. `codec_ids() -> list[str]`. An unknown id raises `UnknownCodecError` naming the id.
+- Built-in codecs:
+  - `raw/1`: identity.
+  - `zstd/1`: Zstandard on the chunk as is.
+  - `xor-delta/1` and `sub-delta/1`: difference against `ref` (bitwise XOR of the bytes; wrap-around subtraction of the values viewed as unsigned integers of `itemsize` bytes), then an inner lossless codec named in `params` (`inner: str = "bytegroup-zstd/1"`, `inner_params: dict`). The inner codec must be lossless and must not need a ref. Lossless, `needs_ref = True`. `sub-delta/1` has no unsigned integer for 16-byte items, so `complex128` raises `UnsupportedDtypeError`; `xor-delta/1` takes every dtype.
+  - `quant8-linear/1` and `quant8-log/1`: 8-bit quantization of a float chunk, then Zstandard (`params`: `level: int = 3`). Lossy, deterministic. Float dtypes (`float16`, `bfloat16`, `float32`, `float64`) only; any other dtype raises `UnsupportedDtypeError`. NaN, an infinity, or a value range that overflows float64 raises `NonFiniteError`; nothing is clamped. Values are widened to float64 (`bfloat16` through its float32 bit pattern) and quantized per chunk. Each chunk stores at most 256 reconstruction values, rounded once to the tensor's dtype (nearest, ties to even), and decoding looks them up: no floating-point arithmetic runs on the reader, so a payload decodes to the same bytes, and passes the same CRC-32, on every machine. Layouts and bounds are below.
+  - `zipnn/1`: wraps the `zipnn` package (extra `jabara[zipnn]`). Lossless. Accepts `float16`, `bfloat16`, and `float32`; any other dtype raises `UnsupportedDtypeError`. Importing the package lazily; a missing package raises `MissingDependencyError` naming the extra.
+  - `bytegroup-zstd/1`: split the chunk into `itemsize` byte planes (all first bytes, all second bytes, ...), compress each plane with Zstandard, and concatenate with a small header of plane lengths. Trained floats have near-random low mantissa bytes and compressible sign/exponent bytes, so separating the planes lets the entropy coder work on each on its own. For `itemsize == 1` it behaves like `zstd/1`.
+
+### Quantization payloads and error bounds
+
+Both payloads start with the table size in bytes (uint16, little-endian) and the table: `K <= 256` entries of `itemsize` bytes, little-endian values of the tensor's dtype. The Zstandard-coded 8-bit codes, one per item, come last. Decoding replaces each code with its table entry. The layout changed in place under the `/1` ids before any release; there is no other `/1` layout.
+
+- `quant8-linear/1`: table, then codes. `lo` is the chunk minimum and `scale` is `(max - min) / 255` in float64. When that quotient is subnormal, rounding can shrink it (to zero, or until the top code would pass 255), so `scale` is raised to the next float64 until `rint((max - min) / scale) <= 255`. Code `c` is `rint((x - lo) / scale)`. Entry `c` is `lo + c * scale` kept inside `[min, max]` and rounded to the dtype, for `c` up to the largest code used. A constant chunk has one entry, `lo`, and decodes exactly.
+- `quant8-log/1`: table, then the sign plane, `ceil(n / 8)` bytes of `numpy.packbits` over the sign bits (`-0.0` counts as negative), then codes. Code 0 means an exact zero; entry 0 is `+0.0`. For the nonzero items, `ln_min` is the smallest `ln|x|` in the chunk and `step` is `(ln max - ln min) / 254`, raised like `scale` when needed. Code `c` in 1..255 is `1 + rint((ln|x| - ln_min) / step)`, and entry `c` is `exp(ln_min + (c - 1) * step)` kept inside `[min|x|, max|x|]` and rounded to the dtype. Decoding sets the sign bit from the plane. A chunk whose nonzero items share one magnitude decodes exactly.
+- Keeping each entry inside the chunk's range never moves it away from an input, and it keeps `exp` of a rounded exponent from overflowing near the largest float64. `bfloat16` entries are rounded from float64 once (round-to-odd to float32, then to nearest even), not twice.
+
+Bounds, per chunk, with `x` the original value, `x_hat` the decoded one, `scale = (max - min) / 255` and `step = (ln max|x| - ln min|x|) / 254` the exact quotients, and `tiny` the smallest positive subnormal of the dtype (2^-1074 for `float64`, 2^-149 for `float32`, 2^-133 for `bfloat16`, 2^-24 for `float16`):
+
+- Linear: `|x - x_hat| <= m * scale / 2 + 2^-48 * max|x| + tiny`.
+- Log: `|x - x_hat| <= m * |x| * (exp(step / 2) - 1) + 2^-40 * |x| + tiny`.
+- `m` is 1 for `float64` and 2 for `float16`, `bfloat16`, and `float32`: `x` is a value of the dtype, so rounding a float64 entry to the nearest value of the dtype lands at most as far from the entry as `x` is.
+- The relative terms are float64 evaluation error. `exp` and `ln` of arguments up to about 745 in magnitude lose up to about 745 * 2^-52, roughly 2^-42.5, relative, which is why the log term is larger. `tiny` covers rounding near zero, which is absolute, not relative, and the raised `scale` or `step` of a subnormal range.
+- Linear raises `NonFiniteError` when `max - min` overflows float64 (for example `[-1e308, 1e308]`). Every other finite chunk is coded within these bounds.
+- Log keeps exact zeros, including `-0.0`, and every sign. No decoded value leaves `[min, max]` (linear) or `[min|x|, max|x|]` in magnitude (log).
+- The writer decodes each lossy chunk once and stores the measured largest absolute difference in `max_abs_err`. `tests/jabara/test_quant.py` checks that value and these bounds on random, wide, constant, single-item, subnormal, and near-maximum chunks of every float dtype.
+
+## Assignment (`jabara.assign`)
+
+```python
+class CodecChoice(BaseModel, frozen=True, extra="forbid"):
+    codec_id: str
+    params: dict[str, JsonValue] = {}
+    fallback: "CodecChoice | None" = None     # used when a delta codec is chosen but the base has no matching tensor; must not need a ref
+
+class Assigner(ABC):
+    @abstractmethod
+    def choose(self, meta: TensorMeta) -> CodecChoice: ...
+```
+
+Built in: `DefaultAssigner` sends float dtypes (`float16`, `bfloat16`, `float32`, `float64`) to `bytegroup-zstd/1` and everything else to `zstd/1`. `UniformAssigner(choice)` applies one choice to float tensors and the default to the rest. `RoleAssigner({role: choice}, default=DefaultAssigner())` picks by role, so weights and each kind of optimizer state can use different codecs.
+
+## Archive format, version 1 (`jabara.container`)
+
+One file, conventionally `<original name>.jbr`. Written front to back in one pass; read from the back.
+
+```
+offset 0      MAGIC      8 bytes   b"JABARA\x00\x01"
+              chunks     ...       encoded chunks, back to back, in any order
+              index      N bytes   UTF-8 JSON
+              N          8 bytes   unsigned little-endian
+              crc        4 bytes   CRC-32 of the index bytes, unsigned little-endian
+end           MAGIC_END  8 bytes   b"\x01\x00ARABAJ"
+```
+
+Index:
+
+```json
+{
+  "format": 1,
+  "writer": "jabara 0.0.1",
+  "tensors": [
+    {
+      "name": "state/0/exp_avg", "dtype": "float32", "shape": [1024, 1024], "role": "adam_m",
+      "codec": "bytegroup-zstd/1", "params": {"level": 3}, "lossless": true, "max_abs_err": null,
+      "chunks": [{"offset": 8, "length": 3301201, "raw_length": 4194304, "crc32": 2868790293}]
+    }
+  ],
+  "skeleton": null,
+  "source": {"kind": "tensors"},
+  "base": null
+}
+```
+
+- A tensor's raw bytes are split into chunks of `chunk_size` bytes (default 16 MiB, rounded down to a multiple of `itemsize`, at least one item). `chunk_size` is at most `MAX_CHUNK_SIZE`, 256 MiB; `write_archive` raises `ValueError` above it. Each chunk is encoded on its own, so chunks compress and decompress in parallel and memory stays bounded. A zero-byte tensor has an empty `chunks` list.
+- `crc32` is the CRC-32 (`zlib.crc32`) of the bytes a reader must produce for the chunk: the original bytes for a lossless codec, the decoded bytes for a lossy one. A reader checks it after decoding and raises `ChecksumError` on mismatch.
+- `lossless` copies the codec's flag. For a lossy codec the writer decodes each chunk once, compares it with the input, and stores the largest absolute difference over the tensor in `max_abs_err` (a JSON number; `null` for lossless tensors).
+- `skeleton` and `source` are opaque JSON to the container. `write_archive` stores `source` as `{"kind": "tensors"}` when the caller gives none. The writers in this repository use three shapes: `{"kind": "tensors"}` (plain tensors, no file to restore), `{"kind": "safetensors", "header": "<the file's JSON header, UTF-8 text>"}`, and `{"kind": "torch"}` (written by `jabara.torch.save_state`; `skeleton` holds the nested structure).
+- The index is the pydantic model `ArchiveIndex` (`format: Literal[1]`, `writer`, `tensors: list[TensorEntry]`, `skeleton`, `source`, `base: BaseRef | None`), with `TensorEntry` (the `TensorMeta` fields plus `codec`, `params`, `lossless`, `max_abs_err`, `chunks: list[ChunkEntry]`) and `ChunkEntry` (`offset`, `length`, `raw_length`, `crc32`). `ArchiveIndex.model_json_schema()` is the published schema of the format.
+- The index must agree with itself and with the file. In `ChunkEntry`, `offset` and `length` are non-negative, `raw_length` is 1 to `MAX_CHUNK_SIZE`, and `crc32` fits in 32 bits. In `TensorEntry`, every `raw_length` is a multiple of `itemsize` and the `raw_length`s add up to `nbytes` (so a zero-byte tensor has no chunks, and a tensor with a chunk missing is refused). Every chunk lies between the magic and the index. The pydantic validators check the first two when the index is parsed and `Archive.open` checks the last; any violation raises `ArchiveFormatError` before a chunk is read. A codec therefore never allocates more than `MAX_CHUNK_SIZE` for one chunk of a crafted file, and `verify` cannot pass with bytes missing.
+- `base` is `null` unless some tensor uses a delta codec. Then it is `{"name": "<file name of the base archive>", "index_crc": <its index CRC-32>}`. A reader given a base whose index CRC differs raises `BaseMismatchError`. A delta archive always refers to a full archive, never to another delta, so restoring needs exactly two files.
+- A reader rejects a file whose magic, index CRC, or `format` it does not understand with `ArchiveFormatError`, before touching any chunk.
+
+API:
+
+```python
+def write_archive(path, tensors: Iterable[TensorRecord], *, skeleton=None, source=None,
+                  assign: Assigner | None = None, threads: int | None = None,
+                  chunk_size: int = 16 << 20, base: "Archive | None" = None,
+                  allow_lossy: bool = False) -> ArchiveInfo: ...
+
+class Archive:                      # reader; also a context manager
+    @classmethod
+    def open(cls, path, *, base: "Archive | None" = None) -> "Archive": ...
+    index: ArchiveIndex             # validated index
+    def names(self) -> list[str]: ...
+    def meta(self, name: str) -> TensorMeta: ...
+    def read(self, name: str, *, threads: int | None = None) -> bytes: ...   # raw little-endian bytes, checksum-verified
+    def verify(self, *, threads: int | None = None) -> None: ...            # decode everything, raise on any mismatch
+    def stats(self) -> list[TensorStats]: ...                               # per-tensor raw and stored sizes, codec, role
+    def close(self) -> None: ...
+```
+
+- `write_archive` writes to `path + ".tmp"`, fsyncs it, renames it, and fsyncs the directory (on POSIX; Windows cannot sync a directory). A crash never leaves a half-written file under the final name, and once `write_archive` returns the archive survives a power loss, which `compress_file` relies on when it deletes the source. `write_safetensors` and the torch path of `decompress_file` do the same. On macOS `fsync` does not flush the drive's write cache (`F_FULLFSYNC` would), so there the guarantee stops at the drive. It consumes `tensors` lazily, one tensor at a time.
+- `threads=None` means `min(8, os.cpu_count() or 1)`. `threads=1` runs inline with no pool. `threads < 1` raises `ValueError`. Threads code the chunks of one tensor and nothing else: tensors, and the files of a directory, run one after another.
+- `ArchiveInfo` and `TensorStats` are pydantic models. `ArchiveInfo` reports raw bytes, stored bytes, and elapsed seconds.
+- `jabara.bench` uses the same chunking, thread pool, and per-chunk checks as the archive writer and reader through three container functions: `encode_chunks` (codec `encode` per chunk), `seal_chunks` (per chunk, the CRC-32 a reader must produce and the largest absolute error), and `decode_chunks` (decode, then length and CRC-32 check). `CHUNK_SIZE` is the default chunk size.
+- `write_archive` raises `LossyNotAllowedError` when `assign` picks a lossy codec and `allow_lossy` is false, `BaseMismatchError` when `base` is itself a delta archive, and `ValueError` for a duplicate tensor name or data whose length is not `meta.nbytes`.
+- `Archive` also exposes `path`, `index_crc` (the CRC-32 of the index, which a delta archive records), and `chunk_lengths(name)`. `read` raises `MissingBaseError` for a delta tensor when no base was given, and `BaseMismatchError` when the base has no tensor of that name, dtype, and shape.
+- A base tensor is the reference of a tensor when name, dtype, and shape agree (`is_reference`). The role takes no part: it is a label for assigners and analysis, not part of the bytes, so a delta written against a base whose tensor has another role reads back. The writer, `Archive.read`, and `jabara.bench` all use this one rule.
+- Chunk boundaries of a delta tensor are the same as in the base, so `ref` for chunk *k* is chunk *k* of the reference. A tensor with no reference falls back to the assigner's non-delta choice (`CodecChoice.fallback`).
+
+## Comparison (`jabara.bench`)
+
+```python
+def compare(tensors: Sequence[TensorRecord], candidates: Mapping[str, Assigner], *,
+            base: Sequence[TensorRecord] | None = None, threads: int | None = None,
+            repeats: int = 1) -> BenchReport: ...
+def candidates_for(names: Sequence[str] | None = None, *, with_base: bool = False) -> dict[str, Assigner]: ...
+```
+
+- Everything runs in memory, with no archive and no file. Every candidate codes the same tensors with the container's chunking (`CHUNK_SIZE`) and the same thread pool. There is one row per candidate and role. A candidate that is lossy runs without any opt-in. `repeats < 1` raises `ValueError`.
+- `base` holds the tensors delta candidates refer to, matched by `is_reference` (name, dtype, and shape). A tensor with no match uses the choice's `fallback`, or raises `MissingBaseError` if it has none. Each row counts such tensors in `fallback_tensors`. A candidate that chose a delta codec for some tensors but found a reference for none of them raises `MissingBaseError` instead of reporting rows that measure only its fallback, and so does a delta candidate run with no `base`.
+- Per row, before timing: encode once, compute the chunk CRC-32 values (`seal_chunks`), then `warmup_passes` (1) untimed encode and decode passes. Then `encode_seconds` and `decode_seconds` are the best of `repeats` runs of `time.perf_counter`.
+- What the seconds include: `Codec.encode` (or `Codec.decode` plus the length and CRC-32 check) of every chunk of every tensor of the role, on the thread pool, starting from bytes in memory. What they exclude: file I/O, the CRC-32 of the input, the decode that measures a lossy codec's error, creating the thread pool, building codecs, joining chunks, and comparing the output. Throughput is `raw_bytes / seconds`.
+- `stored_bytes` is the sum of chunk payload lengths. It leaves out the archive index and magic.
+- `peak_traced_bytes` is measured by `tracemalloc` over one extra, untimed encode and decode pass: the peak of Python-level allocations (bytes objects and numpy arrays) minus what was allocated when the pass began. It includes the payloads and decoded chunks held at once. It excludes the input tensors, the base, and memory that native code allocates itself (zstd contexts). It is a comparison between codecs, not a process maximum. Tracing slows that pass, so it is never one of the timed runs.
+- `bit_exact` and `max_abs_err` are recomputed from the decoded bytes. A decode that raises `ChecksumError` gives `bit_exact = false` and `max_abs_err = null`. `lossless` is the codec's own flag.
+- `BenchReport` is a pydantic model: `bench: Literal[1]`, `environment: BenchEnvironment`, `rows: list[BenchRow]`. `report.model_dump_json()` is the file the demo page and the paper tables read, and `BenchReport.model_json_schema()` is its schema.
+- `BenchEnvironment`: `jabara`, `python`, `platform`, `cpu_count` (`int | None`), `load_average_1m` (`float | None`, read once before the first candidate runs; `null` where the OS has none), `threads`, `repeats`, `warmup_passes`, `chunk_size`, `numpy`, `zstandard` (versions).
+- `BenchRow`: `candidate`, `role`, `raw_bytes`, `stored_bytes`, `encode_seconds`, `decode_seconds`, `peak_traced_bytes`, `lossless`, `bit_exact`, `max_abs_err` (`float | None`), `fallback_tensors` (tensors for which the candidate chose a delta codec and the fallback ran). A row covers all tensors of one role, in one pass over them. The compression measure is `stored_bytes / raw_bytes`, reported as percent of the original size.
+- `candidates_for` builds candidates keyed by codec id, each applied to float tensors with `UniformAssigner` (other tensors get the default choice). Without `names` it is every registered lossless codec that needs no ref, plus the delta codecs when `with_base` is true. Named codecs are taken as given, lossy ones included. A delta candidate's fallback is `bytegroup-zstd/1`.
+
+## Nested state (`jabara.skeleton`)
+
+Optimizer and model state are nested dicts and lists whose leaves are tensors or plain values. `flatten` separates the two; `unflatten` puts them back.
+
+```python
+def flatten(obj, is_tensor: Callable[[object], bool],
+            attrs: Callable[[object], dict[str, JSON]] | None = None) -> tuple[JSON, list[tuple[str, object]]]: ...
+def unflatten(skeleton: JSON, tensors: Mapping[str, object],
+              rebuild: Callable[[object, dict[str, JSON]], object] | None = None) -> object: ...
+```
+
+- A tensor leaf is replaced by `{"$t": "<name>"}`; its name is the path joined with `/` (`"state/0/exp_avg"`). With the optional `attrs` callback, a leaf it gives a non-empty dict of JSON attributes becomes `{"$t": ["<name>", {...}]}`, and `unflatten(skeleton, tensors, rebuild)` returns `rebuild(tensor, attrs)` for it; attributes with no `rebuild` raise `ArchiveFormatError`.
+- Plain leaves: `None`, `bool`, `int`, `str`, and finite `float` are stored as JSON. Non-finite floats become `{"$f": "inf" | "-inf" | "nan"}`.
+- `tuple` becomes `{"$tuple": [...]}`. A `collections.OrderedDict` (a module's `state_dict()` is one) becomes `{"$odict": [[key, value], ...]}` with keys encoded as plain leaves and order preserved, and `unflatten` restores an `OrderedDict`. Attributes of the object, such as the `_metadata` that `state_dict()` sets, are not stored. Subclasses of `dict`, `list`, `tuple`, and `OrderedDict` are unsupported, because they would not restore as the same type. A dict whose keys are all `str` stays a JSON object, with any key that starts with `$` escaped (so no user key can collide with a marker); any other dict becomes `{"$dict": [[key, value], ...]}` with keys encoded as plain leaves. Key order is preserved.
+- Anything else raises `UnsupportedStateError` naming the path and the type. No pickle, ever.
+- `unflatten(*flatten(x))` reproduces `x` exactly: same container types, same key types and order, same values.
+
+## Roles (`jabara.schemas`)
+
+A schema names the role of each tensor from its path, so a codec or an analysis can treat first moments, second moments, and weights differently.
+
+```python
+class StateSchema(ABC):
+    @abstractmethod
+    def role(self, path: tuple[object, ...]) -> Role: ...
+```
+
+Built in: `OptimizerSchema` (last path element: `exp_avg` -> `adam_m`, `exp_avg_sq` -> `adam_v`, `max_exp_avg_sq` -> `adam_vmax`, `momentum_buffer` -> `momentum`, `step` -> `step`, otherwise `other`), `MuonSchema` (same, but `momentum_buffer` -> `muon_momentum`), and `WeightsSchema` (everything is `weight`). Supporting a new optimizer is one subclass.
+
+## safetensors files (`jabara.formats.safetensors`)
+
+A safetensors file is an 8-byte little-endian header length, a JSON header, and tensor data. Jabara parses it directly (no dependency) and stores the header bytes verbatim in `source`, so `decompress` rebuilds a byte-identical file.
+
+```python
+def read_safetensors(path) -> tuple[bytes, list[TensorRecord]]: ...    # header bytes, records in file order backed by an mmap
+def write_safetensors(path, header: bytes, tensors: Iterable[bytes]) -> None: ...
+```
+
+## Torch layer (`jabara.torch`)
+
+```python
+def save_state(obj, path, *, schema: StateSchema | None = None, threads=None, assign: Assigner | None = None,
+               base: Archive | None = None, allow_lossy=False) -> ArchiveInfo: ...   # schema defaults to OptimizerSchema()
+def load_state(path, *, map_location="cpu", threads=None, base: Archive | None = None) -> object: ...
+def tensor_records(obj, schema: StateSchema | None = None) -> list[TensorRecord]: ...
+```
+
+`save_state` flattens `obj`, moves each tensor to CPU, and hands its bytes to `write_archive` with `source = {"kind": "torch"}`. `load_state` rebuilds the same nested structure with tensors of the same dtype and shape, and raises `ArchiveFormatError` for an archive with another `source`. As with `torch.save`, an `nn.Parameter` leaf comes back as an `nn.Parameter` and every tensor keeps `requires_grad`: the skeleton marks such a leaf `{"$t": [name, {"parameter": true, "requires_grad": true}]}` (each key present only when true). `base` is an open full `Archive`. `save_state(..., base=base, assign=...)` writes delta tensors against it, and `load_state(path, base=base)` needs the same archive: without it a delta archive raises `MissingBaseError`, and with another one `BaseMismatchError`. `tensor_records` gives the tensors a `save_state` call would write, named and given roles the same way.
+
+## Files (`jabara.files`)
+
+Compression of checkpoint files next to themselves. An archive is the file name plus `.jbr`.
+
+```python
+def compress_file(path, *, keep=False, threads=None, assign=None, allow_lossy=False, base=None) -> ArchiveInfo: ...
+def decompress_file(path, *, keep=False, threads=None, base=None) -> Path: ...
+def compress_dir(path, *, keep=False, threads=None, assign=None, allow_lossy=False) -> list[ArchiveInfo]: ...
+def decompress_dir(path, *, keep=False, threads=None) -> list[Path]: ...
+def export_weights(archive_path, out) -> None: ...
+def load_records(path, *, threads=None) -> list[TensorRecord]: ...
+```
+
+- `compress_file` takes `*.safetensors` (source kind `safetensors`) and `*.pt` or `*.pth` (loaded with `torch.load(..., weights_only=True)`, stored with `save_state`, source kind `torch`); any other name raises `ValueError` and leaves the file alone. It reopens and verifies the archive it wrote, deletes the archive if that fails, and deletes the source unless `keep`.
+- `base` is the path of a full archive of an earlier checkpoint. With no `assign`, float tensors are stored as `xor-delta/1` against it, a tensor the base lacks or whose dtype or shape differs as `bytegroup-zstd/1`, and non-float tensors as `zstd/1`. `decompress_file` needs the same `base` for such an archive.
+- `decompress_file` takes a `*.jbr` file and writes the name without the suffix. It raises `FileExistsError` if that exists, and `ArchiveFormatError` for a `source` kind with no file to restore (`tensors`). It deletes the archive unless `keep`.
+- Equal means: a safetensors file is restored byte-identical (header text from `source`, tensor bytes from the archive). A torch file is restored with `torch.save` of the state `load_state` returns: same nested types and key order, same dtype, shape, and bits for every tensor, NaN and `-0.0` included. The file bytes may differ, because pickling is redone and shared storages are not preserved.
+- `compress_dir` takes the regular files in the directory (not recursively) that end in `.safetensors` or are named `optimizer.pt`, in name order, and leaves every other file alone, `*.pt` files with other names included. `decompress_dir` restores every `*.jbr` file in the directory. `compress_dir` passes `assign` and `allow_lossy` on to each file. Neither takes `base`.
+- `compress_dir` is all or nothing, so a checkpoint directory stays loadable without Jabara when anything fails. It writes and verifies every archive next to its original first, then deletes the originals (unless `keep`). A failure deletes the archives that call wrote, an archive it overwrote included, and re-raises; every original is still in place. A crash during the deletes leaves originals next to their archives; both are complete, and `jabara.hf` uses such an original as it is. The cost is disk space for the originals and the archives at once.
+- `export_weights` writes a safetensors file from an archive. For a `safetensors` source it is the byte-identical original. Otherwise it writes the tensors with role `weight` in archive order, with a header padded with spaces to a multiple of 8 bytes. A dtype safetensors cannot hold raises `UnsupportedDtypeError`, and an archive with no weight tensor raises `ArchiveFormatError`.
+- `load_records` returns the tensors of an archive, a safetensors file, a torch file, or a directory as raw records, for `jabara.bench`. A directory contributes the files `compress_dir` takes plus its `*.jbr` files, each tensor name prefixed with the name of the checkpoint file and `/`. An archive counts under the name of the file it restores (`model.safetensors.jbr` as `model.safetensors/...`), so a compressed directory matches an uncompressed one. A directory holding both a file and its archive, or nothing recognised, raises `ValueError`. A delta archive cannot be read this way.
+
+## Adapters
+
+### `jabara.hf`
+
+```python
+def attach(trainer: Trainer, *, threads: int | None = None, assign: Assigner | None = None,
+           allow_lossy: bool = False) -> None: ...
+def detach(trainer: Trainer) -> None: ...
+```
+
+`attach` changes one `transformers.Trainer` instance. It sets four bound methods in the instance `__dict__`, so the `Trainer` class and other instances are untouched. Each wrapper calls the method it replaced.
+
+- `_save_checkpoint(model, trial)`: the original runs first and writes its usual files, including its own rotation of old checkpoints. Then `compress_dir` runs on the new `checkpoint-<global_step>` directory with the given `threads`, `assign`, and `allow_lossy`. It turns every `*.safetensors` file and `optimizer.pt` into a `.jbr` archive, verifies each, and deletes the originals once all are written; if one fails, the checkpoint is left uncompressed. Other files (`trainer_state.json`, `scheduler.pt`, `rng_state.pth`, configs) stay as they are. The call is synchronous: `_save_checkpoint` returns after the archives are written and verified, and no thread outlives it. An error, such as `LossyNotAllowedError`, propagates out of `Trainer.train`.
+- `_load_from_checkpoint(path, model)`, `_load_optimizer_and_scheduler(path)`, and `_load_best_model()`: the Trainer's loaders open `model.safetensors` and `optimizer.pt` by name, so each wrapper first rebuilds the originals in the checkpoint directory (`state.best_model_checkpoint` for the last one) with `decompress_file(archive, keep=True)`, runs the original loader, and deletes the files it rebuilt. The archives are never touched. An original that already sits next to its archive (left by a crash) is used as it is and is not deleted afterwards. `_load_from_checkpoint` restores `*.safetensors.jbr`; `_load_optimizer_and_scheduler` restores `optimizer.pt.jbr`. A corrupted archive raises `ChecksumError` from the loader. A path that is `None` or not a directory is passed through.
+- mtime: the Trainer sorts checkpoints by directory mtime when it rotates them, and creating or deleting files changes that mtime. Compression, and the rebuild and removal on resume, each record the directory's access and modification times first and set them back afterwards, so Jabara never changes which checkpoint looks newest.
+- Refused at `attach` with `ValueError`: `push_to_hub` with `hub_strategy` `checkpoint` or `all_checkpoints` (the Hub upload of a checkpoint folder runs in the background and would race with compression), `args.world_size > 1` (single-process training only), DeepSpeed, and FSDP. DeepSpeed and FSDP are detected the way the `Trainer` (transformers 5.24.1) detects them, from its own flags `is_deepspeed_enabled`, `is_fsdp_enabled` (the accelerator's plugins), and `is_fsdp_xla_enabled`. Both save sharded state in their own layouts and load it through their own code, past the loaders `attach` wraps. The checks run before anything is changed.
+- `attach` calls `detach` first, so attaching twice replaces the earlier settings. `detach` puts back what `attach` replaced: a method that was absent from the instance `__dict__` is deleted, one that was there is restored. Checkpoints already compressed stay compressed and need Jabara to resume. If one of the four methods was replaced after `attach`, `detach` raises `RuntimeError` and changes nothing.
+
+### `jabara.lightning`
+
+`JabaraCheckpointIO(*, threads=None, assign=None)` is a Lightning `CheckpointIO`. Pass it as `plugins=[...]` to the `Trainer`; the checkpoint file at the path Lightning chooses is a `.jbr` archive.
+
+- `save_checkpoint(checkpoint, path)` writes `{"checkpoint": checkpoint, "state_dict_metadata": ...}` with `save_state`, creating parent directories. Tensors under `checkpoint["state_dict"]` get the role `weight`; the rest follow `OptimizerSchema`. A module `state_dict` is an `OrderedDict` with a `_metadata` attribute that the skeleton does not keep, so the plugin stores the metadata beside it. `storage_options` is not supported and raises `TypeError`. Lossy codecs are never allowed here: there is no `allow_lossy`.
+- `load_checkpoint(path, map_location=None)` returns the dict that was saved, tensors bit for bit, with `state_dict` an `OrderedDict` carrying its `_metadata`. `weights_only` is ignored: Jabara never unpickles.
+- `remove_checkpoint(path)` deletes the file if it exists.
+- A value that is not a tensor, a JSON value, or a dict, list, or tuple of them raises `UnsupportedStateError` at save.
+
+## CLI (`jabara.cli`)
+
+Built with `fire`; the command is `jabara`. `PATH` is a file or a checkpoint directory.
+
+- `jabara compress PATH [--keep] [--threads N] [--base ARCHIVE]` and `jabara decompress PATH [--keep] [--threads N] [--base ARCHIVE]`: `compress_file` or `compress_dir`, and `decompress_file` or `decompress_dir`. `--base` works on a single file only; with a directory it is an error. Output: one line per archive, `<path>: <raw> -> <stored> bytes (<p>% of original)` with `p = 100 * stored / raw` (`empty` when `raw` is 0), and for `decompress` the restored path. Every command reports sizes as stored over raw, as `BenchRow`, the viewer, and the paper do.
+- `jabara ls PATH [--json]`, `jabara verify PATH [--threads N]`: `PATH` is an archive or a directory (its `*.jbr` files); a directory with no archive exits 1 with a message. `--json` prints a list of `{path, tensors}` models. The text output of `ls` gives one line per archive, `<path>: <n> tensors, <raw> -> <stored> bytes (<p>% of original)`, then one line per tensor.
+- `jabara export-weights ARCHIVE OUT.safetensors`, `jabara codecs` (registered codec ids, one per line).
+- `jabara bench PATH [--json] [--base BASE] [--repeats N] [--candidates a,b,c]`: `PATH` is an archive, a safetensors file, a torch file, or a directory, read with `load_records`. `--base` is a path of the same kinds and supplies the base tensors. `--repeats` defaults to 3. Candidates are `candidates_for`: with no `--candidates`, the lossless codecs that need no ref, plus the delta codecs when `--base` is given. `--candidates` names codecs instead, lossy ones included; a delta codec named without `--base`, or with a base that holds no reference for any of its tensors, fails with `MissingBaseError`. `--json` prints `BenchReport.model_dump_json()`. Without it, a header line (threads, repeats, warm-up, chunk size) and one line per row with sizes as above, encode and decode MB/s, peak, `exact` or `NOT EXACT`, and `<n> tensors used the fallback` when `fallback_tensors` is not 0. A row that is not exact still exits 0; read it.
+- Exit codes: 0 on success. 1 when a `JabaraError`, `OSError`, or `ValueError` is raised, after one line `jabara: <message>` on stderr. 2 for a usage error that `fire` reports (unknown command or flag, missing argument). Any other exception is not caught.
+
+## Errors (`jabara.errors`)
+
+`JabaraError` is the base. `ArchiveFormatError`, `ChecksumError`, `UnknownCodecError`, `UnsupportedStateError`, `UnsupportedDtypeError`, `MissingDependencyError`, `MissingBaseError`, `BaseMismatchError`, `LossyNotAllowedError`, and `NonFiniteError` derive from it. `NonFiniteError` is raised by the quantizing codecs for NaN, an infinity, or a range that overflows float64. Errors name the file, tensor, and chunk they concern.
