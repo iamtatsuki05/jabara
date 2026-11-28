@@ -257,6 +257,33 @@ def test_decompress_dir_skips_a_directory_named_like_an_archive(tmp_path: Path) 
     assert [p.name for p in decompress_dir(tmp_path)] == ["model.safetensors"]
 
 
+@pytest.mark.parametrize("spelling", ["same", "relative", "symlink", "hardlink"])
+def test_compressing_onto_its_own_base_is_refused_before_anything_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spelling: str
+) -> None:
+    # A training loop that compresses last.safetensors against the previous last.safetensors.jbr would replace the
+    # base with a delta that needs it, then delete the source: nothing could be restored.
+    src = tmp_path / "m.safetensors"
+    write_safetensors_file(src)
+    compress_file(src)
+    archive = tmp_path / "m.safetensors.jbr"
+    write_safetensors_file(src)
+    base: Path = archive
+    if spelling == "relative":
+        monkeypatch.chdir(tmp_path)
+        base = Path("m.safetensors.jbr")
+    elif spelling == "symlink":
+        base = tmp_path / "link.jbr"
+        base.symlink_to(archive)
+    elif spelling == "hardlink":
+        base = tmp_path / "link.jbr"
+        base.hardlink_to(archive)
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    with pytest.raises(ValueError, match="base"):
+        compress_file(src, base=base)
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+
+
 def test_export_weights_of_an_archive_without_weights_is_refused(tmp_path: Path) -> None:
     save_state({"w": torch.ones(2)}, tmp_path / "o.jbr")  # optimizer roles: nothing is a weight
     with pytest.raises(ArchiveFormatError, match="weight"):

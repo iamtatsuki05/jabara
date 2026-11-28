@@ -212,6 +212,16 @@ def test_delta_state_needs_the_right_base(tmp_path: Path) -> None:
         load_state(tmp_path / "new.jbr", base=other)
 
 
+def test_save_state_refuses_to_write_over_its_own_base(tmp_path: Path) -> None:
+    old, new = adamw_pair()
+    save_state(old, tmp_path / "old.jbr")
+    before = (tmp_path / "old.jbr").read_bytes()
+    with Archive.open(tmp_path / "old.jbr") as base, pytest.raises(ValueError, match="base"):
+        save_state(new, tmp_path / "old.jbr", assign=DELTA, base=base)
+    assert (tmp_path / "old.jbr").read_bytes() == before
+    assert [p.name for p in tmp_path.iterdir()] == ["old.jbr"]
+
+
 def test_load_state_refuses_an_archive_that_save_state_did_not_write(tmp_path: Path) -> None:
     write_archive(tmp_path / "a.jbr", [], source={"kind": "safetensors", "header": "{}"})
     with pytest.raises(ArchiveFormatError, match="not an archive written by save_state"):

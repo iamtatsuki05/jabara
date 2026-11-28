@@ -277,7 +277,7 @@ def write_archive(
     codec that `assign` picks, `DefaultAssigner` if None. The file is written to `path` plus `.tmp`, synced to
     stable storage, and renamed at the end. Raises `LossyNotAllowedError` for a lossy codec unless `allow_lossy`, `MissingBaseError` for a
     delta tensor with no base match and no fallback, `BaseMismatchError` if `base` is a delta archive, and
-    `ValueError` for a duplicate tensor name, a wrong data length, a lossy decode of the wrong length, a
+    `ValueError` for a `path` that is the base archive itself, a duplicate tensor name, a wrong data length, a lossy decode of the wrong length, a
     `max_abs_err` that is not finite, a `skeleton` or `source` that would not read back, `threads` below 1, or
     `chunk_size` above `MAX_CHUNK_SIZE`.
     """
@@ -291,6 +291,9 @@ def write_archive(
     n_threads = _thread_count(threads)
     if base is not None and base.index.base is not None:
         raise BaseMismatchError(f"{base.path}: a delta archive cannot be used as a base")
+    # Compared by inode, not by name, so neither a symlink nor another spelling of the path gets past it.
+    if base is not None and os.path.exists(final) and os.path.samestat(os.stat(final), os.fstat(base._f.fileno())):
+        raise ValueError(f"{final}: is the base archive {base.path}; the new archive would replace the base it needs")
     pool = ThreadPoolExecutor(n_threads) if n_threads > 1 else None
     entries: list[TensorEntry] = []
     seen: set[str] = set()
