@@ -1,18 +1,33 @@
 # Installation
 
-Jabara needs Python 3.10 or newer. It is not on PyPI yet, so install it from source:
+Jabara needs Python 3.10 or newer. It is not on PyPI yet, so install it from a clone, into a virtual environment. On a Python that your operating system or Homebrew manages, `pip install .` outside a virtual environment stops with `externally-managed-environment`.
+
+With uv, `uv sync` creates `.venv` and installs the locked dependencies of the core and of the extras you name with `--extra`. `--no-dev` leaves out the test tools:
 
 ```console
 $ git clone https://github.com/iamtatsuki05/jabara
 $ cd jabara
-$ pip install .
+$ uv sync --no-dev --extra torch
+$ source .venv/bin/activate
 ```
+
+With pip, create and activate the virtual environment first, then install with the extras:
+
+```console
+$ git clone https://github.com/iamtatsuki05/jabara
+$ cd jabara
+$ python -m venv .venv
+$ source .venv/bin/activate
+$ pip install ".[torch]"
+```
+
+On Windows, run `.venv\Scripts\activate` in place of the `source` line. Later pages assume the environment is active. With uv you can skip activation and start each command with `uv run`.
 
 The core depends on `numpy`, `zstandard`, and `pydantic`. It does not import torch, and it runs without a GPU.
 
 ## Optional extras
 
-Each integration needs its extra. Install an extra with `pip install ".[torch]"`, or name several, as in `pip install ".[hf,zipnn]"`.
+Each integration needs its extra. Name an extra after `--extra` for uv, or in brackets for pip. Several extras go together: `uv sync --no-dev --extra hf --extra zipnn` and `pip install ".[hf,zipnn]"` install the same set.
 
 | Extra | Installs | Needed for |
 | --- | --- | --- |

@@ -2,11 +2,13 @@
 
 In this tutorial you compress a small checkpoint directory with the `jabara` command, inspect it, verify it, and restore it. Then you do the same from Python with `save_state` and `load_state`.
 
-You need Jabara with the `torch` extra (see {doc}`installation`) and the `safetensors` package, which the checkpoint script below uses to write the model weights:
+You need Jabara with the `torch` extra, installed in an active virtual environment (see {doc}`installation`), and the `safetensors` package, which the checkpoint script below uses to write the model weights. Install it into the same environment:
 
 ```console
-$ pip install ".[torch]" safetensors
+$ pip install safetensors
 ```
+
+If you created the environment with `uv sync`, run `uv pip install safetensors` instead, because uv environments have no `pip`.
 
 ## Make a checkpoint directory
 

@@ -15,6 +15,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from importlib import metadata
 from pathlib import Path
 
 import pytest
@@ -28,7 +29,8 @@ SNIPPETS = DOCS / "_snippets"
 PAGES = sorted(p for p in DOCS.rglob("*.md") if not p.relative_to(DOCS).parts[0].startswith("_"))
 USER_PAGES = [ROOT / "README.md", *(p for p in PAGES if p != DOCS / "README.md")]
 FENCE = re.compile(r"^(`{3,})[ \t]*(\{[\w-]+\}|[\w-]*)[^\n]*\n(.*?)^\1[ \t]*$", re.MULTILINE | re.DOTALL)
-NOT_RUN = ("git clone ", "cd jabara", "pip install ")
+NOT_RUN = ("git clone ", "cd jabara", "pip install ", "uv pip install ", "uv sync ", "python -m venv ", "source ")
+INSTALL_EXTRAS = set(metadata.metadata("jabara").get_all("Provides-Extra") or [])
 BIN = Path(sys.executable).parent
 BUILT_IN = codec_ids()  # taken before tests/examples registers an example codec in this process
 
@@ -129,6 +131,38 @@ def test_api_page_lists_every_public_module() -> None:
     page = (DOCS / "reference" / "api.md").read_text(encoding="utf-8")
     listed = set(re.findall(r"^\.\. automodule:: (\S+)", page, re.MULTILINE))
     assert public - listed == set(), f"docs/reference/api.md does not list {sorted(public - listed)}"
+
+
+def _lines(page: Path) -> list[str]:
+    return [c for c, _ in commands(page)]
+
+
+@pytest.mark.parametrize("page", USER_PAGES, ids=name)
+def test_install_commands_install_from_the_clone(page: Path) -> None:
+    # Install commands are not run, so check what they install. Jabara is not on PyPI: it comes from the clone.
+    for line in _lines(page):
+        words = shlex.split(line)
+        if not any(w in words for w in ("install", "sync", "add")):
+            continue
+        assert not re.search(r"(^|\s)jabara(\[|[=<>~!]|\s|$)", " ".join(words[2:])), f"{name(page)}: {line!r}"
+        if line.startswith(("pip install ", "uv pip install ")):
+            targets = [w for w in words[2:] if not w.startswith("-")]
+            targets = targets[1:] if line.startswith("uv pip") else targets
+            assert all(t == "safetensors" or re.fullmatch(r"\.(\[[a-z,]+\])?", t) for t in targets), line
+        for group in re.findall(r"(?:--extra |\.\[)([a-z,]+)", line):
+            for extra in group.split(","):
+                assert extra in INSTALL_EXTRAS, f"{name(page)}: unknown extra {extra!r}"
+
+
+@pytest.mark.parametrize("page", USER_PAGES, ids=name)
+def test_install_from_the_clone_needs_a_virtual_environment(page: Path) -> None:
+    # Without one, pip stops with externally-managed-environment on a managed Python.
+    lines = _lines(page)
+    for i, line in enumerate(lines):
+        if line.startswith("pip install ") and re.search(r"\s\"?\.", line):
+            assert "python -m venv .venv" in lines[:i] and "source .venv/bin/activate" in lines[:i], line
+        if line.startswith("uv sync "):
+            assert "cd jabara" in lines[:i], line
 
 
 def test_build_commands_run_in_ci() -> None:

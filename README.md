@@ -4,13 +4,17 @@ Jabara compresses training checkpoints, the model weights and the optimizer stat
 
 ## Install
 
-Jabara is not on PyPI yet. Install it from source, with Python 3.10 or newer:
+Jabara is not on PyPI yet. Install it from a clone into a virtual environment, with Python 3.10 or newer:
 
 ```console
 $ git clone https://github.com/iamtatsuki05/jabara
 $ cd jabara
+$ python -m venv .venv
+$ source .venv/bin/activate
 $ pip install ".[torch]"
 ```
+
+With uv, run `uv sync --no-dev --extra torch` in the clone and `source .venv/bin/activate` instead of the last three lines.
 
 The extras are `torch` (PyTorch state and `.pt` files), `hf` (the Hugging Face `Trainer` adapter), `lightning` (the PyTorch Lightning plugin), and `zipnn` (the `zipnn/1` codec). See [Installation](docs/getting-started/installation.md).
 
