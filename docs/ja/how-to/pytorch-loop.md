@@ -1,4 +1,4 @@
-% translated-from: e690090a1ad5
+% translated-from: blob 11b653da4255
 # 素の PyTorch のループで状態を保存して読み込む
 
 このガイドでは、自分で書いた学習ループのモデルとオプティマイザ状態を、`save_state` と `load_state` で保存して読み込む方法を説明する。前提は、Jabara を `torch` extra 付きでインストールしてあることである（{doc}`../getting-started/installation` を参照）。最初の保存と読み込みは、{doc}`../getting-started/tutorial` で扱っている。

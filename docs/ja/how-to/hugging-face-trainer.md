@@ -1,4 +1,4 @@
-% translated-from: d9e3e1f6fb8e
+% translated-from: blob 3479df8ef320
 # Hugging Face の Trainer で Jabara を使う
 
 このガイドでは、Hugging Face の `Trainer` が保存するすべてのチェックポイントを圧縮する方法と、圧縮したチェックポイントから学習を再開する方法を説明する。前提は、学習スクリプトがあること、Jabara を `hf` extra 付きでインストールしてあることである（{doc}`../getting-started/installation` を参照）。Jabara が対応するのは、シングルプロセスの学習である。
@@ -9,7 +9,7 @@
 :language: python
 ```
 
-公式の `run_clm.py` のサンプルは、実際のスクリプトで同じ呼び出しを行っており、`--jabara` フラグを持つ。コマンドと、追加している行の正確な内容は、クローンの [`scripts/integrations/transformers`](https://github.com/iamtatsuki05/jabara/blob/main/scripts/integrations/transformers/README.md) を参照すること。
+公式の `run_clm.py` のサンプルは、実際のスクリプトで同じ呼び出しを行っており、`--jabara` フラグを持つ。コマンドと、追加している行の正確な内容は、クローンの [`scripts/integrations/transformers`](https://github.com/iamtatsuki05/jabara/blob/main/scripts/integrations/transformers/README_JA.md) を参照すること。
 
 ## すべてのチェックポイントを圧縮する
 

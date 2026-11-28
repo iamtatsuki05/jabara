@@ -1,4 +1,4 @@
-% translated-from: 7a9d3da18b6a
+% translated-from: blob 5a2b0eb973e0
 # 自分のチェックポイントでコーデックを比較する
 
 このガイドでは、`jabara bench` と `jabara.bench.compare` で、自分のテンソルに対してコーデックを実行する方法と、レポートの読み方を説明する。例では、スクリプトが書く小さなチェックポイントを使う。

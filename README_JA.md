@@ -1,4 +1,4 @@
-<!-- translated-from: 4d444a5b5300 -->
+<!-- translated-from: blob eb0f14c83aa6 -->
 # Jabara
 
 [English](README.md) / 日本語

@@ -1,4 +1,4 @@
-% translated-from: 8a3157ca1f2b
+% translated-from: blob ad6d01a8c79d
 # PyTorch Lightning で Jabara を使う
 
 このガイドでは、Lightning の `Trainer` のチェックポイントを Jabara のアーカイブとして保存する方法と、そこから再開する方法を説明する。前提は、Lightning のスクリプトがあること、Jabara を `lightning` extra 付きでインストールしてあることである（{doc}`../getting-started/installation` を参照）。

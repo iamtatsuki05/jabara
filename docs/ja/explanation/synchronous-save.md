@@ -1,4 +1,4 @@
-% translated-from: 624feb7082a7
+% translated-from: blob ec5bf9a319cc
 # Trainer アダプタが保存の内部で行うこと
 
 `jabara.hf.attach` は、`Trainer` の保存処理の内部でチェックポイントを圧縮する。この呼び出しは同期的である。保存はアーカイブを書き出して検証してから戻り、その後に残るスレッドはない。学習は圧縮が終わるまで待つ。

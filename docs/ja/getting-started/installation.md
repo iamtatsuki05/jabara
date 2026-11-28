@@ -1,4 +1,4 @@
-% translated-from: 1df3d014a583
+% translated-from: blob 56409524f107
 # インストール
 
 Jabara には Python 3.10 以降が必要である。PyPI にはまだ公開していないので、クローンから仮想環境にインストールする。オペレーティングシステムや Homebrew が管理する Python では、仮想環境の外で `pip install .` を実行すると `externally-managed-environment` で止まる。

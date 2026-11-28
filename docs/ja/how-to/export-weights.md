@@ -1,4 +1,4 @@
-% translated-from: e2719bba1130
+% translated-from: blob 3cd14ddee5d1
 # 重みを標準の safetensors ファイルに書き出す
 
 このガイドでは、Jabara のアーカイブの重みを、チェックポイント全体を復元せずに、どのツールでも読める safetensors ファイルに戻す方法を説明する。例では、スクリプトが書く小さなチェックポイントを使う。

@@ -1,4 +1,4 @@
-% translated-from: cf35ac9da287
+% translated-from: blob 32049a6c4dae
 # 組み込みコーデック
 
 コーデックは、一つのテンソルの一つのチャンクをバイト列に変換し、元に戻す。コーデックの ID は `<name>/<version>` の形で、アーカイブには、テンソルごとにコーデックの ID と全パラメータが記録される。下の表と各節は、コーデックのレジストリから生成している。dtype の列は、そのコーデックが符号化できる dtype を示す。それ以外の dtype では `UnsupportedDtypeError` が発生する。

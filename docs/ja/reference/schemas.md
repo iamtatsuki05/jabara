@@ -1,4 +1,4 @@
-% translated-from: 6db2e5026c34
+% translated-from: blob f69a0ea6a999
 # JSON スキーマ
 
 スキーマを公開している JSON ファイルは二つある。どちらのスキーマも、pydantic のモデルから `model_json_schema()` で生成している。

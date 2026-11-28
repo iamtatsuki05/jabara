@@ -6,14 +6,16 @@
   tests run are the ones the Japanese reader sees. An included file counts by the file it names, because the Japanese
   pages sit one folder deeper.
 - The inline code and the link targets of a page are the same set as in the English page, so an identifier, an option
-  or a message cannot be dropped or misspelled.
-- Each Japanese page records, on its first line, the SHA-256 (first 12 hex digits) of the English source it was
-  translated from. After an English edit the test fails until someone has read the change, updated the translation and
-  written the new hash, which `shasum -a 256 docs/<page>.md | cut -c1-12` prints.
+  or a message cannot be dropped or misspelled. A link to a file that has a Japanese version (TRANSLATED_FILES) must
+  point at the Japanese version, and counts as the English file in the comparison.
+- Each Japanese page records, on its first line, the git blob id (first 12 hex digits) of the English source it was
+  translated from. After an English edit the test fails until someone has updated the translation and written the new
+  id, which `git hash-object docs/<page>.md` prints. docs/ja/README.md gives the command that shows the English change.
 """
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import re
 from pathlib import Path
@@ -29,7 +31,17 @@ README_JA = ROOT / "README_JA.md"
 # Pages (path under docs/ without the suffix) that have no Japanese page yet. Empty means the translation is complete.
 NOT_YET_TRANSLATED: set[str] = set()
 
-HASH_LINE = re.compile(r"\A(?:% |<!-- )translated-from: ([0-9a-f]{12})(?: -->)?\n")
+# Files that exist in both languages, as paths from the repository root. A Japanese page links the Japanese file.
+TRANSLATED_FILES = {
+    "README.md": "README_JA.md",
+    "scripts/README.md": "scripts/README_JA.md",
+    "scripts/integrations/README.md": "scripts/integrations/README_JA.md",
+    "scripts/integrations/pytorch_imagenet/README.md": "scripts/integrations/pytorch_imagenet/README_JA.md",
+    "scripts/integrations/transformers/README.md": "scripts/integrations/transformers/README_JA.md",
+    "scripts/llm/README.md": "scripts/llm/README_JA.md",
+}
+REPO_URL = "https://github.com/iamtatsuki05/jabara/blob/main/"
+RECORD_LINE = re.compile(r"\A(?:% |<!-- )translated-from: blob ([0-9a-f]{12})(?: -->)?\n")
 INCLUDE = re.compile(r"^(`{3,}\{(?:literalinclude|include)\})[ \t]+(\S+)", re.MULTILINE)
 TOCTREE = re.compile(r"^`{3,}\{toctree\}[^\n]*\n(.*?)^`{3,}", re.MULTILINE | re.DOTALL)
 INLINE_CODE = re.compile(r"`([^`\n]+)`")
@@ -63,8 +75,27 @@ def text_of(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def sha(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+def blob_id(path: Path) -> str:
+    """What `git hash-object <path>` prints (first 12 hex digits), computed without git, so a shallow checkout works."""
+    data = path.read_bytes()
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()[:12]
+
+
+def first_difference(japanese_items: list[str], english_items: list[str]) -> str:
+    """The first position where two lists differ, both sides labelled, for a failure message."""
+    for i, (ja, en) in enumerate(zip(japanese_items, english_items)):
+        if ja != en:
+            diff = difflib.unified_diff(en.splitlines(), ja.splitlines(), "English", "Japanese", lineterm="")
+            return f"item {i + 1} differs:\n" + "\n".join(diff)
+    return f"the English side has {len(english_items)} items and the Japanese side {len(japanese_items)}"
+
+
+def english_link(target: str) -> str:
+    """A Japanese link target as the English page writes it: the Japanese version of a file counts as the file."""
+    for en, ja in TRANSLATED_FILES.items():
+        if target == REPO_URL + ja:
+            return REPO_URL + en
+    return target
 
 
 def normalized_blocks(path: Path, *, keep_toctree: bool = False) -> list[str]:
@@ -113,47 +144,84 @@ def test_toctrees_have_the_same_structure() -> None:
         (options, [e for e in entries if e not in NOT_YET_TRANSLATED])
         for options, entries in toctrees(DOCS / "index.md")
     ]
-    assert toctrees(JA / "index.md") == expected
+    found = toctrees(JA / "index.md")
+    assert found == expected, (
+        "The toctrees of docs/ja/index.md must have the options and entries of docs/index.md, in the same order; only "
+        f"the :caption: is translated. docs/index.md gives {expected}, docs/ja/index.md has {found}."
+    )
     listed = [e for _, entries in toctrees(JA / "index.md") for e in entries]
     assert sorted(listed) == sorted(i for i in ja_page_ids() if i != "index")
 
 
 @pytest.mark.parametrize("page_id", TRANSLATED)
 def test_code_blocks_equal_the_english_ones(page_id: str) -> None:
-    assert normalized_blocks(japanese(page_id)) == normalized_blocks(english(page_id)), page_id
+    ja, en = normalized_blocks(japanese(page_id)), normalized_blocks(english(page_id))
+    assert ja == en, (
+        f"The fenced blocks of docs/ja/{page_id}.md differ from docs/{page_id}.md, which is the source. Copy the block "
+        f"from the English page; an include path gets one more ../ (includes below show the file they name). "
+        f"{first_difference(ja, en)}"
+    )
 
 
 @pytest.mark.parametrize("page_id", TRANSLATED)
 def test_inline_code_and_links_equal_the_english_ones(page_id: str) -> None:
     en, ja = prose(english(page_id)), prose(japanese(page_id))
-    assert set(INLINE_CODE.findall(ja)) == set(INLINE_CODE.findall(en)), page_id
-    assert set(LINK_TARGET.findall(ja)) == set(LINK_TARGET.findall(en)), page_id
+    for kind, en_items, ja_items in [
+        ("inline code", set(INLINE_CODE.findall(en)), set(INLINE_CODE.findall(ja))),
+        ("link targets", set(LINK_TARGET.findall(en)), {english_link(t) for t in LINK_TARGET.findall(ja)}),
+    ]:
+        assert ja_items == en_items, (
+            f"docs/ja/{page_id}.md and docs/{page_id}.md must have the same {kind}; the English page is the source. "
+            f"Only in Japanese: {sorted(ja_items - en_items)}. Only in English: {sorted(en_items - ja_items)}."
+        )
+    untranslated = sorted(t for t in LINK_TARGET.findall(ja) if t.removeprefix(REPO_URL) in TRANSLATED_FILES)
+    assert not untranslated, (
+        f"docs/ja/{page_id}.md links {untranslated}, which have Japanese versions; link those (TRANSLATED_FILES)."
+    )
+
+
+def test_translated_files_exist() -> None:
+    missing = [p for pair in TRANSLATED_FILES.items() for p in pair if not (ROOT / p).is_file()]
+    assert not missing, f"TRANSLATED_FILES names files that do not exist: {missing}"
 
 
 @pytest.mark.parametrize("page_id", TRANSLATED)
 def test_translation_follows_the_english_source(page_id: str) -> None:
-    recorded = HASH_LINE.match(text_of(japanese(page_id)))
-    assert recorded, f"docs/ja/{page_id}.md must start with '% translated-from: <hash of docs/{page_id}.md>'"
-    assert recorded.group(1) == sha(english(page_id)), (
-        f"docs/{page_id}.md changed after docs/ja/{page_id}.md was translated from it. Update the translation, then "
-        f"set its first line to '% translated-from: {sha(english(page_id))}'."
+    recorded = RECORD_LINE.match(text_of(japanese(page_id)))
+    current = blob_id(english(page_id))
+    assert recorded, (
+        f"docs/ja/{page_id}.md must start with '% translated-from: blob <git hash-object docs/{page_id}.md>'"
+    )
+    assert recorded.group(1) == current, (
+        f"docs/{page_id}.md changed after docs/ja/{page_id}.md was translated from it. "
+        f"`git diff {recorded.group(1)} $(git hash-object -w docs/{page_id}.md)` shows the English change. Translate "
+        f"it, then set "
+        f"the first line of docs/ja/{page_id}.md to '% translated-from: blob {current}'."
     )
 
 
 def test_readme_ja_follows_readme() -> None:
-    recorded = HASH_LINE.match(text_of(README_JA))
-    assert recorded, "README_JA.md must start with '<!-- translated-from: <hash of README.md> -->'"
-    assert recorded.group(1) == sha(README), (
-        f"README.md changed after README_JA.md was translated from it. Update README_JA.md, then set its first line "
-        f"to '<!-- translated-from: {sha(README)} -->'."
+    recorded = RECORD_LINE.match(text_of(README_JA))
+    current = blob_id(README)
+    assert recorded, "README_JA.md must start with '<!-- translated-from: blob <git hash-object README.md> -->'"
+    assert recorded.group(1) == current, (
+        f"README.md changed after README_JA.md was translated from it. `git diff {recorded.group(1)} $(git hash-object -w "
+        f"README.md)` shows the English change. Translate it, then set the first line of README_JA.md to "
+        f"'<!-- translated-from: blob {current} -->'."
     )
 
 
 def test_readme_ja_has_the_blocks_and_sections_of_readme() -> None:
-    assert normalized_blocks(README_JA, keep_toctree=True) == normalized_blocks(README, keep_toctree=True)
+    ja, en = normalized_blocks(README_JA, keep_toctree=True), normalized_blocks(README, keep_toctree=True)
+    assert ja == en, f"The fenced blocks of README_JA.md must equal those of README.md. {first_difference(ja, en)}"
     headings = re.compile(r"^(#+) ", re.MULTILINE)
-    assert headings.findall(prose(README_JA)) == headings.findall(prose(README))
-    assert set(INLINE_CODE.findall(prose(README_JA))) == set(INLINE_CODE.findall(prose(README)))
+    ja, en = headings.findall(prose(README_JA)), headings.findall(prose(README))
+    assert ja == en, f"README_JA.md must have the heading levels of README.md, in order: {en}, not {ja}."
+    ja_code, en_code = set(INLINE_CODE.findall(prose(README_JA))), set(INLINE_CODE.findall(prose(README)))
+    assert ja_code == en_code, (
+        "README_JA.md and README.md must have the same inline code; README.md is the source. "
+        f"Only in Japanese: {sorted(ja_code - en_code)}. Only in English: {sorted(en_code - ja_code)}."
+    )
 
 
 def test_readme_ja_links_the_japanese_pages() -> None:
@@ -162,7 +230,12 @@ def test_readme_ja_links_the_japanese_pages() -> None:
 
     # Each docs/<page>.html link of README.md has a docs/ja/<page>.html link in README_JA.md, in the same place.
     expected = [re.sub(r"^docs/(?!ja/)(.*\.html)$", r"docs/ja/\1", t) for t in targets(README)]
-    assert targets(README_JA) == expected
+    found = targets(README_JA)
+    assert found == expected, (
+        "README_JA.md must link what README.md links, in the same order, with each docs/<page>.html as "
+        f"docs/ja/<page>.html. Expected from README.md: {expected}. README_JA.md has: {found}. "
+        f"{first_difference(found, expected)}"
+    )
     assert any(t.startswith("docs/ja/") for t in expected)
 
 

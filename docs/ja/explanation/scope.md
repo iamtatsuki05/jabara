@@ -1,4 +1,4 @@
-% translated-from: 81b2ac45311c
+% translated-from: blob 6e23cf96db88
 # 適用範囲
 
 Jabara は、チェックポイントを保存するためのライブラリであり、保存方法を比較するためのライブラリである。

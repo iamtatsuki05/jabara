@@ -1,4 +1,4 @@
-% translated-from: 21b0ceae1b40
+% translated-from: blob 89a624cfb1a4
 # ベースとの差分としてチェックポイントを保存する
 
 このガイドでは、チェックポイントを以前のチェックポイントとの差分として保存する方法を説明する。以前のチェックポイントが見つからないときと、アーカイブを書いたときにベースにしたものと違うときに何が起きるかも説明する。前提は、`jabara compress` と `jabara decompress` を知っていることである（{doc}`../getting-started/tutorial` を参照）。
