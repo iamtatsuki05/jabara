@@ -1,0 +1,63 @@
+# 画像実験
+
+[English](README.md) / 日本語
+
+論文では、Jabara を小さな画像ネットワークにも使って見せる。`train/run_vision_train.py` は torchvision の `resnet18` を SGD とモーメンタムで学習し、LLM パイプラインと同じ配置でチェックポイントを保存する。`compare/run_vision_compare.py` は LLM パイプラインの比較段階（[`llm/compare`](../llm/README_JA.md)）そのもので、どちらの `train.json` でも読める点だけが違う。画像の数値は言語モデルの数値と同じコードで測る。どちらもリポジトリのルートで実行する。
+
+| バリアント | デバイス | 内容 |
+|---|---|---|
+| `smoke_cpu` | CPU | 乱数の 32×32 画像 64 枚、6 ステップ、チェックポイント 3 個。二つの段階で約 2 分 |
+| `resnet18_cifar10_sgd` | CUDA | 論文の実行。CIFAR-10、300 ステップ、チェックポイント 3 個。研究室クラスタの GPU 1 枚（RTX 3090）で行う |
+
+```bash
+uv run python scripts/vision/train/run_vision_train.py config/vision/train/run_vision_train/smoke_cpu.json
+uv run python scripts/vision/compare/run_vision_compare.py config/vision/compare/run_vision_compare/smoke_cpu.json
+```
+
+論文の実行（最初のコマンドが CIFAR-10（163 MB）をダウンロードして検査する）:
+
+```bash
+uv run python scripts/vision/train/run_vision_train.py config/vision/train/run_vision_train/resnet18_cifar10_sgd.json
+uv run python scripts/vision/compare/run_vision_compare.py config/vision/compare/run_vision_compare/resnet18_cifar10_sgd.json
+```
+
+比較段階には、LLM の README にあるとおり `zstd` コマンドラインツールが `PATH` に必要である。
+
+## train/run_vision_train.py
+
+`torchvision.models.resnet18(weights=None, num_classes=10)` を FP32 で学習する。オプティマイザは `torch.optim.SGD`（モーメンタムは `momentum`、全パラメータに L2 の `weight_decay`）、学習率は公式の ImageNet 例と同じ `StepLR` で、`lr_step_size` ステップごとに `lr_gamma` 倍する（1 回の実行は数百ステップなので、エポックの代わりにステップを使う）。損失はクロスエントロピーである。データ拡張、検証、勾配クリッピングはない。モデルへの変更は一つだけで、`AdaptiveAvgPool2d((1, 1))` を `AvgPool2d(1)` にしている。32×32 の入力では layer 4 の出力が 1×1 になるので、どちらも恒等写像であり、`state_dict` も出力も変わらない（テストが出力をビット単位で比べる）。PyTorch は決定的アルゴリズムを有効にすると、CUDA 上の `AdaptiveAvgPool2d` の逆伝播を拒否する。
+
+`saves` 個の等間隔のステップで `<out_dir>/step-NNNNNN/model.safetensors` と `<out_dir>/step-NNNNNN/optimizer.pt` を LLM 段階と同じコードで書き、最後に `<out_dir>/train.json` を書く。`jabara compress <out_dir>/step-NNNNNN` や `jabara bench` は、これを他のチェックポイントと同じように読む。
+
+### ロール
+
+公式 ImageNet 例（[`integrations/pytorch_imagenet`](../integrations/pytorch_imagenet/README_JA.md)）の `jabara ls` と同じ一覧から、`best_acc1` を除いたものになる。`resnet18` のチェックポイントのテンソルの種類ごとのロールは次のとおり。
+
+| テンソル | ファイル | 個数 | dtype | ロール |
+|---|---|---|---|---|
+| 畳み込みと全結合の重み、BatchNorm の `weight` と `bias` | `model.safetensors` | 62 | float32 | `weight` |
+| BatchNorm の `running_mean` と `running_var` | `model.safetensors` | 40 | float32 | `weight` |
+| BatchNorm の `num_batches_tracked` | `model.safetensors` | 20 | int64 | `weight` |
+| 各パラメータの `momentum_buffer` | `optimizer.pt` | 62 | float32 | `momentum` |
+| それ以外（`other`） | | 0 | | |
+
+理由: `model.safetensors` の中身はすべてモデルの `state_dict` で、読み込んで同じモデルに戻すのに必要であり、Jabara は safetensors ファイルのテンソルをすべて `weight` と呼ぶ。移動統計は勾配で学習されないが、パラメータと同様にビット単位で復元すべき float テンソルである。`num_batches_tracked` はカウンタで（ステップ数と一致し、テストが確かめる）、モデルファイル 44.8 MB のうち 160 バイトである。float ではないので、比較段階の全候補が `zstd/1` で符号化する（8 バイトが 17 バイトになる）。そのため全候補の `weight` の行に 180 バイトが加わる。比較段階の bfloat16 キャストは float32 の重みだけが対象で、`compare.json` の `dtypes` は `weight` を `float32` と `int64` と記録する。モーメンタムバッファのロール `momentum` は `OptimizerSchema` が付ける。SGD はステップ数を持たないので `step` ロールはない。ロールはテスト `test_checkpoint_tensors_have_the_documented_roles` が確かめる。
+
+### データ
+
+CIFAR-10（訓練画像 50000 枚、32×32、10 クラス。Krizhevsky, "Learning Multiple Layers of Features from Tiny Images", 2009）の python 版: `https://www.cs.toronto.edu/~kriz/cifar-10-python.tar.gz`、SHA-256 は `6d958be074577803d12ecdefd02955f39262c83c16fe9348329d7fe0b5c001ce`。データセットのページにライセンスの記載はなく、技術報告の引用を求めている。リポジトリにデータはコミットしない。`run_vision_train.py` は、アーカイブが無ければ `data/raw/cifar10/` にダウンロードし、設定の `data.sha256` と SHA-256 を照合してから（torchvision の MD5 検査の代わりではなく、その前に）`torchvision.datasets.CIFAR10` に展開と読み込みをさせる。検査に通らないダウンロードは削除する。`train.json` はアーカイブの SHA-256 と、実行が学習に使った画像とラベルのバイト列の SHA-256 を記録する。`smoke_cpu` の設定は画像をシードから生成する（`data.kind` が `synthetic`）。
+
+各ステップは、`(seed, step)` をシードとする乱数生成器から `batch_size` 枚を重複なく取り出すので、あるステップのバッチはそれ以前のステップに依存しない。画像は [0, 1] に直し、CIFAR-10 で一般的なチャネルごとの平均と標準偏差（コード中の定数）で正規化する。データローダのワーカーは使わず、データ拡張もしない。
+
+### 再現性
+
+- CPU: 同じ設定の 2 回の実行は、同一の損失と同一のチェックポイントファイルを書く。テストが確かめる（`test_training_on_cpu_is_reproducible`）。
+- CUDA: LLM 段階と同じスイッチ（`torch.use_deterministic_algorithms`、`CUBLAS_WORKSPACE_CONFIG=:4096:8`、`cudnn.benchmark = False`、`cudnn.deterministic = True`、FP32 の行列積精度 `highest`）に加えて、`torch.backends.cudnn.conv.fp32_precision = "ieee"` を設定する。RTX 3090 では cuDNN の FP32 畳み込みの既定が TF32 で、`highest` はこれに効かない。そのままでは FP32 の実行にならない。`train.json` は `cudnn_conv_fp32_precision` と `expected_bit_reproducible` を記録する。同じ GPU モデル、ドライバ、ライブラリのバージョンなら、同一のファイルになると期待する。この期待も、これらのスイッチのもとで最初のステップを通ることも、GPU ではまだ確かめていない。論文の設定を CUDA で起動しておらず、執筆時に GPU は使えなかった。論文の数値がこれらに依存する前に、クラスタで確かめること。
+
+実行のスキップと、再実行前の `train.json` の削除は [`scripts/README_JA.md`](../README_JA.md) の規則に従う。run key には torchvision のバージョンも含まれる。
+
+`train.json` の中身は、`config`、`expected_bit_reproducible`、`environment`、`run_key`、`torchvision_version`、`cudnn_conv_fp32_precision`、`data`、`parameters`（11,181,642 要素）、`loss` と `learning_rate`（ステップごとに 1 件。損失はそのステップの更新前）、`checkpoints`（各ファイルのサイズと SHA-256）である。
+
+## compare/run_vision_compare.py
+
+[LLM の比較段階](../llm/README_JA.md)そのものである。どちらの `train.json` も読み、`config/vision/compare/run_vision_compare/` の設定は LLM のものとパスだけが違う。セクション、`archive_checks`、`bf16_cast`、`tar_zstd`、`dtypes` の意味は LLM の README のとおりで、ロールは `weight` と `momentum` である。変更は一つだけで、bfloat16 キャストの対象を、`weight` のテンソルすべてから float32 の重みに改めた。

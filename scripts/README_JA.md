@@ -30,3 +30,4 @@ uv run python scripts/<pipeline>/<stage>/<script>.py config/<pipeline>/<stage>/<
 | ディレクトリ | 内容 |
 |---|---|
 | [`llm/`](llm/README_JA.md) | 因果言語モデルを AdamW または Muon でファインチューニングし、そのチェックポイントで全コーデックを比較し、Jabara のアーカイブから学習を再開し、`Trainer` の保存と読み込みの時間を Jabara 付きで測り、その結果から論文のすべての数値を書く |
+| [`vision/`](vision/README_JA.md) | `resnet18` を CIFAR-10 で SGD とモーメンタムにより学習し、そのチェックポイントに `llm/` と同じ比較段階で全コーデックをかける |

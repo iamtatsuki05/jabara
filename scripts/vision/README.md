@@ -1,0 +1,63 @@
+# Vision experiments
+
+English / [日本語](README_JA.md)
+
+The paper also shows Jabara on a small vision network. `train/run_vision_train.py` trains torchvision's `resnet18` with SGD and momentum and saves checkpoints in the layout of the LLM pipeline. `compare/run_vision_compare.py` is the LLM pipeline's compare stage ([`llm/compare`](../llm/README.md#comparerun_comparepy)), unchanged apart from reading either kind of `train.json`: the vision numbers come from the same code as the language-model numbers. Run both from the repository root.
+
+| variant | device | what it is |
+|---|---|---|
+| `smoke_cpu` | CPU | 64 random 32 by 32 images, 6 steps, 3 checkpoints; both stages take about two minutes |
+| `resnet18_cifar10_sgd` | CUDA | the paper's run: CIFAR-10, 300 steps, 3 checkpoints, on one GPU of the lab cluster (RTX 3090) |
+
+```bash
+uv run python scripts/vision/train/run_vision_train.py config/vision/train/run_vision_train/smoke_cpu.json
+uv run python scripts/vision/compare/run_vision_compare.py config/vision/compare/run_vision_compare/smoke_cpu.json
+```
+
+The paper chain (the first command downloads and checks CIFAR-10, 163 MB):
+
+```bash
+uv run python scripts/vision/train/run_vision_train.py config/vision/train/run_vision_train/resnet18_cifar10_sgd.json
+uv run python scripts/vision/compare/run_vision_compare.py config/vision/compare/run_vision_compare/resnet18_cifar10_sgd.json
+```
+
+The compare stage needs the `zstd` command line tool on `PATH`, as described in the LLM README.
+
+## train/run_vision_train.py
+
+It trains `torchvision.models.resnet18(weights=None, num_classes=10)` in FP32 with `torch.optim.SGD` (momentum `momentum`, L2 `weight_decay` on every parameter) and `StepLR` as the official ImageNet example does: the learning rate is multiplied by `lr_gamma` every `lr_step_size` steps (steps stand in for epochs, since a run has a few hundred of them). The loss is cross-entropy. There is no augmentation, no validation, and no gradient clipping. One change to the model: `AdaptiveAvgPool2d((1, 1))` is `AvgPool2d(1)`. On 32 by 32 inputs, layer 4 outputs a 1 by 1 map, so both are the identity and the `state_dict` and every output are the same (a test compares the outputs bit for bit). PyTorch refuses the backward pass of `AdaptiveAvgPool2d` on CUDA once deterministic algorithms are on.
+
+At `saves` evenly spaced steps it writes `<out_dir>/step-NNNNNN/model.safetensors` and `<out_dir>/step-NNNNNN/optimizer.pt` with the code of the LLM stage, then `<out_dir>/train.json` at the end. `jabara compress <out_dir>/step-NNNNNN` and `jabara bench` read them like any other checkpoint.
+
+### Roles
+
+The same `jabara ls` listing as for the official ImageNet example ([`integrations/pytorch_imagenet`](../integrations/pytorch_imagenet/README.md)), minus its `best_acc1`. Each kind of tensor of a `resnet18` checkpoint:
+
+| tensor | file | count | dtype | role |
+|---|---|---|---|---|
+| convolution and linear weights, BatchNorm `weight` and `bias` | `model.safetensors` | 62 | float32 | `weight` |
+| BatchNorm `running_mean` and `running_var` | `model.safetensors` | 40 | float32 | `weight` |
+| BatchNorm `num_batches_tracked` | `model.safetensors` | 20 | int64 | `weight` |
+| `momentum_buffer` of each parameter | `optimizer.pt` | 62 | float32 | `momentum` |
+| anything else (`other`) | | 0 | | |
+
+Why: everything in `model.safetensors` is the model's `state_dict`, which a load needs to give back the same model, and Jabara names every tensor of a safetensors file `weight`. The running statistics are not trained by gradient, but they are float tensors the loader must restore bit for bit, like the parameters. `num_batches_tracked` is a counter (it equals the step: a test checks it), 160 of the 44.8 MB of the model file. It is not float, so every candidate of the compare stage codes it with `zstd/1` (8 bytes become 17), which adds 180 bytes to every candidate's `weight` row. The bfloat16 cast of the compare stage covers the float32 weights only, and `dtypes` in `compare.json` lists `weight` as `float32` and `int64`. The momentum buffers get `momentum` from `OptimizerSchema`; SGD keeps no step count, so there is no `step` role. The roles are stated by the test `test_checkpoint_tensors_have_the_documented_roles`.
+
+### Data
+
+CIFAR-10 (50000 training images, 32 by 32, 10 classes; Krizhevsky, "Learning Multiple Layers of Features from Tiny Images", 2009), the python version: `https://www.cs.toronto.edu/~kriz/cifar-10-python.tar.gz`, SHA-256 `6d958be074577803d12ecdefd02955f39262c83c16fe9348329d7fe0b5c001ce`. The dataset page states no license; it asks users to cite the technical report. Nothing is committed. `run_vision_train.py` downloads the archive to `data/raw/cifar10/` when it is missing, checks its SHA-256 against `data.sha256` of the config (before and not instead of the MD5 that torchvision checks), and only then lets `torchvision.datasets.CIFAR10` extract and read it. A download that fails the check is deleted. `train.json` records the archive's SHA-256 and the SHA-256 of the image and label bytes the run trained on. The `smoke_cpu` config draws its images from the seed instead (`data.kind` `synthetic`).
+
+Each step draws `batch_size` images without repeats from a generator seeded by `(seed, step)`, so a step's batch does not depend on the steps before it. Images are scaled to [0, 1] and normalised with the usual CIFAR-10 channel means and standard deviations (constants in the code). No data-loader workers run and nothing is augmented.
+
+### Reproducibility
+
+- CPU: two runs of one config write identical losses and identical checkpoint files. The tests check this (`test_training_on_cpu_is_reproducible`).
+- CUDA: the run sets the switches of the LLM stage (`torch.use_deterministic_algorithms`, `CUBLAS_WORKSPACE_CONFIG=:4096:8`, `cudnn.benchmark = False`, `cudnn.deterministic = True`, FP32 matmul precision `highest`) and also `torch.backends.cudnn.conv.fp32_precision = "ieee"`: cuDNN's default for FP32 convolutions is TF32 on an RTX 3090, which `highest` does not cover, and a run that kept it would not be FP32. `train.json` records `cudnn_conv_fp32_precision` and `expected_bit_reproducible`. Identical files are expected on the same GPU model, driver, and library versions. Neither this nor that the run gets through its first steps with these switches has been verified on a GPU: the paper config has not been started on CUDA, and no GPU was available while writing it. Check both on the cluster before the paper's numbers rest on them.
+
+The run is skipped, and `train.json` is deleted before a rerun, by the rules in [`scripts/README.md`](../README.md); the run key also covers the torchvision version.
+
+`train.json` holds `config`, `expected_bit_reproducible`, `environment`, `run_key`, `torchvision_version`, `cudnn_conv_fp32_precision`, `data`, `parameters` (11,181,642 elements), `loss` and `learning_rate` (one entry per step; the loss is before that step's update), and `checkpoints` (each file's size and SHA-256).
+
+## compare/run_vision_compare.py
+
+It is [the LLM compare stage](../llm/README.md#comparerun_comparepy). It reads either kind of `train.json`, and the configs under `config/vision/compare/run_vision_compare/` differ from the LLM ones only in the paths. Its sections, `archive_checks`, `bf16_cast`, `tar_zstd`, and `dtypes` mean what the LLM README says, with roles `weight` and `momentum`. One change was made to it: the bfloat16 cast takes the float32 weights, where it took every `weight` tensor.

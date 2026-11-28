@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Literal
 
 import numpy as np
-from pydantic import Field, PositiveInt, model_validator
+from pydantic import Field, PositiveInt, TypeAdapter, model_validator
 
 from jabara.assign import Assigner
 from jabara.bench import BenchReport, BenchRow, candidates_for, compare
@@ -49,6 +49,7 @@ from jabara_experiments.common.results import (
     write_result,
 )
 from jabara_experiments.llm.train import MODEL_FILE, OPTIMIZER_FILE, TrainResult, checkpoint_dir
+from jabara_experiments.vision.train import VisionTrainResult
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +60,11 @@ DELTAS = ("xor-delta/1", "sub-delta/1")
 # zstd -19 runs once per checkpoint: its size is the point, and one run takes minutes on a 1.6 GB checkpoint.
 ZSTD_LEVELS = (3, 19)
 TIMED_ZSTD_LEVEL = 3
+
+# What a training stage writes and this stage reads: it needs `config.out_dir`, `config.optimizer`, `checkpoints`, and
+# `covered_files()`, and the layout of `jabara_experiments.llm.train` (`model.safetensors`, `optimizer.pt`).
+TrainRun = TrainResult | VisionTrainResult
+TRAIN_RUN: TypeAdapter[TrainRun] = TypeAdapter(TrainRun)
 
 SectionName = Literal["lossless", "quant8", "delta_prev", "delta_first"]
 CAST_PREFIX = "bf16-cast+"
@@ -200,11 +206,11 @@ class CheckpointComparison(Frozen):
 
 
 class CompareResult(RunResult):
-    """`train` is the `train.json` it compared, whose bytes had the SHA-256 `train_sha256`. `zstd_version` is what
+    """`train` is the `train.json` it compared (a language-model or a vision run), whose bytes had the SHA-256 `train_sha256`. `zstd_version` is what
     `zstd --version` printed and `zstd_sha256` the SHA-256 of the executable it ran."""
 
     config: CompareConfig
-    train: TrainResult
+    train: TrainRun
     train_sha256: str
     zstd_version: str
     zstd_sha256: str
@@ -371,7 +377,7 @@ def archive_checks(
     return out
 
 
-def compare_checkpoint(train: TrainResult, index: int, cfg: CompareConfig) -> CheckpointComparison:
+def compare_checkpoint(train: TrainRun, index: int, cfg: CompareConfig) -> CheckpointComparison:
     """All sections, archive checks, the bfloat16 cast, and the tar | zstd baseline for checkpoint `index` of `train`.
     At most the checkpoint's tensors and one base checkpoint's tensors are in memory at once."""
     out_dir, optimizer = train.config.out_dir, train.config.optimizer
@@ -403,7 +409,9 @@ def compare_checkpoint(train: TrainResult, index: int, cfg: CompareConfig) -> Ch
                 checks += archive_checks(records, base, base_step, candidates, Path(tmp), cfg.threads)
                 logger.info("  %s archive checks done", name)
             del base
-    cast = cast_section([r for r in records if r.meta.role == "weight"], cfg)
+    # The bfloat16 cast is defined for float32 only: a vision checkpoint's integer `num_batches_tracked` counters
+    # (role `weight`, as safetensors names them) are not cast.
+    cast = cast_section([r for r in records if r.meta.role == "weight" and r.meta.dtype == "float32"], cfg)
     del records
     return CheckpointComparison(
         step=steps[index],
@@ -456,7 +464,7 @@ def run_compare(cfg: CompareConfig) -> CompareResult:
     anything, it writes `compare.failed.json` instead of `compare.json` and raises `RuntimeError`."""
     path, failed = cfg.out_dir / RESULT_FILE, cfg.out_dir / FAILED_FILE
     train_sha256 = sha256_file(cfg.train_result)
-    train = read_result(cfg.train_result, TrainResult)
+    train = read_result(cfg.train_result, TRAIN_RUN)
     environment = run_environment("cpu", None)
     zstd_version = subprocess.run([cfg.zstd, "--version"], capture_output=True, text=True, check=True).stdout.strip()
     zstd_sha256 = sha256_file(_which(cfg.zstd))

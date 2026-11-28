@@ -34,3 +34,4 @@ by a later change.
 | directory | what it does |
 |---|---|
 | [`llm/`](llm/README.md) | fine-tunes a causal LM with AdamW or Muon, compares every codec on its checkpoints, resumes it from Jabara archives, times a `Trainer`'s save and load with Jabara, and writes every number of the paper from the results |
+| [`vision/`](vision/README.md) | trains `resnet18` with SGD and momentum on CIFAR-10 and compares every codec on its checkpoints with the same compare stage as `llm/` |
