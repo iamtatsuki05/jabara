@@ -1,6 +1,6 @@
 # Add a codec, an assigner, or a state schema
 
-This guide shows how to add each of the three things that you can replace without touching the rest of Jabara: a codec, an assigner, and a state schema. Each is a subclass of an abstract base class. The three examples are complete scripts in `examples/extend/` in the clone. Each one defines its class, writes an archive in a temporary directory, and checks what it reads back. The repository's tests run all three files.
+This guide shows how to add each of the three things that you can replace without touching the rest of Jabara: a codec, an assigner, and a state schema. Each is a subclass of an abstract base class. The four examples are complete scripts in `examples/extend/` in the clone. Each one defines its class, writes an archive in a temporary directory, and checks what it reads back. The repository's tests run all four files.
 
 ## Add a codec
 
@@ -18,6 +18,19 @@ A codec turns one chunk of one tensor into bytes and back. Subclass `Codec`, set
 - A codec with settings declares a `Params` model, a pydantic `BaseModel` with `frozen=True` and `extra="forbid"`, and reads `self.params`. A delta codec sets `needs_ref = True` and receives the same chunk of the base tensor as `ref` (see {doc}`delta-checkpoints`).
 
 The `jabara` command knows only the codecs that are registered when it starts, which are the built-in ones. A codec that your module registers is available to Python code that imports the module, such as `write_archive`, `save_state`, and `jabara.bench.compare`.
+
+## Add a codec with parameters
+
+A codec declares its settings as a nested `Params` model and reads them from `self.params`. This codec compresses each chunk with `zlib` from the standard library and takes the compression level as a parameter:
+
+```{literalinclude} ../../examples/extend/codec_with_params.py
+:language: python
+```
+
+- Give every field of `Params` a default. A `CodecChoice` that leaves a parameter out gets the default.
+- `CodecChoice.params` is a JSON object, and `CodecChoice` does not check it. `write_archive` builds the codec for each tensor from the choice, and the `Params` model checks the object then. An unknown name or a value of the wrong type raises `pydantic.ValidationError`. The script tries both after the round trip.
+- The archive index stores the full parameters of each tensor, with the defaults filled in. A reader builds the codec from the index and needs no parameters from the caller. The script reads `params` from `archive.index_by_name`.
+- `params: Params` in the class body only tells a type checker the type of `self.params`.
 
 ## Add an assigner
 

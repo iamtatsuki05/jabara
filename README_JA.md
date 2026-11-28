@@ -1,4 +1,4 @@
-<!-- translated-from: blob eb0f14c83aa6 -->
+<!-- translated-from: blob cb61e559bac2 -->
 # Jabara
 
 [English](README.md) / 日本語
@@ -76,9 +76,10 @@ optimizer.load_state_dict(load_state("optimizer.jbr"))
 
 ## Jabara を拡張する
 
-拡張点は、どれも抽象基底クラスである。Jabara を拡張するには、そのどれかのサブクラスを作る。ほかのコードを変更する必要はない。以下の各例は完全なスクリプトで、テストが三つとも実行する。
+拡張点は、どれも抽象基底クラスである。Jabara を拡張するには、そのどれかのサブクラスを作る。ほかのコードを変更する必要はない。以下の各例は完全なスクリプトで、テストがすべて実行する。
 
 - `Codec` は、一つのテンソルの一つのチャンクをバイト列に変換し、元に戻す。例: [examples/extend/custom_codec.py](examples/extend/custom_codec.py)。
+- パラメータを検証する `Codec`。例: [examples/extend/codec_with_params.py](examples/extend/codec_with_params.py)。
 - `Assigner` は、各テンソルのコーデックを選ぶ。例: [examples/extend/custom_assigner.py](examples/extend/custom_assigner.py)。
 - `StateSchema` は、各テンソルのパス（入れ子の状態のどこにあるか）から役割を決める。例: [examples/extend/custom_schema.py](examples/extend/custom_schema.py)。
 

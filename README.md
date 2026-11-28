@@ -70,9 +70,10 @@ A codec that needs a base stores a tensor as its difference from the same tensor
 
 ## Extend Jabara
 
-Each extension point is an abstract base class. To extend Jabara, subclass one of them. No other code changes. Each example below is a complete script, and a test runs all three.
+Each extension point is an abstract base class. To extend Jabara, subclass one of them. No other code changes. Each example below is a complete script, and a test runs all of them.
 
 - `Codec` turns one chunk of one tensor into bytes and back. Example: [examples/extend/custom_codec.py](examples/extend/custom_codec.py).
+- `Codec` with a validated parameter. Example: [examples/extend/codec_with_params.py](examples/extend/codec_with_params.py).
 - `Assigner` chooses the codec for each tensor. Example: [examples/extend/custom_assigner.py](examples/extend/custom_assigner.py).
 - `StateSchema` names the role of each tensor from its path in the nested state. Example: [examples/extend/custom_schema.py](examples/extend/custom_schema.py).
 
