@@ -1,0 +1,106 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "jabara"
+version = "0.0.1"
+description = "A unified library for compressing LLM training checkpoints: weights and optimizer state"
+authors = [{ name = "Tatsuki Okada" }]
+license = { file = "LICENSE" }
+readme = "README.md"
+requires-python = ">=3.10"
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: System :: Archiving :: Compression",
+]
+keywords = ["checkpoint", "compression", "optimizer-state", "llm", "training", "lossless"]
+dependencies = [
+    "numpy>=1.26",
+    "zstandard>=0.23",
+    "pydantic>=2.8",
+    "fire>=0.7",
+]
+
+[project.optional-dependencies]
+torch = ["torch>=2.4"]
+hf = ["torch>=2.4", "transformers>=5.0", "accelerate>=1.0"]
+lightning = ["torch>=2.4", "lightning>=2.4"]
+zipnn = ["zipnn>=0.5"]
+
+[project.urls]
+Issues = "https://github.com/iamtatsuki05/jabara/issues"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-xdist>=3.8.0",
+    "mypy>=1.13",
+    "ruff>=0.8",
+    "tox>=4.21.2",
+    "torch>=2.4",
+    "safetensors>=0.4",
+    "transformers>=5.0",
+    "accelerate>=1.0",
+    "lightning>=2.4",
+    "zipnn>=0.5",
+]
+docs = ["sphinx>=8.1", "furo>=2024.8", "myst-parser>=4.0"]
+
+[tool.uv]
+default-groups = ["dev"]
+
+# CPU-only torch on Linux (CI); macOS wheels from PyPI are already CPU/MPS builds.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/jabara"]
+
+[tool.ruff]
+line-length = 119
+
+[tool.ruff.lint]
+extend-select = ["I"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["jabara"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.mypy]
+python_version = "3.10"
+disallow_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = ["fire", "zipnn"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["zstandard.*", "torch.*", "transformers.*", "lightning.*", "safetensors.*"]
+ignore_missing_imports = true
+follow_imports = "skip"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
