@@ -52,6 +52,24 @@ class ZeroesTheLowBit(Codec):
         return bytes(payload)
 
 
+@register_codec
+class RandomizesTheLowBit(Codec):
+    """Lossy with a random encode (stochastic rounding): the payload differs from call to call, but decoding one
+    payload always gives the same bytes, as DESIGN.md requires of a lossy codec.
+    """
+
+    id = "test-random-lowbit/1"
+    lossless = False
+    rng = np.random.default_rng(0)
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        noise = self.rng.integers(0, 2, len(data), dtype=np.uint8)
+        return bytes((np.frombuffer(data, dtype=np.uint8) & 0xFE) | noise)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        return bytes(payload)
+
+
 def uniform(codec_id: str) -> Assigner:
     return UniformAssigner(CodecChoice(codec_id=codec_id))
 
@@ -433,3 +451,11 @@ def test_one_failing_candidate_leaves_the_others_timed() -> None:
     assert row_bad.decode_error is not None and row_bad.decode_seconds_all is None
     assert row_good.decode_error is None and row_good.decode_seconds_all is not None
     assert len(row_good.decode_seconds_all) == len(row_good.encode_seconds_all) == 3
+
+
+@pytest.mark.parametrize("threads", [1, 2])
+def test_a_lossy_codec_with_a_random_encode_still_decodes(threads: int) -> None:
+    (row,) = compare(one_chunk(), {"random": uniform("test-random-lowbit/1")}, threads=threads, repeats=3).rows
+    assert row.decode_error is None
+    assert row.decode_seconds_all is not None and len(row.decode_seconds_all) == 3
+    assert row.max_abs_err is not None and row.max_abs_err > 0

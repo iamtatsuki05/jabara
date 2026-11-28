@@ -22,6 +22,7 @@ import subprocess
 import sys
 import time
 import warnings
+import zlib
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -209,6 +210,10 @@ def _seal(jobs: list[_Job], payloads: list[list[bytes]], pool: ThreadPoolExecuto
     ]
 
 
+def _fingerprint(payloads: list[list[bytes]]) -> list[list[int]]:
+    return [[zlib.crc32(c) for c in p] for p in payloads]
+
+
 def _warm_up(jobs: list[_Job], pool: ThreadPoolExecutor | None, n_threads: int) -> None:
     """Encode, seal, and decode a small slice once with each distinct codec, split over every pool thread, so that
     no row pays for starting the pool's threads or for a codec's lazy imports (`zipnn/1` loads torch).
@@ -259,6 +264,7 @@ class _Run:
         self.jobs = jobs
         payloads = _encode(jobs, pool)
         self.crcs = _seal(jobs, payloads, pool)
+        self.fingerprint = _fingerprint(payloads)
         self.stored_bytes = sum(len(c) for p in payloads for c in p)
         self.encode_times: list[float] = []
         self.decode_times: list[float] = []
@@ -277,6 +283,10 @@ class _Run:
             self.encode_times.append(encode_time)
         if self.decode_error is not None:
             return
+        fingerprint = _fingerprint(payloads)
+        if fingerprint != self.fingerprint:  # a random encode: the checksums must come from these payloads
+            self.crcs = _seal(self.jobs, payloads, pool)
+            self.fingerprint = fingerprint
         try:
             start = time.perf_counter()
             decoded = _decode(self.jobs, payloads, self.crcs, pool)
