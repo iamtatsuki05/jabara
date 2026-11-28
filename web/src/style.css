@@ -306,13 +306,14 @@ select {
 }
 
 .fail small {
+  display: block;
   font-weight: 400;
   overflow-wrap: anywhere;
   white-space: normal;
 }
 
 .notes {
-  margin-top: 3rem;
+  margin-top: 1.5rem;
   color: var(--ink-2);
   font-size: 0.9rem;
 }
@@ -366,10 +367,24 @@ select {
     padding: 2px 0;
   }
 
+  .results .cand {
+    width: auto;
+  }
+
   .results td[data-label]::before {
     content: attr(data-label);
     display: block;
     color: var(--ink-2);
     font-size: 0.75rem;
   }
+}
+
+.banner.caution {
+  border-left-color: var(--bad);
+}
+
+.notes-line {
+  color: var(--ink-2);
+  font-size: 0.9rem;
+  max-width: 60rem;
 }

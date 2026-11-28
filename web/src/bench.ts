@@ -5,6 +5,8 @@ export type { BenchReport, BenchRow }
 export const MIB = 2 ** 20
 /** Below this many raw bytes a run is too short to time: the throughput would measure the clock. */
 export const MIN_TIMED_BYTES = 64 * 1024
+/** A role with fewer raw bytes is not charted: a percentage of 8 bytes says nothing about a codec. */
+export const MIN_CHARTED_BYTES = 1024
 
 export interface ManifestEntry {
   file: string
@@ -39,6 +41,10 @@ const BOOLEANS = ['lossless', 'needs_base', 'check_decode', 'bit_exact'] as cons
 const nullable = (v: unknown, type: string) => v === null || typeof v === type
 const numberList = (v: unknown) => Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'number')
 
+const ENV_STRINGS = ['jabara', 'python', 'platform', 'machine', 'numpy', 'zstandard'] as const
+const ENV_NUMBERS = ['threads', 'repeats', 'warmup_passes', 'chunk_size'] as const
+const ENV_NULLABLE = ['cpu_model', 'cpu_count', 'load_average_1m'] as const
+
 function rowProblem(row: unknown): string | null {
   if (!isRecord(row)) return 'is not an object'
   if (typeof row.candidate !== 'string' || typeof row.role !== 'string') return 'needs candidate and role'
@@ -63,6 +69,13 @@ export function parseBench(json: unknown): BenchReport {
   if (!isRecord(json) || json.bench !== 1 || !isRecord(json.environment) || !Array.isArray(json.rows)) {
     throw new Error('not a bench report: expected {"bench": 1, "environment": {...}, "rows": [...]}')
   }
+  const env = json.environment
+  const wrong =
+    ENV_STRINGS.find((k) => typeof env[k] !== 'string') ??
+    ENV_NUMBERS.find((k) => typeof env[k] !== 'number') ??
+    ENV_NULLABLE.find((k) => !nullable(env[k], k === 'cpu_model' ? 'string' : 'number')) ??
+    (isRecord(env.optional_packages) ? undefined : 'optional_packages')
+  if (wrong) throw new Error(`bench report: environment.${wrong} is missing or has the wrong type`)
   json.rows.forEach((row, i) => {
     const problem = rowProblem(row)
     if (problem) throw new Error(`bench report: rows[${i}] ${problem}`)
@@ -117,17 +130,73 @@ export function decodeSpeed(row: BenchRow): Speed {
 
 export interface RoleGroups {
   role: string
+  /** Raw bytes of the role, from its first row; every candidate codes the same tensors. */
+  rawBytes: number
   lossless: BenchRow[]
   lossy: BenchRow[]
 }
 
-/** Rows of each role in first-seen order, split by the row's own `lossless` flag. */
+/** A candidate is lossy if any of its rows, in any role, is lossy. */
+export function lossyCandidates(report: BenchReport): Set<string> {
+  return new Set(report.rows.filter((r) => !r.lossless).map((r) => r.candidate))
+}
+
+/** A row of a lossy candidate that was coded losslessly: the fallback for a tensor the lossy codec cannot take. */
+export function isLosslessFallback(row: BenchRow, lossy: Set<string>): boolean {
+  return row.lossless && lossy.has(row.candidate)
+}
+
+/** The identity baseline: every codec of the row is `raw/1`. Its throughput is a memory copy. */
+export function isIdentity(row: BenchRow): boolean {
+  return row.codecs.length > 0 && row.codecs.every((c) => c.codec_id === 'raw/1')
+}
+
+/** Rows of each role in first-seen order, split by candidate: all rows of a lossy candidate go to `lossy`. */
 export function groupByRole(report: BenchReport): RoleGroups[] {
+  const lossy = lossyCandidates(report)
   const roles = [...new Set(report.rows.map((r) => r.role))]
   return roles.map((role) => {
     const rows = report.rows.filter((r) => r.role === role)
-    return { role, lossless: rows.filter((r) => r.lossless), lossy: rows.filter((r) => !r.lossless) }
+    return {
+      role,
+      rawBytes: rows[0].raw_bytes,
+      lossless: rows.filter((r) => !lossy.has(r.candidate)),
+      lossy: rows.filter((r) => lossy.has(r.candidate)),
+    }
   })
+}
+
+/** Roles to chart, and roles too small to chart. */
+export function splitTiny(groups: RoleGroups[]): { charted: RoleGroups[]; tiny: RoleGroups[] } {
+  return {
+    charted: groups.filter((g) => g.rawBytes >= MIN_CHARTED_BYTES),
+    tiny: groups.filter((g) => g.rawBytes < MIN_CHARTED_BYTES),
+  }
+}
+
+/** Rows of a role that went wrong, so that leaving the role out of the charts cannot hide a failure. */
+export function problems(group: RoleGroups): string[] {
+  return [...group.lossless, ...group.lossy].flatMap((r) => {
+    if (r.decode_error !== null) return [`${r.candidate}: decode failed (${r.decode_error})`]
+    if (r.lossless && !r.bit_exact) return [`${r.candidate}: not bit-exact though lossless`]
+    return []
+  })
+}
+
+/** The best throughput of the rows a chart is scaled to: the identity baseline is left out. Never below 1. */
+export function chartScale(rows: BenchRow[], pick: (r: BenchRow) => Speed): number {
+  return Math.max(
+    1,
+    ...rows.map((r) => {
+      const speed = pick(r)
+      return isIdentity(r) || speed.kind !== 'rate' ? 0 : speed.spread.best
+    }),
+  )
+}
+
+/** The load average exceeded the number of CPUs when the run started, so the timings are suspect. */
+export function overloaded(env: BenchReport['environment']): boolean {
+  return env.load_average_1m !== null && env.cpu_count !== null && env.load_average_1m > env.cpu_count
 }
 
 /** The codecs of a row as "id x tensors", in the order the report lists them. */

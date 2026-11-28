@@ -1,18 +1,26 @@
 import { describe, expect, it } from 'vitest'
 import {
+  chartScale,
   codecSummary,
   decodeSpeed,
   encodeSpeed,
   groupByRole,
+  isIdentity,
+  isLosslessFallback,
+  lossyCandidates,
+  overloaded,
   parseBench,
   parseManifest,
+  problems,
   ratio,
+  splitTiny,
   spread,
   throughput,
   type BenchReport,
   type BenchRow,
 } from '../src/bench'
 
+import { environment } from './fixtures'
 import manifest from '../public/data/manifest.json'
 import shipped from '../public/data/bench-synthetic.json'
 
@@ -38,7 +46,7 @@ function row(over: Partial<BenchRow> = {}): BenchRow {
   }
 }
 
-const report = (rows: BenchRow[]): BenchReport => ({ bench: 1, environment: {} as BenchReport['environment'], rows })
+const report = (rows: BenchRow[]): BenchReport => ({ bench: 1, environment, rows })
 
 describe('shipped data', () => {
   it('parses the manifest and the synthetic report it lists', () => {
@@ -84,23 +92,33 @@ describe('speed of a row', () => {
   })
 })
 
+const lossyRow = (over: Partial<BenchRow> = {}) =>
+  row({ candidate: 'quant8-log/1', codecs: [{ codec_id: 'quant8-log/1', params: {}, tensors: 1 }], lossless: false, check_decode: true, bit_exact: false, max_abs_err: 0.1, ...over })
+
 describe('grouping', () => {
-  it('splits each role into lossless and lossy rows by the row flag', () => {
-    const lossy = row({ candidate: 'quant8-log/1', lossless: false, check_decode: true, bit_exact: false, max_abs_err: 0.1 })
-    const groups = groupByRole(report([row(), lossy, row({ role: 'adam_m' })]))
+  it('groups by candidate: every row of a lossy candidate is lossy, and a lossless fallback row is marked', () => {
+    const fallback = lossyRow({ role: 'adam_m', lossless: true, bit_exact: true, max_abs_err: 0, fallback_tensors: 1 })
+    const rows = [row(), lossyRow(), row({ role: 'adam_m' }), fallback]
+    const groups = groupByRole(report(rows))
     expect(groups.map((g) => g.role)).toEqual(['weight', 'adam_m'])
     expect(groups[0].lossless.map((r) => r.candidate)).toEqual(['zstd/1'])
     expect(groups[0].lossy.map((r) => r.candidate)).toEqual(['quant8-log/1'])
-    expect(groups[1].lossy).toEqual([])
+    expect(groups[1].lossless.map((r) => r.candidate)).toEqual(['zstd/1'])
+    expect(groups[1].lossy).toEqual([fallback]) // not in the lossless table, though its own flag is lossless
+    const lossy = lossyCandidates(report(rows))
+    expect(isLosslessFallback(fallback, lossy)).toBe(true)
+    expect(isLosslessFallback(lossyRow(), lossy)).toBe(false)
+    expect(isLosslessFallback(row(), lossy)).toBe(false)
   })
 
-  it('keeps every lossless row of the shipped report bit-exact and separates its lossy rows', () => {
-    const groups = groupByRole(parseBench(shipped))
-    for (const g of groups) {
-      expect(g.lossless.every((r) => r.lossless && r.bit_exact)).toBe(true)
-      expect(g.lossy.every((r) => !r.lossless && r.check_decode)).toBe(true)
+  it('keeps every row of a lossless candidate bit-exact and puts lossy candidates apart in the shipped report', () => {
+    const data = parseBench(shipped)
+    const lossy = lossyCandidates(data)
+    expect([...lossy].sort()).toEqual(['quant8-linear/1', 'quant8-log/1'])
+    for (const g of groupByRole(data)) {
+      expect(g.lossless.every((r) => r.lossless && r.bit_exact && !lossy.has(r.candidate))).toBe(true)
+      expect(g.lossy.every((r) => lossy.has(r.candidate))).toBe(true)
     }
-    expect(groups.some((g) => g.lossy.length > 0)).toBe(true)
   })
 
   it('names the codecs that coded a row', () => {
@@ -108,15 +126,67 @@ describe('grouping', () => {
   })
 })
 
+describe('tiny roles', () => {
+  const step = (over: Partial<BenchRow> = {}) => row({ role: 'step', raw_bytes: 8, stored_bytes: 17, ...over })
+
+  it('does not chart a role under 1 KiB and lists it with its raw size', () => {
+    const { charted, tiny } = splitTiny(groupByRole(report([row(), step(), step({ candidate: 'raw/1' })])))
+    expect(charted.map((g) => g.role)).toEqual(['weight'])
+    expect(tiny.map((g) => [g.role, g.rawBytes])).toEqual([['step', 8]])
+    expect(splitTiny(groupByRole(report([row({ raw_bytes: 1024 })]))).charted).toHaveLength(1)
+  })
+
+  it('still reports a failure in a tiny role', () => {
+    const bad = step({ decode_seconds: null, decode_seconds_all: null, decode_error: 'crc', bit_exact: false })
+    expect(problems(groupByRole(report([bad]))[0])).toEqual(['zstd/1: decode failed (crc)'])
+    expect(problems(groupByRole(report([step({ bit_exact: false })]))[0])).toEqual(['zstd/1: not bit-exact though lossless'])
+    expect(problems(groupByRole(report([step()]))[0])).toEqual([])
+  })
+})
+
+describe('chart scale', () => {
+  const raw = row({ candidate: 'raw/1', codecs: [{ codec_id: 'raw/1', params: {}, tensors: 1 }], encode_seconds_all: [0.0001] })
+
+  it('leaves the identity baseline out of the scale', () => {
+    expect(isIdentity(raw)).toBe(true)
+    expect(isIdentity(row())).toBe(false)
+    expect(encodeSpeed(raw).kind).toBe('rate')
+    expect(chartScale([raw, row()], encodeSpeed)).toBe(4) // zstd/1 best, not raw/1 at 40000 MiB/s
+  })
+
+  it('is at least 1, also when only the baseline is present', () => {
+    expect(chartScale([raw], encodeSpeed)).toBe(1)
+  })
+})
+
+describe('load of the machine', () => {
+  it('is overloaded only when the 1-minute load average exceeds the CPU count', () => {
+    expect(overloaded({ ...environment, load_average_1m: 22, cpu_count: 10 })).toBe(true)
+    expect(overloaded({ ...environment, load_average_1m: 10, cpu_count: 10 })).toBe(false)
+    expect(overloaded({ ...environment, load_average_1m: null })).toBe(false)
+    expect(overloaded({ ...environment, cpu_count: null })).toBe(false)
+  })
+
+  it('ships a report with at least 5 repeats', () => {
+    expect(parseBench(shipped).environment.repeats).toBeGreaterThanOrEqual(5)
+  })
+})
+
 describe('validation', () => {
   it('rejects other JSON and malformed rows', () => {
     expect(() => parseBench({ bench: 2 })).toThrow(/not a bench report/)
-    expect(() => parseBench({ bench: 1, environment: {}, rows: [{ candidate: 'x' }] })).toThrow(/rows\[0\]/)
+    expect(() => parseBench({ bench: 1, environment, rows: [{ candidate: 'x' }] })).toThrow(/rows\[0\]/)
+  })
+
+  it('rejects a report whose environment is empty or malformed', () => {
+    expect(() => parseBench({ bench: 1, environment: {}, rows: [row()] })).toThrow(/environment\.jabara/)
+    expect(() => parseBench({ bench: 1, environment: { ...environment, repeats: '5' }, rows: [row()] })).toThrow(/environment\.repeats/)
+    expect(parseBench({ bench: 1, environment, rows: [row()] }).rows).toHaveLength(1)
   })
 
   it('rejects a row that has a decode time and a decode error', () => {
     const bad = { ...row(), decode_error: 'x' }
-    expect(() => parseBench({ bench: 1, environment: {}, rows: [bad] })).toThrow(/decode_error/)
+    expect(() => parseBench({ bench: 1, environment, rows: [bad] })).toThrow(/decode_error/)
   })
 
   it('rejects an empty or malformed manifest', () => {

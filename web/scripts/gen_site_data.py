@@ -19,6 +19,7 @@ import html
 import json
 import re
 import sys
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -120,13 +121,17 @@ def generated_blocks() -> dict[str, str]:
     return blocks
 
 
+def _fill(content: str, m: re.Match[str]) -> str:
+    return f"{m.group(1)}\n{content}\n{m.group(2)}"
+
+
 def render_index(page: str) -> str:
     """Return `page` with every generated block replaced. Raises if a marker pair is missing."""
     for name, content in generated_blocks().items():
         pattern = re.compile(rf"(<!-- generated:{name} -->)[\s\S]*?([ \t]*<!-- /generated:{name} -->)")
         if not pattern.search(page):
             raise ValueError(f"web/index.html has no generated:{name} markers")
-        page = pattern.sub(lambda m, text=content: f"{m.group(1)}\n{text}\n{m.group(2)}", page)
+        page = pattern.sub(partial(_fill, content), page)
     return page
 
 

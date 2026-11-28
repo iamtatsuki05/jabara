@@ -1,14 +1,23 @@
 import {
+  chartScale,
   codecSummary,
   decodeSpeed,
   encodeSpeed,
   groupByRole,
+  isIdentity,
+  isLosslessFallback,
+  lossyCandidates,
+  MIN_CHARTED_BYTES,
+  overloaded,
   parseBench,
   parseManifest,
+  problems,
   ratio,
+  splitTiny,
   type BenchReport,
   type BenchRow,
   type ManifestEntry,
+  type RoleGroups,
   type Speed,
 } from './bench'
 import { bar, range } from './charts'
@@ -35,15 +44,22 @@ function percent(row: BenchRow): number | null {
   return q === null ? null : q * 100
 }
 
-function fmtMiB(bytes: number): string {
-  return bytes >= 1024 * 1024 ? `${(bytes / 2 ** 20).toFixed(1)} MiB` : `${bytes} B`
+const UNITS: [string, number][] = [['MiB', 2 ** 20], ['KiB', 2 ** 10]]
+
+/** Bytes in the unit that suits `reference`, so that two numbers in one cell share a unit. */
+function fmtBytes(bytes: number, reference = bytes): string {
+  const unit = UNITS.find(([, size]) => reference >= size)
+  if (!unit) return `${bytes} B`
+  const digits = bytes / unit[1] >= 10 ? 1 : 2
+  return `${(bytes / unit[1]).toFixed(digits)} ${unit[0]}`
 }
 
-function nameCell(row: BenchRow): HTMLElement {
+function nameCell(row: BenchRow, lossy: Set<string>): HTMLElement {
   const th = el('th', 'cand', row.candidate)
   th.scope = 'row'
   th.append(el('span', 'codecs', codecSummary(row)))
   const tags = el('span', 'tags')
+  if (isLosslessFallback(row, lossy)) tags.append(el('span', 'tag', 'coded losslessly'))
   if (row.needs_base) tags.append(el('span', 'tag', 'needs base'))
   if (row.check_decode) tags.append(el('span', 'tag', 'check decode'))
   if (row.fallback_tensors > 0) tags.append(el('span', 'tag', `fallback × ${row.fallback_tensors}`))
@@ -60,12 +76,14 @@ function sizeCell(row: BenchRow, kind: Kind, max: number): HTMLElement {
     return td
   }
   const text = `${p.toFixed(1)}%`
-  td.append(el('span', 'val', text), bar(p / 100, max, kind, `Stored is ${text} of ${fmtMiB(row.raw_bytes)}`))
-  td.firstElementChild!.append(el('small', '', `${fmtMiB(row.stored_bytes)} of ${fmtMiB(row.raw_bytes)}`))
+  td.append(el('span', 'val', text), bar(p / 100, max, kind, `Stored is ${text} of ${fmtBytes(row.raw_bytes)}`))
+  td.firstElementChild!.append(
+    el('small', '', `${fmtBytes(row.stored_bytes, row.raw_bytes)} of ${fmtBytes(row.raw_bytes)}`),
+  )
   return td
 }
 
-function speedCell(label: string, speed: Speed, kind: Kind, max: number): HTMLElement {
+function speedCell(label: string, speed: Speed, kind: Kind, max: number, identity: boolean): HTMLElement {
   const td = el('td')
   td.dataset.label = label
   if (speed.kind === 'failed') {
@@ -76,10 +94,14 @@ function speedCell(label: string, speed: Speed, kind: Kind, max: number): HTMLEl
     td.append(el('span', 'val', 'not timed'))
   } else {
     const { best, slowest, runs } = speed.spread
-    const small = el('small', '', runs > 1 ? `${fmtRate(slowest)} to ${fmtRate(best)}, ${runs} runs` : '1 run')
+    const range_ = runs > 1 ? `${fmtRate(slowest)} to ${fmtRate(best)}, ${runs} runs` : '1 run'
     const val = el('span', 'val', `${fmtRate(best)} MiB/s`)
-    val.append(small)
-    td.append(val, range(slowest, best, max, kind, `${label} ${fmtRate(slowest)} to ${fmtRate(best)} MiB/s over ${runs} runs`))
+    // The identity baseline is a memory copy: its number is a reference, and drawing it would set the scale.
+    val.append(el('small', '', identity ? `reference, a memory copy, not charted; ${range_}` : range_))
+    td.append(val)
+    if (!identity) {
+      td.append(range(slowest, best, max, kind, `${label} ${fmtRate(slowest)} to ${fmtRate(best)} MiB/s over ${runs} runs`))
+    }
   }
   return td
 }
@@ -104,20 +126,13 @@ interface Scales {
   decode: number
 }
 
-function speedMax(rows: BenchRow[], pick: (r: BenchRow) => Speed): number {
-  return Math.max(1, ...rows.map((r) => {
-    const s = pick(r)
-    return s.kind === 'rate' ? s.spread.best : 0
-  }))
-}
-
-function table(rows: BenchRow[], kind: Kind, scales: Scales): HTMLElement {
+function table(rows: BenchRow[], kind: Kind, scales: Scales, lossy: Set<string>): HTMLElement {
   const wrap = el('div', 'table-wrap')
   const t = el('table', 'results')
   t.createCaption().className = 'sr-only'
   t.caption!.textContent = `${kind} candidates`
   const head = t.createTHead().insertRow()
-  for (const h of ['Candidate', 'Stored / raw', 'Encode throughput', 'Decode throughput', 'Round trip']) {
+  for (const h of ['Candidate', 'Stored / raw', 'Encode, MiB/s', 'Decode, MiB/s', 'Round trip']) {
     const th = el('th', '', h)
     th.scope = 'col'
     head.append(th)
@@ -125,11 +140,12 @@ function table(rows: BenchRow[], kind: Kind, scales: Scales): HTMLElement {
   const body = t.createTBody()
   for (const row of rows) {
     const tr = body.insertRow()
+    const identity = isIdentity(row)
     tr.append(
-      nameCell(row),
+      nameCell(row, lossy),
       sizeCell(row, kind, scales.size),
-      speedCell('Encode', encodeSpeed(row), kind, scales.encode),
-      speedCell('Decode', decodeSpeed(row), kind, scales.decode),
+      speedCell('Encode', encodeSpeed(row), kind, scales.encode, identity),
+      speedCell('Decode', decodeSpeed(row), kind, scales.decode, identity),
       roundTripCell(row),
     )
   }
@@ -137,7 +153,7 @@ function table(rows: BenchRow[], kind: Kind, scales: Scales): HTMLElement {
   return wrap
 }
 
-function group(kind: Kind, rows: BenchRow[], scales: Scales): HTMLElement {
+function group(kind: Kind, rows: BenchRow[], scales: Scales, lossy: Set<string>): HTMLElement {
   const box = el('div')
   const h = el('h3', 'group-title')
   const swatch = el('span', 'swatch')
@@ -146,26 +162,55 @@ function group(kind: Kind, rows: BenchRow[], scales: Scales): HTMLElement {
   const [title, note] =
     kind === 'lossless'
       ? ['Lossless', 'the decoded bytes should equal the input']
-      : ['Lossy', 'the decoded bytes differ by the recorded error']
-  h.append(swatch, title, el('small', '', note))
-  box.append(h, rows.length ? table(rows, kind, scales) : el('p', 'empty', 'No candidate in this group for this role.'))
+      : ['Lossy', 'the decoded bytes may differ by the recorded error']
+  h.append(swatch, `${title} `, el('small', '', note))
+  box.append(h, rows.length ? table(rows, kind, scales, lossy) : el('p', 'empty', 'No candidate in this group for this role.'))
   return box
 }
 
-export function renderReport(report: BenchReport): void {
-  const roles = $('roles')
-  roles.replaceChildren()
-  for (const g of groupByRole(report)) {
-    const rows = [...g.lossless, ...g.lossy]
-    const scales: Scales = {
-      size: Math.max(1, ...rows.map((r) => ratio(r) ?? 0)),
-      encode: speedMax(rows, encodeSpeed),
-      decode: speedMax(rows, decodeSpeed),
-    }
-    const section = el('section')
-    section.append(el('h2', '', `Role: ${g.role}`), group('lossless', g.lossless, scales), group('lossy', g.lossy, scales))
-    roles.append(section)
+function roleSection(g: RoleGroups, lossy: Set<string>): HTMLElement {
+  const rows = [...g.lossless, ...g.lossy]
+  const scales: Scales = {
+    size: Math.max(1, ...rows.map((r) => ratio(r) ?? 0)),
+    encode: chartScale(rows, encodeSpeed),
+    decode: chartScale(rows, decodeSpeed),
   }
+  const section = el('section')
+  section.append(el('h2', '', `Role: ${g.role}`), group('lossless', g.lossless, scales, lossy), group('lossy', g.lossy, scales, lossy))
+  return section
+}
+
+function tinyNote(tiny: RoleGroups[]): HTMLElement[] {
+  if (tiny.length === 0) return []
+  const list = tiny.map((g) => `${g.role} (${g.rawBytes} B)`).join(', ')
+  const note = el('p', 'notes-line', `Not charted, under ${fmtBytes(MIN_CHARTED_BYTES)} raw, too small for a percentage to mean anything: ${list}.`)
+  const bad = tiny.flatMap(problems)
+  return bad.length ? [note, el('p', 'error', `Problems in those roles: ${bad.join('; ')}.`)] : [note]
+}
+
+function environmentNote(e: BenchReport['environment']): string {
+  const load =
+    e.load_average_1m === null || e.cpu_count === null
+      ? 'The load average or the CPU count was not reported, so the load of the machine is unknown.'
+      : `The 1-minute load average before the run was ${e.load_average_1m.toFixed(2)} on ${e.cpu_count} CPUs. ` +
+        'The load average is the number of processes that were running or waiting to run, averaged over the last ' +
+        'minute. Below the CPU count, every process had a core. Above it, some waited, so timings come out slower ' +
+        'and less steady than on an idle machine.'
+  return `${load} Each timing is the best of ${e.repeats} repeats after ${e.warmup_passes} warm-up pass(es), on ${e.threads} thread(s).`
+}
+
+function cautionText(e: BenchReport['environment']): string {
+  return (
+    `Caution: the load average before this run, ${e.load_average_1m!.toFixed(2)}, was above the CPU count, ${e.cpu_count}. ` +
+    'The machine was busy, so the throughput numbers are slower and less steady than an idle machine would give. ' +
+    'Sizes and round-trip results do not depend on load.'
+  )
+}
+
+export function renderReport(report: BenchReport): void {
+  const lossy = lossyCandidates(report)
+  const { charted, tiny } = splitTiny(groupByRole(report))
+  $('roles').replaceChildren(...charted.map((g) => roleSection(g, lossy)), ...tinyNote(tiny))
   const e = report.environment
   const fields: [string, string][] = [
     ['jabara', e.jabara],
@@ -178,33 +223,63 @@ export function renderReport(report: BenchReport): void {
     ['Threads', String(e.threads)],
     ['Repeats', String(e.repeats)],
     ['Warm-up passes', String(e.warmup_passes)],
-    ['Chunk size', fmtMiB(e.chunk_size)],
+    ['Chunk size', fmtBytes(e.chunk_size)],
     ['numpy', e.numpy],
     ['zstandard', e.zstandard],
     ['Optional packages', Object.entries(e.optional_packages).map(([k, v]) => `${k} ${v}`).join(', ') || 'none loaded'],
   ]
   $('env').replaceChildren(...fields.flatMap(([k, v]) => [el('dt', '', k), el('dd', '', v)]))
+  $('env-note').textContent = environmentNote(e)
+  $('throughput-note').textContent =
+    `Throughput is in MiB per second of raw data. Each value is the best of ${e.repeats} repeats; the line under it runs from the slowest repeat to the best, and the dot marks the best. Each chart is scaled to the codecs of its role, not to raw/1.`
+  $('caution').hidden = !overloaded(e)
+  $('caution-text').textContent = overloaded(e) ? cautionText(e) : ''
+  $('environment').hidden = false
+}
+
+/** Remove everything a report put on the page, so that an error is never shown beside the previous report. */
+function clear(): void {
+  $('roles').replaceChildren()
+  $('env').replaceChildren()
+  $('env-note').textContent = ''
+  $('throughput-note').textContent = ''
+  $('environment').hidden = true
+  $('banner').hidden = true
+  $('banner-text').textContent = ''
+  $('caution').hidden = true
+  $('caution-text').textContent = ''
 }
 
 async function fetchJson(file: string): Promise<unknown> {
   const response = await fetch(DATA_DIR + file)
   if (!response.ok) throw new Error(`${file}: HTTP ${response.status}`)
-  return response.json()
-}
-
-async function show(entry: ManifestEntry): Promise<void> {
-  const err = $('error')
-  err.textContent = ''
   try {
-    renderReport(parseBench(await fetchJson(entry.file)))
-    $('banner').hidden = !entry.synthetic
-    $('banner-text').textContent = entry.synthetic ? `Synthetic data. ${entry.note}` : ''
+    return await response.json()
   } catch (e) {
-    err.textContent = e instanceof Error ? e.message : String(e)
+    throw new Error(`${file}: ${e instanceof Error ? e.message : String(e)}`)
   }
 }
 
-async function init(): Promise<void> {
+let latest = 0
+
+/** Load and show one report. A later call supersedes an earlier one that is still loading. */
+export async function show(entry: ManifestEntry): Promise<void> {
+  const mine = ++latest
+  $('error').textContent = ''
+  try {
+    const report = parseBench(await fetchJson(entry.file))
+    if (mine !== latest) return
+    renderReport(report)
+    $('banner').hidden = !entry.synthetic
+    $('banner-text').textContent = entry.synthetic ? `Synthetic data. ${entry.note}` : ''
+  } catch (e) {
+    if (mine !== latest) return
+    clear()
+    $('error').textContent = e instanceof Error ? e.message : String(e)
+  }
+}
+
+export async function init(): Promise<void> {
   try {
     const entries = parseManifest(await fetchJson('manifest.json'))
     const select = $<HTMLSelectElement>('report')
@@ -213,9 +288,7 @@ async function init(): Promise<void> {
     $('picker').hidden = entries.length < 2
     await show(entries[0])
   } catch (e) {
+    clear()
     $('error').textContent = e instanceof Error ? e.message : String(e)
   }
 }
-
-void init()
-
