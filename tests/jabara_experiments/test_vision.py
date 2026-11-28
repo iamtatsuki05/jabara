@@ -369,7 +369,8 @@ def test_the_lossy_weight_errors_are_also_recorded_over_the_trained_parameters_a
         params = [r for r in records if r.meta.name in names]
         assert len(params) == PARAMETER_TENSORS
         again = bench_compare(params, candidates_for(QUANTIZERS), threads=compared.config.threads)
-        parameter_error = {r.candidate: r.max_abs_err for r in again.rows}
+        parameter_error = {r.candidate: r.max_abs_err for r in again.rows if r.max_abs_err is not None}
+        assert len(parameter_error) == len(QUANTIZERS)
         assert ckpt.weight_parameters is not None and in_json["weight_parameters"]["tensors"] == PARAMETER_TENSORS
         assert ckpt.weight_parameters.elements == trained.parameters
         assert ckpt.weight_parameters.quant8 == parameter_error

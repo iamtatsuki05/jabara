@@ -62,7 +62,11 @@ CIFAR-10（訓練画像 50000 枚、32×32、10 クラス。Krizhevsky, "Learnin
 ### 再現性
 
 - CPU: 同じ設定の 2 回の実行は、同一の損失と同一のチェックポイントファイルを書く。テストが確かめる（`test_training_on_cpu_is_reproducible`）。
-- CUDA: LLM 段階と同じスイッチ（`torch.use_deterministic_algorithms`、`CUBLAS_WORKSPACE_CONFIG=:4096:8`、`cudnn.benchmark = False`、`cudnn.deterministic = True`、FP32 の行列積精度 `highest`）に加えて、`torch.backends.cudnn.conv.fp32_precision = "ieee"` を設定する。RTX 3090 では cuDNN の FP32 畳み込みの既定が TF32 で、`highest` はこれに効かない。そのままでは FP32 の実行にならない。`train.json` は `cudnn_conv_fp32_precision` と `expected_bit_reproducible` を記録する。同じ GPU モデル、ドライバ、ライブラリのバージョンなら、同一のファイルになると期待する。この期待も、これらのスイッチのもとで最初のステップを通ることも、GPU ではまだ確かめていない。論文の設定を CUDA で起動しておらず、執筆時に GPU は使えなかった。論文の数値がこれらに依存する前に、クラスタで確かめること。
+- CUDA: LLM 段階と同じスイッチ（`torch.use_deterministic_algorithms`、`CUBLAS_WORKSPACE_CONFIG=:4096:8`、`cudnn.benchmark = False`、`cudnn.deterministic = True`、FP32 の行列積精度 `highest`）に加えて、`torch.backends.cudnn.conv.fp32_precision = "ieee"` を設定する。RTX 3090 では cuDNN の FP32 畳み込みの既定が TF32 で、`highest` はこれに効かない。そのままでは FP32 の実行にならない。`train.json` は `cudnn_conv_fp32_precision` と `expected_bit_reproducible` を記録する。同じ GPU モデル、ドライバ、ライブラリのバージョンなら、同一のファイルになると期待する。この期待も、これらのスイッチのもとで最初のステップを通ることも、GPU ではまだ確かめていない。論文の設定を CUDA で起動しておらず、執筆時に GPU は使えなかった。論文の数値がこれらに依存する前に、クラスタで確かめること。GPU ノード（たとえば `srun --gres=gpu:1` の中）で次の 1 コマンドを実行すると、論文用の設定を新しい出力先で 10 ステップずつ 2 回起動し、2 回の損失とチェックポイントの SHA-256 が同じなら `identical` を表示する（最初のエラーで止まる。たとえば決定的アルゴリズムのもとで PyTorch が演算を拒否した場合である）。
+
+```bash
+for r in a b; do uv run python scripts/vision/train/run_vision_train.py config/vision/train/run_vision_train/resnet18_cifar10_sgd.json --steps=10 --saves=1 --out_dir=data/outputs/vision/cuda_check/$r || exit 1; done && uv run python -c "import json; r = [json.load(open(f'data/outputs/vision/cuda_check/{x}/train.json')) for x in 'ab']; f = lambda d: (d['loss'], [c['files'] for c in d['checkpoints']]); print('identical' if f(r[0]) == f(r[1]) else 'DIFFERENT', r[0]['loss'][:3])"
+```
 
 実行のスキップと、再実行前の `train.json` の削除は [`scripts/README_JA.md`](../README_JA.md) の規則に従う。run key には torchvision のバージョンも含まれる。
 
