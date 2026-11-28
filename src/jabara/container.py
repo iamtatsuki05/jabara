@@ -184,7 +184,7 @@ def _chunk_lengths(nbytes: int, chunk_size: int, itemsize: int) -> list[int]:
     return [min(step, nbytes - start) for start in range(0, nbytes, step)]
 
 
-def _max_abs_diff(a: memoryview, b: bytes | bytearray, dtype: str) -> float:
+def _max_abs_diff(a: memoryview, b: bytes | bytearray | memoryview, dtype: str) -> float:
     """The largest absolute difference. Equal items, and NaN against NaN, count 0; NaN against a number counts inf."""
     x, y = to_float64(a, dtype), to_float64(b, dtype)
     with np.errstate(invalid="ignore"):
@@ -252,13 +252,13 @@ def decode_chunks(
     ref_all: memoryview | None,
     pool: ThreadPoolExecutor | None,
     where: str,
-) -> list[bytes | bytearray]:
+) -> list[bytes | bytearray | memoryview]:
     """Decode `(payload, raw_length, crc32)` chunks and check each length and checksum. A codec with threads of its
     own decodes every chunk before the checks run on the pool, so the two never hold threads at the same time.
     """
     threaded, decode_pool = _threads_inside(codec, pool)
 
-    def decode(item: _DecodeItem) -> bytes | bytearray:
+    def decode(item: _DecodeItem) -> bytes | bytearray | memoryview:
         i, (lo, n), (payload, _, _) = item
         try:
             return threaded.decode(memoryview(payload), meta, n, ref_all[lo : lo + n] if ref_all is not None else None)
@@ -267,7 +267,7 @@ def decode_chunks(
         except Exception as e:
             raise ChecksumError(f"{where} chunk {i}: decode failed ({e})") from e
 
-    def check(item: _DecodeItem, out: bytes | bytearray) -> bytes | bytearray:
+    def check(item: _DecodeItem, out: bytes | bytearray | memoryview) -> bytes | bytearray | memoryview:
         i, (_, n), (_, _, crc) = item
         if len(out) != n or zlib.crc32(out) != crc:
             raise ChecksumError(f"{where} chunk {i}: checksum mismatch")

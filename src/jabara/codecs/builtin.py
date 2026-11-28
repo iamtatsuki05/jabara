@@ -99,10 +99,16 @@ class ByteGroupZstdCodec(Codec):
             raise ValueError(f"chunk of {len(data)} bytes is not a multiple of itemsize {size}")
         items = np.frombuffer(data, dtype=np.uint8).reshape(-1, size)
         planes = [_zstd_compress(items[:, i].tobytes(), self.params.level) for i in range(size)]
-        return struct.pack(f"<{size}Q", *(len(p) for p in planes)) + b"".join(planes)
+        # CPython copies a large join of bytes objects without holding the GIL; `header + b"".join(planes)` would copy
+        # the payload a second time, holding it, and pool threads would take turns at that copy.
+        return b"".join([struct.pack(f"<{size}Q", *(len(p) for p in planes)), *planes])
 
-    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
-        """Rebuild the chunk from its planes. Raises `ValueError` for a malformed payload."""
+    def decode(
+        self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None
+    ) -> bytes | memoryview:
+        """Rebuild the chunk from its planes, as a memoryview of a new array. Raises `ValueError` for a malformed
+        payload.
+        """
         size = meta.itemsize
         if size == 1:
             return ZstdCodec(self.params).decode(payload, meta, raw_length)
@@ -121,4 +127,6 @@ class ByteGroupZstdCodec(Codec):
             pos += n
         if pos != len(payload):
             raise ValueError("malformed bytegroup-zstd payload")
-        return out.tobytes()
+        # Not `out.tobytes()`: that copy holds the GIL and faults in a fresh block, so pool threads would take
+        # turns at it.
+        return out.reshape(-1).data

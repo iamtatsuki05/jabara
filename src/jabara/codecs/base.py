@@ -42,10 +42,11 @@ class Codec(ABC):
     @abstractmethod
     def decode(
         self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None
-    ) -> bytes | bytearray:
-        """Return the `raw_length` bytes that were encoded, as `bytes` or as a new `bytearray` that the caller then
-        owns, so a codec whose library returns a `bytearray` needs no copy. A lossless codec returns its input byte
-        for byte. A lossy codec returns the same bytes every time for the same payload.
+    ) -> bytes | bytearray | memoryview:
+        """Return the `raw_length` bytes that were encoded, as `bytes`, as a new `bytearray`, or as a memoryview of
+        unsigned bytes (format `B`, one dimension) over a new buffer, which the caller then owns. A codec whose
+        library returns a `bytearray`, or that builds its output in a numpy array, needs no copy. A lossless codec
+        returns its input byte for byte. A lossy codec returns the same bytes every time for the same payload.
         """
 
     def with_threads(self, threads: int) -> Codec | None:

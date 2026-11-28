@@ -236,7 +236,7 @@ def _encode(jobs: list[_Job], pool: ThreadPoolExecutor | None) -> list[list[byte
 
 def _decode(
     jobs: list[_Job], payloads: list[list[bytes]], crcs: list[list[int]], pool: ThreadPoolExecutor | None
-) -> list[list[bytes | bytearray]]:
+) -> list[list[bytes | bytearray | memoryview]]:
     return [
         decode_chunks(j.codec, j.record.meta, list(zip(p, j.lengths, c)), j.ref, pool, j.record.meta.name)
         for j, p, c in zip(jobs, payloads, crcs)
@@ -339,7 +339,7 @@ class _Run:
         if judge:
             self.judge(decoded)
 
-    def judge(self, decoded: list[list[bytes | bytearray]]) -> None:
+    def judge(self, decoded: list[list[bytes | bytearray | memoryview]]) -> None:
         outputs = [b"".join(parts) for parts in decoded]
         self.exact = all(out == j.data for out, j in zip(outputs, self.jobs))
         self.max_err = max(

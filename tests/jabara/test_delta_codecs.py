@@ -8,7 +8,7 @@ import tests.jabara.test_container  # noqa: F401  registers toy-nibble/1, a loss
 from jabara.codecs import get_codec
 from jabara.errors import MissingBaseError, UnknownCodecError, UnsupportedDtypeError
 from jabara.types import DTYPE_ITEMSIZE, TensorMeta
-from tests.jabara.test_lossless_codecs import payloads
+from tests.jabara.test_lossless_codecs import SLACK, payloads, traced_peak
 
 DELTA = ["xor-delta/1", "sub-delta/1"]
 
@@ -100,3 +100,22 @@ def test_inner_params_reach_the_inner_codec() -> None:
         memoryview(data), meta, memoryview(ref)
     )
     assert get_codec("zstd/1").decode(memoryview(low), meta, len(data)) == data
+
+
+@pytest.mark.parametrize("codec_id", DELTA)
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_delta_codecs_hold_one_difference_at_a_time(codec_id: str, dtype: str) -> None:
+    # Encode: the difference and what the inner codec holds, no copy of the difference. Decode: the inner codec's
+    # output and the restored chunk, no copy of the restored chunk. Bounds as in test_lossless_codecs.
+    size = DTYPE_ITEMSIZE[dtype]
+    rng = np.random.default_rng(9)
+    data = rng.integers(0, 256, (1 << 20) * size, dtype=np.uint8).tobytes()
+    ref = rng.integers(0, 256, len(data), dtype=np.uint8).tobytes()
+    meta = TensorMeta(name="t", dtype=dtype, shape=(1 << 20,))
+    codec = get_codec(codec_id)
+    n, plane = len(data), len(data) // size
+    payload, peak = traced_peak(lambda: codec.encode(memoryview(data), meta, memoryview(ref)))
+    assert peak <= n + 2 * plane + 2 * len(payload) + SLACK
+    out, peak = traced_peak(lambda: codec.decode(memoryview(payload), meta, n, memoryview(ref)))
+    assert out == data
+    assert peak <= 2 * n + 2 * plane + SLACK
