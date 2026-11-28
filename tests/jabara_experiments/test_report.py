@@ -6,6 +6,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+import os
 import re
 import shutil
 import statistics
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 import pytest
+from filelock import FileLock
 from pydantic import BaseModel, ValidationError
 
 from jabara_experiments.common import environment
@@ -125,15 +127,39 @@ def _committed(cls: type[M], stage: str, variant: str, /, **fields: Any) -> M:
     return cls.model_validate({**_json(_config(stage, variant)), **fields})
 
 
-@pytest.fixture(scope="module")
-def smoke(tiny_model: Path, text_file: Path, zstd_cli: str, tmp_path_factory: pytest.TempPathFactory) -> Smoke:
+@pytest.fixture(scope="session")
+def smoke(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Smoke:
+    """The smoke runs and their report, built once per test session. pytest-xdist workers share the parent of their
+    base temporary directories; the first worker to take the lock builds the runs there and the others wait for it.
+    Tests must not change these files: `copied` gives a test copies to break."""
+    base = tmp_path_factory.getbasetemp()
+    shared = base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
+    root = shared / "report-smoke"
+    config_file = root / "report.json"
+    with FileLock(str(shared / "report-smoke.lock")):
+        if not config_file.exists():  # written last, so a build that failed half way is built again
+            shutil.rmtree(root, ignore_errors=True)
+            _build_smoke(
+                root,
+                request.getfixturevalue("tiny_model"),
+                request.getfixturevalue("text_file"),
+                request.getfixturevalue("zstd_cli"),
+            )
+    raw = _json(config_file)
+    return Smoke(root, config_file, ReportConfig.model_validate(raw), _smoke_dirs(root))
+
+
+def _smoke_dirs(root: Path) -> dict[str, dict[str, Path]]:
+    return {v: {s: root / s / v for s in STAGES} for v in VARIANTS}
+
+
+def _build_smoke(root: Path, tiny_model: Path, text_file: Path, zstd_cli: str) -> None:
     """The committed smoke configs of the four stages, AdamW and Muon, with the Hub model and the downloaded text
-    replaced by local files and every output under a temporary directory; then the committed smoke report config,
-    with the same directories, through scripts/llm/report/run_report.py in a fresh process."""
-    root = tmp_path_factory.mktemp("report")
+    replaced by local files and every output under `root`; then the committed smoke report config, with the same
+    directories, through scripts/llm/report/run_report.py in a fresh process."""
     local = {"model": str(tiny_model), "revision": None, "dataset_path": text_file}
     local["dataset_sha256"] = sha256_file(text_file)
-    dirs = {v: {s: root / s / v for s in STAGES} for v in VARIANTS}
+    dirs = _smoke_dirs(root)
     with pytest.MonkeyPatch.context() as m:
         _clean_tree(m)
         _builtin_codecs(m)
@@ -149,10 +175,10 @@ def smoke(tiny_model: Path, text_file: Path, zstd_cli: str, tmp_path_factory: py
     raw = json.loads(_config("report", "smoke_cpu").read_text(encoding="utf-8"))
     raw["runs"] = [{s: str(p) for s, p in dirs[v].items()} for v in VARIANTS]
     raw["out_dir"] = str(root / "out")
-    config_file = root / "report.json"
-    config_file.write_text(json.dumps(raw), encoding="utf-8")
-    subprocess.run([sys.executable, "-I", "scripts/llm/report/run_report.py", str(config_file)], cwd=REPO, check=True)
-    return Smoke(root, config_file, ReportConfig.model_validate(raw), dirs)
+    building = root / "report.json.tmp"
+    building.write_text(json.dumps(raw), encoding="utf-8")
+    subprocess.run([sys.executable, "-I", "scripts/llm/report/run_report.py", str(building)], cwd=REPO, check=True)
+    building.rename(root / "report.json")
 
 
 # --- an independent recomputation from the raw JSON -------------------------------------------------------------
@@ -422,12 +448,16 @@ def test_the_site_data_are_the_measured_bench_reports(smoke: Smoke) -> None:
         assert BenchReport.model_validate_json(text).model_dump(mode="json") == section["report"]
 
 
-def test_the_report_is_the_same_when_run_again(smoke: Smoke) -> None:
-    before = written(smoke.config.out_dir)
-    subprocess.run(
-        [sys.executable, "-I", "scripts/llm/report/run_report.py", str(smoke.config_file)], cwd=REPO, check=True
-    )
-    assert written(smoke.config.out_dir) == before
+def test_the_report_is_the_same_when_run_again(smoke: Smoke, tmp_path: Path) -> None:
+    config_file = tmp_path / "report.json"
+    config_file.write_text(smoke.config.model_copy(update={"out_dir": tmp_path / "out"}).model_dump_json())
+    runs = []
+    for _ in range(2):
+        subprocess.run(
+            [sys.executable, "-I", "scripts/llm/report/run_report.py", str(config_file)], cwd=REPO, check=True
+        )
+        runs.append(written(tmp_path / "out"))
+    assert runs[0] == runs[1]
 
 
 # --- refusals ----------------------------------------------------------------------------------------------------
@@ -458,6 +488,30 @@ def edit(path: Path, change: Any) -> None:
     data = _json(path)
     change(data)
     path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def copy_train(copied: dict[str, dict[str, Path]], variant: str, tmp_path: Path) -> Path:
+    """The run's train directory, checkpoints included, copied to `tmp_path`, with its train.json and the copied
+    results of the later stages pointing at the copy. Returns the copy."""
+    target = tmp_path / "train" / variant
+    shutil.copytree(copied[variant]["train"], target)
+    edit(target / "train.json", lambda d: d["config"].update(out_dir=str(target)))
+    copied[variant]["train"] = target
+    repoint(copied, variant)
+    return target
+
+
+def repoint(copied: dict[str, dict[str, Path]], variant: str) -> None:
+    """After a test changed the run's copied train.json: the later stages read it as it is now."""
+    train = copied[variant]["train"] / "train.json"
+    data, sha = _json(train), sha256_file(train)
+
+    def change(result: Any) -> None:
+        result.update(train=data, train_sha256=sha)
+        result["config"].update(train_result=str(train))
+
+    for stage in STAGES[1:]:
+        edit(copied[variant][stage] / f"{stage}.json", change)
 
 
 def refused(cfg: ReportConfig, *patterns: str) -> None:
@@ -496,16 +550,17 @@ def test_a_stale_result_is_refused(smoke: Smoke, copied: dict[str, dict[str, Pat
     refused(config_for(smoke, copied, tmp_path), rf"{re.escape(str(path))}: stale, .*train\.json: SHA-256 differs")
 
 
-def test_a_checkpoint_changed_after_the_comparison_is_refused(smoke: Smoke, tmp_path: Path) -> None:
-    checkpoint = smoke.dirs["smoke_cpu"]["train"] / "step-000002" / "model.safetensors"
+def test_a_checkpoint_changed_after_the_comparison_is_refused(
+    smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path
+) -> None:
+    checkpoint = copy_train(copied, "smoke_cpu", tmp_path) / "step-000002" / "model.safetensors"
     original = checkpoint.read_bytes()
-    try:
-        checkpoint.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
-        cfg = smoke.config.model_copy(update={"out_dir": tmp_path / "out"})
-        compare = smoke.dirs["smoke_cpu"]["compare"] / "compare.json"
-        refused(cfg, rf"{re.escape(str(compare))}: stale, .*model\.safetensors: SHA-256 differs")
-    finally:
-        checkpoint.write_bytes(original)
+    checkpoint.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+    compare = copied["smoke_cpu"]["compare"] / "compare.json"
+    refused(
+        config_for(smoke, copied, tmp_path),
+        rf"{re.escape(str(compare))}: stale, .*model\.safetensors: SHA-256 differs",
+    )
 
 
 def test_a_result_from_a_dirty_tree_is_refused(
