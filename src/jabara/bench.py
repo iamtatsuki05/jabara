@@ -1,0 +1,397 @@
+"""Comparing codec assignments on the same tensors. See DESIGN.md, "Comparison".
+
+Every run is in memory: no file is read or written. A row's seconds are the codec's own encode and decode over the
+chunks, not the cost of a real save or load; `BenchRow` says exactly what they cover and what a real save or load
+adds. End-to-end save and load times belong to the experiment harness, which measures them on real files.
+
+No memory number is reported: a `tracemalloc` peak counts mostly the payloads held, misses the memory native code
+allocates, and grows with `threads`, so it does not compare codecs.
+
+Parallelism is across the chunks of one tensor; tensors run one after another, and with `threads=1` or a tensor
+of one chunk nothing runs in parallel. A row's thread scaling is the codec's own behaviour under a Python thread
+pool: a codec that holds the GIL while it works (`zipnn/1` does) gains nothing from `threads > 1`, even when its
+package has threads of its own that would.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+import subprocess
+import sys
+import time
+import warnings
+from collections import Counter, defaultdict
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext, suppress
+from importlib.metadata import version
+from typing import Literal, NamedTuple
+
+from pydantic import BaseModel, JsonValue, model_validator
+
+from jabara import __version__
+from jabara.assign import Assigner, CodecChoice, UniformAssigner
+from jabara.codecs import Codec, codec_ids, get_codec
+from jabara.container import (
+    CHUNK_SIZE,
+    _chunk_lengths,
+    _max_abs_diff,
+    _resolve,
+    _thread_count,
+    decode_chunks,
+    encode_chunks,
+    is_reference,
+    seal_chunks,
+)
+from jabara.errors import ChecksumError, MissingBaseError, MissingDependencyError
+from jabara.types import TensorMeta, TensorRecord, as_memoryview
+
+WARMUP_PASSES = 1
+WARMUP_BYTES = 1 << 16
+OPTIONAL_PACKAGES = ("torch", "zipnn")
+_PROBE = TensorMeta(name="probe", dtype="float32", shape=(1,))
+
+
+class CodecUse(BaseModel, frozen=True, extra="forbid"):
+    """A codec id and its full parameters, and how many tensors of a row it coded."""
+
+    codec_id: str
+    params: dict[str, JsonValue]
+    tensors: int
+
+
+class BenchEnvironment(BaseModel, frozen=True, extra="forbid"):
+    """Where and how the numbers were taken. `load_average_1m` is read once, before the first candidate runs.
+    `cpu_model` is the processor name the OS reports (`None` where it reports none). `optional_packages` holds the
+    versions of the optional packages a codec can load (`zipnn`, `torch`) that are loaded when the run ends.
+    """
+
+    jabara: str
+    python: str
+    platform: str
+    machine: str
+    cpu_model: str | None
+    cpu_count: int | None
+    load_average_1m: float | None
+    threads: int
+    repeats: int
+    warmup_passes: int
+    chunk_size: int
+    numpy: str
+    zstandard: str
+    optional_packages: dict[str, str]
+
+
+class BenchRow(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="constants"):
+    """One candidate on all tensors of one role.
+
+    `encode_seconds_all` holds each of `repeats` wall-clock runs (`time.perf_counter`), in run order, of
+    `Codec.encode` over every chunk of every tensor of the role on the container's thread pool, after
+    `warmup_passes` untimed passes; `encode_seconds` is the smallest. A run includes slicing the chunks and the
+    base reference and dispatching them to the pool, and nothing else. `decode_seconds_all` and `decode_seconds`
+    are the same for `Codec.decode` plus the length and CRC-32 check of each decoded chunk that `Archive.read`
+    also does. When any decode pass fails that check, `decode_error` holds the reader's message and both decode
+    fields are `None`, so a broken codec has no decode time to rank. Throughput is `raw_bytes / seconds`.
+
+    These seconds are the codec's share of a save or load, not its cost. A real save (`write_archive`) also
+    computes the CRC-32 of the input, decodes the whole base tensor first when `needs_base`, decodes every chunk
+    once more to check it when `check_decode`, and writes the file. A real load (`Archive.read`) also decodes the
+    whole base tensor first when `needs_base`, and reads the file. `needs_base` is true when a tensor of the row is
+    coded with a delta codec; `check_decode` is true when one is coded with a lossy codec, so it is `not lossless`.
+
+    `codecs` lists each distinct codec id and full parameters (defaults filled in, as an archive index records
+    them) that coded the role's tensors, with the number of tensors each coded. `stored_bytes` is the sum of chunk
+    payload lengths from one untimed encode pass, without the archive index and magic. `lossless` is the codecs'
+    own claim; `bit_exact` compares the decoded bytes with the input and is false when decoding failed.
+    `fallback_tensors` counts the tensors for which the candidate chose a delta codec but the base had no
+    reference, so they were coded with the choice's `fallback`.
+    """
+
+    candidate: str
+    role: str
+    codecs: list[CodecUse]
+    raw_bytes: int
+    stored_bytes: int
+    encode_seconds: float
+    encode_seconds_all: list[float]
+    decode_seconds: float | None
+    decode_seconds_all: list[float] | None
+    decode_error: str | None
+    lossless: bool
+    needs_base: bool
+    check_decode: bool
+    bit_exact: bool
+    max_abs_err: float | None
+    fallback_tensors: int
+
+    @model_validator(mode="after")
+    def _timings_agree(self) -> BenchRow:
+        failed = self.decode_error is not None
+        if failed != (self.decode_seconds is None) or failed != (self.decode_seconds_all is None):
+            raise ValueError("a row has decode_seconds exactly when it has no decode_error")
+        if not self.encode_seconds_all or self.encode_seconds != min(self.encode_seconds_all):
+            raise ValueError("encode_seconds must be the smallest of encode_seconds_all")
+        if self.decode_seconds_all is not None and (
+            not self.decode_seconds_all or self.decode_seconds != min(self.decode_seconds_all)
+        ):
+            raise ValueError("decode_seconds must be the smallest of decode_seconds_all")
+        if self.decode_error is not None and (self.bit_exact or self.max_abs_err is not None):
+            raise ValueError("a row whose decode failed is not bit_exact and has no max_abs_err")
+        if self.check_decode == self.lossless:
+            raise ValueError("the writer runs a check decode exactly when a codec of the row is lossy")
+        return self
+
+
+class BenchReport(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="constants"):
+    """The result of `compare`: the environment of the run and one row per candidate and role. `model_dump_json()`
+    writes the file that the results viewer reads.
+    """
+
+    bench: Literal[1]
+    environment: BenchEnvironment
+    rows: list[BenchRow]
+
+
+class _Job(NamedTuple):
+    record: TensorRecord
+    codec: Codec
+    data: memoryview
+    lengths: list[int]
+    ref: memoryview | None
+    fell_back: bool
+
+
+def _times(repeats: int, fn: Callable[[], object]) -> list[float]:
+    times = []
+    for _ in range(repeats):
+        start = time.perf_counter()
+        fn()
+        times.append(time.perf_counter() - start)
+    return times
+
+
+def _jobs(records: list[TensorRecord], assigner: Assigner, base: Mapping[str, TensorRecord] | None) -> list[_Job]:
+    jobs = []
+    for record in records:
+        meta = record.meta
+        data = as_memoryview(record.data)
+        if len(data) != meta.nbytes:
+            raise ValueError(f"tensor {meta.name!r}: got {len(data)} bytes, expected {meta.nbytes}")
+        other = base.get(meta.name) if base is not None else None
+        matches = other is not None and is_reference(other.meta, meta)
+        choice = assigner.choose(meta)
+        _, codec = _resolve(meta, choice, matches)
+        ref = as_memoryview(other.data) if codec.needs_ref and other is not None else None
+        fell_back = get_codec(choice.codec_id, choice.params).needs_ref and not codec.needs_ref
+        jobs.append(_Job(record, codec, data, _chunk_lengths(len(data), CHUNK_SIZE, meta.itemsize), ref, fell_back))
+    return jobs
+
+
+def _check_reference(name: str, jobs: list[_Job]) -> None:
+    fell_back = sum(j.fell_back for j in jobs)
+    if fell_back and fell_back == sum(j.fell_back or j.codec.needs_ref for j in jobs):
+        raise MissingBaseError(
+            f"candidate {name!r}: none of its {fell_back} delta tensors has a reference in the base "
+            "(same name, dtype, and shape), so every one would be measured with the fallback codec"
+        )
+
+
+def _encode(jobs: list[_Job], pool: ThreadPoolExecutor | None) -> list[list[bytes]]:
+    return [encode_chunks(j.codec, j.record.meta, j.data, j.lengths, j.ref, pool) for j in jobs]
+
+
+def _decode(
+    jobs: list[_Job], payloads: list[list[bytes]], crcs: list[list[int]], pool: ThreadPoolExecutor | None
+) -> list[list[bytes]]:
+    return [
+        decode_chunks(j.codec, j.record.meta, list(zip(p, j.lengths, c)), j.ref, pool, j.record.meta.name)
+        for j, p, c in zip(jobs, payloads, crcs)
+    ]
+
+
+def _seal(jobs: list[_Job], payloads: list[list[bytes]], pool: ThreadPoolExecutor | None) -> list[list[int]]:
+    return [
+        [crc for crc, _ in seal_chunks(j.codec, j.record.meta, j.data, j.lengths, p, j.ref, pool)]
+        for j, p in zip(jobs, payloads)
+    ]
+
+
+def _warm_up(jobs: list[_Job], pool: ThreadPoolExecutor | None, n_threads: int) -> None:
+    """Encode, seal, and decode a small slice once with each distinct codec, split over every pool thread, so that
+    no row pays for starting the pool's threads or for a codec's lazy imports (`zipnn/1` loads torch).
+    """
+    warm: dict[tuple[str, str], _Job] = {}
+    for j in jobs:
+        itemsize = j.record.meta.itemsize
+        n = min(len(j.data), WARMUP_BYTES) // itemsize * itemsize
+        key = (j.codec.id, _params_json(j.codec))
+        if n and key not in warm:
+            lengths = _chunk_lengths(n, n // n_threads, itemsize)
+            warm[key] = j._replace(data=j.data[:n], lengths=lengths, ref=j.ref[:n] if j.ref is not None else None)
+    for small in warm.values():
+        payloads = _encode([small], pool)
+        crcs = _seal([small], payloads, pool)
+        with suppress(ChecksumError):  # the candidate's own row reports a failed decode
+            _decode([small], payloads, crcs, pool)
+
+
+def _params_json(codec: Codec) -> str:
+    return json.dumps(codec.params.model_dump(mode="json"), sort_keys=True)
+
+
+def _cpu_model() -> str | None:
+    system = platform.system()
+    try:
+        if system == "Darwin":
+            out = subprocess.run(
+                ["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True, check=True
+            )
+            return out.stdout.strip() or None
+        if system == "Linux":
+            with open("/proc/cpuinfo", encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("model name"):
+                        return line.split(":", 1)[1].strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return None
+
+
+def _row(name: str, role: str, jobs: list[_Job], pool: ThreadPoolExecutor | None, repeats: int) -> BenchRow:
+    payloads = _encode(jobs, pool)
+    crcs = _seal(jobs, payloads, pool)
+    for _ in range(WARMUP_PASSES):
+        _encode(jobs, pool)
+    encode_times = _times(repeats, lambda: _encode(jobs, pool))
+
+    decoded: list[list[bytes]] = []
+
+    def decode() -> None:
+        nonlocal decoded
+        decoded = _decode(jobs, payloads, crcs, pool)
+
+    decode_times: list[float] | None = None
+    decode_error: str | None = None
+    try:
+        for _ in range(WARMUP_PASSES):
+            decode()
+        decode_times = _times(repeats, decode)
+    except ChecksumError as e:
+        decode_error = str(e)
+
+    exact = False
+    max_err: float | None = None
+    if decode_error is None:
+        outputs = [b"".join(parts) for parts in decoded]
+        exact = all(out == j.data for out, j in zip(outputs, jobs))
+        max_err = max((_max_abs_diff(j.data, out, j.record.meta.dtype) for out, j in zip(outputs, jobs)), default=0.0)
+    uses: Counter[tuple[str, str]] = Counter((j.codec.id, _params_json(j.codec)) for j in jobs)
+    return BenchRow(
+        candidate=name,
+        role=role,
+        codecs=[CodecUse(codec_id=i, params=json.loads(p), tensors=n) for (i, p), n in sorted(uses.items())],
+        raw_bytes=sum(len(j.data) for j in jobs),
+        stored_bytes=sum(len(c) for p in payloads for c in p),
+        encode_seconds=min(encode_times),
+        encode_seconds_all=encode_times,
+        decode_seconds=min(decode_times) if decode_times is not None else None,
+        decode_seconds_all=decode_times,
+        decode_error=decode_error,
+        lossless=all(j.codec.lossless for j in jobs),
+        needs_base=any(j.codec.needs_ref for j in jobs),
+        check_decode=not all(j.codec.lossless for j in jobs),
+        bit_exact=exact,
+        max_abs_err=max_err,
+        fallback_tensors=sum(j.fell_back for j in jobs),
+    )
+
+
+def candidates_for(names: Sequence[str] | None = None, *, with_base: bool = False) -> dict[str, Assigner]:
+    """Candidates keyed by codec id, each applied to float tensors with `UniformAssigner`.
+
+    Without `names`, every registered lossless codec that needs no ref, plus the delta codecs if `with_base`,
+    except a codec whose optional package is missing (its encode of one float32 value raises
+    `MissingDependencyError`): that one is skipped with a `UserWarning` naming it. Named codecs are used as given,
+    lossy ones included, and a missing package raises when `compare` runs them. A delta codec stores a tensor the
+    base lacks with `bytegroup-zstd/1`.
+    """
+    if names is not None:
+        chosen = list(names)
+    else:
+        chosen = []
+        for i in codec_ids():
+            codec = get_codec(i)
+            if not codec.lossless or (codec.needs_ref and not with_base):
+                continue
+            try:
+                codec.encode(memoryview(bytes(4)), _PROBE, memoryview(bytes(4)))
+            except MissingDependencyError as e:
+                warnings.warn(f"candidates_for skipped {i}: {e}", stacklevel=2)
+                continue
+            chosen.append(i)
+    fallback = CodecChoice(codec_id="bytegroup-zstd/1")
+    return {
+        i: UniformAssigner(CodecChoice(codec_id=i, fallback=fallback if get_codec(i).needs_ref else None))
+        for i in chosen
+    }
+
+
+def compare(
+    tensors: Sequence[TensorRecord],
+    candidates: Mapping[str, Assigner],
+    *,
+    base: Sequence[TensorRecord] | None = None,
+    threads: int | None = None,
+    repeats: int = 1,
+) -> BenchReport:
+    """Encode and decode `tensors` in memory with every candidate, one row per candidate and role.
+
+    Chunking, the thread pool, the delta reference slicing, and the decode checks are the container's own
+    functions (`encode_chunks`, `seal_chunks`, `decode_chunks`), so a row measures what `write_archive` and
+    `Archive.read` ask of the codec, without the file. See `BenchRow` for what the seconds include and exclude,
+    and `BenchEnvironment` for what is recorded about the run.
+    Before timing, each row does `WARMUP_PASSES` untimed passes. `bit_exact` and `max_abs_err` are
+    recomputed from the decoded bytes, never taken from a codec's claim. Lossy candidates run without any
+    opt-in; `base` holds the tensors that delta candidates refer to, and a delta tensor with no match in it
+    uses the choice's `fallback` or raises `MissingBaseError`. A candidate that chose a delta codec for some
+    tensors but found a reference for none of them raises `MissingBaseError` instead of reporting rows that
+    measure only its fallback.
+    """
+    if repeats < 1:
+        raise ValueError(f"repeats must be at least 1, got {repeats}")
+    n_threads = _thread_count(threads)
+    by_role: dict[str, list[TensorRecord]] = defaultdict(list)
+    for record in tensors:
+        by_role[record.meta.role].append(record)
+    base_by_name = {r.meta.name: r for r in base} if base is not None else None
+    load = os.getloadavg()[0] if hasattr(os, "getloadavg") else None
+    jobs = {
+        name: {role: _jobs(records, assigner, base_by_name) for role, records in by_role.items()}
+        for name, assigner in candidates.items()
+    }
+    for name, by_candidate_role in jobs.items():
+        _check_reference(name, [j for role_jobs in by_candidate_role.values() for j in role_jobs])
+    rows: list[BenchRow] = []
+    with ThreadPoolExecutor(n_threads) if n_threads > 1 else nullcontext() as pool:
+        _warm_up([j for c in jobs.values() for role_jobs in c.values() for j in role_jobs], pool, n_threads)
+        for name, by_candidate_role in jobs.items():
+            rows.extend(_row(name, role, role_jobs, pool, repeats) for role, role_jobs in by_candidate_role.items())
+    env = BenchEnvironment(
+        jabara=__version__,
+        python=platform.python_version(),
+        platform=platform.platform(),
+        machine=platform.machine(),
+        cpu_model=_cpu_model(),
+        cpu_count=os.cpu_count(),
+        load_average_1m=load,
+        threads=n_threads,
+        repeats=repeats,
+        warmup_passes=WARMUP_PASSES,
+        chunk_size=CHUNK_SIZE,
+        numpy=version("numpy"),
+        zstandard=version("zstandard"),
+        optional_packages={p: version(p) for p in OPTIONAL_PACKAGES if sys.modules.get(p) is not None},
+    )
+    return BenchReport(bench=1, environment=env, rows=rows)
