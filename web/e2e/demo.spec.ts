@@ -132,7 +132,7 @@ test('blocking the runtime download shows a message and a way to retry', async (
   await page.goto('/demo/')
   await page.getByRole('button', { name: 'Load the library' }).click()
   await expect(page.locator('#problem-title')).toContainText('Python runtime did not load')
-  await expect(page.getByRole('button', { name: 'Try again' }).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Try again' }).first()).toBeFocused()
 })
 
 /** A small float32 safetensors file whose tensors take the given names. */
@@ -191,4 +191,20 @@ test('a long file name does not widen the page', async ({ page }) => {
   expect(await wide()).toBe(0)
   await page.setViewportSize({ width: 1280, height: 800 })
   expect(await wide()).toBe(0)
+})
+
+test('keyboard focus stays on the controls and the end of a run is announced', async ({ page }) => {
+  const focused = () => page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName)
+  await page.goto('/demo/')
+  await page.getByRole('button', { name: 'Load the library' }).focus()
+  await page.keyboard.press('Enter')
+  expect(await focused()).toBe('load')
+  await expect(page.locator('#load-status')).toContainText('Ready.', { timeout: 150_000 })
+  await expect(page.getByLabel('Tiny GPT, step 100')).toBeFocused()
+  await page.getByRole('button', { name: 'Run the comparison' }).focus()
+  await page.keyboard.press('Enter')
+  expect(await focused()).toBe('run')
+  await expect(page.locator('#outcome')).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByRole('heading', { name: 'Results' })).toBeFocused()
+  await expect(page.getByRole('status').filter({ hasText: 'Done.' })).toHaveText('Done. The results are below.')
 })

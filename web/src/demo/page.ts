@@ -108,8 +108,18 @@ export async function init(): Promise<void> {
   })
 
   function dispatch(event: Event): void {
+    const before = state
     state = reduce(state, event)
     render()
+    moveFocus(before, state)
+  }
+
+  /** Put keyboard focus where the next step is when a load or a run ends, so that it never falls to the page body. */
+  function moveFocus(before: State, after: State): void {
+    if (after.kind === 'broken') $('problem-retry').focus()
+    else if (before.kind === 'broken' && after.kind === 'loading') $('load').focus()
+    else if (before.kind === 'loading' && after.kind === 'ready') document.querySelector<HTMLInputElement>('input[name=input]:checked')?.focus()
+    else if (before.kind === 'running' && after.kind === 'ready' && after.outcome) $('h-results').focus()
   }
 
   const chosenCodecs = () => [...document.querySelectorAll<HTMLInputElement>('#candidates input:checked:not(:disabled)')].map((i) => i.value)
@@ -223,7 +233,9 @@ export async function init(): Promise<void> {
     renderNotes()
     const load = $<HTMLButtonElement>('load')
     load.hidden = s.kind === 'broken' // the message below carries its own Try again button
-    load.disabled = s.kind !== 'idle'
+    // A pressed button stays focusable, marked aria-disabled, while its work runs, so that focus stays on it.
+    load.disabled = s.kind !== 'idle' && s.kind !== 'loading'
+    load.setAttribute('aria-disabled', String(s.kind === 'loading'))
     load.textContent = s.kind === 'idle' ? 'Load the library' : s.kind === 'loading' ? 'Loading…' : 'Library loaded'
     $('load-status').textContent =
       s.kind === 'loading'
@@ -231,9 +243,18 @@ export async function init(): Promise<void> {
         : s.kind === 'ready' || s.kind === 'running'
           ? `Ready. Loading took ${s.loadSeconds.toFixed(1)} s on this device.`
           : ''
-    $('run-status').textContent = s.kind === 'running' ? `Running ${s.codec || '…'} (${Math.min(s.done + 1, s.total)} of ${s.total})` : ''
+    $('run-status').textContent =
+      s.kind === 'running'
+        ? `Running ${s.codec || '…'} (${Math.min(s.done + 1, s.total)} of ${s.total})`
+        : s.kind === 'ready' && s.outcome
+          ? 'Done. The results are below.'
+          : s.kind === 'ready' && s.error
+            ? 'The comparison did not finish. The message is below.'
+            : ''
     problemOf(s.kind === 'broken' ? s.error : s.kind === 'ready' ? s.error : null, s.kind === 'broken')
-    $<HTMLButtonElement>('run').disabled = !canRun()
+    const run = $<HTMLButtonElement>('run')
+    run.disabled = s.kind !== 'running' && !canRun()
+    run.setAttribute('aria-disabled', String(s.kind === 'running'))
     document.querySelectorAll<HTMLInputElement>('input[name=input], #file').forEach((i) => (i.disabled = s.kind === 'running'))
     const outcome = s.kind === 'ready' ? s.outcome : null
     $('outcome').hidden = outcome === null
@@ -275,6 +296,7 @@ export async function init(): Promise<void> {
   }
 
   $('load').onclick = () => {
+    if (state.kind !== 'idle' && state.kind !== 'broken') return
     dispatch({ type: 'load' })
     runtime.load(here)
   }
