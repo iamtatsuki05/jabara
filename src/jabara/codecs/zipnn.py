@@ -23,7 +23,11 @@ def _zipnn(dtype: str) -> Any:
 
 @register_codec
 class ZipNNCodec(Codec):
-    """Lossless. Handles float16, bfloat16 and float32; any other dtype raises `UnsupportedDtypeError`."""
+    """Lossless. Handles float16, bfloat16 and float32; any other dtype raises `UnsupportedDtypeError`.
+
+    The third-party `zipnn` package is imported on first use. It imports torch, so the first call loads torch into
+    the process, and torch's `torch.jit.script` `FutureWarning` comes from that import.
+    """
 
     id = "zipnn/1"
     lossless = True

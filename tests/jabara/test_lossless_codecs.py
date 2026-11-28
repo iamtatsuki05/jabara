@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -92,3 +93,14 @@ def test_zipnn_in_a_threaded_multi_chunk_archive(tmp_path: Path) -> None:
     )
     with Archive.open(tmp_path / "z.jbr") as ar:
         assert [ar.read(r.meta.name, threads=4) for r in recs] == [bytes(r.data) for r in recs]
+
+
+def test_importing_jabara_and_codecs_does_not_import_zipnn_or_torch() -> None:
+    # A subprocess, because this test session has probably imported both already.
+    code = (
+        "import sys, jabara, jabara.codecs\n"
+        "loaded = sorted(m for m in ('zipnn', 'torch') if m in sys.modules)\n"
+        "assert not loaded, loaded\n"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
