@@ -1,8 +1,16 @@
 # Opt in to a lossy codec and read the recorded error
 
-This guide shows how to store some tensors with a lossy codec, how to find the error that the archive records, and what `verify` tells you about a lossy tensor. It assumes that you can pick codecs per role (see {doc}`choose-codecs`). The examples use the checkpoint from the {doc}`../getting-started/tutorial`.
+This guide shows how to store some tensors with a lossy codec, how to find the error that the archive records, and what `verify` tells you about a lossy tensor. It assumes that you can pick codecs per role (see {doc}`choose-codecs`).
 
 Jabara is lossless unless you ask. A lossy codec (`quant8-linear/1` or `quant8-log/1`) stores a float tensor as 8-bit codes, so the restored tensor is close to the saved one but not equal to it. Because a resumed run then starts from different optimizer state, it is not a bit-exact continuation of the run that saved it.
+
+## Before you start
+
+This guide works on its own, in an empty directory. Save [make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) there, as in the {doc}`../getting-started/tutorial`, and run it. It writes `checkpoint-1000/`, the checkpoint that the examples use, and needs the `torch` extra and `safetensors`, as in the tutorial.
+
+```console
+$ python make_checkpoint.py
+```
 
 ## Opt in with `allow_lossy`
 
@@ -28,10 +36,10 @@ assigner = RoleAssigner(
     {"adam_m": CodecChoice(codec_id="quant8-linear/1"), "adam_v": CodecChoice(codec_id="quant8-log/1")}
 )
 try:
-    save_state(state, "optimizer.jbr", assign=assigner)
+    save_state(state, "lossy.jbr", assign=assigner)
 except LossyNotAllowedError as error:
     print(error)
-print(os.path.exists("optimizer.jbr"))
+print(os.path.exists("lossy.jbr"))
 ```
 
 ```{testoutput}
@@ -42,7 +50,7 @@ False
 Pass `allow_lossy=True` to confirm the choice. Every tensor that no lossy codec codes stays lossless. Here the `step` tensors keep `bytegroup-zstd/1`:
 
 ```{testcode}
-save_state(state, "optimizer.jbr", assign=assigner, allow_lossy=True)
+save_state(state, "lossy.jbr", assign=assigner, allow_lossy=True)
 ```
 
 The same opt-in exists in the other entry points:
@@ -70,8 +78,8 @@ The writer decodes each lossy chunk once, compares it with the input, and stores
 from jabara.container import Archive
 from jabara.torch import load_state
 
-restored = load_state("optimizer.jbr")
-with Archive.open("optimizer.jbr") as archive:
+restored = load_state("lossy.jbr")
+with Archive.open("lossy.jbr") as archive:
     for stat in archive.stats()[:3]:
         print(stat.meta.name, stat.codec, stat.lossless, stat.max_abs_err is None)
     stat = archive.stats()[1]
@@ -94,6 +102,6 @@ The last line shows that `max_abs_err` is the measured difference between the sa
 For a lossy tensor, the checksum of each chunk is the CRC-32 of the decoded bytes, not of the original bytes. `Archive.verify()` and `jabara verify` decode every chunk and check that checksum. A pass tells you that the archive is intact and decodes to the values that the writer measured. It does not tell you how close those values are to the original, because the archive does not hold the original. The recorded `max_abs_err` answers that question.
 
 ```{testcode}
-with Archive.open("optimizer.jbr") as archive:
+with Archive.open("lossy.jbr") as archive:
     archive.verify()
 ```

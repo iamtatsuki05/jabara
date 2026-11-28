@@ -1,19 +1,26 @@
 # Store a checkpoint as a difference against a base
 
-This guide shows how to store a checkpoint as the difference from an earlier one, and what happens when the earlier one is missing or is not the one the archive was written against. It assumes that you have two checkpoints of one run and know `jabara compress` and `jabara decompress` (see the {doc}`../getting-started/tutorial`).
+This guide shows how to store a checkpoint as the difference from an earlier one, and what happens when the earlier one is missing or is not the one the archive was written against. It assumes that you know `jabara compress` and `jabara decompress` (see the {doc}`../getting-started/tutorial`).
 
 A delta codec codes each chunk of a float tensor against the same chunk of the tensor with the same name in the base checkpoint. The default is `xor-delta/1`, which XORs the bytes of the two chunks and then codes the result with `bytegroup-zstd/1`. The restore is exact. The base is a full archive, never another delta archive.
 
+## Before you start
+
+This guide works on its own, in an empty directory. Save [make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) there, as in the {doc}`../getting-started/tutorial`, and run it. It writes `checkpoint-1000/`, the checkpoint that the examples use, and needs the `torch` extra and `safetensors`, as in the tutorial.
+
+```console
+$ python make_checkpoint.py
+```
+
 ## Make a second checkpoint
 
-The tutorial wrote `checkpoint-1000`. This script trains three more AdamW steps from it and writes `checkpoint-1100` with the same file names (`docs/_snippets/make_next_checkpoint.py` in the clone, or [on GitHub](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_next_checkpoint.py)):
+Save this script as `make_next_checkpoint.py` (`docs/_snippets/make_next_checkpoint.py` in the clone, or [on GitHub](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_next_checkpoint.py)). It trains three more AdamW steps from `checkpoint-1000` and writes `checkpoint-1100` with the same file names:
 
 ```{literalinclude} ../_snippets/make_next_checkpoint.py
 :language: python
 ```
 
 ```console
-$ python make_checkpoint.py
 $ python make_next_checkpoint.py
 ```
 

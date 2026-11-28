@@ -1,8 +1,16 @@
 # Choose codecs per role
 
-This guide shows how to give the weights and each kind of optimizer state their own codec. It assumes that you know what a role is (see {doc}`../explanation/tensor-roles`) and that you have a checkpoint to try it on. The examples use the checkpoint from the {doc}`../getting-started/tutorial`.
+This guide shows how to give the weights and each kind of optimizer state their own codec. It assumes that you know what a role is (see {doc}`../explanation/tensor-roles`) and that you have a checkpoint to try it on.
 
 An assigner picks a `CodecChoice` for every tensor from its `TensorMeta`, which includes the tensor's role. Pass the assigner as `assign=` to `save_state`, `write_archive`, `compress_file`, `compress_dir`, `jabara.hf.attach`, or `JabaraCheckpointIO`. With no assigner, Jabara uses `DefaultAssigner`: `bytegroup-zstd/1` for float dtypes and `zstd/1` for everything else.
+
+## Before you start
+
+This guide works on its own, in an empty directory. Save [make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) there, as in the {doc}`../getting-started/tutorial`, and run it. It writes `checkpoint-1000/`, the checkpoint that the examples use, and needs the `torch` extra and `safetensors`, as in the tutorial.
+
+```console
+$ python make_checkpoint.py
+```
 
 ## Pick codecs with `RoleAssigner`
 

@@ -72,7 +72,8 @@ The Sphinx build runs the generator when it starts, so the site always shows the
 ## How the examples are tested
 
 - Python examples on pages are `{testcode}` blocks with `{testoutput}`, which the doctest build runs, or `literalinclude` of a file under `docs/_snippets/` or `examples/`. `tests/docs/test_pages.py` fails on a plain `python` block.
-- Shell examples are `console` blocks. `tests/docs/test_pages.py` runs every `$` line of a page, in order, in a temporary directory that holds `checkpoint-1000/` from `_snippets/make_checkpoint.py`, requires exit status 0, and compares what the command writes to standard output with the lines shown after it. Standard error is not compared.
+- Shell examples are `console` blocks. `tests/docs/test_pages.py` runs every `$` line of a page, in order, in an empty temporary directory, requires exit status 0, and compares what the command writes to standard output with the lines shown after it. Standard error is not compared.
+  - The directory holds only the `_snippets/` scripts that the page includes or links. A guide that uses `checkpoint-1000/` says so and runs `python make_checkpoint.py` first. The top-level `README.md` is the exception: it starts with that checkpoint, because it works on one that the reader has.
   - The number of lines must equal the number shown, so a command shown with no output lines must print nothing. `...` in a shown line matches any text within that line.
   - A shown output of one line that starts with `{` is JSON. The command must print exactly one line, which parses as a JSON object with the same top-level keys in the same order. `...` stands for a value that varies, and any other shown value must equal the printed one.
   - For `jabara bench`, the lines of a `zipnn/1` row are dropped before the comparison, because that row exists only where the optional package is installed.

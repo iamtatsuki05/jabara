@@ -161,12 +161,21 @@ def _run(command: str, cwd: Path) -> str:
     return result.stdout
 
 
+def page_scripts(page: Path) -> list[Path]:
+    """The snippet scripts that a page shows or links, which a reader saves next to the checkpoint."""
+    text = page.read_text(encoding="utf-8")
+    return [SNIPPETS / n for n in sorted(set(re.findall(r"_snippets/(\w+\.py)", text))) if (SNIPPETS / n).is_file()]
+
+
 @pytest.mark.parametrize("page", [p for p in USER_PAGES if commands(p)], ids=name)
 def test_console_blocks_run(page: Path, tmp_path: Path) -> None:
-    for script in SNIPPETS.glob("*.py"):
+    # The stated start is an empty directory with the scripts that the page itself shows or links. The top-level
+    # README works on a checkpoint that the reader has, so only it starts with one.
+    for script in page_scripts(page):
         shutil.copy(script, tmp_path)
     steps = [(c, out) for c, out in commands(page) if not c.startswith(NOT_RUN)]
-    if "python make_checkpoint.py" not in [c for c, _ in steps]:
+    if page == ROOT / "README.md":
+        shutil.copy(SNIPPETS / "make_checkpoint.py", tmp_path)
         _run("python make_checkpoint.py", tmp_path)
     for command, shown in steps:
         actual = _run(command, tmp_path).splitlines()
@@ -176,6 +185,22 @@ def test_console_blocks_run(page: Path, tmp_path: Path) -> None:
         assert output_matches(shown, actual), (
             f"{name(page)}: {command!r} printed\n" + "\n".join(actual) + "\nwhich does not match\n" + "\n".join(shown)
         )
+
+
+@pytest.mark.parametrize(
+    "page", [p for p in USER_PAGES[1:] if "make_checkpoint.py" in p.read_text(encoding="utf-8")], ids=name
+)
+def test_a_page_that_uses_the_checkpoint_says_how_to_start(page: Path) -> None:
+    # Every example of such a page runs from an empty directory, so the page has to tell the reader to create the
+    # checkpoint there: with a link to the script and the command that runs it.
+    text = page.read_text(encoding="utf-8")
+    assert "empty directory" in text, f"{name(page)} does not name its starting state"
+    assert (
+        "[make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py)"
+        in text
+        or ("{literalinclude} ../_snippets/make_checkpoint.py" in text)
+    )
+    assert "python make_checkpoint.py" in [c for c, _ in commands(page)]
 
 
 def test_api_page_lists_every_public_module() -> None:

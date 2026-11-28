@@ -1,12 +1,20 @@
 # Export weights to a standard safetensors file
 
-This guide shows how to turn the weights in a Jabara archive back into a safetensors file that any tool can load, without restoring the whole checkpoint. It assumes that you have an archive (see the {doc}`../getting-started/tutorial`).
+This guide shows how to turn the weights in a Jabara archive back into a safetensors file that any tool can load, without restoring the whole checkpoint. The examples use a small checkpoint that a script writes.
 
 `jabara export-weights ARCHIVE OUT` and `jabara.files.export_weights(archive_path, out)` write the tensors with the role `weight`. The command refuses an `OUT` that exists: it prints `jabara: OUT: already exists` and exits with status 1. `export_weights` replaces an existing `out` file without an error.
 
+## Before you start
+
+This guide works on its own, in an empty directory. Save [make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) there, as in the {doc}`../getting-started/tutorial`, and run it. It writes `checkpoint-1000/`, the checkpoint that the examples use, and needs the `torch` extra and `safetensors`, as in the tutorial.
+
+```console
+$ python make_checkpoint.py
+```
+
 ## Export an archive of a safetensors file
 
-Every tensor of an archive made from a `*.safetensors` file has the role `weight`, and the archive keeps the file's header. The output is the original file, byte for byte. The archive stays where it is:
+Every tensor of an archive made from a `*.safetensors` file has the role `weight`, and the archive keeps the file's header. The output is the original file, byte for byte. The archive stays where it is. Skip the first command if `checkpoint-1000/model.safetensors.jbr` exists already, because `jabara compress` refuses a directory that holds both a file and its archive:
 
 ```console
 $ jabara compress checkpoint-1000/model.safetensors --keep

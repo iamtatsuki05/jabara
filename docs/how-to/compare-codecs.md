@@ -1,8 +1,16 @@
 # Compare codecs on your own checkpoint
 
-This guide shows how to run codecs on your own tensors with `jabara bench` and `jabara.bench.compare`, and how to read the report. It assumes that you have a checkpoint, such as the one from the {doc}`../getting-started/tutorial`.
+This guide shows how to run codecs on your own tensors with `jabara bench` and `jabara.bench.compare`, and how to read the report. The examples use a small checkpoint that a script writes.
 
 A comparison runs every candidate codec on the same tensors, with the same chunking and the same thread pool, in memory. It writes no archive and no file. A report has one row for each candidate and role.
+
+## Before you start
+
+This guide works on its own, in an empty directory. Save [make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) there, as in the {doc}`../getting-started/tutorial`, and run it. It writes `checkpoint-1000/`, the checkpoint that the examples use, and needs the `torch` extra and `safetensors`, as in the tutorial.
+
+```console
+$ python make_checkpoint.py
+```
 
 ## Run it from the command line
 
