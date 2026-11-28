@@ -56,6 +56,7 @@ dev = [
     "accelerate>=1.0",
     "lightning>=2.4",
     "zipnn>=0.5,<0.6",
+    "filelock>=3.12",
 ]
 docs = ["sphinx>=8.1", "furo>=2024.8", "myst-parser>=4.0"]
 # scripts/integrations/transformers/run_clm.py imports datasets and evaluate at the top; scikit-learn, sentencepiece and

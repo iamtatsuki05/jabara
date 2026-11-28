@@ -1,0 +1,10 @@
+{
+  "train_result": "data/outputs/llm/train/smoke_cpu_muon/train.json",
+  "out_dir": "data/outputs/llm/overhead/smoke_cpu_muon",
+  "work_dir": "data/outputs/llm/overhead/smoke_cpu_muon/work",
+  "train_steps": 2,
+  "saves": 2,
+  "loads": 2,
+  "threads": 2,
+  "page_cache": ["warm"]
+}

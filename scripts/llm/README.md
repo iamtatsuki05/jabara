@@ -2,25 +2,36 @@
 
 English / [日本語](README_JA.md)
 
-Four stages. `train/run_train.py` fine-tunes a causal LM and saves checkpoints. The other three read its
-`train.json`: `compare/run_compare.py` runs every codec on those checkpoints, `resume/run_resume.py` resumes the run
-from Jabara archives and from the original checkpoint, and `overhead/run_overhead.py` times a `Trainer`'s checkpoint
-save and load with and without Jabara. Each script reads one JSON config, writes one JSON result file, and does
-nothing when that file already records the same run key. Run them from the repository root.
+Five stages. `train/run_train.py` fine-tunes a causal LM and saves checkpoints. Three read its `train.json`:
+`compare/run_compare.py` runs every codec on those checkpoints, `resume/run_resume.py` resumes the run from Jabara
+archives and from the original checkpoint, and `overhead/run_overhead.py` times a `Trainer`'s checkpoint save and load
+with and without Jabara. Each of these four reads one JSON config, writes one JSON result file, and does nothing when
+that file already records the same run key. `report/run_report.py` reads the result files of several runs and writes
+every number the paper prints. Run them from the repository root.
 
 Configs, under `config/llm/<stage>/<script>/`:
 
 | variant | device | what it is |
 |---|---|---|
-| `smoke_cpu` | CPU | a randomly initialised two-layer model with SmolLM2's tokenizer, 6 steps, 3 checkpoints; the four stages take about a minute |
+| `smoke_cpu`, `smoke_cpu_muon` | CPU | a randomly initialised two-layer model with SmolLM2's tokenizer, AdamW or Muon, 6 steps, 3 checkpoints; the four stages take about a minute per optimizer |
 | `smollm2_135m_adamw`, `smollm2_135m_muon` | CUDA | the paper's runs, on one GPU of the lab cluster (RTX 3090) |
 
+The report has one config per run list: `smoke_cpu` (both smoke runs) and `smollm2_135m` (both paper runs).
+
 ```bash
-uv run python scripts/llm/train/run_train.py config/llm/train/run_train/smoke_cpu.json
-uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/smoke_cpu.json
-uv run python scripts/llm/resume/run_resume.py config/llm/resume/run_resume/smoke_cpu.json
-uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overhead/smoke_cpu.json
+for v in smoke_cpu smoke_cpu_muon; do
+  uv run python scripts/llm/train/run_train.py config/llm/train/run_train/$v.json
+  uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/$v.json
+  uv run python scripts/llm/resume/run_resume.py config/llm/resume/run_resume/$v.json
+  uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overhead/$v.json
+done
+uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smoke_cpu.json
 ```
+
+A chain whose numbers go into the paper runs at one commit, on a clean tree, into empty output directories. The
+report refuses results of different commits, and the commit is not part of a stage's run key: a stage whose result
+file exists does not run again at a newer commit, so its result keeps the old commit. Delete the output directories
+(or choose new ones) before you run a paper chain again at another commit.
 
 ## train/run_train.py
 
@@ -318,3 +329,238 @@ documentation names it). Home and project directories are usually NFS or Lustre.
 `findmnt -T <dir>`) on the compute node: the type should be a local file system such as `ext4` or `xfs` on a local
 device, not `nfs`, `lustre`, `tmpfs`, or `fuse.*`. A `tmpfs` directory is refused by the residency check, since its
 pages cannot be dropped. The smoke config writes under `data/outputs/` and measures `warm` only.
+
+## report/run_report.py
+
+```bash
+uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smollm2_135m.json
+```
+
+Run it after the four stages of every run its config lists. It measures nothing: it validates the result files,
+computes every number the paper prints from them, and writes them with the result fields each one comes from. The
+config:
+
+- `runs`: per training run, the directories of its `train.json`, `compare.json`, `resume.json`, and `overhead.json`.
+  The first run's model is the primary model; every model needs one AdamW run and one Muon run.
+- `quant_resume_codec`: the quantizer the paper's lossy resume sentence names. Both quantizers are reported.
+- `page_cache`: the page cache states every `overhead.json` must hold load samples of, no more and no fewer.
+  It must list `warm`. `["warm", "cold"]` for the paper; `["warm"]` for the smoke runs, which cannot drop pages off
+  Linux.
+- `out_dir`: where the files go.
+
+It writes, under `out_dir`:
+
+| file | what it holds |
+|---|---|
+| `generated/numbers.tex` | `\jbrset{<key>}{<value>}` for each key the paper cites (`in_paper`), the 30 keys of the paper's `NUMBERS-NEEDED.md` |
+| `generated/numbers-ja.tex` | the paper keys whose value is an English phrase (`setup-models`, `setup-optimizers`, `setup-dtypes`, `setup-cpu`), with the same key names and Japanese values computed from the same data: phrases in Japanese, model, optimizer, dtype, and CPU names as they are |
+| `generated/numbers-extra.tex` | the same as `numbers.tex` for every other key |
+| `generated/table-lossless.tex`, `generated/table-lossy.tex` | the body rows of Tables 2 and 3: no rules, one row per line ending in `\\` |
+| `numbers.json` | every key and every table cell with its printed value, its unrounded `number`, unit, format, definition, `formula`, and `fields` (each result file and field it reads); the config, with the run directories relative to the output directory; every result file read, with its SHA-256, commit, device, start time, and the committed config file its config equals (`config_file`) |
+| `summary.md` | the runs, the keys, the tables, and the sources, as Markdown tables for a reader |
+| `site/data/` | every `BenchReport` of every `compare.json`, unchanged, one file per run, checkpoint, and section, and a `manifest.json` that lists each with `synthetic: false` and a note that says it was measured, on which CPU, with how many threads and repeats, from which run and commit; no path (see below) |
+
+Every value is computed exactly, from the integers of the result files and the exact fractions of their floats, and
+rounded once, by `format_value`: one decimal place half up for percentages, GB, and seconds; a whole number with
+thousands separators for MB/s; two significant digits as `$3.1{\times}10^{-4}$` for losses and errors, or `0` for
+exactly zero; counts exactly, with thousands separators, which the paper's checker accepts (it reads only the key
+names, the `&`, and the `\\`). A diverged lossy resume prints `diverged at step N, after differing by at most X`,
+never a bare number, and its `number` in `numbers.json` is `null`. NaN or infinity stops the report.
+
+A value that is not zero is never printed as zero. When one decimal place or a whole number would print it as `0.0`
+or `0`, it is printed with two significant digits, half up, instead: 0.0432 s prints as `0.043`, and 0.4 MB/s as
+`0.40`. Its entry in `numbers.json` then has `two_significant_digits: true`. Exactly zero still prints as `0.0` or
+`0`. Table cells follow the same rule: every column of Tables 2 and 3 is a plain right-aligned `r` column, so a cell
+such as `0.043` typesets as written. Losses and errors (`sci2`) never round a non-zero value to zero, so they need no
+such rule.
+
+The report owns `out_dir`. It writes every file into a new directory beside `out_dir` and, once all are written,
+puts that directory in the place of `out_dir`, so `out_dir` holds exactly the files of this report. When it refuses,
+it removes `out_dir` (the result files stay), so the copy steps below cannot pick up the numbers of an earlier report.
+It refuses to touch an `out_dir` that is a symbolic link, or that exists and is neither empty nor a report's output: a
+report's `numbers.json` and nothing but `numbers.json`, `summary.md`, `generated/`, and `site/`.
+
+The report writes nothing, removes `out_dir`, and exits with an error that names each file and the reason when:
+
+- a result file is missing, or its stage left `<stage>.failed.json`;
+- a result file does not validate, or a file it covers (`train.json`, a checkpoint file) changed since it was written;
+- the stage's own `failures()` finds anything in it, such as a NaN loss of a lossless resume;
+- it was measured on a dirty tree (`environment.git_dirty`);
+- the results do not all record one commit (`environment.git_commit` of all four stages of every run), or the
+  repository does not have that commit. The message names each commit and its files, and says how to proceed: run
+  every stage of every run at one commit into empty output directories. `setup-commit` is that commit, and the
+  `loc-*` keys come from `examples/extend/README.md` as that commit holds it (`git show <commit>:<path>`), not from
+  the working tree;
+- a result's config, as it records it, equals no config file committed at that commit under
+  `config/llm/<stage>/run_<stage>/`, compared as validated configs, not as file bytes. A run made with command-line
+  overrides or with an uncommitted config file is such a run. The message names the run, the closest committed file,
+  and each field that differs. The report validates the committed configs as the stages do, so for the paper's
+  overhead configs it needs `JABARA_LOCAL_SCRATCH` set to the value the overhead stage had;
+- a stage read another `train.json` than the run's, or the resume stage ran other codecs than `quant8-linear/1` and
+  `quant8-log/1` on other roles than `adam_m` and `adam_v` (and `momentum` for Muon);
+- a model lacks its AdamW or Muon run, two runs share a directory name, or two models share a name;
+- an `overhead.json` holds load samples of other page cache states than `page_cache`;
+- the comparisons differ in thread count (`attach`'s in the overhead stage included), repeats, or CPU model or count,
+  so their seconds cannot be summed into one table;
+- the overhead results differ in CPU model or count, device, or file system. They need not match the comparisons:
+  the overhead stage runs on the machine of the training device, a GPU node for the paper;
+- the delta intervals differ, the candidates of a section disagree on a role's raw bytes, a row a cell needs is
+  missing, a delta row coded a tensor without a base, a decode failed, a lossless resume diverged, or two codecs tie
+  for `ratio-whole-best-codec`.
+
+No option skips a check. The smoke config, `config/llm/report/run_report/smoke_cpu.json`, lists the smoke runs of
+both optimizers. The tests run it on the output of the four smoke stages, which they run with a local model and text
+in place of the Hub model and the download. The tests therefore count the configs they ran with as committed, and a
+test of the script itself checks that it refuses those runs.
+
+### Keys and cells
+
+`src/jabara_experiments/llm/report_spec.json` is the specification: the paper's `NUMBERS-NEEDED.md`, which lives
+outside this repository, as data, with the lead's amendments. Each key has a scope, unit, format, and definition, and
+a definition that changes the meaning `NUMBERS-NEEDED.md` gives says so with "Amended:". The report refuses to start
+when a key of the spec has no function in `report.py` or a function has no key. It also writes copies of keys:
+
+- A `run` key is from the AdamW run of the primary model; `<key>-muon` is the same from its Muon run.
+- When the runs cover several models, every `pooled` and `run` key gets `<key>-<model>` (and `<key>-muon-<model>`) for
+  each model, from that model's runs only, the model being the last part of its id in lower case. The tables pool
+  every checkpoint of every run.
+- `load-seconds-*-cold` exist when `page_cache` lists `cold`.
+
+Two machines measure the numbers: the one that ran the comparisons, which `setup-cpu` describes, and the one that ran
+the overhead stage, which `overhead-cpu`, `overhead-device`, and `overhead-filesystem` describe. In `numbers.json`,
+`machine` says which of the two measured a key (`comparison` or `overhead`), and `null` for a key that no machine's
+speed changes. Every throughput cell is `comparison`.
+
+The table below is generated from the spec; a test fails when they differ.
+
+<!-- report-keys -->
+| key | file | scope | unit | format | definition |
+|---|---|---|---|---|---|
+| `setup-models` | `numbers.tex` | pooled | text | `text` | The models of the runs, in the order the report config lists them: the last path component of TrainConfig.model and TrainResult.parameters in millions, with 'random init' for a run that started from random weights (TrainConfig.random_init set). |
+| `setup-optimizers` | `numbers.tex` | pooled | text | `text` | The optimizers of the runs (TrainConfig.optimizer: AdamW, Muon), in the order the report config lists them. |
+| `setup-num-runs` | `numbers.tex` | pooled | count | `count` | Training runs the report config lists. |
+| `setup-num-checkpoints` | `numbers.tex` | pooled | count | `count` | Checkpoints measured: the entries of CompareResult.checkpoints, summed over the runs. |
+| `setup-dtypes` | `numbers.tex` | pooled | text | `text` | Dtypes of the tensors as stored in the checkpoint files, per role, from CheckpointComparison.dtypes of every checkpoint, e.g. 'FP32 weights, FP32 Adam moments and FP32 step counters'. |
+| `setup-raw-gb` | `numbers.tex` | pooled | GB | `decimal1` | Raw size of every tensor of every checkpoint: the sum of raw_bytes of the zstd/1 rows of the lossless sections, / 1e9. The report refuses when the candidates of a section disagree on a role's raw_bytes. |
+| `setup-threads` | `numbers.tex` | global | threads | `count` | Thread count of every jabara bench comparison (BenchReport.environment.threads of every section of every compare.json) and of attach in the save and load measurement (OverheadConfig.threads). The report refuses when they differ. |
+| `setup-repeats` | `numbers.tex` | global | count | `count` | Timed passes per row of every jabara bench comparison (BenchReport.environment.repeats of every section). The report refuses when they differ. |
+| `setup-cpu` | `numbers.tex` | global, comparison machine | text | `text` | CPU model and logical CPU count of the machine that ran the comparisons (RunEnvironment.cpu_model and cpu_count of every compare.json, and BenchEnvironment.cpu_model and cpu_count of every section). The report refuses when they differ or the model is unknown. Amended: os.cpu_count() counts logical CPUs, so the value says logical CPUs, not cores. |
+| `setup-commit` | `numbers-extra.tex` | global | text | `text` | Git commit of the code that produced every result the report reads (RunEnvironment.git_commit of train.json, compare.json, resume.json and overhead.json of every run, each from a clean tree). The report refuses when they disagree or the repository lacks the commit. |
+| `overhead-cpu` | `numbers-extra.tex` | global, overhead machine | text | `text` | CPU model and logical CPU count of the machine that ran the save and load measurement (RunEnvironment.cpu_model and cpu_count of every overhead.json). The report refuses when the overhead results differ or the model is unknown. It need not equal setup-cpu: the overhead stage runs on the machine of the training device. |
+| `overhead-device` | `numbers-extra.tex` | global, overhead machine | text | `text` | Device the overhead stage trained and restored on, with the GPU name for cuda (RunEnvironment.device and device_name of every overhead.json). The report refuses when the overhead results differ. |
+| `overhead-filesystem` | `numbers-extra.tex` | global, overhead machine | text | `text` | File system type of the storage the overhead stage saved to and loaded from (Storage.filesystem of every overhead.json). The report refuses when the overhead results differ. |
+| `ratio-whole-best-codec` | `numbers.tex` | pooled | text | `text` | Codec id, among the lossless candidates without a base, with the lowest sum(stored_bytes) / sum(raw_bytes) over every role of every lossless section. The report refuses a tie. |
+| `ratio-whole-best` | `numbers.tex` | pooled | % of raw | `decimal1` | Size of ratio-whole-best-codec over every role of every lossless section. |
+| `ratio-whole-zstd` | `numbers.tex` | pooled | % of raw | `decimal1` | Size of zstd/1 (level 3) over every role of every lossless section. |
+| `delta-interval` | `numbers.tex` | pooled | steps | `count` | Training steps between a checkpoint and its base: step - base_step of every delta_prev section. The report refuses when they differ. |
+| `ratio-weight-delta` | `numbers.tex` | pooled | % of raw | `decimal1` | Size of xor-delta/1 over the weight rows of every delta_prev section (base: the previous checkpoint of the same run, delta-interval steps earlier). |
+| `exact-tensors` | `numbers.tex` | pooled | count | `count` | (tensor, lossless codec) pairs whose bytes read back with Archive.read equal the original: the sum of ArchiveCheck.identical over every archive check (each lossless candidate without a base, and each delta candidate against the previous checkpoint) of every checkpoint. |
+| `total-tensors` | `numbers.tex` | pooled | count | `count` | (tensor, lossless codec) pairs checked for exact-tensors: the sum of ArchiveCheck.tensors. |
+| `resume-steps` | `numbers.tex` | run | steps | `count` | Training steps compared after each resume: ResumeConfig.resume_steps. |
+| `resume-maxdiff-hf` | `numbers.tex` | run | loss units | `sci2` | Largest absolute difference of the per-step training loss over the resumed steps between the Hugging Face Trainer run resumed from lossless Jabara archives (attach, default assigner) and the run resumed from the original checkpoint: max_abs of run jabara in hf.diffs. The report refuses a run that diverged. |
+| `resume-maxdiff-lightning` | `numbers.tex` | run | loss units | `sci2` | As resume-maxdiff-hf, with JabaraCheckpointIO and PyTorch Lightning: max_abs of run jabara in lightning.diffs. |
+| `resume-maxdiff-baseline` | `numbers.tex` | run | loss units | `sci2` | Run-to-run floor: the larger of resume-maxdiff-baseline-hf and resume-maxdiff-baseline-lightning. Amended: the floor is measured per framework and this key is the larger of the two. |
+| `resume-maxdiff-baseline-hf` | `numbers-extra.tex` | run | loss units | `sci2` | Largest absolute per-step loss difference over the resumed steps between two Trainer runs resumed from the same original checkpoint: max_abs of run original_b in hf.diffs. |
+| `resume-maxdiff-baseline-lightning` | `numbers-extra.tex` | run | loss units | `sci2` | As resume-maxdiff-baseline-hf for Lightning: max_abs of run original_b in lightning.diffs. |
+| `resume-finaldiff-hf` | `numbers-extra.tex` | run | loss units | `sci2` | Absolute loss difference at the last resumed step for the run of resume-maxdiff-hf: final_abs of run jabara in hf.diffs. |
+| `resume-finaldiff-lightning` | `numbers-extra.tex` | run | loss units | `sci2` | final_abs of run jabara in lightning.diffs. |
+| `resume-finaldiff-baseline` | `numbers-extra.tex` | run | loss units | `sci2` | The larger of final_abs of run original_b in hf.diffs and in lightning.diffs. |
+| `resume-restored-identical-hf` | `numbers-extra.tex` | run | yes/no | `yesno` | Whether every model and optimizer tensor the Trainer run jabara restored from the lossless archives equals the saved one in dtype, shape and bytes: restored_state.identical of run jabara in hf.runs. |
+| `resume-restored-identical-lightning` | `numbers-extra.tex` | run | yes/no | `yesno` | restored_state.identical of run jabara in lightning.runs. |
+| `resume-restored-tensors-hf` | `numbers-extra.tex` | run | count | `count` | Model and optimizer tensors compared for resume-restored-identical-hf: restored_state.tensors of run jabara in hf.runs. |
+| `resume-restored-tensors-lightning` | `numbers-extra.tex` | run | count | `count` | restored_state.tensors of run jabara in lightning.runs. |
+| `quant-resume-codec` | `numbers.tex` | global | text | `text` | The lossy codec the paper's sentence names: quant_resume_codec of the report config, one of the resume stage's lossy_codecs, coding every role of lossy_roles (adam_m and adam_v; for Muon also momentum). Both quantizers are reported under quant-resume-maxdiff-linear and quant-resume-maxdiff-log. |
+| `quant-resume-loss-diff` | `numbers.tex` | run | loss units | `loss` | For the Trainer run resumed from the archive of quant-resume-codec: max_abs of that run in hf.diffs, the largest absolute loss difference over the resumed steps against the run resumed from the original checkpoint; for a run that diverged, 'diverged at step N' with the largest difference before it. Amended: the largest difference over the resumed steps, not the difference at the last step (that is quant-resume-loss-finaldiff). |
+| `quant-resume-loss-finaldiff` | `numbers-extra.tex` | run | loss units | `loss` | final_abs of the run of quant-resume-codec in hf.diffs, or the divergence as for quant-resume-loss-diff. |
+| `quant-resume-maxdiff-linear` | `numbers-extra.tex` | run | loss units | `loss` | max_abs of run quant8-linear/1 in hf.diffs, or 'diverged at step N' with the largest difference before it. |
+| `quant-resume-maxdiff-log` | `numbers-extra.tex` | run | loss units | `loss` | max_abs of run quant8-log/1 in hf.diffs, or 'diverged at step N' with the largest difference before it. |
+| `quant-resume-finaldiff-linear` | `numbers-extra.tex` | run | loss units | `loss` | final_abs of run quant8-linear/1 in hf.diffs, or the divergence. |
+| `quant-resume-finaldiff-log` | `numbers-extra.tex` | run | loss units | `loss` | final_abs of run quant8-log/1 in hf.diffs, or the divergence. |
+| `quant-resume-err-adam-m-linear` | `numbers-extra.tex` | run | tensor units | `sci2` | Largest absolute error the quant8-linear/1 Trainer checkpoint's archives recorded for role adam_m: max_abs_err of role adam_m in the archives of hf.checkpoints arm quant8-linear/1. |
+| `quant-resume-err-adam-v-linear` | `numbers-extra.tex` | run | tensor units | `sci2` | As quant-resume-err-adam-m-linear for role adam_v. |
+| `quant-resume-err-momentum-linear` | `numbers-extra.tex` | run (muon only) | tensor units | `sci2` | As quant-resume-err-adam-m-linear for role momentum (Muon's momentum_buffer). |
+| `quant-resume-err-adam-m-log` | `numbers-extra.tex` | run | tensor units | `sci2` | As quant-resume-err-adam-m-linear for the quant8-log/1 checkpoint. |
+| `quant-resume-err-adam-v-log` | `numbers-extra.tex` | run | tensor units | `sci2` | As quant-resume-err-adam-v-linear for the quant8-log/1 checkpoint. |
+| `quant-resume-err-momentum-log` | `numbers-extra.tex` | run (muon only) | tensor units | `sci2` | As quant-resume-err-momentum-linear for the quant8-log/1 checkpoint. |
+| `save-checkpoint-gb` | `numbers.tex` | run | GB | `decimal1` | Raw size of the tensors of one checkpoint in the save and load measurement: OverheadResult.raw_tensor_bytes / 1e9. |
+| `save-seconds-plain` | `numbers.tex` | run, overhead machine | s | `decimal1` | Mean time a Trainer checkpoint save without attach blocks training: save_blocking_seconds.plain.mean. Amended: the time Trainer._save_checkpoint blocks, with the files possibly still in the page cache; save-seconds-plain-durable includes the fsync. |
+| `save-seconds-jabara` | `numbers.tex` | run, overhead machine | s | `decimal1` | Mean time the same save with attach blocks training, compression, fsync and verification of the archives included: save_blocking_seconds.jabara.mean. Amended: blocking time, as for save-seconds-plain. |
+| `save-seconds-plain-durable` | `numbers-extra.tex` | run, overhead machine | s | `decimal1` | Mean time from the start of a save without attach to the end of an fsync of every file of the checkpoint and of its directory: save_durable_seconds.plain.mean. |
+| `save-seconds-jabara-durable` | `numbers-extra.tex` | run, overhead machine | s | `decimal1` | As save-seconds-plain-durable with attach: save_durable_seconds.jabara.mean. |
+| `load-seconds-plain` | `numbers.tex` | run, overhead machine | s | `decimal1` | Mean time a resumed Trainer without Jabara spends in its two checkpoint loaders with the checkpoint's files in the page cache: load_seconds.warm.plain.mean. Amended: the warm page cache; load-seconds-plain-cold is the cold one. |
+| `load-seconds-jabara` | `numbers.tex` | run, overhead machine | s | `decimal1` | As load-seconds-plain with attach, the restore from the archives included: load_seconds.warm.jabara.mean. Amended: the warm page cache, as for load-seconds-plain. |
+| `load-seconds-plain-cold` | `numbers-extra.tex` | run, cold page cache, overhead machine | s | `decimal1` | As load-seconds-plain with the checkpoint's pages dropped from the page cache before each load: load_seconds.cold.plain.mean. Emitted when the report config's page_cache lists cold. |
+| `load-seconds-jabara-cold` | `numbers-extra.tex` | run, cold page cache, overhead machine | s | `decimal1` | As load-seconds-jabara with a cold page cache: load_seconds.cold.jabara.mean. Emitted when the report config's page_cache lists cold. |
+| `loc-codec` | `numbers.tex` | global | lines | `count` | Non-blank lines of ZlibCodec: the codec_with_params.py row of the checked table in examples/extend/README.md at setup-commit. |
+| `loc-schema` | `numbers.tex` | global | lines | `count` | Non-blank lines of ROLES and AdafactorSchema: the custom_schema.py row of the checked table in examples/extend/README.md at setup-commit. |
+| `loc-assigner` | `numbers.tex` | global | lines | `count` | Non-blank lines of MomentsLossy: the custom_assigner.py row of the checked table in examples/extend/README.md at setup-commit. |
+
+`table-lossless.tex`: Table 2: lossless codecs over every checkpoint of every run. Rows without a base come from the lossless sections; the delta rows from the delta_prev sections (base: the previous checkpoint of the same run; the first checkpoint of a run has none). The report refuses a delta row with a fallback tensor.
+
+| column | rows | measure | role | unit | format |
+|---|---|---|---|---|---|
+| weight % | `zstd/1` (lossless), `bytegroup-zstd/1` (lossless), `zipnn/1` (lossless), `xor-delta/1` (delta_prev), `sub-delta/1` (delta_prev) | `size` | weight | % of raw | `decimal1` |
+| adam_m % | `zstd/1` (lossless), `bytegroup-zstd/1` (lossless), `zipnn/1` (lossless), `xor-delta/1` (delta_prev), `sub-delta/1` (delta_prev) | `size` | adam_m | % of raw | `decimal1` |
+| adam_v % | `zstd/1` (lossless), `bytegroup-zstd/1` (lossless), `zipnn/1` (lossless), `xor-delta/1` (delta_prev), `sub-delta/1` (delta_prev) | `size` | adam_v | % of raw | `decimal1` |
+| all % | `zstd/1` (lossless), `bytegroup-zstd/1` (lossless), `zipnn/1` (lossless), `xor-delta/1` (delta_prev), `sub-delta/1` (delta_prev) | `size` | every role | % of raw | `decimal1` |
+| encode MB/s | `zstd/1` (lossless), `bytegroup-zstd/1` (lossless), `zipnn/1` (lossless), `xor-delta/1` (delta_prev), `sub-delta/1` (delta_prev) | `encode_mb_per_s` | every role | MB/s | `integer` |
+| decode MB/s | `zstd/1` (lossless), `bytegroup-zstd/1` (lossless), `zipnn/1` (lossless), `xor-delta/1` (delta_prev), `sub-delta/1` (delta_prev) | `decode_mb_per_s` | every role | MB/s | `integer` |
+
+`table-lossy.tex`: Table 3: the 8-bit quantizers over every checkpoint of every run (quant8 sections). max err is the largest max_abs_err of the role's rows, in the tensors' own units.
+
+| column | rows | measure | role | unit | format |
+|---|---|---|---|---|---|
+| weight % | `quant8-linear/1` (quant8), `quant8-log/1` (quant8) | `size` | weight | % of raw | `decimal1` |
+| weight max err | `quant8-linear/1` (quant8), `quant8-log/1` (quant8) | `max_abs_err` | weight | tensor units | `sci2` |
+| adam_m % | `quant8-linear/1` (quant8), `quant8-log/1` (quant8) | `size` | adam_m | % of raw | `decimal1` |
+| adam_m max err | `quant8-linear/1` (quant8), `quant8-log/1` (quant8) | `max_abs_err` | adam_m | tensor units | `sci2` |
+| adam_v % | `quant8-linear/1` (quant8), `quant8-log/1` (quant8) | `size` | adam_v | % of raw | `decimal1` |
+| adam_v max err | `quant8-linear/1` (quant8), `quant8-log/1` (quant8) | `max_abs_err` | adam_v | tensor units | `sci2` |
+<!-- /report-keys -->
+
+### Copying the outputs
+
+Into the paper: copy the `.tex` files into the paper's `generated/` directory and run its checker there.
+
+```bash
+cp data/outputs/llm/report/smollm2_135m/generated/*.tex <paper>/generated/
+python3 <paper>/scripts/check_numbers.py
+```
+
+The checker requires `numbers.tex` to set exactly the keys `main.tex` cites. To cite another key, set `in_paper` in
+the spec and add the key to the paper's `NUMBERS-NEEDED.md` and `main.tex` together; `numbers-extra.tex` is not read
+by the paper.
+
+The Japanese paper, `main_ja.tex`, reads `numbers-ja.tex` right after `numbers.tex`, so its `\jbrset` replaces the
+English text of those four keys, with `\InputIfFileExists{generated/numbers-ja.tex}{}{}` after the line that reads
+`numbers.tex`. Every other key is the same in both papers. That includes the English marker `diverged at step N, ...`
+that `quant-resume-loss-diff` prints when the lossy resume diverged. The checker reads only `numbers.tex`.
+
+Into the site: copy `site/data/` into `web/public/data/`. Its `manifest.json` replaces the committed one, which
+lists the synthetic report, so the results page then shows the measured reports without the synthetic banner.
+`web/tests/bench.test.ts` pins the shipped manifest's first report as synthetic, so change that test in the same
+commit. Then check the copied files:
+
+```bash
+cp data/outputs/llm/report/smollm2_135m/site/data/*.json web/public/data/
+uv run pytest tests/web
+```
+
+What the site data make public, and nothing else:
+
+- Each `BenchReport` file, unchanged: every field of `environment` (the jabara, Python, NumPy, and zstandard
+  versions and `optional_packages`; `platform`, the OS and kernel string; `machine`, the CPU architecture;
+  `cpu_model`; `cpu_count`, logical CPUs; `load_average_1m`; `threads`; `repeats`; `warmup_passes`; `chunk_size`)
+  and every row (candidate, role, codec ids and parameters, byte counts, seconds, errors, flags). The results page
+  validates and shows every one of these fields, so none can be left out without changing `web/`.
+- `manifest.json`: per file, its name, a title (model name, optimizer, step, section), and a note with the run's
+  directory name, the model's Hub id (or, for a local directory, only its name), the random init, the optimizer, the
+  steps, the seed, the training device, the CPU model, the threads, the repeats, the commit, and the SHA-256 of the
+  run's `compare.json`.
+
+No site file holds a path, a user name, or a host name. `numbers.json` and `summary.md`, which go into the paper's
+repository, name every path relative to the output directory. The report refuses a result directory whose path
+relative to the output directory names your user or home directory (results under `/scratch/<user>/` with the
+output in the repository, for example); keep the results and the output under one directory, such as
+`data/outputs/`. A test scans every file the report writes for the current user's name, home directory, and host
+name.

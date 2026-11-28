@@ -80,14 +80,19 @@ def test_committed_configs_load(
 ) -> None:
     monkeypatch.setenv("JABARA_LOCAL_SCRATCH", "/local/scratch")
     paths = sorted(REPO.glob(pattern))
-    assert [p.stem for p in paths] == ["smoke_cpu", "smollm2_135m_adamw", "smollm2_135m_muon"]
+    assert [p.stem for p in paths] == ["smoke_cpu", "smoke_cpu_muon", "smollm2_135m_adamw", "smollm2_135m_muon"]
     for path in paths:
         load_cli_config(model, path)
 
 
 def test_paper_configs_train_on_cuda_and_the_smoke_config_on_cpu() -> None:
     devices = {p.stem: load_cli_config(TrainConfig, p).device for p in REPO.glob("config/llm/train/run_train/*.json")}
-    assert devices == {"smoke_cpu": "cpu", "smollm2_135m_adamw": "cuda", "smollm2_135m_muon": "cuda"}
+    assert devices == {
+        "smoke_cpu": "cpu",
+        "smoke_cpu_muon": "cpu",
+        "smollm2_135m_adamw": "cuda",
+        "smollm2_135m_muon": "cuda",
+    }
 
 
 @pytest.mark.parametrize("stage", ["compare", "resume", "overhead"])
