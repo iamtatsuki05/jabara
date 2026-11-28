@@ -431,6 +431,202 @@ def test_a_count_flag_must_be_a_positive_integer(capsys: Capture, argv: list[str
     assert "must be a positive integer" in fails(capsys, *argv, code=2)
 
 
+# --- command-line parsing: an argument list the command refuses changes nothing ---
+
+
+def tree(root: Path) -> dict[str, str]:
+    """Every path under `root`, mapped to the SHA-256 of its bytes, or to "dir"."""
+    return {str(p.relative_to(root)): "dir" if p.is_dir() else sha(p) for p in sorted(root.rglob("*"))}
+
+
+@pytest.fixture
+def ckpt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A checkpoint directory `ckpt` with `model.safetensors`; the working directory is its parent."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "ckpt").mkdir()
+    write_safetensors_file(tmp_path / "ckpt" / "model.safetensors")
+    return tmp_path / "ckpt"
+
+
+def refused(capsys: Capture, root: Path, *argv: str) -> str:
+    """Run an argument list that must be a usage error (exit 2) leaving `root` unchanged; return standard error."""
+    before = tree(root)
+    err = fails(capsys, *argv, code=2)
+    assert tree(root) == before
+    return err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["compress", "ckpt", "--", "--keep"],
+        ["compress", "ckpt", "--kepp", "--"],
+        ["compress", "ckpt", "--"],
+        ["compress", "--", "ckpt"],
+        ["--", "compress", "ckpt"],
+        ["export-weights", "a", "--", "--"],
+        ["codecs", "--"],
+    ],
+)
+def test_double_dash_is_a_usage_error_anywhere(ckpt: Path, capsys: Capture, argv: list[str]) -> None:
+    assert "'--' is not accepted" in refused(capsys, ckpt.parent, *argv)
+
+
+def test_a_path_that_starts_with_a_dash(ckpt: Path) -> None:
+    ckpt.rename(ckpt.parent / "-ckpt")
+    run("compress", "--keep", "./-ckpt")
+    assert sorted(p.name for p in (ckpt.parent / "-ckpt").iterdir()) == ["model.safetensors", "model.safetensors.jbr"]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["compress", "ckpt", "--kepp"],
+        ["compress", "--kepp", "ckpt"],
+        ["compress", "ckpt", "--kee"],
+        ["compress", "ckpt", "--Keep"],
+        ["compress", "ckpt", "--keep", "--threads", "2", "--nope=1"],
+        ["compress", "ckpt", "--nokeep"],
+        ["compress", "ckpt", "--json"],
+        ["compress", "--path", "ckpt"],
+        ["decompress", "ckpt", "--repeats", "2"],
+        ["compress", "ckpt", "-k"],
+        ["compress", "ckpt", "-t", "2"],
+        ["compress", "ckpt", "-b", "x.jbr"],
+        ["compress", "ckpt", "-kt2"],
+    ],
+)
+def test_an_unknown_flag_anywhere_runs_nothing(ckpt: Path, capsys: Capture, argv: list[str]) -> None:
+    refused(capsys, ckpt.parent, *argv)
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        ["-h"],
+        ["--help"],
+        ["ckpt", "-h"],
+        ["-h", "ckpt"],
+        ["ckpt", "--keep", "--help"],
+        ["ckpt", "--kepp", "--help"],
+        ["ckpt", "extra", "-h"],
+        ["--threads", "--help", "ckpt"],
+        ["ckpt", "--threads=x", "-h"],
+        ["ckpt", "--", "--help"],
+    ],
+)
+@pytest.mark.parametrize("command", ["compress", "decompress", "ls", "verify", "export-weights", "bench", "codecs"])
+def test_help_anywhere_prints_the_command_help_and_runs_nothing(
+    ckpt: Path, capsys: Capture, command: str, tail: list[str]
+) -> None:
+    before = tree(ckpt.parent)
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as exc:
+        run(command, *tail)
+    assert exc.value.code == 0
+    assert capsys.readouterr().out.startswith(f"usage: jabara {command}")
+    assert tree(ckpt.parent) == before
+
+
+@pytest.mark.parametrize("argv", [["-h"], ["--help"], ["--help", "compress"]])
+def test_top_level_help(capsys: Capture, argv: list[str]) -> None:
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as exc:
+        run(*argv)
+    out = capsys.readouterr().out
+    assert exc.value.code == 0 and out.startswith("usage: jabara ")
+    assert all(c in out for c in ("compress", "decompress", "ls", "verify", "export-weights", "bench", "codecs"))
+
+
+@pytest.mark.parametrize("command", ["compress", "decompress", "ls", "verify", "export-weights", "bench"])
+def test_help_lists_no_short_flag_but_h(capsys: Capture, command: str) -> None:
+    with pytest.raises(SystemExit):
+        run(command, "--help")
+    out = capsys.readouterr().out
+    assert "-h, --help" in out
+    assert [w for w in out.split() if len(w) >= 2 and w[0] == "-" and w[1].isalpha() and w[:2] != "-h"] == []
+
+
+@pytest.mark.parametrize("name", ["run#2", "123", "a,b", "True", "1e3", "1_0", "x=y", "None", "[1]"])
+def test_a_path_is_never_read_as_a_python_literal(ckpt: Path, name: str) -> None:
+    """Each name is a directory beside `run`, `10`, and `ckpt`; only the named one may change."""
+    root = ckpt.parent
+    for other in ("run", "10"):
+        (root / other).mkdir()
+        write_safetensors_file(root / other / "model.safetensors")
+    target = root / name
+    target.mkdir()
+    write_safetensors_file(target / "model.safetensors")
+    before = tree(root)
+    run("compress", name, "--keep")
+    after = tree(root)
+    assert set(after) - set(before) == {f"{name}/model.safetensors.jbr"}
+    assert {k: v for k, v in after.items() if k in before} == before
+
+
+def test_a_number_as_base_is_a_path(ckpt: Path) -> None:
+    root = ckpt.parent
+    new = root / "new.safetensors"
+    changed_copy(ckpt / "model.safetensors", new)
+    run("compress", str(ckpt / "model.safetensors"))
+    (ckpt / "model.safetensors.jbr").rename(root / "123")
+    run("compress", "new.safetensors", "--base", "123")
+    with Archive.open("new.safetensors.jbr") as archive:
+        assert archive.index.base is not None
+
+
+@pytest.mark.parametrize(("value", "names"), [("zstd/1", {"zstd/1"}), ("raw/1,zstd/1", {"raw/1", "zstd/1"})])
+def test_candidates_takes_one_or_several_ids(ckpt: Path, capsys: Capture, value: str, names: set[str]) -> None:
+    run("bench", "ckpt", "--json", "--repeats", "1", "--candidates", value)
+    assert {r.candidate for r in BenchReport.model_validate_json(capsys.readouterr().out).rows} == names
+
+
+@pytest.mark.parametrize(("value", "first"), [("1", "1"), ("True", "True"), ("(1,2)", "(1")])
+def test_candidates_that_are_not_codec_ids_are_one_error_line(
+    ckpt: Path, capsys: Capture, value: str, first: str
+) -> None:
+    assert f"unknown codec {first!r}" in fails_in_one_line(capsys, "bench", "ckpt", f"--candidates={value}")
+
+
+def test_a_number_that_names_nothing_is_one_error_line(ckpt: Path, capsys: Capture) -> None:
+    assert fails_in_one_line(capsys, "ls", "123") == "jabara: 123: no such file or directory\n"
+
+
+@pytest.mark.parametrize(("flag", "kept"), [("--keep", True), ("--keep=true", True), ("--keep=false", False)])
+def test_keep_accepts_true_and_false(ckpt: Path, flag: str, kept: bool) -> None:
+    run("compress", "ckpt", flag)
+    assert (ckpt / "model.safetensors").exists() == kept and (ckpt / "model.safetensors.jbr").exists()
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["compress", "ckpt", "--keep=0"],
+        ["compress", "ckpt", "--keep=FALSE"],
+        ["compress", "ckpt", "--keep=no"],
+        ["compress", "ckpt", "--keep="],
+        ["compress", "ckpt", "--keep", "false"],
+        ["compress", "ckpt", "0"],
+        ["compress", "ckpt", "false"],
+        ["compress", "ckpt", "--threads", "2", "extra"],
+        ["ls", "ckpt", "--json=1"],
+    ],
+)
+def test_any_other_boolean_value_or_a_stray_argument_runs_nothing(
+    ckpt: Path, capsys: Capture, argv: list[str]
+) -> None:
+    refused(capsys, ckpt.parent, *argv)
+
+
+def test_json_accepts_true_and_false(ckpt: Path, capsys: Capture) -> None:
+    run("compress", "ckpt", "--keep")
+    capsys.readouterr()
+    run("ls", "ckpt", "--json=true")
+    assert LISTINGS.validate_json(capsys.readouterr().out)
+    run("ls", "ckpt", "--json=false")
+    assert capsys.readouterr().out.startswith("ckpt/model.safetensors.jbr: 4 tensors, ")
+
+
 # --- bench ---
 
 
