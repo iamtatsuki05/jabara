@@ -339,7 +339,8 @@ config:
   The first run's model is the primary model; every model needs one AdamW run and one Muon run.
 - `quant_resume_codec`: the quantizer the paper's lossy resume sentence names. Both quantizers are reported.
 - `page_cache`: the page cache states every `overhead.json` must hold load samples of, no more and no fewer.
-  `["warm", "cold"]` for the paper; `["warm"]` for the smoke runs, which cannot drop pages off Linux.
+  It must list `warm`. `["warm", "cold"]` for the paper; `["warm"]` for the smoke runs, which cannot drop pages off
+  Linux.
 - `out_dir`: where the files go.
 
 It writes, under `out_dir`:
@@ -358,14 +359,15 @@ rounded once, by `format_value`: one decimal place half up for percentages, GB, 
 thousands separators for MB/s; two significant digits as `$3.1{\times}10^{-4}$` for losses and errors, or `0` for
 exactly zero; counts exactly, with thousands separators, which the paper's checker accepts (it reads only the key
 names, the `&`, and the `\\`). A diverged lossy resume prints `diverged at step N, after differing by at most X`,
-never a number. NaN or infinity stops the report.
+never a bare number, and its `number` in `numbers.json` is `null`. NaN or infinity stops the report.
 
 The report writes nothing and exits with an error that names each file and the reason when:
 
 - a result file is missing, or its stage left `<stage>.failed.json`;
 - a result file does not validate, or a file it covers (`train.json`, a checkpoint file) changed since it was written;
 - the stage's own `failures()` finds anything in it, such as a NaN loss of a lossless resume;
-- it was measured on a dirty tree (`environment.git_dirty`);
+- it was measured on a dirty tree (`environment.git_dirty`), or `examples/extend/README.md`, the source of the
+  `loc-*` keys, has uncommitted changes;
 - a stage read another `train.json` than the run's, or the resume stage ran other codecs than `quant8-linear/1` and
   `quant8-log/1` on other roles than `adam_m` and `adam_v` (and `momentum` for Muon);
 - a model lacks its AdamW or Muon run, two runs share a directory name, or two models share a name;

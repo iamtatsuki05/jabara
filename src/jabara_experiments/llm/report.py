@@ -37,6 +37,7 @@ from typing import Any, Literal, TypeVar
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from jabara.bench import BenchRow
+from jabara_experiments.common import environment
 from jabara_experiments.common.config import Frozen
 from jabara_experiments.common.environment import REPO
 from jabara_experiments.common.results import RunResult, StaleResultError, read_result, sha256_file
@@ -72,6 +73,8 @@ SECTION_TITLES = {
     "delta_first": "delta codecs against the first checkpoint",
 }
 NUMBERS_TEX = "numbers.tex"
+# Significant digits of a Fraction turned into a Decimal before it is rounded: far more than any format keeps.
+PRECISION = 80
 EXTRA_TEX = "numbers-extra.tex"
 
 Optimizer = Literal["adamw", "muon"]
@@ -179,7 +182,7 @@ def _decimal(x: Fraction | float) -> Decimal:
     if isinstance(x, int):
         return Decimal(x)
     with localcontext() as ctx:
-        ctx.prec = 80
+        ctx.prec = PRECISION
         return Decimal(x.numerator) / Decimal(x.denominator)
 
 
@@ -211,9 +214,11 @@ def _sci2(x: Fraction | float) -> str:
     if d == 0:
         return "0"
     exponent = d.adjusted()
-    mantissa = d.scaleb(-exponent).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    with localcontext() as ctx:
+        ctx.prec = PRECISION  # scaleb rounds to the context's precision; this keeps it exact
+        mantissa = d.scaleb(-exponent).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
     if abs(mantissa) >= 10:  # 9.96e-5 rounds to 10.0e-5, which is 1.0e-4
-        mantissa, exponent = (mantissa / 10).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP), exponent + 1
+        mantissa, exponent = Decimal("1.0") * (1 if mantissa > 0 else -1), exponent + 1
     return f"${mantissa}{{\\times}}10^{{{exponent}}}$"
 
 
@@ -268,6 +273,13 @@ class ReportConfig(Frozen):
         min_length=1, description="Page cache states every overhead.json must hold load samples of, no more, no fewer."
     )
     out_dir: Path = Field(description="Directory the report writes.")
+
+    @field_validator("page_cache")
+    @classmethod
+    def _warm(cls, value: list[PageCache]) -> list[PageCache]:
+        if "warm" not in value:
+            raise ValueError("must list warm: load-seconds-plain and load-seconds-jabara are the warm page cache")
+        return value
 
     @field_validator("quant_resume_codec")
     @classmethod
@@ -652,7 +664,10 @@ POOLED: dict[str, Callable[[list[Run]], Value]] = {
 
 
 def _diff(run: Run, framework: Literal["hf", "lightning"], name: str) -> LossDiff:
-    return next(d for d in getattr(run.resume, framework).diffs if d.run == name)
+    found = [d for d in getattr(run.resume, framework).diffs if d.run == name]
+    if len(found) != 1:
+        raise ReportRefused(f"{run.paths['resume']}: {framework}.diffs has {len(found)} entries for run {name}")
+    return found[0]
 
 
 def _lossless(
@@ -691,7 +706,10 @@ def _lossy(run: Run, codec: str, field: Literal["max_abs", "final_abs"]) -> Valu
 
 
 def _restored(run: Run, framework: Literal["hf", "lightning"], field: Literal["identical", "tensors"]) -> Value:
-    restored = getattr(run.resume, framework).run("jabara").restored_state
+    found = [r for r in getattr(run.resume, framework).runs if r.name == "jabara"]
+    if len(found) != 1:
+        raise ReportRefused(f"{run.paths['resume']}: {framework}.runs has {len(found)} runs named jabara")
+    restored = found[0].restored_state
     path = f"{run.paths['resume']}: {framework}.runs[name=jabara].restored_state.{field}"
     return Value(getattr(restored, field), f"restored_state.{field}", (path,))
 
@@ -792,6 +810,7 @@ def _threads(ctx: Context) -> Value:
         (
             (
                 f"{r.paths['compare']}: checkpoints[*].sections[*].report.environment.threads",
+                f"{r.paths['compare']}: config.threads",
                 f"{r.paths['overhead']}: config.threads",
             )
             for r in ctx.runs
@@ -843,7 +862,17 @@ def extension_lines(readme: Path = EXTEND_README) -> dict[str, int]:
     return {m[1]: int(m[3]) for m in re.finditer(r"^\| `(\w+\.py)` \| (.+?) \| (\d+) \|$", table, re.MULTILINE)}
 
 
+def readme_commit() -> str:
+    """The commit that last changed examples/extend/README.md. `ReportRefused` when the file has uncommitted
+    changes: the loc-* keys, like every other number, come from committed files."""
+    relative = str(EXTEND_README.relative_to(REPO))
+    if environment._git("status", "--porcelain", "--", relative):
+        raise ReportRefused(f"{EXTEND_README}: has uncommitted changes, so the loc-* keys would not be traceable")
+    return environment._git("log", "-1", "--format=%H", "--", relative)
+
+
 def _loc(ctx: Context, file: str) -> Value:
+    readme_commit()
     lines = extension_lines()
     if file not in lines:
         raise ReportRefused(f"{EXTEND_README}: the extension-lines table has no row {file}")
@@ -869,7 +898,8 @@ GLOBAL: dict[str, Callable[[Context], Value]] = {
 
 
 class Key(BaseModel, frozen=True):
-    """One emitted key of numbers.json. `number` is the unrounded value as a float (`null` for text)."""
+    """One emitted key of numbers.json. `number` is the unrounded value as a float (`null` for text, yes/no, and a
+    divergence, whose `value` says where it diverged)."""
 
     key: str
     value: str
@@ -927,9 +957,7 @@ class Report(BaseModel, frozen=True):
 
 
 def _float(x: Exact) -> float | None:
-    if isinstance(x, Diverged):
-        return None if x.before is None else float(x.before)
-    return None if isinstance(x, (str, bool)) else float(x)
+    return None if isinstance(x, (str, bool, Diverged)) else float(x)
 
 
 def _key(spec: KeySpec, name: str, value: Value, note: str) -> Key:
@@ -979,6 +1007,10 @@ def compute_keys(spec: ReportSpec, runs: list[Run], cfg: ReportConfig) -> list[K
                         (run,) = (r for r in of_model if r.optimizer == optimizer)
                         model_note = f" From the {OPTIMIZER_NAMES[optimizer]} run of {run.model_name}."
                         out.append(_key(k, f"{name}-{run.model_slug}", compute(run, **extra), model_note))
+    names = [k.key for k in out]
+    if len(set(names)) != len(names):
+        twice = sorted({n for n in names if names.count(n) > 1})
+        raise ReportRefused(f"report config: a model's name makes keys that already exist: {twice}")
     return out
 
 
@@ -1046,7 +1078,7 @@ def _sources(runs: list[Run]) -> list[Source]:
             stage="examples",
             run="",
             sha256=sha256_file(EXTEND_README),
-            git_commit="",
+            git_commit=readme_commit(),
             git_dirty=False,
             device="",
             cpu_model=None,

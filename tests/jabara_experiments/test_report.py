@@ -3,6 +3,7 @@ JSON of the result files, against the paper checker's rules, and against broken 
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 import re
@@ -12,11 +13,12 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import partial
 from pathlib import Path
 from typing import Any, TypeVar
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from jabara_experiments.common import environment
 from jabara_experiments.common.config import load_cli_config
@@ -277,12 +279,12 @@ def expected_run_keys(resumed: Any, measured: Any, quant_codec: str) -> dict[str
     return out
 
 
-def expected_keys(smoke: Smoke) -> dict[str, tuple[Any, str]]:
-    compares = [_json(smoke.dirs[v]["compare"] / "compare.json") for v in VARIANTS]
+def expected_keys(smoke: Smoke, dirs: dict[str, dict[str, Path]]) -> dict[str, tuple[Any, str]]:
+    compares = [_json(dirs[v]["compare"] / "compare.json") for v in VARIANTS]
     out: dict[str, tuple[Any, str]] = {}
     for variant, suffix in zip(VARIANTS, ("", "-muon")):
-        resumed = _json(smoke.dirs[variant]["resume"] / "resume.json")
-        measured = _json(smoke.dirs[variant]["overhead"] / "overhead.json")
+        resumed = _json(dirs[variant]["resume"] / "resume.json")
+        measured = _json(dirs[variant]["overhead"] / "overhead.json")
         out.update(
             {k + suffix: v for k, v in expected_run_keys(resumed, measured, smoke.config.quant_resume_codec).items()}
         )
@@ -309,18 +311,19 @@ def parse_table(text: str) -> list[list[str]]:
     return [[c.strip() for c in line.removesuffix("\\\\").split("&")] for line in text.splitlines() if line.strip()]
 
 
-def mismatches(files: dict[str, str], smoke: Smoke) -> list[str]:
+def mismatches(files: dict[str, str], smoke: Smoke, dirs: dict[str, dict[str, Path]] | None = None) -> list[str]:
     """Where the report's files differ from the recomputation: the formatted text in the .tex files and the unrounded
     number in numbers.json, for every table cell and every key `expected_keys` recomputes."""
     bad = []
     numbers = parse_numbers(files["generated/numbers.tex"]) | parse_numbers(files["generated/numbers-extra.tex"])
     unrounded = {k["key"]: k["number"] for k in json.loads(files["numbers.json"])["keys"]}
-    for key, (value, text) in expected_keys(smoke).items():
+    dirs = dirs or smoke.dirs
+    for key, (value, text) in expected_keys(smoke, dirs).items():
         if numbers.get(key) != text:
             bad.append(f"{key}: {numbers.get(key)!r}, recomputed {text!r}")
         if isinstance(value, float) and not math.isclose(unrounded[key], value, rel_tol=1e-9, abs_tol=1e-300):
             bad.append(f"{key}: numbers.json {unrounded[key]!r}, recomputed {value!r}")
-    cells = expected_cells([_json(smoke.dirs[v]["compare"] / "compare.json") for v in VARIANTS])
+    cells = expected_cells([_json(dirs[v]["compare"] / "compare.json") for v in VARIANTS])
     tables = {t["name"]: t for t in json.loads(files["numbers.json"])["tables"]}
     for name, rows in cells.items():
         printed = parse_table(files[f"generated/table-{name}.tex"])
@@ -610,6 +613,100 @@ def test_pooling_runs_with_other_thread_counts_is_caught(
         produced(cfg)
 
 
+# Resume keys on losses that differ: on the CPU every lossless difference is 0, which cannot tell the runs apart.
+OFFSETS = {
+    "hf": {"jabara": [1e-3, 4e-3, 2e-3, 3e-4], "original_b": [6e-3, 1e-4, 2e-4, 5e-4]},
+    "lightning": {"jabara": [2e-4, 5e-4, 7e-3, 1e-3], "original_b": [1e-4, 2e-3, 3e-4, 9e-3]},
+}
+
+
+def perturb(path: Path) -> None:
+    """Add OFFSETS to the losses of the lossless runs of a copied resume.json, with the diffs that follow from them,
+    so each of max and last, jabara and original_b, Trainer and Lightning gives another number."""
+    result = ResumeResult.model_validate_json(path.read_bytes())
+    end = result.config.from_step + result.config.resume_steps
+    for fw, offsets in OFFSETS.items():
+        f = getattr(result, fw)
+        runs = [
+            r.model_copy(update={"loss": [x + d for x, d in zip(r.loss, offsets[r.name])]}) if r.name in offsets else r
+            for r in f.runs
+        ]
+        diffs = loss_diffs(runs, f.loss_before, result.train.loss[:end])
+        result = result.model_copy(update={fw: f.model_copy(update={"runs": runs, "diffs": diffs})})
+    path.write_text(result.model_dump_json(), encoding="utf-8")
+
+
+def _min_baseline(run: Any) -> Any:
+    values = [report._lossless(run, fw, "original_b", "max_abs") for fw in ("hf", "lightning")]
+    return report.Value(min(v.exact for v in values if isinstance(v.exact, Fraction)), "min", ())
+
+
+@pytest.mark.parametrize(
+    ("key", "mutation"),
+    [
+        ("resume-maxdiff-hf", partial(report._lossless, framework="hf", name="original_b", field="max_abs")),
+        ("resume-maxdiff-hf", partial(report._lossless, framework="lightning", name="jabara", field="max_abs")),
+        (
+            "resume-maxdiff-lightning",
+            partial(report._lossless, framework="lightning", name="jabara", field="final_abs"),
+        ),
+        ("resume-maxdiff-baseline", _min_baseline),
+    ],
+    ids=["original_b-for-jabara", "lightning-for-hf", "last-for-max", "min-for-max"],
+)
+def test_resume_keys_tell_runs_frameworks_and_steps_apart(
+    smoke: Smoke,
+    copied: dict[str, dict[str, Path]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+    mutation: Any,
+) -> None:
+    for variant in VARIANTS:
+        perturb(copied[variant]["resume"] / "resume.json")
+    cfg = config_for(smoke, copied, tmp_path)
+    numbers = parse_numbers(produced(cfg)["generated/numbers.tex"])
+    assert len({numbers[k] for k in ("resume-maxdiff-hf", "resume-maxdiff-lightning", "resume-maxdiff-baseline")}) == 3
+    assert mismatches(produced(cfg), smoke, copied) == []
+    with monkeypatch.context() as m:
+        m.setitem(report.RUN, key, mutation)
+        bad = mismatches(produced(cfg), smoke, copied)
+    assert any(b.startswith(f"{key}:") for b in bad), bad
+    assert mismatches(produced(cfg), smoke, copied) == []
+
+
+def test_several_models_get_keys_of_their_own(smoke: Smoke) -> None:
+    """The smoke runs again, as a second model: pooled keys count both, `-<model>` keys each one."""
+    runs = report.load_runs(smoke.config)
+
+    def renamed(model: str) -> list[report.Run]:
+        return [
+            dataclasses.replace(
+                r, train=r.train.model_copy(update={"config": r.train.config.model_copy(update={"model": model})})
+            )
+            for r in runs
+        ]
+
+    keys = {k.key: k.value for k in report.compute_keys(load_spec(), runs + renamed("org/Other-Model"), smoke.config)}
+    first = runs[0].model_slug
+    assert (
+        keys["setup-num-runs"] == "4" and keys[f"setup-num-runs-{first}"] == keys["setup-num-runs-other-model"] == "2"
+    )
+    assert keys["setup-models"].endswith(" and Other-Model (0.0M parameters, random init)")
+    assert keys["ratio-whole-zstd"] == keys[f"ratio-whole-zstd-{first}"] == keys["ratio-whole-zstd-other-model"]
+    assert keys["resume-maxdiff-hf-muon-other-model"] == keys["resume-maxdiff-hf-muon"]
+    with pytest.raises(ReportRefused, match="already exist"):
+        report.compute_keys(load_spec(), runs + renamed("org/Muon"), smoke.config)
+
+
+def test_a_changed_extension_table_is_refused(smoke: Smoke, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = environment._git
+    monkeypatch.setattr(
+        environment, "_git", lambda *a: " M examples/extend/README.md" if a[0] == "status" else real(*a)
+    )
+    refused(smoke.config.model_copy(update={"out_dir": tmp_path / "out"}), r"README\.md: has uncommitted changes")
+
+
 # --- the specification and the formatter ---------------------------------------------------------------------------
 
 
@@ -640,6 +737,7 @@ def test_the_spec_names_the_papers_keys_and_every_key_has_a_function(tmp_path: P
         (9.94e-5, "sci2", "$9.9{\\times}10^{-5}$"),
         (5e-324, "sci2", "$4.9{\\times}10^{-324}$"),  # the smallest positive float, exactly 4.94...e-324
         (Fraction(15, 1000), "sci2", "$1.5{\\times}10^{-2}$"),
+        (Fraction(125, 100) - Fraction(1, 10**40), "sci2", "$1.2{\\times}10^{0}$"),  # no rounding before the last
         (1234567, "count", "1,234,567"),
         (0, "count", "0"),
         (True, "yesno", "yes"),
@@ -686,6 +784,12 @@ def test_report_configs_read_the_runs_of_the_stage_configs(variant: str, monkeyp
         assert run.resume == load_cli_config(ResumeConfig, _config("resume", name)).out_dir
         overhead = load_cli_config(OverheadConfig, _config("overhead", name))
         assert run.overhead == overhead.out_dir and sorted(cfg.page_cache) == sorted(overhead.page_cache)
+
+
+def test_a_report_config_without_warm_is_refused() -> None:
+    raw = _json(_config("report", "smoke_cpu"))
+    with pytest.raises(ValidationError, match="must list warm"):
+        ReportConfig.model_validate({**raw, "page_cache": ["cold"]})
 
 
 @pytest.mark.parametrize("readme", ["README.md", "README_JA.md"])

@@ -319,7 +319,7 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smol
   最初の実行のモデルを主モデルとする。どのモデルにも AdamW の実行と Muon の実行が一つずつ必要である。
 - `quant_resume_codec`: 論文の非可逆な再開の文で名前を挙げる量子化器。量子化器は二つとも報告する。
 - `page_cache`: どの `overhead.json` も読み込みの標本を持つべきページキャッシュの状態。多くても少なくてもいけない。
-  論文用は `["warm", "cold"]`、スモーク用は `["warm"]` である。Linux 以外ではページを捨てられないからである。
+  `warm` を必ず含める。論文用は `["warm", "cold"]`、スモーク用は `["warm"]` である。Linux 以外ではページを捨てられないからである。
 - `out_dir`: 書き出し先。
 
 `out_dir` の下に次のファイルを書く。
@@ -336,15 +336,16 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smol
 値はすべて、結果ファイルの整数と浮動小数点数の正確な分数から厳密に計算し、`format_value` で一度だけ丸める。
 百分率、GB、秒は小数第 1 位に四捨五入する。MB/s は整数に四捨五入し、3 桁ごとに区切る。損失と誤差は有効数字 2 桁で
 `$3.1{\times}10^{-4}$` の形にし、ちょうど 0 なら `0` と書く。個数は丸めずに 3 桁ごとに区切る。論文のチェッカーは
-キー名、`&`、`\\` しか読まないので、区切りの `,` を受け付ける。発散した非可逆な再開は数値ではなく
-`diverged at step N, after differing by at most X` と書く。NaN や無限大があればレポートは止まる。
+キー名、`&`、`\\` しか読まないので、区切りの `,` を受け付ける。発散した非可逆な再開は数値だけを書かず、
+`diverged at step N, after differing by at most X` と書く。`numbers.json` でのその `number` は `null` である。NaN や無限大があればレポートは止まる。
 
 次のいずれかにあたると、レポートは何も書かず、該当するファイルと理由をすべて挙げたエラーで終わる。
 
 - 結果ファイルがない。または段階が `<stage>.failed.json` を残した。
 - 結果ファイルが検証を通らない。または、それが対象とするファイル（`train.json` やチェックポイントのファイル）が書いた後に変わった。
 - その段階自身の `failures()` が何かを見つける。可逆な再開の損失が NaN である場合などである。
-- 作業ツリーに未コミットの変更がある状態で計測した（`environment.git_dirty`）。
+- 作業ツリーに未コミットの変更がある状態で計測した（`environment.git_dirty`）。または `loc-*` のキーの出典である
+  `examples/extend/README.md` に未コミットの変更がある。
 - 段階がその実行のものとは別の `train.json` を読んだ。または再開の段階が、`quant8-linear/1` と `quant8-log/1` 以外の
   コーデックを、`adam_m` と `adam_v`（Muon では `momentum` も）以外のロールにかけた。
 - あるモデルに AdamW か Muon の実行がない。二つの実行のディレクトリ名が同じである。二つのモデルの名前が同じである。
