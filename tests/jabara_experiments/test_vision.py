@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ from jabara.files import load_records
 from jabara.types import TensorRecord
 from jabara_experiments.common.config import load_cli_config
 from jabara_experiments.common.results import StaleResultError, read_result, sha256_file
+from jabara_experiments.llm import compare as compare_stage
 from jabara_experiments.llm.compare import (
     QUANTIZERS,
     CompareConfig,
@@ -77,11 +79,16 @@ def vision_chain(tmp_path_factory: pytest.TempPathFactory, zstd_cli: str) -> tup
 
     from jabara.codecs import registry
 
-    shared = tmp_path_factory.getbasetemp().parent / "vision-chain"
+    base = tmp_path_factory.getbasetemp()
+    # Without xdist the parent of the base directory outlives the session, and a finished result would be reused.
+    shared = (base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base) / "vision-chain"
     shared.mkdir(exist_ok=True)
     builtin = {i: c for i, c in registry._CODECS.items() if c.__module__.startswith("jabara.codecs.")}
     with FileLock(shared / ".lock"), pytest.MonkeyPatch.context() as mp:
         mp.setattr(registry, "_CODECS", builtin)
+        # zstd -19 on an 89 MB tar takes ten seconds per checkpoint; the language-model tests run the same code at both
+        # levels.
+        mp.setattr(compare_stage, "ZSTD_LEVELS", (3,))
         trained = run_vision_train(smoke_config(shared / "train"))
         return trained, run_compare(smoke_compare_config(trained, shared / "compare", zstd_cli))
 
@@ -350,7 +357,7 @@ def test_the_shared_compare_stage_runs_on_the_vision_run(trained: VisionTrainRes
             )
             assert all(r.bit_exact for r in rows if r.lossless) and all(r.fallback_tensors == 0 for r in rows)
         assert all((a.tensors, a.identical, a.errors) == (TENSORS, TENSORS, []) for a in ckpt.archive_checks)
-        assert [t.level for t in ckpt.tar_zstd] == [3, 19] and all(t.bit_exact for t in ckpt.tar_zstd)
+        assert [t.level for t in ckpt.tar_zstd] == [3] and all(t.bit_exact for t in ckpt.tar_zstd)
 
 
 def test_the_bfloat16_cast_covers_the_float32_weights_and_not_the_counters(
@@ -410,8 +417,8 @@ def test_compare_numbers_match_a_recomputation_from_the_files(
     """Sizes per role, delta rows, and the tar | zstd baseline recomputed from the checkpoint files with the library's
     own loader, `tarfile`, and the zstd command line tool, not with the compare stage's helpers."""
     dirs = [checkpoint_dir(trained.config.out_dir, c.step) for c in trained.checkpoints]
-    records = [load_records(d) for d in dirs]
     threads = compared.config.threads
+    last = len(compared.checkpoints) - 1
     expected_bases = [(None, None), (0, None), (1, 0)]
     for i, ckpt in enumerate(compared.checkpoints):
         by_name: dict[str, Section] = {s.name: s for s in ckpt.sections}
@@ -426,31 +433,34 @@ def test_compare_numbers_match_a_recomputation_from_the_files(
         assert {role: {r.raw_bytes for r in by_name["lossless"].report.rows if r.role == role} for role in raw} == {
             role: {n} for role, n in raw.items()
         }
-        again = bench_compare(records[i], candidates_for(["zstd/1", "bytegroup-zstd/1"]), threads=threads)
-        sizes = {(r.candidate, r.role): r.stored_bytes for r in by_name["lossless"].report.rows}
-        assert {(r.candidate, r.role): r.stored_bytes for r in again.rows} == {
-            k: sizes[k] for k in sizes if k[0] in {"zstd/1", "bytegroup-zstd/1"}
-        }
+        # The codec sizes are recomputed for the last checkpoint, whose sections cover both delta bases; every
+        # checkpoint's raw bytes, base steps, and tar | zstd baseline are checked.
+        records = load_records(dirs[i]) if i == last else []
+        if i == last:
+            again = bench_compare(records, candidates_for(["zstd/1", "bytegroup-zstd/1"]), threads=threads)
+            sizes = {(r.candidate, r.role): r.stored_bytes for r in by_name["lossless"].report.rows}
+            assert {(r.candidate, r.role): r.stored_bytes for r in again.rows} == {
+                k: sizes[k] for k in sizes if k[0] in {"zstd/1", "bytegroup-zstd/1"}
+            }
         for name, base_index in zip(("delta_prev", "delta_first"), expected_bases[i]):
             if base_index is None:
                 assert name not in by_name
                 continue
             section = by_name[name]
             assert section.base_step == trained.checkpoints[base_index].step
-            deltas = bench_compare(records[i], candidates_for(DELTAS), base=records[base_index], threads=threads)
-            assert stored_by_candidate(section.report) == stored_by_candidate(deltas)
+            if i == last:
+                deltas = bench_compare(
+                    records, candidates_for(DELTAS), base=load_records(dirs[base_index]), threads=threads
+                )
+                assert stored_by_candidate(section.report) == stored_by_candidate(deltas)
 
         files = trained.checkpoints[i].files
         on_disk = sum((dirs[i] / f.name).stat().st_size for f in files)
         tar_path = tmp_path / f"{i}.tar"
         tar_path.write_bytes(baseline_stream(dirs[i], [f.name for f in files]))
         for row in ckpt.tar_zstd:
-            # zstd -19 on an 89 MB tar takes tens of seconds: its sizes are recomputed for the last checkpoint only.
-            recompute = row.level != 19 or i == len(compared.checkpoints) - 1
             assert row.files_bytes == sum(f.bytes for f in files) == on_disk
             assert row.tar_bytes == tar_path.stat().st_size
-            if not recompute:
-                continue
             cmd = [zstd_cli, f"-{row.level}", f"-T{threads}", "-q", "-c"]
             with tar_path.open("rb") as stdin:
                 assert row.stored_bytes == len(
