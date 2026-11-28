@@ -127,6 +127,33 @@ def test_run_clm_with_jabara_matches_the_plain_run_and_resumes(tmp_path: Path) -
     assert (resumed / "model.safetensors").read_bytes() == (packed / "model.safetensors").read_bytes()
 
 
+LOAD_TRAINING_ARGS = (
+    "import sys, torch; a = torch.load(sys.argv[1], weights_only=False); "
+    "print(type(a).__module__ + '.' + type(a).__qualname__)"
+)
+
+
+@pytest.mark.parametrize("variant", ["plain", "jabara"])
+def test_training_args_load_without_the_script(tmp_path: Path, variant: str) -> None:
+    model_dir, text = make_inputs(tmp_path)
+    out = tmp_path / variant
+    wait(run(model_dir, text, out, *(["--jabara"] if variant == "jabara" else [])), out)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    for path in (out / "training_args.bin", next(out.glob("checkpoint-*")) / "training_args.bin"):
+        # -I drops the current directory and PYTHON* variables, so only an importable class can load; a class
+        # pickled from the script's __main__ (the script is not importable here) would fail.
+        loaded = subprocess.run(
+            [sys.executable, "-I", "-c", LOAD_TRAINING_ARGS, str(path)],
+            cwd=elsewhere,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert loaded.returncode == 0, loaded.stderr[-2000:]
+        assert loaded.stdout.strip() == "transformers.training_args.TrainingArguments"
+
+
 @pytest.mark.parametrize(
     ("options", "message"),
     [
