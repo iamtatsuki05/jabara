@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import platform
 from pathlib import Path
 from typing import Any
 
@@ -121,6 +122,7 @@ def write(directory: Path) -> dict[str, Any]:
             "data": f"one fixed paragraph of {len(CORPUS)} bytes, batches of {BATCH} windows of {CONTEXT} bytes",
             "seed": SEED,
             "torch": torch.__version__.split("+")[0],
+            "platform": f"{platform.system()}-{platform.machine()}",
             "script": "web/scripts/make_demo_presets.py",
         },
         "presets": entries,

@@ -69,13 +69,21 @@ def test_presets_are_what_the_script_produces(manifest: dict[str, Any], tmp_path
     assert [(e["id"], e["file"], e["step"], e["parameters"]) for e in fresh["presets"]] == [
         (e["id"], e["file"], e["step"], e["parameters"]) for e in manifest["presets"]
     ]
-    assert {k: v for k, v in fresh["run"].items() if k != "torch"} == {
-        k: v for k, v in manifest["run"].items() if k != "torch"
+    volatile = {"torch", "platform"}
+    assert {k: v for k, v in fresh["run"].items() if k not in volatile} == {
+        k: v for k, v in manifest["run"].items() if k not in volatile
     }
-    for entry in manifest["presets"]:
+    # Adam amplifies the last-bit differences between CPUs and torch builds over 100 steps, so the values are compared
+    # tightly only where the run is repeatable: the machine and torch version that made the committed files.
+    same_machine = (fresh["run"]["torch"], fresh["run"]["platform"]) == (
+        manifest["run"]["torch"],
+        manifest["run"]["platform"],
+    )
+    for entry, new in zip(manifest["presets"], fresh["presets"], strict=True):
         committed, produced = tensors(PRESETS / entry["file"]), tensors(tmp_path / entry["file"])
         assert committed.keys() == produced.keys()
+        assert new["loss"] == pytest.approx(entry["loss"], rel=None if same_machine else 0.5, abs=1e-3)
         for name, (dtype, shape, role, values) in committed.items():
             assert (dtype, shape, role) == produced[name][:3]
-            # Training is deterministic on one machine; across CPUs and torch builds the last bits can differ.
-            np.testing.assert_allclose(values, produced[name][3], rtol=0, atol=1e-3, err_msg=name)
+            if same_machine:
+                np.testing.assert_allclose(values, produced[name][3], rtol=0, atol=1e-6, err_msg=name)

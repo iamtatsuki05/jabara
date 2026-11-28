@@ -5,6 +5,7 @@
     "data": "one fixed paragraph of 1136 bytes, batches of 16 windows of 64 bytes",
     "seed": 0,
     "torch": "2.15.0",
+    "platform": "Darwin-arm64",
     "script": "web/scripts/make_demo_presets.py"
   },
   "presets": [
