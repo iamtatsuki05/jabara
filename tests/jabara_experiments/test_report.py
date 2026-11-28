@@ -366,7 +366,80 @@ def expected_keys(smoke: Smoke, dirs: dict[str, dict[str, Path]]) -> dict[str, t
     for key, field in (("exact-tensors", "identical"), ("total-tensors", "tensors")):
         total = sum(a[field] for a in checks)
         out[key] = (total, f"{total:,}")
-    out["setup-num-checkpoints"] = (6, "6")
+    out.update(expected_setup_keys(compares, dirs))
+    sizes = {c: lossless_size(compares, c) for c in ("zstd/1", "bytegroup-zstd/1", "zipnn/1")}
+    best = min(sizes, key=lambda c: sizes[c])
+    out["ratio-whole-best-codec"] = (None, best)
+    out["ratio-whole-best"] = (sizes[best], fmt1(sizes[best]))
+    delta = section_rows(compares, "delta_prev", "xor-delta/1", "weight")
+    size = 100 * sum(r["stored_bytes"] for r in delta) / sum(r["raw_bytes"] for r in delta)
+    out["ratio-weight-delta"] = (size, fmt1(size))
+    return out
+
+
+def lossless_size(compares: list[Any], candidate: str) -> float:
+    rows = section_rows(compares, "lossless", candidate)
+    return 100 * sum(r["stored_bytes"] for r in rows) / sum(r["raw_bytes"] for r in rows)
+
+
+# How the paper names the tensors of each role and their dtypes.
+ROLE_WORDS = {
+    "weight": "weights",
+    "adam_m": "Adam moments",
+    "adam_v": "Adam moments",
+    "adam_vmax": "AMSGrad maxima",
+    "momentum": "momentum buffers",
+    "muon_momentum": "Muon momentum buffers",
+    "step": "step counters",
+    "other": "other optimizer state",
+}
+DTYPE_WORDS = {"float32": "FP32", "float16": "FP16", "bfloat16": "BF16", "float64": "FP64"}
+
+
+def english_list(parts: list[str]) -> str:
+    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
+def expected_setup_keys(compares: list[Any], dirs: dict[str, dict[str, Path]]) -> dict[str, tuple[Any, str]]:
+    """The text and count keys that describe the runs and the measurement, from the raw JSON."""
+    trains = [_json(dirs[v]["train"] / "train.json") for v in VARIANTS]
+    measured = [_json(dirs[v]["overhead"] / "overhead.json") for v in VARIANTS]
+    sections = [s for c in compares for ckpt in c["checkpoints"] for s in ckpt["sections"]]
+    out: dict[str, tuple[Any, str]] = {}
+    name = Path(trains[0]["config"]["model"]).name
+    out["setup-models"] = (None, f"{name} ({fmt1(trains[0]['parameters'] / 1e6)}M parameters, random init)")
+    out["setup-optimizers"] = (None, "AdamW and Muon")
+    out["setup-num-runs"] = (len(VARIANTS), str(len(VARIANTS)))
+    checkpoints = sum(len(c["checkpoints"]) for c in compares)
+    out["setup-num-checkpoints"] = (checkpoints, str(checkpoints))
+    dtypes: dict[str, set[str]] = {}
+    for c in compares:
+        for ckpt in c["checkpoints"]:
+            for role, names in ckpt["dtypes"].items():
+                dtypes.setdefault(ROLE_WORDS[role], set()).update(DTYPE_WORDS[n] for n in names)
+    words = [w for w in dict.fromkeys(ROLE_WORDS.values()) if w in dtypes]
+    out["setup-dtypes"] = (None, english_list([f"{'/'.join(sorted(dtypes[w]))} {w}" for w in words]))
+    (threads,) = {s["report"]["environment"]["threads"] for s in sections}
+    (repeats,) = {s["report"]["environment"]["repeats"] for s in sections}
+    out["setup-threads"], out["setup-repeats"] = (threads, str(threads)), (repeats, str(repeats))
+    (cpu,) = {(c["environment"]["cpu_model"], c["environment"]["cpu_count"]) for c in compares}
+    out["setup-cpu"] = (None, f"{cpu[0]} ({cpu[1]} logical CPUs)")
+    (overhead_cpu,) = {(m["environment"]["cpu_model"], m["environment"]["cpu_count"]) for m in measured}
+    out["overhead-cpu"] = (None, f"{overhead_cpu[0]} ({overhead_cpu[1]} logical CPUs)")
+    (device,) = {m["environment"]["device"] for m in measured}
+    (filesystem,) = {m["storage"]["filesystem"] for m in measured}
+    out["overhead-device"], out["overhead-filesystem"] = (None, device), (None, filesystem)
+    (interval,) = {
+        ckpt["step"] - s["base_step"]
+        for c in compares
+        for ckpt in c["checkpoints"]
+        for s in ckpt["sections"]
+        if s["name"] == "delta_prev"
+    }
+    out["delta-interval"] = (interval, str(interval))
+    results = [_json(dirs[v][s] / f"{s}.json") for v in VARIANTS for s in STAGES]
+    (commit,) = {r["environment"]["git_commit"] for r in results}
+    out["setup-commit"] = (None, commit)
     return out
 
 
@@ -898,6 +971,37 @@ def test_the_first_repeat_instead_of_the_best_is_caught(smoke: Smoke, monkeypatc
         bad = mismatches(produced(smoke.config), smoke)
     assert any("table-lossless" in b and "numbers.json" in b for b in bad)
     assert mismatches(produced(smoke.config), smoke) == []
+
+
+def _step_as_other(compare: Any) -> None:
+    """The smoke runs have no tensor of the role `other` (optimizer state no schema names); call their step counters
+    that."""
+    for ckpt in compare["checkpoints"]:
+        ckpt["dtypes"]["other"] = ckpt["dtypes"].pop("step")
+        for section in ckpt["sections"]:
+            for row in section["report"]["rows"]:
+                if row["role"] == "step":
+                    row["role"] = "other"
+
+
+def test_the_role_other_counts_in_every_role_and_is_named(
+    smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    edit(copied["smoke_cpu_muon"]["compare"] / "compare.json", _step_as_other)
+    cfg = config_for(smoke, copied, tmp_path)
+    files = produced(cfg)
+    assert mismatches(files, smoke, copied) == []
+    assert "other optimizer state" in parse_numbers(files["generated/numbers.tex"])["setup-dtypes"]
+    real = report._rows
+
+    def without_other(runs: Any, section: str, candidate: str, role: str | None = None) -> Any:
+        rows = real(runs, section, candidate, role)
+        return [r for r in rows if r.role != "other"] if role is None else rows
+
+    with monkeypatch.context() as m:
+        m.setattr(report, "_rows", without_other)
+        bad = mismatches(produced(cfg), smoke, copied)
+    assert any(b.startswith("ratio-whole-zstd") for b in bad) and any("column 5" in b for b in bad), bad
 
 
 def test_pooling_runs_with_other_thread_counts_is_caught(
