@@ -179,6 +179,16 @@ def test_a_codec_with_threads_inside_gets_the_whole_budget_one_chunk_at_a_time(t
     assert set(ThreadsInside.calls) == {(threads, threading.get_ident())}
 
 
+def test_a_delta_write_decodes_its_base_within_the_budget(tmp_path: Path) -> None:
+    recs = [make_record("a", "float32", (3001,), seed=1)]
+    write_archive(tmp_path / "base.jbr", recs, assign=UniformAssigner(CodecChoice(codec_id=ThreadsInside.id)))
+    ThreadsInside.calls.clear()
+    with Archive.open(tmp_path / "base.jbr") as base:
+        delta = UniformAssigner(CodecChoice(codec_id="xor-delta/1"))
+        write_archive(tmp_path / "delta.jbr", recs, assign=delta, base=base, threads=2)
+    assert ThreadsInside.calls and {budget for budget, _ in ThreadsInside.calls} == {2}
+
+
 def test_a_codec_without_threads_inside_still_runs_on_the_pool(tmp_path: Path) -> None:
     NoThreadsInside.calls.clear()
     path = tmp_path / "a.jbr"

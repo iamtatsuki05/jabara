@@ -11,7 +11,7 @@ import pytest
 from jabara.assign import CodecChoice, UniformAssigner
 from jabara.bench import compare
 from jabara.codecs import get_codec
-from jabara.codecs.zipnn import ZIPNN_DTYPES
+from jabara.codecs.zipnn import ZIPNN_DTYPES, ZipNNCodec
 from jabara.container import Archive, write_archive
 from jabara.errors import MissingDependencyError, UnsupportedDtypeError
 from jabara.types import DTYPE_ITEMSIZE, TensorMeta
@@ -124,6 +124,16 @@ def test_zipnn_codes_with_the_threads_the_caller_asked_for(
         ar.verify(threads=threads)
     compare(recs, {"z": ZIPNN}, threads=threads)
     assert len(built) > 3 * 13 and set(built) == {threads}
+
+
+def test_zipnn_with_threads_is_a_copy_of_the_same_class() -> None:
+    class Sub(ZipNNCodec):
+        pass
+
+    codec = Sub()
+    threaded = codec.with_threads(4)
+    assert type(threaded) is Sub and threaded.params == codec.params
+    assert (codec.threads, threaded.threads) == (1, 4)
 
 
 def test_zipnn_bench_rows_agree_across_thread_counts() -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 from pydantic import BaseModel
@@ -44,7 +45,9 @@ class ZipNNCodec(Codec):
 
     def with_threads(self, threads: int) -> ZipNNCodec:
         """Return a copy that runs each `zipnn` call on `threads` threads."""
-        return ZipNNCodec(self.params, threads=threads)
+        codec = copy.copy(self)
+        codec.threads = threads
+        return codec
 
     def _check(self, meta: TensorMeta) -> None:
         if meta.dtype not in ZIPNN_DTYPES:

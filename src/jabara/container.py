@@ -354,7 +354,7 @@ def write_archive(
                 if not codec.lossless and not allow_lossy:
                     raise LossyNotAllowedError(f"tensor {meta.name!r}: codec {choice.codec_id} is lossy")
                 uses_delta |= codec.needs_ref
-                entry, stored = _write_tensor(f, meta, data, choice, codec, base, chunk_size, pool)
+                entry, stored = _write_tensor(f, meta, data, choice, codec, base, chunk_size, pool, n_threads)
                 entries.append(entry)
                 raw_total += len(data)
                 stored_total += stored
@@ -392,12 +392,13 @@ def _write_tensor(
     base: Archive | None,
     chunk_size: int,
     pool: ThreadPoolExecutor | None,
+    n_threads: int,
 ) -> tuple[TensorEntry, int]:
     ref_all: memoryview | None = None
     if codec.needs_ref:
         assert base is not None
         lengths = base.chunk_lengths(meta.name)  # same boundaries as the base
-        ref_all = memoryview(base.read(meta.name))
+        ref_all = memoryview(base.read(meta.name, threads=n_threads))
     else:
         lengths = _chunk_lengths(len(data), chunk_size, meta.itemsize)
     payloads = encode_chunks(codec, meta, data, lengths, ref_all, pool)
