@@ -14,8 +14,8 @@ Role = str
 JSON = Any
 Buffer = bytes | bytearray | memoryview | NDArray[Any]
 
-# Bytes per element for every dtype name an archive may carry. numpy has no bfloat16, so the
-# core treats tensors as raw bytes and only ever needs the item size.
+#: Bytes per element for every dtype name an archive may carry. numpy has no bfloat16, so the
+#: core treats tensors as raw bytes and only ever needs the item size.
 DTYPE_ITEMSIZE: dict[str, int] = {
     "bool": 1,
     "uint8": 1,
@@ -34,6 +34,7 @@ DTYPE_ITEMSIZE: dict[str, int] = {
     "complex128": 16,
 }
 
+#: The float dtypes: the ones `DefaultAssigner` sends to `bytegroup-zstd/1` and the quantizers accept.
 FLOAT_DTYPES: frozenset[str] = frozenset({"float16", "bfloat16", "float32", "float64"})
 
 
@@ -42,9 +43,13 @@ class TensorMeta(BaseModel, frozen=True, extra="forbid"):
     non-negative sizes.
     """
 
+    #: The tensor's name, such as `state/0/exp_avg`.
     name: str
+    #: The dtype name, a key of `DTYPE_ITEMSIZE`.
     dtype: str
+    #: The size of each dimension.
     shape: tuple[NonNegativeInt, ...]
+    #: What the tensor is for, such as `weight` or `adam_m`; `other` when no schema names it.
     role: Role = "other"
 
     @field_validator("dtype")
@@ -69,7 +74,9 @@ class TensorMeta(BaseModel, frozen=True, extra="forbid"):
 class TensorRecord:
     """A tensor as raw little-endian bytes (`data`) with its `meta`. `len(data)` equals `meta.nbytes`."""
 
+    #: The name, dtype, shape, and role.
     meta: TensorMeta
+    #: The tensor's bytes, little-endian.
     data: Buffer
 
 

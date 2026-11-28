@@ -31,7 +31,9 @@ from jabara.files import (
 class Listing(BaseModel, frozen=True, extra="forbid"):
     """One archive and the stats of its tensors. `jabara ls --json` prints a list of these."""
 
+    #: The path of the archive.
     path: str
+    #: The stats of each tensor.
     tensors: list[TensorStats]
 
 
