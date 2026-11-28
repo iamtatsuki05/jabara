@@ -23,10 +23,10 @@ PLAIN = ("checkpoint.pth.tar", "model_best.pth.tar")
 PACKED = ("checkpoint.pth.tar.jbr", "model_best.pth.tar.jbr")
 
 
-def run(out: Path, *extra: str) -> subprocess.Popen[bytes]:
+def run(out: Path, *extra: str, arch: str = "resnet18") -> subprocess.Popen[bytes]:
     """Start the script in its own directory `out`, which receives the checkpoint files it writes in its cwd."""
     out.mkdir(parents=True)
-    args = [sys.executable, str(RUNNER), str(SCRIPT), "--dummy", "-a", "resnet18", "-b", "8", "-j", "0", "--no-accel"]
+    args = [sys.executable, str(RUNNER), str(SCRIPT), "--dummy", "-a", arch, "-b", "8", "-j", "0", "--no-accel"]
     args += ["--seed", "0", *extra]
     with (out.parent / f"{out.name}.log").open("wb") as log:
         return subprocess.Popen(args, cwd=out, stdout=log, stderr=subprocess.STDOUT)
@@ -50,7 +50,13 @@ def same(a: object, b: object) -> bool:
     if isinstance(a, torch.Tensor):
         return isinstance(b, torch.Tensor) and a.dtype == b.dtype and a.shape == b.shape and torch.equal(a, b)
     if isinstance(a, dict):
-        return type(a) is type(b) and list(a) == list(b) and all(same(a[k], b[k]) for k in a)
+        # load_state_dict hands each module the `_metadata` of a state_dict, and torch.load keeps it.
+        return (
+            type(a) is type(b)
+            and same(getattr(a, "_metadata", None), getattr(b, "_metadata", None))
+            and list(a) == list(b)
+            and all(same(a[k], b[k]) for k in a)
+        )
     if isinstance(a, (list, tuple)):
         assert isinstance(b, (list, tuple))
         return type(a) is type(b) and len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
@@ -92,17 +98,24 @@ def test_a_jabara_run_matches_the_plain_run(tmp_path: Path) -> None:
     assert len(by_role["momentum"]) == len([n for n in by_role["weight"] if n.endswith((".weight", ".bias"))])
 
 
-def test_a_run_resumed_from_a_jabara_checkpoint_matches_one_resumed_from_a_plain_checkpoint(tmp_path: Path) -> None:
+# MNASNet raises on load_state_dict without the module versions in `_metadata`; resnet18 loads either way.
+@pytest.mark.parametrize("arch", ["resnet18", "mnasnet0_5"])
+def test_a_run_resumed_from_a_jabara_checkpoint_matches_one_resumed_from_a_plain_checkpoint(
+    tmp_path: Path, arch: str
+) -> None:
     first = {"plain": tmp_path / "plain1", "jabara": tmp_path / "jabara1"}
-    processes = [run(first["plain"], "--epochs", "1"), run(first["jabara"], "--epochs", "1", "--jabara")]
+    processes = [
+        run(first["plain"], "--epochs", "1", arch=arch),
+        run(first["jabara"], "--epochs", "1", "--jabara", arch=arch),
+    ]
     for process, out in zip(processes, first.values()):
         wait(process, out)
 
     second = {"plain": tmp_path / "plain2", "jabara": tmp_path / "jabara2"}
     resume = {"plain": first["plain"] / PLAIN[0], "jabara": first["jabara"] / PACKED[0]}
     processes = [
-        run(second["plain"], "--epochs", "2", "--resume", str(resume["plain"])),
-        run(second["jabara"], "--epochs", "2", "--resume", str(resume["jabara"]), "--jabara"),
+        run(second["plain"], "--epochs", "2", "--resume", str(resume["plain"]), arch=arch),
+        run(second["jabara"], "--epochs", "2", "--resume", str(resume["jabara"]), "--jabara", arch=arch),
     ]
     logs = [wait(process, out) for process, out in zip(processes, second.values())]
     assert all("(epoch 1)" in log and "Epoch: [1]" in log and "Epoch: [0]" not in log for log in logs)
