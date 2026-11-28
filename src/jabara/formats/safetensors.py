@@ -87,7 +87,8 @@ def read_safetensors(path: str | os.PathLike[str]) -> tuple[bytes, list[TensorRe
         if end - begin != meta.nbytes:
             raise bad(f"tensor {name!r}: data_offsets do not match dtype and shape")
         entries.append((begin, end, meta))
-    entries.sort(key=lambda e: e[0])
+    # An empty tensor can share its start with a non-empty one; it must come first for the data to be contiguous.
+    entries.sort(key=lambda e: (e[0], e[1]))
 
     view = memoryview(mm)
     records = []

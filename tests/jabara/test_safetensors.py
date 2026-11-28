@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from safetensors.numpy import save_file
+from safetensors.numpy import load_file, save_file
 
 from jabara.errors import ArchiveFormatError
 from jabara.formats.safetensors import read_safetensors, write_safetensors
@@ -103,6 +103,22 @@ def test_invalid_file_is_rejected(tmp_path: Path, header: dict[str, object] | by
     write_raw(p, header if isinstance(header, bytes) else json.dumps(header).encode(), data)
     with pytest.raises(ArchiveFormatError, match="bad.safetensors"):
         read_safetensors(p)
+
+
+@pytest.mark.parametrize(
+    ("header", "size"),
+    [
+        pytest.param({"b": f32([1], [0, 4]), "a": f32([0], [0, 0])}, 4, id="empty-listed-after-same-offset"),
+    ],
+)
+def test_header_order_does_not_change_the_rebuild(tmp_path: Path, header: dict[str, object], size: int) -> None:
+    src, dst = tmp_path / "in.safetensors", tmp_path / "out.safetensors"
+    write_raw(src, json.dumps(header).encode(), bytes(range(size)))
+    load_file(str(src))  # the reference reader accepts the file
+    header_bytes, records = read_safetensors(src)
+    assert sorted(r.meta.name for r in records) == sorted(header)
+    write_safetensors(dst, header_bytes, (bytes(r.data) for r in records))
+    assert dst.read_bytes() == src.read_bytes()
 
 
 def test_write_rejects_mismatched_data_and_leaves_no_file(tmp_path: Path) -> None:
