@@ -96,6 +96,9 @@ def f32(shape: object, offsets: object) -> dict[str, object]:
         pytest.param({"x": 5}, b"", id="entry-not-object"),
         pytest.param({"__metadata__": {"k": 1}, "x": f32([1], [0, 4])}, bytes(4), id="non-string-metadata"),
         pytest.param(b"[" * 100_000, b"", id="deeply-nested"),
+        pytest.param({"x": f32([2], [0, 4])}, bytes(4), id="size-does-not-match-shape"),
+        pytest.param({"a": f32([1], [0, 4]), "b": f32([1], [8, 12])}, bytes(12), id="gap"),
+        pytest.param({"a": f32([2], [0, 8]), "b": f32([1], [4, 8])}, bytes(8), id="overlap"),
     ],
 )
 def test_invalid_file_is_rejected(tmp_path: Path, header: dict[str, object] | bytes, data: bytes) -> None:
@@ -105,10 +108,18 @@ def test_invalid_file_is_rejected(tmp_path: Path, header: dict[str, object] | by
         read_safetensors(p)
 
 
+def test_header_length_past_the_end_is_rejected(tmp_path: Path) -> None:
+    p = tmp_path / "bad.safetensors"
+    write_raw(p, b"{}", length=2**64 - 1)
+    with pytest.raises(ArchiveFormatError, match="bad.safetensors"):
+        read_safetensors(p)
+
+
 @pytest.mark.parametrize(
     ("header", "size"),
     [
         pytest.param({"b": f32([1], [0, 4]), "a": f32([0], [0, 0])}, 4, id="empty-listed-after-same-offset"),
+        pytest.param({"b": f32([1], [4, 8]), "a": f32([1], [0, 4])}, 8, id="listed-out-of-offset-order"),
     ],
 )
 def test_header_order_does_not_change_the_rebuild(tmp_path: Path, header: dict[str, object], size: int) -> None:

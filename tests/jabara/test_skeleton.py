@@ -143,6 +143,8 @@ def test_ordered_dict_subclass_is_unsupported() -> None:
         ({"a": {"$odict": [[{"$t": "w"}, 1]]}}, "a/$odict/0/0"),
         ({"$f": []}, "$f"),
         ({"b": {"$f": "big"}}, "b/$f"),
+        ({"$x": 1}, "$x"),
+        ({"a": {"b": 1, "$$c": {"$x": 2, "d": 3}}}, "a/$$c/$x"),
     ],
 )
 def test_malformed_skeleton_names_the_path(skeleton: JSON, path: str) -> None:
