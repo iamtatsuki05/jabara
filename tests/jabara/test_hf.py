@@ -1,0 +1,404 @@
+from __future__ import annotations
+
+import filecmp
+import os
+import shutil
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+import torch
+from transformers import GPT2Config, GPT2LMHeadModel, Trainer, TrainingArguments
+from transformers.trainer_utils import HubStrategy
+
+import jabara.hf
+from jabara.assign import CodecChoice, UniformAssigner
+from jabara.errors import ChecksumError, LossyNotAllowedError
+from jabara.files import SUFFIX, compress_file, decompress_dir
+from jabara.hf import attach, detach
+from tests.jabara.statecmp import assert_same_state
+
+MAX_STEPS = 8
+ORIGINALS = ("model.safetensors", "optimizer.pt")
+
+
+@dataclass
+class Run:
+    trainer: Trainer
+    out: Path
+
+    def checkpoints(self) -> list[str]:
+        return sorted(p.name for p in self.out.glob("checkpoint-*"))
+
+    def losses(self) -> list[tuple[int, float]]:
+        return [(e["step"], e["loss"]) for e in self.trainer.state.log_history if "loss" in e]
+
+
+def make_trainer(out: Path, *, jabara: bool, max_steps: int = MAX_STEPS, **kwargs: Any) -> Trainer:
+    torch.manual_seed(0)
+    config = GPT2Config(
+        vocab_size=64, n_positions=16, n_embd=32, n_layer=2, n_head=2, resid_pdrop=0, embd_pdrop=0, attn_pdrop=0
+    )
+    model = GPT2LMHeadModel(config)
+    g = torch.Generator().manual_seed(1)
+    data = [{"input_ids": ids, "labels": ids} for ids in torch.randint(0, 64, (32, 16), generator=g)]
+    args = TrainingArguments(
+        output_dir=str(out),
+        max_steps=max_steps,
+        save_strategy="steps",
+        save_steps=2,
+        logging_steps=1,
+        per_device_train_batch_size=4,
+        learning_rate=1e-2,
+        seed=0,
+        report_to=[],
+        use_cpu=True,
+        disable_tqdm=True,
+        **kwargs,
+    )
+    trainer = Trainer(model=model, args=args, train_dataset=data, eval_dataset=data[:8])
+    if jabara:
+        attach(trainer)
+    return trainer
+
+
+def train(out: Path, *, jabara: bool, resume: Path | None = None, **kwargs: Any) -> Run:
+    trainer = make_trainer(out, jabara=jabara, **kwargs)
+    trainer.train(resume_from_checkpoint=None if resume is None else str(resume))
+    return Run(trainer, out)
+
+
+def resume_copy(checkpoint: Path, out: Path, **kwargs: Any) -> Run:
+    shutil.copytree(checkpoint, out / checkpoint.name)
+    return train(out, jabara=True, resume=out / checkpoint.name, **kwargs)
+
+
+def assert_same_training(a: Run, b: Run) -> None:
+    assert_same_state(a.trainer.model.state_dict(), b.trainer.model.state_dict())
+    assert_same_state(a.trainer.optimizer.state_dict(), b.trainer.optimizer.state_dict())
+    assert a.losses() == b.losses()
+
+
+def assert_compressed(checkpoint: Path, archives: tuple[str, ...] = ORIGINALS) -> None:
+    names = {p.name for p in checkpoint.iterdir()}
+    assert {f"{a}.jbr" for a in archives} <= names
+    assert not names & set(ORIGINALS)
+
+
+def du(path: Path) -> int:
+    return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
+
+
+@pytest.fixture(scope="module")
+def plain(tmp_path_factory: pytest.TempPathFactory) -> Run:
+    return train(tmp_path_factory.mktemp("plain"), jabara=False)
+
+
+@pytest.fixture(scope="module")
+def compressed(tmp_path_factory: pytest.TempPathFactory) -> Run:
+    return train(tmp_path_factory.mktemp("jabara"), jabara=True)
+
+
+def test_checkpoints_are_compressed_and_smaller(plain: Run, compressed: Run) -> None:
+    assert compressed.checkpoints() == plain.checkpoints() == [f"checkpoint-{s}" for s in (2, 4, 6, 8)]
+    for name in compressed.checkpoints():
+        assert_compressed(compressed.out / name)
+        assert du(compressed.out / name) < du(plain.out / name)
+    assert_same_training(compressed, plain)
+
+
+def test_resume_from_middle_matches_uninterrupted_run(plain: Run, compressed: Run, tmp_path: Path) -> None:
+    resumed = resume_copy(compressed.out / "checkpoint-4", tmp_path)
+    assert_same_training(resumed, plain)
+    for name in ("checkpoint-4", "checkpoint-6", "checkpoint-8"):
+        assert_compressed(tmp_path / name)
+
+
+def test_rotation_keeps_the_newest_checkpoints(tmp_path: Path) -> None:
+    run = train(tmp_path, jabara=True, save_total_limit=2)
+    assert run.checkpoints() == ["checkpoint-6", "checkpoint-8"]
+
+
+def test_resume_does_not_make_the_resumed_checkpoint_look_newest(compressed: Run, tmp_path: Path) -> None:
+    base = time.time() - 1000
+    for step in (2, 4, 6):
+        shutil.copytree(compressed.out / f"checkpoint-{step}", tmp_path / f"checkpoint-{step}")
+        os.utime(tmp_path / f"checkpoint-{step}", (base + 10 * step, base + 10 * step))
+    run = train(tmp_path, jabara=True, resume=tmp_path / "checkpoint-2", max_steps=4, save_total_limit=2)
+    assert run.checkpoints() == ["checkpoint-4", "checkpoint-6"]
+
+
+def test_load_best_model_at_end(tmp_path: Path) -> None:
+    best: dict[str, Any] = {
+        "eval_strategy": "steps",
+        "eval_steps": 2,
+        "load_best_model_at_end": True,
+        "metric_for_best_model": "loss",
+        "greater_is_better": True,
+        "save_total_limit": 1,
+    }
+    expected = train(tmp_path / "plain", jabara=False, **best)
+    run = train(tmp_path / "jabara", jabara=True, **best)
+    assert Path(run.trainer.state.best_model_checkpoint).name == "checkpoint-2"
+    assert run.checkpoints() == expected.checkpoints() == ["checkpoint-2"]
+    assert_compressed(run.out / "checkpoint-2")
+    assert_same_state(run.trainer.model.state_dict(), expected.trainer.model.state_dict())
+
+
+def test_save_only_model(tmp_path: Path) -> None:
+    expected_dir = train(tmp_path / "plain", jabara=False, save_only_model=True).out / "checkpoint-4"
+    expected = train(tmp_path / "plain", jabara=False, resume=expected_dir, save_only_model=True)
+    run = train(tmp_path / "jabara", jabara=True, save_only_model=True)
+    for name in run.checkpoints():
+        assert_compressed(run.out / name, archives=("model.safetensors",))
+        assert not (run.out / name / "optimizer.pt.jbr").exists()
+    resumed = resume_copy(run.out / "checkpoint-4", tmp_path / "resumed", save_only_model=True)
+    assert_same_training(resumed, expected)
+
+
+def test_corrupted_archive_fails_resume(compressed: Run, tmp_path: Path) -> None:
+    checkpoint = tmp_path / "checkpoint-4"
+    shutil.copytree(compressed.out / "checkpoint-4", checkpoint)
+    archive = checkpoint / "optimizer.pt.jbr"
+    data = bytearray(archive.read_bytes())
+    data[len(data) // 3] ^= 0xFF
+    archive.write_bytes(bytes(data))
+    with pytest.raises(ChecksumError):
+        train(tmp_path, jabara=True, resume=checkpoint)
+    assert_compressed(checkpoint)
+
+
+def stray(directory: Path) -> list[str]:
+    return sorted(p.name for p in directory.iterdir() if p.name.endswith(".tmp") or p.name in ORIGINALS)
+
+
+def test_lossy_codec_needs_allow_lossy(tmp_path: Path) -> None:
+    trainer = make_trainer(tmp_path, jabara=False, max_steps=2)
+    attach(trainer, assign=UniformAssigner(CodecChoice(codec_id="quant8-linear/1")))
+    with pytest.raises(LossyNotAllowedError):
+        trainer.train()
+    # The Trainer's own save finished before compression failed: the checkpoint is whole, uncompressed, and has
+    # no archive or temporary file left behind.
+    names = {p.name for p in (tmp_path / "checkpoint-2").iterdir()}
+    assert set(ORIGINALS) <= names
+    assert not any(n.endswith((SUFFIX, ".tmp")) for n in names)
+
+
+def test_interrupt_between_archives_leaves_the_checkpoint_uncompressed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[Any] = []
+
+    def interrupted(path: Path, **kwargs: Any) -> Any:
+        calls.append(path)
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        return compress_file(path, **kwargs)
+
+    monkeypatch.setattr("jabara.files.compress_file", interrupted)
+    trainer = make_trainer(tmp_path, jabara=True, max_steps=2)
+    with pytest.raises(KeyboardInterrupt):
+        trainer.train()
+    assert len(calls) == 2
+    assert sorted(p.name for p in (tmp_path / "checkpoint-2").glob("*.jbr")) == []
+    assert not list((tmp_path / "checkpoint-2").glob("*.tmp"))
+    assert set(ORIGINALS) <= {p.name for p in (tmp_path / "checkpoint-2").iterdir()}
+
+
+def test_the_trainers_own_save_failing_is_not_masked_or_compressed(tmp_path: Path) -> None:
+    trainer = make_trainer(tmp_path, jabara=False, max_steps=2)
+
+    def failing_save(model: Any, trial: Any) -> None:
+        raise OSError("disk full")
+
+    trainer.__dict__["_save_checkpoint"] = failing_save
+    attach(trainer)
+    with pytest.raises(OSError, match="disk full"):
+        trainer.train()
+    assert not list(tmp_path.rglob("*.jbr"))
+
+
+def test_saving_over_a_stale_archive_replaces_it(compressed: Run, tmp_path: Path) -> None:
+    shutil.copytree(compressed.out / "checkpoint-2", tmp_path / "checkpoint-2")
+    (tmp_path / "checkpoint-2" / "model.safetensors.jbr").write_bytes(b"stale")
+    reference = train(tmp_path / "reference", jabara=False, max_steps=2)
+    train(tmp_path, jabara=True, max_steps=2)
+    restored = tmp_path / "restored"
+    shutil.copytree(tmp_path / "checkpoint-2", restored)
+    decompress_dir(restored)
+    ref = reference.out / "checkpoint-2"
+    assert filecmp.cmp(restored / "model.safetensors", ref / "model.safetensors", shallow=False)
+    assert_same_state(
+        torch.load(restored / "optimizer.pt", weights_only=True), torch.load(ref / "optimizer.pt", weights_only=True)
+    )
+
+
+@pytest.mark.parametrize("left", [("model.safetensors",), ("optimizer.pt",), ORIGINALS])
+def test_resume_uses_originals_a_crash_left_beside_their_archives(
+    compressed: Run, plain: Run, tmp_path: Path, left: tuple[str, ...]
+) -> None:
+    checkpoint = tmp_path / "in" / "checkpoint-4"
+    shutil.copytree(compressed.out / "checkpoint-4", checkpoint)
+    for name in left:
+        shutil.copy(plain.out / "checkpoint-4" / name, checkpoint / name)
+    resumed = train(tmp_path / "in", jabara=True, resume=checkpoint)
+    assert_same_training(resumed, plain)
+    assert all(filecmp.cmp(checkpoint / n, plain.out / "checkpoint-4" / n, shallow=False) for n in left)
+    assert {f"{n}.jbr" for n in ORIGINALS} <= {p.name for p in checkpoint.iterdir()}
+
+
+def test_loader_failure_after_restore_removes_the_restored_files(compressed: Run, tmp_path: Path) -> None:
+    checkpoint = tmp_path / "checkpoint-4"
+    shutil.copytree(compressed.out / "checkpoint-4", checkpoint)
+    before = {p.name: p.read_bytes() for p in checkpoint.glob("*.jbr")}
+    mtime = os.stat(checkpoint).st_mtime_ns
+    trainer = make_trainer(tmp_path, jabara=False)
+
+    def failing_load(*args: Any, **kwargs: Any) -> None:
+        assert (checkpoint / "model.safetensors").exists()
+        raise RuntimeError("loader failed")
+
+    trainer.__dict__["_load_from_checkpoint"] = failing_load
+    attach(trainer)
+    with pytest.raises(RuntimeError, match="loader failed"):
+        trainer.train(resume_from_checkpoint=str(checkpoint))
+    assert stray(checkpoint) == []
+    assert {p.name: p.read_bytes() for p in checkpoint.glob("*.jbr")} == before
+    assert os.stat(checkpoint).st_mtime_ns == mtime
+
+
+def test_resume_failing_halfway_through_the_weights_removes_what_it_restored(compressed: Run, tmp_path: Path) -> None:
+    checkpoint = tmp_path / "checkpoint-4"
+    shutil.copytree(compressed.out / "checkpoint-4", checkpoint)
+    # "zzz" sorts after "model", so model.safetensors is rebuilt before this archive fails.
+    shutil.copy(checkpoint / "model.safetensors.jbr", checkpoint / "zzz.safetensors.jbr")
+    data = bytearray((checkpoint / "zzz.safetensors.jbr").read_bytes())
+    data[len(data) // 3] ^= 0xFF
+    (checkpoint / "zzz.safetensors.jbr").write_bytes(bytes(data))
+    mtime = os.stat(checkpoint).st_mtime_ns
+    with pytest.raises(ChecksumError):
+        train(tmp_path, jabara=True, resume=checkpoint)
+    assert stray(checkpoint) == []
+    assert os.stat(checkpoint).st_mtime_ns == mtime
+
+
+def test_every_restored_file_is_removed_even_if_one_removal_fails(compressed: Run, tmp_path: Path) -> None:
+    checkpoint = tmp_path / "checkpoint-4"
+    shutil.copytree(compressed.out / "checkpoint-4", checkpoint)
+    shutil.copy(checkpoint / "model.safetensors.jbr", checkpoint / "aaa.safetensors.jbr")
+    real_unlink = Path.unlink
+    seen: list[Path] = []
+
+    def flaky_unlink(self: Path, missing_ok: bool = False) -> None:
+        if self.name.endswith(".safetensors") and not seen:
+            seen.append(self)
+            raise PermissionError("busy")
+        real_unlink(self, missing_ok=missing_ok)
+
+    trainer = make_trainer(tmp_path, jabara=False)
+    trainer.__dict__["_load_from_checkpoint"] = lambda *a, **k: None
+    attach(trainer)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(Path, "unlink", flaky_unlink)
+        with pytest.raises(PermissionError):
+            trainer._load_from_checkpoint(str(checkpoint))
+    assert [p.name for p in checkpoint.glob("*.safetensors")] == [seen[0].name]
+
+
+def test_reattach_and_detach_leave_a_plain_trainer(tmp_path: Path) -> None:
+    trainer = make_trainer(tmp_path, jabara=True, max_steps=2)
+    attach(trainer)
+    detach(trainer)
+    trainer.train()
+    assert {"model.safetensors", "optimizer.pt"} <= {p.name for p in (tmp_path / "checkpoint-2").iterdir()}
+    assert not list(tmp_path.rglob("*.jbr"))
+
+
+def test_attaching_again_replaces_the_settings_and_compresses_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[Any] = []
+
+    def counting(path: Path, **kwargs: Any) -> Any:
+        calls.append(kwargs["allow_lossy"])
+        return jabara.files.compress_dir(path, **kwargs)
+
+    monkeypatch.setattr(jabara.hf, "compress_dir", counting)
+    trainer = make_trainer(tmp_path, jabara=False, max_steps=2)
+    attach(trainer, assign=UniformAssigner(CodecChoice(codec_id="quant8-linear/1")))
+    attach(trainer)
+    trainer.train()
+    assert calls == [False]
+    assert_compressed(tmp_path / "checkpoint-2")
+
+
+def test_detach_restores_a_method_that_was_on_the_instance_and_ignores_a_plain_trainer(tmp_path: Path) -> None:
+    trainer = make_trainer(tmp_path, jabara=False)
+    detach(trainer)
+    own = trainer.__dict__["_save_checkpoint"] = lambda model, trial: None
+    attach(trainer)
+    assert trainer.__dict__["_save_checkpoint"] is not own
+    detach(trainer)
+    assert trainer.__dict__["_save_checkpoint"] is own
+    assert "_jabara" not in trainer.__dict__
+
+
+def test_detach_refuses_when_a_method_was_replaced_after_attach(tmp_path: Path) -> None:
+    trainer = make_trainer(tmp_path, jabara=True)
+    other = trainer.__dict__["_load_best_model"] = lambda: None
+    with pytest.raises(RuntimeError, match="_load_best_model"):
+        detach(trainer)
+    assert trainer.__dict__["_load_best_model"] is other
+    assert "_jabara" in trainer.__dict__
+
+
+def test_other_trainer_instances_are_untouched(tmp_path: Path) -> None:
+    make_trainer(tmp_path / "attached", jabara=True)
+    run = train(tmp_path / "other", jabara=False, max_steps=2)
+    assert {"model.safetensors", "optimizer.pt"} <= {p.name for p in (run.out / "checkpoint-2").iterdir()}
+
+
+@pytest.mark.parametrize("flag", ["is_deepspeed_enabled", "is_fsdp_enabled"])
+def test_deepspeed_and_fsdp_are_refused_before_anything_changes(tmp_path: Path, flag: str) -> None:
+    # Trainer.__init__ sets these from the accelerator's plugins; neither engine runs on a CPU test machine.
+    trainer = make_trainer(tmp_path, jabara=False)
+    setattr(trainer, flag, True)
+    with pytest.raises(ValueError, match="DeepSpeed|FSDP"):
+        attach(trainer)
+    assert "_jabara" not in trainer.__dict__ and "_save_checkpoint" not in trainer.__dict__
+
+
+def test_xla_fsdp_is_refused(tmp_path: Path) -> None:
+    trainer = make_trainer(tmp_path, jabara=False, fsdp=True, fsdp_config={"xla": True})
+    assert trainer.is_fsdp_xla_enabled
+    with pytest.raises(ValueError, match="FSDP"):
+        attach(trainer)
+
+
+@pytest.mark.parametrize("strategy", ["checkpoint", "all_checkpoints"])
+def test_hub_strategies_that_upload_checkpoint_folders_are_refused(tmp_path: Path, strategy: str) -> None:
+    trainer = make_trainer(tmp_path, jabara=False)
+    trainer.args.push_to_hub = True
+    trainer.args.hub_strategy = HubStrategy(strategy)
+    with pytest.raises(ValueError, match="hub_strategy"):
+        attach(trainer)
+    assert "_jabara" not in trainer.__dict__ and "_save_checkpoint" not in trainer.__dict__
+
+
+@pytest.mark.parametrize("strategy", ["every_save", "end"])
+def test_hub_strategies_that_do_not_upload_checkpoint_folders_are_accepted(tmp_path: Path, strategy: str) -> None:
+    trainer = make_trainer(tmp_path, jabara=False)
+    trainer.args.push_to_hub = True
+    trainer.args.hub_strategy = HubStrategy(strategy)
+    attach(trainer)
+    assert "_jabara" in trainer.__dict__
+
+
+def test_more_than_one_process_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    trainer = make_trainer(tmp_path, jabara=False)
+    monkeypatch.setattr(type(trainer.args), "world_size", property(lambda self: 2))
+    with pytest.raises(ValueError, match="single-process"):
+        attach(trainer)
+    assert "_jabara" not in trainer.__dict__ and "_save_checkpoint" not in trainer.__dict__
