@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process'
+import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { environment } from './fixtures'
 import page from '../results/index.html?raw'
@@ -14,8 +16,8 @@ function row(over: Partial<BenchRow> = {}): BenchRow {
     candidate: 'zstd/1',
     role: 'weight',
     codecs: [{ codec_id: 'zstd/1', params: {}, tensors: 1 }],
-    raw_bytes: 2 ** 20,
-    stored_bytes: 2 ** 19,
+    raw_bytes: 1e6,
+    stored_bytes: 5e5,
     encode_seconds: 1,
     encode_seconds_all: [1, 2],
     decode_seconds: 1,
@@ -128,7 +130,7 @@ describe('results viewer', () => {
     expect(rawRow.querySelectorAll('td[data-label="Encode"] svg')).toHaveLength(0)
     expect(rawRow.querySelector('td[data-label="Encode"]')!.textContent).toContain('reference')
     expect(zstdRow.querySelectorAll('td[data-label="Encode"] svg')).toHaveLength(1)
-    expect(text('throughput-note')).toMatch(/MiB per second.*best of 5 repeats/)
+    expect(text('throughput-note')).toMatch(/MB\/s of raw data, 1 MB being 10\^6 bytes.*KiB and MiB.*best of 5 repeats/)
   })
 
   it('lists a role under 1 KiB in a note with its raw size and draws no table for it', async () => {
@@ -147,6 +149,32 @@ describe('results viewer', () => {
   })
 })
 
+describe('throughput against jabara bench', () => {
+  it('shows for every row the strings that the command line prints for the same report', async () => {
+    const root = resolve(import.meta.dirname, '..', '..')
+    const lines = JSON.parse(
+      execFileSync('uv', ['run', '--no-sync', 'python', 'web/scripts/bench_lines.py', 'web/public/data/bench-synthetic.json'], { cwd: root, encoding: 'utf8' }),
+    ) as { candidate: string; role: string; line: string }[]
+    serve({ s: shipped })
+    await show(entry('s'))
+    const cli = (r: { line: string }, word: string) => r.line.match(new RegExp(`${word} (\\S+ MB/s)`))?.[1]
+    let compared = 0
+    for (const r of shipped.rows.filter((r) => r.raw_bytes >= 64 * 1024)) {
+      const want = lines.find((l) => l.candidate === r.candidate && l.role === r.role)!
+      const tr = [...document.querySelectorAll('#roles h2')]
+        .filter((h) => h.textContent === `Role: ${r.role}`)
+        .flatMap((h) => [...h.parentElement!.querySelectorAll('tbody tr')])
+        .find((t) => t.querySelector('th .id')!.textContent === r.candidate)!
+      for (const [label, word] of [['Encode', 'encode'], ['Decode', 'decode']]) {
+        const shown = tr.querySelector(`td[data-label="${label}"] .val`)!.firstChild!.textContent
+        expect(shown, `${r.candidate} ${r.role} ${label}`).toBe(cli(want, word))
+        compared++
+      }
+    }
+    expect(compared).toBeGreaterThanOrEqual(30)
+  })
+})
+
 describe('timings in the demo', () => {
   const timing = { resolution: 0.001, shortest: 0.02 }
   const cells = () => [...document.querySelectorAll<HTMLElement>('#roles tbody td')].filter((td) => /Encode|Decode/.test(td.dataset.label ?? ''))
@@ -156,7 +184,7 @@ describe('timings in the demo', () => {
     renderReport({ bench: 1, environment, rows: [coarse] }, { timing })
     const [encode, decode] = cells()
     expect(encode.textContent).toBe('below timer resolution')
-    expect(decode.textContent).toContain('20.0 MiB/s')
+    expect(decode.textContent).toContain('20 MB/s')
     expect(decode.textContent).toContain('best 50 ms')
   })
 

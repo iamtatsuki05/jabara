@@ -29,7 +29,7 @@
 
         <div class="notes">
           <p>Stored is the sum of the chunk payloads over the raw tensor bytes; smaller is better, and 100% means no saving. A role under 1 KiB is listed in a note and not charted.</p>
-          <p>Throughput is raw bytes over the codec's own encode or decode time, in memory, without reading or writing a file, in MiB per second. A role under 64 KiB is too short to time. <code>raw/1</code> copies memory; it is shown as a reference value and not charted. A row marked <em>needs base</em> also decodes the whole base tensor in a real save and load; a row marked <em>check decode</em> also decodes every chunk once more in a real save; a row marked <em>coded losslessly</em> belongs to a lossy candidate but was coded by a lossless fallback. Those costs are not in these numbers.</p>
+          <p>Throughput is raw bytes over the codec's own encode or decode time, in memory, without reading or writing a file. A role under 64 KiB is too short to time. <code>raw/1</code> copies memory; it is shown as a reference value and not charted. A row marked <em>needs base</em> also decodes the whole base tensor in a real save and load; a row marked <em>check decode</em> also decodes every chunk once more in a real save; a row marked <em>coded losslessly</em> belongs to a lossy candidate but was coded by a lossless fallback. Those costs are not in these numbers.</p>
         </div>
 
         <noscript><p class="error">The results viewer needs JavaScript to load its report.</p></noscript>

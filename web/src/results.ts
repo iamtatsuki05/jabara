@@ -1,9 +1,9 @@
 import {
   chartScale,
   coarsen,
-  codecSummary,
   decodeSpeed,
   encodeSpeed,
+  fmtRate,
   groupByRole,
   isIdentity,
   isLosslessFallback,
@@ -36,10 +36,6 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
   return node
 }
 
-function fmtRate(v: number): string {
-  return v >= 100 ? v.toFixed(0) : v.toFixed(1)
-}
-
 function percent(row: BenchRow): number | null {
   const q = ratio(row)
   return q === null ? null : q * 100
@@ -55,10 +51,17 @@ function fmtBytes(bytes: number, reference = bytes): string {
   return `${(bytes / unit[1]).toFixed(digits)} ${unit[0]}`
 }
 
+/** `codecSummary` as nodes: each id is a unit a line may not split, and so is "× count". */
+function codecsLine(row: BenchRow): HTMLElement {
+  const line = el('span', 'codecs')
+  row.codecs.forEach((c, i) => line.append(i ? ', ' : '', el('span', 'id', c.codec_id), ' ', el('span', 'count', `× ${c.tensors}`)))
+  return line
+}
+
 function nameCell(row: BenchRow, lossy: Set<string>): HTMLElement {
-  const th = el('th', 'cand', row.candidate)
+  const th = el('th', 'cand')
   th.scope = 'row'
-  th.append(el('span', 'codecs', codecSummary(row)))
+  th.append(el('span', 'id', row.candidate), codecsLine(row))
   const tags = el('span', 'tags')
   if (isLosslessFallback(row, lossy)) tags.append(el('span', 'tag', 'coded losslessly'))
   if (row.needs_base) tags.append(el('span', 'tag', 'needs base'))
@@ -119,13 +122,13 @@ function speedCell(label: string, speed: Speed, kind: Kind, max: number, identit
   } else {
     const { best, slowest, runs } = speed.spread
     const range_ = runs > 1 ? `${fmtRate(slowest)} to ${fmtRate(best)}, ${runs} runs` : '1 run'
-    const val = el('span', 'val', `${fmtRate(best)} MiB/s`)
+    const val = el('span', 'val', `${fmtRate(best)} MB/s`)
     // The identity baseline is a memory copy: its number is a reference, and drawing it would set the scale.
     const timed = timing && seconds !== null ? `best ${fmtSeconds(seconds, timing.resolution)}; ${range_}` : range_
     val.append(el('small', '', identity ? `reference, not charted; ${timed}` : timed))
     td.append(val)
     if (!identity) {
-      td.append(range(slowest, best, max, kind, `${label} ${fmtRate(slowest)} to ${fmtRate(best)} MiB/s over ${runs} runs`))
+      td.append(range(slowest, best, max, kind, `${label} ${fmtRate(slowest)} to ${fmtRate(best)} MB/s over ${runs} runs`))
     }
   }
   return td
@@ -167,7 +170,7 @@ function table(rows: BenchRow[], kind: Kind, scales: Scales, lossy: Set<string>,
   t.createCaption().className = 'sr-only'
   t.caption!.textContent = `${kind} candidates`
   const head = t.createTHead().insertRow()
-  for (const h of ['Candidate', 'Stored / raw', 'Encode, MiB/s', 'Decode, MiB/s', 'Round trip']) {
+  for (const h of ['Candidate', 'Stored / raw', 'Encode, MB/s', 'Decode, MB/s', 'Round trip']) {
     const th = el('th', '', h)
     th.scope = 'col'
     head.append(th)
@@ -267,7 +270,7 @@ export function renderReport(report: BenchReport, opts: RenderOptions = {}): voi
   $('env').replaceChildren(...fields.flatMap(([k, v]) => [el('dt', '', k), el('dd', '', v)]))
   $('env-note').textContent = environmentNote(e)
   $('throughput-note').textContent =
-    `Throughput is in MiB per second of raw data. Each value is the best of ${e.repeats} repeats; the line under it runs from the slowest repeat to the best, and the dot marks the best. Each chart is scaled to the codecs of its role, not to raw/1.`
+    `Throughput is in MB/s of raw data, 1 MB being 10^6 bytes, the unit of the paper and of jabara bench; sizes are in KiB and MiB, powers of 1024 bytes. Each value is the best of ${e.repeats} repeats; the line under it runs from the slowest repeat to the best, and the dot marks the best. Each chart is scaled to the codecs of its role, not to raw/1.`
   $('caution').hidden = !overloaded(e)
   $('caution-text').textContent = overloaded(e) ? cautionText(e) : ''
   $('environment').hidden = false

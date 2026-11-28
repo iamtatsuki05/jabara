@@ -4,6 +4,7 @@ import {
   codecSummary,
   decodeSpeed,
   encodeSpeed,
+  fmtRate,
   groupByRole,
   isIdentity,
   isLosslessFallback,
@@ -29,8 +30,8 @@ function row(over: Partial<BenchRow> = {}): BenchRow {
     candidate: 'zstd/1',
     role: 'weight',
     codecs: [{ codec_id: 'zstd/1', params: { level: 3 }, tensors: 2 }],
-    raw_bytes: 4 * 2 ** 20,
-    stored_bytes: 2 ** 21,
+    raw_bytes: 4e6,
+    stored_bytes: 2e6,
     encode_seconds: 1,
     encode_seconds_all: [2, 1, 4],
     decode_seconds: 0.5,
@@ -62,13 +63,22 @@ describe('ratio and throughput', () => {
     expect(ratio(row({ raw_bytes: 0, stored_bytes: 0 }))).toBeNull()
   })
 
-  it('computes MiB per second and guards a non-positive time', () => {
-    expect(throughput(2 ** 21, 2)).toBe(1)
+  it('computes MB per second, MB being 10^6 bytes, and guards a non-positive time', () => {
+    expect(throughput(2e6, 2)).toBe(1)
+    expect(throughput(2 ** 20, 1)).toBeCloseTo(1.048576, 12)
     expect(throughput(100, 0)).toBeNull()
   })
 
+  it('formats a rate as jabara bench does: whole from 10, two significant digits below, ties to even', () => {
+    const cases: [number, string][] = [
+      [38015.4, '38015'], [10, '10'], [12.5, '12'], [13.5, '14'], [9.96, '10'], [9.94, '9.9'], [1.25, '1.2'], [1.35, '1.4'],
+      [0.16, '0.16'], [0.125, '0.12'], [5, '5'], [2.5, '2.5'], [0.00012, '0.00012'], [0.00001, '1e-05'], [0.000012, '1.2e-05'],
+    ]
+    for (const [v, want] of cases) expect(fmtRate(v), String(v)).toBe(want)
+  })
+
   it('spreads the rate over every repeat, not only the fastest', () => {
-    expect(spread(4 * 2 ** 20, [2, 1, 4])).toEqual({ best: 4, slowest: 1, runs: 3 })
+    expect(spread(4e6, [2, 1, 4])).toEqual({ best: 4, slowest: 1, runs: 3 })
     expect(spread(100, [0, 0])).toBeNull()
   })
 })
@@ -151,7 +161,7 @@ describe('chart scale', () => {
     expect(isIdentity(raw)).toBe(true)
     expect(isIdentity(row())).toBe(false)
     expect(encodeSpeed(raw).kind).toBe('rate')
-    expect(chartScale([raw, row()], encodeSpeed)).toBe(4) // zstd/1 best, not raw/1 at 40000 MiB/s
+    expect(chartScale([raw, row()], encodeSpeed)).toBe(4) // zstd/1 best, not raw/1 at 40000 MB/s
   })
 
   it('is at least 1, also when only the baseline is present', () => {
