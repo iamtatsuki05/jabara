@@ -19,9 +19,10 @@ SOURCE: JsonValue = {"kind": "torch"}
 
 
 def _is_tensor(x: object) -> bool:
+    # Exact types only: a subclass would come back as its base class, so `flatten` refuses it like any other value.
     import torch
 
-    return isinstance(x, torch.Tensor)
+    return type(x) in (torch.Tensor, torch.nn.Parameter)
 
 
 def _attrs(tensor: Any) -> dict[str, JsonValue]:

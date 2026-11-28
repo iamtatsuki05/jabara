@@ -122,6 +122,26 @@ def test_unsupported_leaf_names_the_path(tmp_path: Path) -> None:
         save_state({"a": {"b": object()}}, tmp_path / "f.jbr")
 
 
+class SubTensor(torch.Tensor):
+    pass
+
+
+class SubParameter(torch.nn.Parameter):
+    pass
+
+
+@pytest.mark.parametrize(
+    "make",
+    [lambda: torch.ones(2).as_subclass(SubTensor), lambda: SubParameter(torch.ones(2))],
+    ids=["tensor", "param"],
+)
+def test_tensor_subclass_is_refused_and_names_the_path(tmp_path: Path, make: Callable[[], torch.Tensor]) -> None:
+    # Restoring the subclass would mean importing a class named in the file, which is what pickle does.
+    with pytest.raises(UnsupportedStateError, match="a/b"):
+        save_state({"a": {"b": make()}}, tmp_path / "f.jbr")
+    assert not list(tmp_path.iterdir())
+
+
 def test_importing_jabara_does_not_import_torch() -> None:
     code = "import sys, jabara; assert 'torch' not in sys.modules"
     subprocess.run([sys.executable, "-c", code], check=True)
