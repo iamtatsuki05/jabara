@@ -80,7 +80,8 @@
       "in_paper": true,
       "unit": "text",
       "format": "text",
-      "definition": "CPU model and logical CPU count of the machine that ran the comparisons (RunEnvironment.cpu_model and cpu_count of every compare.json, and BenchEnvironment.cpu_model and cpu_count of every section). The report refuses when they differ or the model is unknown. Amended: os.cpu_count() counts logical CPUs, so the value says logical CPUs, not cores."
+      "definition": "CPU model and logical CPU count of the machine that ran the comparisons (RunEnvironment.cpu_model and cpu_count of every compare.json, and BenchEnvironment.cpu_model and cpu_count of every section). The report refuses when they differ or the model is unknown. Amended: os.cpu_count() counts logical CPUs, so the value says logical CPUs, not cores.",
+      "machine": "comparison"
     },
     {
       "key": "setup-commit",
@@ -89,6 +90,33 @@
       "unit": "text",
       "format": "text",
       "definition": "Git commit of the code that produced every result the report reads (RunEnvironment.git_commit of train.json, compare.json, resume.json and overhead.json of every run, each from a clean tree). The report refuses when they disagree or the repository lacks the commit."
+    },
+    {
+      "key": "overhead-cpu",
+      "scope": "global",
+      "in_paper": false,
+      "unit": "text",
+      "format": "text",
+      "machine": "overhead",
+      "definition": "CPU model and logical CPU count of the machine that ran the save and load measurement (RunEnvironment.cpu_model and cpu_count of every overhead.json). The report refuses when the overhead results differ or the model is unknown. It need not equal setup-cpu: the overhead stage runs on the machine of the training device."
+    },
+    {
+      "key": "overhead-device",
+      "scope": "global",
+      "in_paper": false,
+      "unit": "text",
+      "format": "text",
+      "machine": "overhead",
+      "definition": "Device the overhead stage trained and restored on, with the GPU name for cuda (RunEnvironment.device and device_name of every overhead.json). The report refuses when the overhead results differ."
+    },
+    {
+      "key": "overhead-filesystem",
+      "scope": "global",
+      "in_paper": false,
+      "unit": "text",
+      "format": "text",
+      "machine": "overhead",
+      "definition": "File system type of the storage the overhead stage saved to and loaded from (Storage.filesystem of every overhead.json). The report refuses when the overhead results differ."
     },
     {
       "key": "ratio-whole-best-codec",
@@ -370,6 +398,7 @@
       "in_paper": true,
       "unit": "s",
       "format": "decimal1",
+      "machine": "overhead",
       "definition": "Mean time a Trainer checkpoint save without attach blocks training: save_blocking_seconds.plain.mean. Amended: the time Trainer._save_checkpoint blocks, with the files possibly still in the page cache; save-seconds-plain-durable includes the fsync."
     },
     {
@@ -378,6 +407,7 @@
       "in_paper": true,
       "unit": "s",
       "format": "decimal1",
+      "machine": "overhead",
       "definition": "Mean time the same save with attach blocks training, compression, fsync and verification of the archives included: save_blocking_seconds.jabara.mean. Amended: blocking time, as for save-seconds-plain."
     },
     {
@@ -386,6 +416,7 @@
       "in_paper": false,
       "unit": "s",
       "format": "decimal1",
+      "machine": "overhead",
       "definition": "Mean time from the start of a save without attach to the end of an fsync of every file of the checkpoint and of its directory: save_durable_seconds.plain.mean."
     },
     {
@@ -394,6 +425,7 @@
       "in_paper": false,
       "unit": "s",
       "format": "decimal1",
+      "machine": "overhead",
       "definition": "As save-seconds-plain-durable with attach: save_durable_seconds.jabara.mean."
     },
     {
@@ -402,6 +434,7 @@
       "in_paper": true,
       "unit": "s",
       "format": "decimal1",
+      "machine": "overhead",
       "definition": "Mean time a resumed Trainer without Jabara spends in its two checkpoint loaders with the checkpoint's files in the page cache: load_seconds.warm.plain.mean. Amended: the warm page cache; load-seconds-plain-cold is the cold one."
     },
     {
@@ -410,6 +443,7 @@
       "in_paper": true,
       "unit": "s",
       "format": "decimal1",
+      "machine": "overhead",
       "definition": "As load-seconds-plain with attach, the restore from the archives included: load_seconds.warm.jabara.mean. Amended: the warm page cache, as for load-seconds-plain."
     },
     {
@@ -419,6 +453,7 @@
       "in_paper": false,
       "unit": "s",
       "format": "decimal1",
+      "machine": "overhead",
       "definition": "As load-seconds-plain with the checkpoint's pages dropped from the page cache before each load: load_seconds.cold.plain.mean. Emitted when the report config's page_cache lists cold."
     },
     {
@@ -428,6 +463,7 @@
       "in_paper": false,
       "unit": "s",
       "format": "decimal1",
+      "machine": "overhead",
       "definition": "As load-seconds-jabara with a cold page cache: load_seconds.cold.jabara.mean. Emitted when the report config's page_cache lists cold."
     },
     {

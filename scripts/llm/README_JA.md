@@ -365,6 +365,8 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smol
 - `overhead.json` が `page_cache` と異なるページキャッシュの状態の読み込みの標本を持つ。
 - 比較の段階どうしで、スレッド数（overhead の段階の `attach` のものを含む）、反復回数、CPU のモデルや数が異なる。
   この場合、秒数を一つの表に合算できない。
+- overhead の結果どうしで、CPU のモデルや数、デバイス、ファイルシステムが異なる。比較の段階と一致している必要はない。
+  overhead の段階は学習デバイスのマシンで実行し、論文では GPU ノードになるからである。
 - 差分の間隔が一致しない。あるセクションの候補どうしでロールの元のバイト数が一致しない。セルに必要な行がない。差分の行が
   基準なしでテンソルを符号化した。復号が失敗した。可逆な再開が発散した。`ratio-whole-best-codec` で二つのコーデックが並んだ。
 
@@ -386,6 +388,11 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smol
   したものである。表はすべての実行のすべてのチェックポイントをまとめて数える。
 - `load-seconds-*-cold` は `page_cache` が `cold` を含むときに書く。
 
+数値を測るマシンは二つある。比較を実行したマシン（`setup-cpu` が表す）と、overhead の段階を実行したマシン
+（`overhead-cpu`、`overhead-device`、`overhead-filesystem` が表す）である。`numbers.json` の `machine` は、そのキーを
+どちらのマシンで測ったか（`comparison` か `overhead`）を示し、どのマシンの速さにも左右されないキーでは `null` になる。
+スループットのセルはすべて `comparison` である。
+
 次の表は仕様から生成したものである。仕様と食い違うとテストが失敗する。定義は仕様と `numbers.json` に書く英語のままにしている。
 
 <!-- report-keys -->
@@ -399,8 +406,11 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smol
 | `setup-raw-gb` | `numbers.tex` | pooled | GB | `decimal1` | Raw size of every tensor of every checkpoint: the sum of raw_bytes of the zstd/1 rows of the lossless sections, / 1e9. The report refuses when the candidates of a section disagree on a role's raw_bytes. |
 | `setup-threads` | `numbers.tex` | global | threads | `count` | Thread count of every jabara bench comparison (BenchReport.environment.threads of every section of every compare.json) and of attach in the save and load measurement (OverheadConfig.threads). The report refuses when they differ. |
 | `setup-repeats` | `numbers.tex` | global | count | `count` | Timed passes per row of every jabara bench comparison (BenchReport.environment.repeats of every section). The report refuses when they differ. |
-| `setup-cpu` | `numbers.tex` | global | text | `text` | CPU model and logical CPU count of the machine that ran the comparisons (RunEnvironment.cpu_model and cpu_count of every compare.json, and BenchEnvironment.cpu_model and cpu_count of every section). The report refuses when they differ or the model is unknown. Amended: os.cpu_count() counts logical CPUs, so the value says logical CPUs, not cores. |
+| `setup-cpu` | `numbers.tex` | global, comparison machine | text | `text` | CPU model and logical CPU count of the machine that ran the comparisons (RunEnvironment.cpu_model and cpu_count of every compare.json, and BenchEnvironment.cpu_model and cpu_count of every section). The report refuses when they differ or the model is unknown. Amended: os.cpu_count() counts logical CPUs, so the value says logical CPUs, not cores. |
 | `setup-commit` | `numbers-extra.tex` | global | text | `text` | Git commit of the code that produced every result the report reads (RunEnvironment.git_commit of train.json, compare.json, resume.json and overhead.json of every run, each from a clean tree). The report refuses when they disagree or the repository lacks the commit. |
+| `overhead-cpu` | `numbers-extra.tex` | global, overhead machine | text | `text` | CPU model and logical CPU count of the machine that ran the save and load measurement (RunEnvironment.cpu_model and cpu_count of every overhead.json). The report refuses when the overhead results differ or the model is unknown. It need not equal setup-cpu: the overhead stage runs on the machine of the training device. |
+| `overhead-device` | `numbers-extra.tex` | global, overhead machine | text | `text` | Device the overhead stage trained and restored on, with the GPU name for cuda (RunEnvironment.device and device_name of every overhead.json). The report refuses when the overhead results differ. |
+| `overhead-filesystem` | `numbers-extra.tex` | global, overhead machine | text | `text` | File system type of the storage the overhead stage saved to and loaded from (Storage.filesystem of every overhead.json). The report refuses when the overhead results differ. |
 | `ratio-whole-best-codec` | `numbers.tex` | pooled | text | `text` | Codec id, among the lossless candidates without a base, with the lowest sum(stored_bytes) / sum(raw_bytes) over every role of every lossless section. The report refuses a tie. |
 | `ratio-whole-best` | `numbers.tex` | pooled | % of raw | `decimal1` | Size of ratio-whole-best-codec over every role of every lossless section. |
 | `ratio-whole-zstd` | `numbers.tex` | pooled | % of raw | `decimal1` | Size of zstd/1 (level 3) over every role of every lossless section. |
@@ -435,14 +445,14 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smol
 | `quant-resume-err-adam-v-log` | `numbers-extra.tex` | run | tensor units | `sci2` | As quant-resume-err-adam-v-linear for the quant8-log/1 checkpoint. |
 | `quant-resume-err-momentum-log` | `numbers-extra.tex` | run (muon only) | tensor units | `sci2` | As quant-resume-err-momentum-linear for the quant8-log/1 checkpoint. |
 | `save-checkpoint-gb` | `numbers.tex` | run | GB | `decimal1` | Raw size of the tensors of one checkpoint in the save and load measurement: OverheadResult.raw_tensor_bytes / 1e9. |
-| `save-seconds-plain` | `numbers.tex` | run | s | `decimal1` | Mean time a Trainer checkpoint save without attach blocks training: save_blocking_seconds.plain.mean. Amended: the time Trainer._save_checkpoint blocks, with the files possibly still in the page cache; save-seconds-plain-durable includes the fsync. |
-| `save-seconds-jabara` | `numbers.tex` | run | s | `decimal1` | Mean time the same save with attach blocks training, compression, fsync and verification of the archives included: save_blocking_seconds.jabara.mean. Amended: blocking time, as for save-seconds-plain. |
-| `save-seconds-plain-durable` | `numbers-extra.tex` | run | s | `decimal1` | Mean time from the start of a save without attach to the end of an fsync of every file of the checkpoint and of its directory: save_durable_seconds.plain.mean. |
-| `save-seconds-jabara-durable` | `numbers-extra.tex` | run | s | `decimal1` | As save-seconds-plain-durable with attach: save_durable_seconds.jabara.mean. |
-| `load-seconds-plain` | `numbers.tex` | run | s | `decimal1` | Mean time a resumed Trainer without Jabara spends in its two checkpoint loaders with the checkpoint's files in the page cache: load_seconds.warm.plain.mean. Amended: the warm page cache; load-seconds-plain-cold is the cold one. |
-| `load-seconds-jabara` | `numbers.tex` | run | s | `decimal1` | As load-seconds-plain with attach, the restore from the archives included: load_seconds.warm.jabara.mean. Amended: the warm page cache, as for load-seconds-plain. |
-| `load-seconds-plain-cold` | `numbers-extra.tex` | run, cold page cache | s | `decimal1` | As load-seconds-plain with the checkpoint's pages dropped from the page cache before each load: load_seconds.cold.plain.mean. Emitted when the report config's page_cache lists cold. |
-| `load-seconds-jabara-cold` | `numbers-extra.tex` | run, cold page cache | s | `decimal1` | As load-seconds-jabara with a cold page cache: load_seconds.cold.jabara.mean. Emitted when the report config's page_cache lists cold. |
+| `save-seconds-plain` | `numbers.tex` | run, overhead machine | s | `decimal1` | Mean time a Trainer checkpoint save without attach blocks training: save_blocking_seconds.plain.mean. Amended: the time Trainer._save_checkpoint blocks, with the files possibly still in the page cache; save-seconds-plain-durable includes the fsync. |
+| `save-seconds-jabara` | `numbers.tex` | run, overhead machine | s | `decimal1` | Mean time the same save with attach blocks training, compression, fsync and verification of the archives included: save_blocking_seconds.jabara.mean. Amended: blocking time, as for save-seconds-plain. |
+| `save-seconds-plain-durable` | `numbers-extra.tex` | run, overhead machine | s | `decimal1` | Mean time from the start of a save without attach to the end of an fsync of every file of the checkpoint and of its directory: save_durable_seconds.plain.mean. |
+| `save-seconds-jabara-durable` | `numbers-extra.tex` | run, overhead machine | s | `decimal1` | As save-seconds-plain-durable with attach: save_durable_seconds.jabara.mean. |
+| `load-seconds-plain` | `numbers.tex` | run, overhead machine | s | `decimal1` | Mean time a resumed Trainer without Jabara spends in its two checkpoint loaders with the checkpoint's files in the page cache: load_seconds.warm.plain.mean. Amended: the warm page cache; load-seconds-plain-cold is the cold one. |
+| `load-seconds-jabara` | `numbers.tex` | run, overhead machine | s | `decimal1` | As load-seconds-plain with attach, the restore from the archives included: load_seconds.warm.jabara.mean. Amended: the warm page cache, as for load-seconds-plain. |
+| `load-seconds-plain-cold` | `numbers-extra.tex` | run, cold page cache, overhead machine | s | `decimal1` | As load-seconds-plain with the checkpoint's pages dropped from the page cache before each load: load_seconds.cold.plain.mean. Emitted when the report config's page_cache lists cold. |
+| `load-seconds-jabara-cold` | `numbers-extra.tex` | run, cold page cache, overhead machine | s | `decimal1` | As load-seconds-jabara with a cold page cache: load_seconds.cold.jabara.mean. Emitted when the report config's page_cache lists cold. |
 | `loc-codec` | `numbers.tex` | global | lines | `count` | Non-blank lines of ZlibCodec: the codec_with_params.py row of the checked table in examples/extend/README.md at setup-commit. |
 | `loc-schema` | `numbers.tex` | global | lines | `count` | Non-blank lines of ROLES and AdafactorSchema: the custom_schema.py row of the checked table in examples/extend/README.md at setup-commit. |
 | `loc-assigner` | `numbers.tex` | global | lines | `count` | Non-blank lines of MomentsLossy: the custom_assigner.py row of the checked table in examples/extend/README.md at setup-commit. |

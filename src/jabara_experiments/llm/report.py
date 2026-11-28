@@ -82,6 +82,7 @@ Optimizer = Literal["adamw", "muon"]
 Format = Literal["text", "count", "decimal1", "integer", "sci2", "loss", "yesno"]
 Scope = Literal["global", "pooled", "run"]
 Measure = Literal["size", "encode_mb_per_s", "decode_mb_per_s", "max_abs_err"]
+Machine = Literal["comparison", "overhead"]
 Stage = Literal["train", "compare", "resume", "overhead"]
 
 
@@ -97,7 +98,8 @@ class KeySpec(Frozen):
     """One inline key. `scope`: `global` (the measurement conditions, the config, the repository), `pooled` (over
     every run, or every run of one model), `run` (the AdamW run of the primary model, and with `-muon` the Muon run).
     `optimizers` lists the runs a `run` key exists for; `page_cache` names the state a key needs the report config to
-    declare; `per_model: false` keeps a pooled key from getting per-model copies."""
+    declare; `per_model: false` keeps a pooled key from getting per-model copies. `machine` names the machine whose
+    speed the value measures or which it describes: the one of the comparisons or the one of the overhead stage."""
 
     key: str
     scope: Scope
@@ -108,6 +110,7 @@ class KeySpec(Frozen):
     per_model: bool = True
     optimizers: tuple[Optimizer, ...] = ("adamw", "muon")
     page_cache: PageCache | None = None
+    machine: Machine | None = None
 
 
 class RowSpec(Frozen):
@@ -970,6 +973,36 @@ def _cpu(ctx: Context) -> Value:
     return Value(f"{model} ({count} logical CPUs)", "cpu_model (cpu_count logical CPUs)", fields)
 
 
+def _overhead_cpu(ctx: Context) -> Value:
+    values = [
+        ((r.overhead.environment.cpu_model, r.overhead.environment.cpu_count), str(r.paths["overhead"]))
+        for r in ctx.runs
+    ]
+    model, count = one(values, "CPU models and counts of the overhead measurements")
+    if model is None or count is None:
+        raise ReportRefused(
+            f"{', '.join(str(r.paths['overhead']) for r in ctx.runs)}: the CPU model or count is unknown"
+        )
+    fields = tuple(f"{r.paths['overhead']}: environment.{{cpu_model,cpu_count}}" for r in ctx.runs)
+    return Value(f"{model} ({count} logical CPUs)", "cpu_model (cpu_count logical CPUs)", fields)
+
+
+def _overhead_device(ctx: Context) -> Value:
+    values = [
+        ((r.overhead.environment.device, r.overhead.environment.device_name), str(r.paths["overhead"]))
+        for r in ctx.runs
+    ]
+    device, name = one(values, "devices of the overhead measurements")
+    fields = tuple(f"{r.paths['overhead']}: environment.{{device,device_name}}" for r in ctx.runs)
+    return Value(device if name is None else f"{device} ({name})", "device (device_name)", fields)
+
+
+def _overhead_filesystem(ctx: Context) -> Value:
+    values = [(r.overhead.storage.filesystem, str(r.paths["overhead"])) for r in ctx.runs]
+    fields = tuple(f"{r.paths['overhead']}: storage.filesystem" for r in ctx.runs)
+    return Value(one(values, "file systems of the overhead measurements"), "storage.filesystem", fields)
+
+
 def _commit(ctx: Context) -> Value:
     fields = tuple(f"{r.paths[s]}: environment.git_commit" for r in ctx.runs for s in MODELS)
     return Value(measured_commit(ctx.runs), "the one git commit of every result", fields)
@@ -995,6 +1028,9 @@ GLOBAL: dict[str, Callable[[Context], Value]] = {
     "setup-repeats": _repeats,
     "setup-cpu": _cpu,
     "setup-commit": _commit,
+    "overhead-cpu": _overhead_cpu,
+    "overhead-device": _overhead_device,
+    "overhead-filesystem": _overhead_filesystem,
     "quant-resume-codec": lambda ctx: Value(
         ctx.config.quant_resume_codec, "report config", ("report config: quant_resume_codec",)
     ),
@@ -1009,7 +1045,7 @@ GLOBAL: dict[str, Callable[[Context], Value]] = {
 
 class Key(BaseModel, frozen=True):
     """One emitted key of numbers.json. `number` is the unrounded value as a float (`null` for text, yes/no, and a
-    divergence, whose `value` says where it diverged)."""
+    divergence, whose `value` says where it diverged). `machine` is `KeySpec.machine`."""
 
     key: str
     value: str
@@ -1018,18 +1054,22 @@ class Key(BaseModel, frozen=True):
     format: Format
     in_paper: bool
     file: str
+    machine: Machine | None
     definition: str
     formula: str
     fields: list[str]
 
 
 class Cell(BaseModel, frozen=True):
+    """One table cell. `machine` is `comparison` for a throughput, `null` for a size or an error."""
+
     row: str
     column: str
     value: str
     number: float
     unit: str
     format: Format
+    machine: Machine | None
     formula: str
     fields: list[str]
 
@@ -1082,6 +1122,7 @@ def _key(spec: KeySpec, name: str, value: Value, note: str) -> Key:
         format=spec.format,
         in_paper=spec.in_paper and name == spec.key,
         file=NUMBERS_TEX if spec.in_paper and name == spec.key else EXTRA_TEX,
+        machine=spec.machine,
         definition=spec.definition + note,
         formula=value.formula,
         fields=list(value.fields),
@@ -1143,6 +1184,7 @@ def compute_tables(spec: ReportSpec, runs: list[Run]) -> list[Table]:
                         number=float(_number(value.exact)),
                         unit=column.unit,
                         format=column.format,
+                        machine="comparison" if column.measure.endswith("_mb_per_s") else None,
                         formula=value.formula,
                         fields=list(value.fields),
                     )
@@ -1346,6 +1388,7 @@ def key_table_markdown(spec: ReportSpec | None = None) -> str:
         file = NUMBERS_TEX if k.in_paper else EXTRA_TEX
         scope = k.scope + ("" if k.optimizers == ("adamw", "muon") else f" ({', '.join(k.optimizers)} only)")
         scope += f", {k.page_cache} page cache" if k.page_cache else ""
+        scope += f", {k.machine} machine" if k.machine else ""
         lines.append(f"| `{k.key}` | `{file}` | {scope} | {k.unit} | `{k.format}` | {k.definition} |")
     for t in spec.tables:
         lines += ["", f"`table-{t.name}.tex`: {t.definition}", ""]

@@ -742,6 +742,57 @@ def test_other_conditions_and_run_lists_are_refused(
     refused(one_optimizer, r"with optimizers \['adamw'\]; every model needs one adamw run and one muon run")
 
 
+def _overhead_machine(cpu_model: str, cpu_count: int, filesystem: str) -> Any:
+    def change(d: Any) -> None:
+        d["environment"].update(cpu_model=cpu_model, cpu_count=cpu_count)
+        d["storage"].update(filesystem=filesystem)
+
+    return change
+
+
+def test_the_overhead_machine_has_keys_of_its_own(
+    smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path
+) -> None:
+    """The overhead stage may run on another machine than the comparisons (a GPU node); its keys say which."""
+    for variant in VARIANTS:
+        edit(copied[variant]["overhead"] / "overhead.json", _overhead_machine("Other CPU", 128, "ext4"))
+    data = json.loads(produced(config_for(smoke, copied, tmp_path))["numbers.json"])
+    keys = {k["key"]: k for k in data["keys"]}
+    compared = _json(smoke.dirs["smoke_cpu"]["compare"] / "compare.json")["environment"]
+    assert keys["setup-cpu"]["value"] == f"{compared['cpu_model']} ({compared['cpu_count']} logical CPUs)"
+    assert keys["overhead-cpu"]["value"] == "Other CPU (128 logical CPUs)"
+    assert keys["overhead-device"]["value"] == "cpu" and keys["overhead-filesystem"]["value"] == "ext4"
+    machines = {
+        k: keys[k]["machine"] for k in ("setup-cpu", "overhead-cpu", "save-seconds-jabara", "ratio-whole-zstd")
+    }
+    assert machines == {
+        "setup-cpu": "comparison",
+        "overhead-cpu": "overhead",
+        "save-seconds-jabara": "overhead",
+        "ratio-whole-zstd": None,
+    }
+    cells = {c["column"]: c["machine"] for c in data["tables"][0]["rows"][0]}
+    assert cells["encode MB/s"] == "comparison" and cells["all %"] is None
+
+
+@pytest.mark.parametrize(
+    ("change", "pattern"),
+    [
+        (lambda d: d["environment"].update(cpu_model="Other CPU", cpu_count=128), r"CPU models and counts"),
+        (lambda d: d["storage"].update(filesystem="otherfs"), r"file systems"),
+    ],
+    ids=["cpu", "filesystem"],
+)
+def test_overhead_results_of_different_machines_are_refused(
+    smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path, change: Any, pattern: str
+) -> None:
+    path = copied["smoke_cpu_muon"]["overhead"] / "overhead.json"
+    edit(path, change)
+    refused(
+        config_for(smoke, copied, tmp_path), rf"{pattern} of the overhead measurements differ", re.escape(str(path))
+    )
+
+
 def test_a_lossless_resume_that_diverged_is_refused(
     smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path
 ) -> None:
