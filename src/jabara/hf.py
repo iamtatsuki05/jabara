@@ -34,7 +34,7 @@ from jabara.assign import Assigner
 from jabara.files import SUFFIX, compress_dir, decompress_file
 
 if TYPE_CHECKING:
-    from transformers import Trainer
+    from transformers import Trainer, TrainingArguments
 
 _WEIGHTS = f"*.safetensors{SUFFIX}"
 _OPTIMIZER = f"optimizer.pt{SUFFIX}"
@@ -86,18 +86,17 @@ def _restored(directory: str | None, pattern: str, threads: int | None) -> Itera
                 raise errors[0]
 
 
-def attach(
-    trainer: Trainer, *, threads: int | None = None, assign: Assigner | None = None, allow_lossy: bool = False
-) -> None:
-    """Compress every checkpoint `trainer` saves, and restore it for resume and `load_best_model_at_end`.
+def check_arguments(args: TrainingArguments, *, threads: int | None = None) -> None:
+    """Raise `ValueError` for the settings `attach` refuses that `TrainingArguments` and `threads` already show.
 
-    Compression runs synchronously at the end of each save. Attaching again replaces the earlier settings. Raises
-    `ValueError`, before changing anything, for a Hub upload strategy that uploads checkpoint folders, more than
-    one process, DeepSpeed, or FSDP.
+    Call it before building the `Trainer`: `Trainer(...)` creates the Hub repository for `push_to_hub` before
+    `attach` can refuse the `hub_strategy`. `attach` repeats these checks, and also refuses DeepSpeed and FSDP, which
+    only the built `Trainer` reports.
     """
-    from transformers.trainer_utils import PREFIX_CHECKPOINT_DIR, HubStrategy
+    from transformers.trainer_utils import HubStrategy
 
-    args = trainer.args
+    if threads is not None and threads < 1:
+        raise ValueError(f"threads must be at least 1, got {threads}")
     if args.push_to_hub and args.hub_strategy in (HubStrategy.CHECKPOINT, HubStrategy.ALL_CHECKPOINTS):
         raise ValueError(
             f"hub_strategy={args.hub_strategy.value!r} uploads checkpoint folders in the background, "
@@ -105,6 +104,20 @@ def attach(
         )
     if args.world_size > 1:
         raise ValueError("jabara.hf supports single-process training only")
+
+
+def attach(
+    trainer: Trainer, *, threads: int | None = None, assign: Assigner | None = None, allow_lossy: bool = False
+) -> None:
+    """Compress every checkpoint `trainer` saves, and restore it for resume and `load_best_model_at_end`.
+
+    Compression runs synchronously at the end of each save. Attaching again replaces the earlier settings. Raises
+    `ValueError`, before changing anything, for `threads` below 1, a Hub upload strategy that uploads checkpoint
+    folders, more than one process, DeepSpeed, or FSDP.
+    """
+    from transformers.trainer_utils import PREFIX_CHECKPOINT_DIR
+
+    check_arguments(trainer.args, threads=threads)
     # The flags Trainer.__init__ derives from the accelerator's plugins (and, for XLA, from args.fsdp_config).
     # Both engines save sharded state in their own layouts and load it through their own code, past the loaders
     # wrapped below, so a resume would meet archives nothing restores.

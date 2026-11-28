@@ -18,7 +18,7 @@ import jabara.hf
 from jabara.assign import CodecChoice, UniformAssigner
 from jabara.errors import ChecksumError, LossyNotAllowedError
 from jabara.files import SUFFIX, compress_file, decompress_dir, decompress_file
-from jabara.hf import attach, detach
+from jabara.hf import attach, check_arguments, detach
 from tests.jabara.statecmp import assert_same_state
 
 MAX_STEPS = 8
@@ -479,6 +479,30 @@ def test_hub_strategies_that_upload_checkpoint_folders_are_refused(tmp_path: Pat
     with pytest.raises(ValueError, match="hub_strategy"):
         attach(trainer)
     assert "_jabara" not in trainer.__dict__ and "_save_checkpoint" not in trainer.__dict__
+
+
+@pytest.mark.parametrize("threads", [0, -1])
+def test_threads_below_one_are_refused_before_anything_changes(tmp_path: Path, threads: int) -> None:
+    trainer = make_trainer(tmp_path, jabara=False)
+    with pytest.raises(ValueError, match="threads"):
+        attach(trainer, threads=threads)
+    assert "_jabara" not in trainer.__dict__ and "_save_checkpoint" not in trainer.__dict__
+
+
+def test_check_arguments_refuses_from_the_arguments_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    args = make_trainer(tmp_path, jabara=False).args
+    check_arguments(args, threads=1)
+    with pytest.raises(ValueError, match="threads"):
+        check_arguments(args, threads=0)
+    args.push_to_hub = True
+    args.hub_strategy = HubStrategy.CHECKPOINT
+    with pytest.raises(ValueError, match="hub_strategy"):
+        check_arguments(args)
+    args.hub_strategy = HubStrategy.END
+    check_arguments(args)
+    monkeypatch.setattr(type(args), "world_size", property(lambda self: 2))
+    with pytest.raises(ValueError, match="single-process"):
+        check_arguments(args)
 
 
 @pytest.mark.parametrize("strategy", ["every_save", "end"])

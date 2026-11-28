@@ -25,8 +25,9 @@ jobs:
         with:
           enable-cache: true
 
+      # The integrations group lets tests/integrations run the official example scripts.
       - name: Install dependencies
-        run: uv sync --locked --python ${{ matrix.python-version }}
+        run: uv sync --locked --group integrations --python ${{ matrix.python-version }}
 
       - name: Run tests
         run: uv run tox -e py
@@ -57,6 +58,22 @@ jobs:
 
       - name: Run linters
         run: uv run tox -e lint
+
+  # The offline check in tests/integrations passes when run_clm.py and upstream.json are edited together. Only
+  # this step compares the file with upstream itself, so it needs network access.
+  upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Check integration scripts against upstream
+        run: uv run --locked --no-dev python scripts/integrations/check_upstream.py --fetch
 
   web:
     runs-on: ubuntu-latest

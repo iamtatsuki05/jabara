@@ -257,6 +257,12 @@ def test_unstorable_value_names_its_path(tmp_path: Path, extra: dict[str, Any], 
         JabaraCheckpointIO().save_checkpoint(checkpoint_with(**extra), tmp_path / "x.ckpt")
 
 
+@pytest.mark.parametrize("threads", [0, -1])
+def test_threads_below_one_are_refused_at_construction(threads: int) -> None:
+    with pytest.raises(ValueError, match="threads"):
+        JabaraCheckpointIO(threads=threads)
+
+
 @pytest.mark.parametrize("url", ["s3://bucket/x.ckpt", "memory://x.ckpt", "file:///tmp/x.ckpt"])
 @pytest.mark.parametrize("method", ["save", "load", "remove"])
 def test_url_path_is_refused_before_anything_is_written(

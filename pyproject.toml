@@ -58,6 +58,10 @@ dev = [
     "zipnn>=0.5",
 ]
 docs = ["sphinx>=8.1", "furo>=2024.8", "myst-parser>=4.0"]
+# scripts/integrations/transformers/run_clm.py imports datasets and evaluate at the top; scikit-learn, sentencepiece and
+# protobuf are the rest of upstream's requirements.txt for this example (--do_eval needs scikit-learn). It runs with the
+# dev group plus this one.
+integrations = ["datasets>=2.14.0", "evaluate>=0.4", "scikit-learn", "sentencepiece!=0.1.92", "protobuf"]
 
 [tool.uv]
 default-groups = ["dev"]
@@ -80,14 +84,22 @@ line-length = 119
 [tool.ruff.lint]
 extend-select = ["I"]
 
+# Integration scripts are upstream files plus fenced Jabara blocks (scripts/integrations/README.md): no rule may
+# force an edit outside a block, and the formatter must not touch them.
+[tool.ruff.lint.per-file-ignores]
+"scripts/integrations/transformers/run_clm.py" = ["I001", "RUF015"]
+
 [tool.ruff.lint.isort]
 known-first-party = ["jabara"]
 
 [tool.ruff.format]
 quote-style = "double"
+exclude = ["scripts/integrations/transformers/run_clm.py"]
 
 [tool.mypy]
 python_version = "3.10"
+# Upstream code, unannotated; scripts/integrations/check_upstream.py keeps it identical to upstream instead.
+exclude = ['^scripts/integrations/transformers/run_clm\.py$']
 disallow_untyped_defs = true
 warn_unused_ignores = true
 warn_redundant_casts = true
