@@ -2,8 +2,9 @@
 
 This adapter relies on private `Trainer` methods that transformers does not keep stable: `_save_checkpoint`,
 `_load_from_checkpoint`, `_load_optimizer_and_scheduler` and `_load_best_model`, and on the checkpoint file
-names `model*.safetensors` and `optimizer.pt`. The tests cover transformers 5.20.2 (Python 3.10) and 5.24.1; `pyproject.toml`
-allows `>=5.0`, so releases outside that range are untested. A transformers release that renames or re-signs one of these methods breaks `attach`.
+names `model*.safetensors` and `optimizer.pt`. The tests cover transformers 5.20.2 (Python 3.10) and 5.24.1;
+`pyproject.toml` allows `>=5.0`, so other releases are untested. A transformers release that renames or
+re-signs one of these methods breaks `attach`.
 """
 
 from __future__ import annotations
