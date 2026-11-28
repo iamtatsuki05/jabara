@@ -23,10 +23,10 @@ from pathlib import Path
 from typing import Literal
 
 import numpy as np
-from pydantic import Field, PositiveInt
+from pydantic import Field, PositiveInt, model_validator
 
 from jabara.assign import Assigner
-from jabara.bench import BenchReport, candidates_for, compare
+from jabara.bench import BenchReport, BenchRow, candidates_for, compare
 from jabara.formats.safetensors import read_safetensors
 from jabara.schemas import MuonSchema, OptimizerSchema
 from jabara.types import TensorMeta, TensorRecord
@@ -64,17 +64,59 @@ class CompareConfig(Frozen):
     zstd: str = Field(description="zstd command line tool for the tar | zstd baseline.")
 
 
+def mb_per_s(raw_bytes: int, seconds: float) -> float:
+    """Throughput as the paper defines it: `raw_bytes / seconds / 1e6`, MB being 10^6 bytes as the jabara CLI prints.
+    Summed over several rows or checkpoints, both arguments are sums: `mb_per_s(sum(raw), sum(seconds))`."""
+    return raw_bytes / seconds / 1e6
+
+
 class Totals(Frozen):
-    """One candidate of one section over all of its roles. Each entry of `encode_seconds_all` is the sum, over the
-    roles, of that repeat's seconds; `decode_seconds_all` likewise, `None` when a role's decode failed."""
+    """One candidate of one section over all of its roles, one `BenchRow` per role.
+
+    `encode_seconds` is the sum over the rows of each row's `encode_seconds`: the best of `repeats` timed passes of
+    the codec's encode over every chunk of the role's tensors, from memory, on the thread pool of `threads` threads.
+    It leaves out what `jabara.bench.BenchRow` says a row leaves out (input CRC-32, base decode, check decode, file
+    I/O). `encode_mb_per_s` is `mb_per_s(raw_bytes, encode_seconds)`. The decode fields are the same for the codec's
+    decode plus the chunk length and CRC-32 checks, and `None` when a row's decode failed. `max_abs_err` is the
+    largest of the rows' `max_abs_err` (`None` when a row's decode failed)."""
 
     candidate: str
     raw_bytes: int
     stored_bytes: int
-    encode_seconds_all: list[float]
-    decode_seconds_all: list[float] | None
+    encode_seconds: float
+    decode_seconds: float | None
+    encode_mb_per_s: float
+    decode_mb_per_s: float | None
     lossless: bool
     bit_exact: bool
+    max_abs_err: float | None
+
+    @model_validator(mode="after")
+    def _throughput_follows_its_definition(self) -> Totals:
+        decode = None if self.decode_seconds is None else mb_per_s(self.raw_bytes, self.decode_seconds)
+        if self.encode_mb_per_s != mb_per_s(self.raw_bytes, self.encode_seconds) or self.decode_mb_per_s != decode:
+            raise ValueError(f"{self.candidate}: MB/s differs from mb_per_s(raw_bytes, seconds)")
+        return self
+
+    @classmethod
+    def of(cls, candidate: str, rows: list[BenchRow]) -> Totals:
+        raw = sum(r.raw_bytes for r in rows)
+        encode = sum(r.encode_seconds for r in rows)
+        decodes = [r.decode_seconds for r in rows]
+        decode = None if None in decodes else sum(d for d in decodes if d is not None)
+        errors = [r.max_abs_err for r in rows]
+        return cls(
+            candidate=candidate,
+            raw_bytes=raw,
+            stored_bytes=sum(r.stored_bytes for r in rows),
+            encode_seconds=encode,
+            decode_seconds=decode,
+            encode_mb_per_s=mb_per_s(raw, encode),
+            decode_mb_per_s=None if decode is None else mb_per_s(raw, decode),
+            lossless=all(r.lossless for r in rows),
+            bit_exact=all(r.bit_exact for r in rows),
+            max_abs_err=None if None in errors else max(e for e in errors if e is not None),
+        )
 
 
 class Section(Frozen):
@@ -151,22 +193,8 @@ def bf16_cast(weights: list[TensorRecord]) -> list[TensorRecord]:
 
 
 def totals(report: BenchReport) -> list[Totals]:
-    out = []
-    for candidate in dict.fromkeys(r.candidate for r in report.rows):
-        rows = [r for r in report.rows if r.candidate == candidate]
-        decodes = [r.decode_seconds_all for r in rows if r.decode_seconds_all is not None]
-        out.append(
-            Totals(
-                candidate=candidate,
-                raw_bytes=sum(r.raw_bytes for r in rows),
-                stored_bytes=sum(r.stored_bytes for r in rows),
-                encode_seconds_all=[sum(s) for s in zip(*(r.encode_seconds_all for r in rows))],
-                decode_seconds_all=[sum(s) for s in zip(*decodes)] if len(decodes) == len(rows) else None,
-                lossless=all(r.lossless for r in rows),
-                bit_exact=all(r.bit_exact for r in rows),
-            )
-        )
-    return out
+    candidates = dict.fromkeys(r.candidate for r in report.rows)
+    return [Totals.of(c, [r for r in report.rows if r.candidate == c]) for c in candidates]
 
 
 def _tar(src: Path) -> bytes:

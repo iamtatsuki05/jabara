@@ -161,12 +161,13 @@ def test_compare_rows_are_exact_and_totals_add_up(
                 assert total.raw_bytes == sum(r.raw_bytes for r in mine)
                 assert total.stored_bytes == sum(r.stored_bytes for r in mine)
                 assert total.bit_exact == all(r.bit_exact for r in mine)
-                assert total.decode_seconds_all is not None
-                for i in range(2):
-                    assert total.encode_seconds_all[i] == pytest.approx(sum(r.encode_seconds_all[i] for r in mine))
-                    assert total.decode_seconds_all[i] == pytest.approx(
-                        sum(r.decode_seconds_all[i] for r in mine if r.decode_seconds_all is not None)
-                    )
+                # NUMBERS-NEEDED.md: MB/s is sum(raw_bytes) / sum(best-of-repeats seconds) / 1e6.
+                encode = sum(min(r.encode_seconds_all) for r in mine)
+                decode = sum(min(r.decode_seconds_all or [math.nan]) for r in mine)
+                assert total.encode_seconds == pytest.approx(encode)
+                assert total.decode_seconds == pytest.approx(decode)
+                assert total.encode_mb_per_s == pytest.approx(total.raw_bytes / encode / 1e6)
+                assert total.decode_mb_per_s == pytest.approx(total.raw_bytes / decode / 1e6)
         assert [(t.level, len(t.encode_seconds_all), t.bit_exact) for t in ckpt.tar_zstd] == [
             (3, 2, True),
             (19, 1, True),
