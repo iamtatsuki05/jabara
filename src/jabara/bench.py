@@ -126,12 +126,14 @@ def _jobs(records: list[TensorRecord], assigner: Assigner, base: Mapping[str, Te
     jobs = []
     for record in records:
         meta = record.meta
+        data = as_memoryview(record.data)
+        if len(data) != meta.nbytes:
+            raise ValueError(f"tensor {meta.name!r}: got {len(data)} bytes, expected {meta.nbytes}")
         other = base.get(meta.name) if base is not None else None
         matches = other is not None and is_reference(other.meta, meta)
         choice = assigner.choose(meta)
         _, codec = _resolve(meta, choice, matches)
         ref = as_memoryview(other.data) if codec.needs_ref and other is not None else None
-        data = as_memoryview(record.data)
         fell_back = get_codec(choice.codec_id, choice.params).needs_ref and not codec.needs_ref
         jobs.append(_Job(record, codec, data, _chunk_lengths(len(data), CHUNK_SIZE, meta.itemsize), ref, fell_back))
     return jobs

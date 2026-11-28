@@ -236,3 +236,9 @@ def test_encode_seconds_match_a_direct_timing_of_the_same_codec() -> None:
     row = compare([record], {"z": uniform("zstd/1")}, threads=1, repeats=7).rows[0]
     ratio = row.encode_seconds / direct()
     assert 0.4 < ratio < 2.5, ratio
+
+
+def test_data_length_must_match_the_metadata() -> None:
+    meta = TensorMeta(name="b", dtype="float32", shape=(1000,), role="weight")
+    with pytest.raises(ValueError, match="tensor 'b': got 40 bytes, expected 4000"):
+        compare([TensorRecord(meta, bytes(40))], {"raw": uniform("raw/1")})
