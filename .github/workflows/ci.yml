@@ -1,9 +1,10 @@
 name: CI
 
+# A push to main does not trigger this workflow directly: pages.yml calls it, so the tests and the docs build run
+# once per push and the deployment waits for them.
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_call:
 
 jobs:
   tests:

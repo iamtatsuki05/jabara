@@ -1,7 +1,8 @@
 name: Pages
 
-# Builds the site under web/ and deploys it to GitHub Pages. Pull requests never run this workflow; the tests
-# workflow builds the same site under the same base path and runs it in a browser before a change merges.
+# Builds the site under web/ and deploys it to GitHub Pages. Pull requests never run this workflow; ci.yml builds the
+# same site under the same base path and runs it in a browser before a change merges. A push to main runs ci.yml
+# (the tests and the docs build) through this workflow, and the deployment starts only when all of it passes.
 on:
   push:
     branches: [main]
@@ -16,7 +17,11 @@ permissions:
   contents: read
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   build:
+    needs: ci
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -40,12 +45,6 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
-
-      - name: Type-check
-        run: npx tsc --noEmit
-
-      - name: Test
-        run: npm test
 
       # Also builds the library wheel the demo installs.
       - name: Build
