@@ -14,6 +14,7 @@ import torch
 from jabara.bench import BenchReport, candidates_for
 from jabara.bench import compare as bench_compare
 from jabara.files import load_records
+from jabara.types import TensorMeta, TensorRecord
 from jabara_experiments.common.results import StaleResultError, read_result, sha256_file
 from jabara_experiments.llm import compare
 from jabara_experiments.llm.compare import (
@@ -155,6 +156,8 @@ def test_compare_rows_are_exact_and_totals_add_up(
             assert ({r.role for r in rows}, [t.candidate for t in section.totals]) == expected[section.name]
             assert all(r.bit_exact for r in rows if r.lossless)
             assert all(r.fallback_tensors == 0 and len(r.encode_seconds_all) == 2 for r in rows)
+            if section.name == "quant8":
+                assert all(not r.lossless and r.max_abs_err is not None for r in rows)
             for total in section.totals:
                 mine = [r for r in rows if r.candidate == total.candidate]
                 assert total.raw_bytes == sum(r.raw_bytes for r in mine)
@@ -184,17 +187,24 @@ def test_bf16_cast_rows_are_lossy_and_carry_the_cast_error(
         weights = load_file(checkpoint_dir(trained.config.out_dir, c.step) / MODEL_FILE)
         error = max(float((w.to(torch.bfloat16).float() - w).abs().max()) for w in weights.values())
         assert error > 0
-        cast = ckpt.bf16_cast
-        assert [t.candidate for t in cast.totals] == [f"bf16-cast+{codec}" for codec in LOSSLESS]
-        for total in cast.totals:
+        cast = [
+            TensorRecord(
+                TensorMeta(name=n, dtype="bfloat16", shape=tuple(w.shape)),
+                w.to(torch.bfloat16).view(torch.int16).numpy(),
+            )
+            for n, w in weights.items()
+        ]
+        stored = _stored_by_candidate(bench_compare(cast, candidates_for(), threads=2))
+        assert [t.candidate for t in ckpt.bf16_cast.totals] == [f"bf16-cast+{codec}" for codec in LOSSLESS]
+        for total in ckpt.bf16_cast.totals:
             codec = total.candidate.removeprefix("bf16-cast+")
             assert total.label == f"cast to bfloat16, then {codec}"
             assert not total.lossless
             assert total.max_abs_err == error
             assert total.raw_bytes == sum(w.numel() * 4 for w in weights.values())
-            rows = [r for r in cast.report.rows if r.candidate == total.candidate]
-            assert total.stored_bytes == sum(r.stored_bytes for r in rows)
-            assert total.coding_bit_exact and all(r.bit_exact for r in rows)
+            assert total.stored_bytes == stored[codec]
+            assert total.coding_bit_exact
+        assert '"lossless":true' not in ckpt.bf16_cast.model_dump_json()
 
 
 def test_compare_records_dtypes_and_archive_round_trips(

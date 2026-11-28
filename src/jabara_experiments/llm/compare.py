@@ -9,8 +9,9 @@ Each section of a checkpoint is one `jabara.bench.compare` call on the same in-m
   is the first.
 
 `archive_checks` writes the checkpoint with each lossless codec through `write_archive` and reads every tensor back
-with `Archive.read`, the file path a real save and load take. Apart from the sections, `bf16_cast` is a lossy transformation: the weights cast to bfloat16, then coded by each
-lossless codec. Its results carry the cast's error and are never part of a lossless section.
+with `Archive.read`, the file path a real save and load take. Apart from the sections, `bf16_cast` is a lossy
+transformation: the weights cast to bfloat16, then coded by each lossless codec. Its rows carry the cast's error, say
+`lossless: false`, and hold no `BenchReport`, so no lossless row describes them.
 """
 
 from __future__ import annotations
@@ -149,11 +150,9 @@ class CastTotals(Frozen):
 
 
 class CastSection(Frozen):
-    """`report` measures the lossless codecs on the bfloat16 tensors (role `weight_bf16_cast`, candidates named
-    `bf16-cast+<codec>`). Its rows are exact with respect to the bfloat16 tensors, not to the weights, and its seconds
-    leave out the cast. `totals` holds the result of each candidate against the float32 weights."""
+    """One `CastTotals` per lossless codec, measured with `jabara.bench.compare` on the bfloat16 tensors. The
+    `BenchReport` of that call is not kept: its rows say `lossless: true` about bytes that are not the weights."""
 
-    report: BenchReport
     totals: list[CastTotals]
 
 
@@ -252,7 +251,8 @@ def bf16_cast(weights: list[TensorRecord]) -> tuple[list[TensorRecord], float]:
 def cast_section(weights: list[TensorRecord], cfg: CompareConfig) -> CastSection:
     cast, max_abs_err = bf16_cast(weights)
     candidates = {f"{CAST_PREFIX}{codec}": assigner for codec, assigner in candidates_for().items()}
-    report = compare(cast, candidates, threads=cfg.threads, repeats=cfg.repeats)
+    # One timed pass: the result keeps sizes and exactness, not the seconds.
+    report = compare(cast, candidates, threads=cfg.threads, repeats=1)
     out = []
     for candidate in candidates:
         rows = [r for r in report.rows if r.candidate == candidate]
@@ -268,7 +268,7 @@ def cast_section(weights: list[TensorRecord], cfg: CompareConfig) -> CastSection
             )
         )
     logger.info("  bf16_cast done")
-    return CastSection(report=report, totals=out)
+    return CastSection(totals=out)
 
 
 def totals(report: BenchReport) -> list[Totals]:
@@ -316,6 +316,7 @@ def tar_zstd(src: Path, cfg: CompareConfig) -> list[TarZstd]:
                     bit_exact=exact,
                 )
             )
+    logger.info("  tar_zstd done")
     return rows
 
 
@@ -381,25 +382,26 @@ def compare_checkpoint(train: TrainResult, index: int, cfg: CompareConfig) -> Ch
     dtypes: dict[str, set[str]] = {}
     for r in records:
         dtypes.setdefault(r.meta.role, set()).add(r.meta.dtype)
-    sections = [
-        _section(name, None, compare(records, candidates, threads=cfg.threads, repeats=cfg.repeats))
-        for name, candidates in (("lossless", candidates_for()), ("quant8", candidates_for(QUANTIZERS)))
+    # (section, candidates, index of the base checkpoint)
+    plan: list[tuple[SectionName, dict[str, Assigner], int | None]] = [
+        ("lossless", candidates_for(), None),
+        ("quant8", candidates_for(QUANTIZERS), None),
     ]
-    # (section, index of the base checkpoint)
-    deltas: list[tuple[SectionName, int]] = [("delta_prev", index - 1)] if index >= 1 else []
+    if index >= 1:
+        plan.append(("delta_prev", candidates_for(DELTAS), index - 1))
     if index >= 2:
-        deltas.append(("delta_first", 0))
+        plan.append(("delta_first", candidates_for(DELTAS), 0))
+    sections, checks = [], []
     cfg.out_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=cfg.out_dir, prefix=".archives-") as tmp:
-        checks = archive_checks(records, None, None, candidates_for(), Path(tmp), cfg.threads)
-        for name, base_index in deltas:
-            base = checkpoint_records(checkpoint_dir(out_dir, steps[base_index]), optimizer)
-            report = compare(records, candidates_for(DELTAS), base=base, threads=cfg.threads, repeats=cfg.repeats)
-            sections.append(_section(name, steps[base_index], report))
-            if name == "delta_prev":
-                checks += archive_checks(
-                    records, base, steps[base_index], candidates_for(DELTAS), Path(tmp), cfg.threads
-                )
+        for name, candidates, base_index in plan:
+            base_step = None if base_index is None else steps[base_index]
+            base = None if base_step is None else checkpoint_records(checkpoint_dir(out_dir, base_step), optimizer)
+            report = compare(records, candidates, base=base, threads=cfg.threads, repeats=cfg.repeats)
+            sections.append(_section(name, base_step, report))
+            if name in ("lossless", "delta_prev"):
+                checks += archive_checks(records, base, base_step, candidates, Path(tmp), cfg.threads)
+                logger.info("  %s archive checks done", name)
             del base
     cast = cast_section([r for r in records if r.meta.role == "weight"], cfg)
     del records
@@ -415,10 +417,9 @@ def compare_checkpoint(train: TrainResult, index: int, cfg: CompareConfig) -> Ch
 
 def failures(ckpt: CheckpointComparison) -> list[str]:
     """What makes a comparison unusable: a lossless row that is not bit-exact, a failed decode, a delta tensor that
-    fell back to a non-delta codec, a tar | zstd round trip that changed the bytes, or a tensor that did not read
-    back identical from its archive."""
+    fell back to a non-delta codec, a bfloat16 cast whose coding changed the cast bytes, a tar | zstd round trip that
+    changed the bytes, or a tensor that did not read back identical from its archive."""
     rows: list[tuple[str, BenchRow]] = [(s.name, r) for s in ckpt.sections for r in s.report.rows]
-    rows += [("bf16_cast", r) for r in ckpt.bf16_cast.report.rows]
     bad = [
         f"step {ckpt.step} {s} {r.candidate} {r.role}: not bit-exact"
         for s, r in rows
@@ -429,6 +430,11 @@ def failures(ckpt: CheckpointComparison) -> list[str]:
         f"step {ckpt.step} {s} {r.candidate} {r.role}: {r.fallback_tensors} fallback tensors"
         for s, r in rows
         if r.fallback_tensors
+    ]
+    bad += [
+        f"step {ckpt.step} {t.candidate}: coding not bit-exact"
+        for t in ckpt.bf16_cast.totals
+        if not t.coding_bit_exact
     ]
     bad += [f"step {ckpt.step} tar | zstd -{t.level}: round trip differs" for t in ckpt.tar_zstd if not t.bit_exact]
     bad += [f"step {ckpt.step} archive {a.candidate}: {e}" for a in ckpt.archive_checks for e in a.errors]
