@@ -117,3 +117,18 @@ def test_a_string_literal_that_spans_two_blocks_fails(tmp_path: Path) -> None:
     result = check_one(tmp_path, script, b"a\nupstream()\nb\n")
     assert result.returncode == 1
     assert "FAIL s.py: line 4: a fence line inside a multi-line string literal" in result.stderr
+
+
+def test_an_f_string_that_spans_two_blocks_fails(tmp_path: Path) -> None:
+    # Python 3.12 and later tokenize an f-string as FSTRING_START, FSTRING_MIDDLE, and FSTRING_END, not as one STRING.
+    script = b'a\n# >>> jabara: x\ns = f"""\n# <<< jabara\nupstream()\n# >>> jabara: y\n"""\n# <<< jabara\nb\n'
+    result = check_one(tmp_path, script, b"a\nupstream()\nb\n")
+    assert result.returncode == 1
+    assert "FAIL s.py: line 4: a fence line inside a multi-line string literal" in result.stderr
+
+
+def test_a_fence_inside_a_nested_f_string_fails(tmp_path: Path) -> None:
+    script = b"a\n# >>> jabara: x\ns = f\"\"\"{f'''\n# <<< jabara\nupstream()\n# >>> jabara: y\n'''}\"\"\"\n# <<< jabara\nb\n"
+    result = check_one(tmp_path, script, b"a\nupstream()\nb\n")
+    assert result.returncode == 1
+    assert "FAIL s.py: line 4: a fence line inside a multi-line string literal" in result.stderr

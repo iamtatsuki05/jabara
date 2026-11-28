@@ -62,10 +62,18 @@ class Block:
 def string_lines(text: str) -> set[int]:
     """Lines after the first of every multi-line string literal: a fence there would hide upstream lines in a string."""
     lines: set[int] = set()
+    # Python 3.12 and later split an f-string into FSTRING_START ... FSTRING_END (nested ones included) where earlier
+    # versions give one STRING; getattr keeps this running where those token types do not exist.
+    fstring_start, fstring_end = getattr(tokenize, "FSTRING_START", None), getattr(tokenize, "FSTRING_END", None)
+    opened: list[int] = []
     try:
         for token in tokenize.generate_tokens(io.StringIO(text).readline):
             if token.type == tokenize.STRING:
                 lines.update(range(token.start[0] + 1, token.end[0] + 1))
+            elif token.type == fstring_start:
+                opened.append(token.start[0])
+            elif token.type == fstring_end:
+                lines.update(range(opened.pop() + 1, token.end[0] + 1))
     except (tokenize.TokenError, SyntaxError) as e:
         raise FenceError(f"cannot tokenize the script as Python: {e}") from e
     return lines
