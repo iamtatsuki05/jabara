@@ -28,6 +28,11 @@ done
 uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smoke_cpu.json
 ```
 
+A chain whose numbers go into the paper runs at one commit, on a clean tree, into empty output directories. The
+report refuses results of different commits, and the commit is not part of a stage's run key: a stage whose result
+file exists does not run again at a newer commit, so its result keeps the old commit. Delete the output directories
+(or choose new ones) before you run a paper chain again at another commit.
+
 ## train/run_train.py
 
 ```bash
@@ -366,14 +371,18 @@ The report writes nothing and exits with an error that names each file and the r
 - a result file is missing, or its stage left `<stage>.failed.json`;
 - a result file does not validate, or a file it covers (`train.json`, a checkpoint file) changed since it was written;
 - the stage's own `failures()` finds anything in it, such as a NaN loss of a lossless resume;
-- it was measured on a dirty tree (`environment.git_dirty`), or `examples/extend/README.md`, the source of the
-  `loc-*` keys, has uncommitted changes;
+- it was measured on a dirty tree (`environment.git_dirty`);
+- the results do not all record one commit (`environment.git_commit` of all four stages of every run), or the
+  repository does not have that commit. The message names each commit and its files, and says how to proceed: run
+  every stage of every run at one commit into empty output directories. `setup-commit` is that commit, and the
+  `loc-*` keys come from `examples/extend/README.md` as that commit holds it (`git show <commit>:<path>`), not from
+  the working tree;
 - a stage read another `train.json` than the run's, or the resume stage ran other codecs than `quant8-linear/1` and
   `quant8-log/1` on other roles than `adam_m` and `adam_v` (and `momentum` for Muon);
 - a model lacks its AdamW or Muon run, two runs share a directory name, or two models share a name;
 - an `overhead.json` holds load samples of other page cache states than `page_cache`;
-- the comparisons differ in thread count (`attach`'s in the overhead stage included), repeats, CPU model or count, or
-  commit, so their seconds cannot be summed into one table;
+- the comparisons differ in thread count (`attach`'s in the overhead stage included), repeats, or CPU model or count,
+  so their seconds cannot be summed into one table;
 - the delta intervals differ, the candidates of a section disagree on a role's raw bytes, a row a cell needs is
   missing, a delta row coded a tensor without a base, a decode failed, a lossless resume diverged, or two codecs tie
   for `ratio-whole-best-codec`.
@@ -408,7 +417,7 @@ The table below is generated from the spec; a test fails when they differ.
 | `setup-threads` | `numbers.tex` | global | threads | `count` | Thread count of every jabara bench comparison (BenchReport.environment.threads of every section of every compare.json) and of attach in the save and load measurement (OverheadConfig.threads). The report refuses when they differ. |
 | `setup-repeats` | `numbers.tex` | global | count | `count` | Timed passes per row of every jabara bench comparison (BenchReport.environment.repeats of every section). The report refuses when they differ. |
 | `setup-cpu` | `numbers.tex` | global | text | `text` | CPU model and logical CPU count of the machine that ran the comparisons (RunEnvironment.cpu_model and cpu_count of every compare.json, and BenchEnvironment.cpu_model and cpu_count of every section). The report refuses when they differ or the model is unknown. Amended: os.cpu_count() counts logical CPUs, so the value says logical CPUs, not cores. |
-| `setup-commit` | `numbers-extra.tex` | global | text | `text` | Git commit of the code that ran the comparisons (RunEnvironment.git_commit of every compare.json; every result file is from a clean tree). The report refuses when the comparisons disagree. |
+| `setup-commit` | `numbers-extra.tex` | global | text | `text` | Git commit of the code that produced every result the report reads (RunEnvironment.git_commit of train.json, compare.json, resume.json and overhead.json of every run, each from a clean tree). The report refuses when they disagree or the repository lacks the commit. |
 | `ratio-whole-best-codec` | `numbers.tex` | pooled | text | `text` | Codec id, among the lossless candidates without a base, with the lowest sum(stored_bytes) / sum(raw_bytes) over every role of every lossless section. The report refuses a tie. |
 | `ratio-whole-best` | `numbers.tex` | pooled | % of raw | `decimal1` | Size of ratio-whole-best-codec over every role of every lossless section. |
 | `ratio-whole-zstd` | `numbers.tex` | pooled | % of raw | `decimal1` | Size of zstd/1 (level 3) over every role of every lossless section. |
@@ -451,9 +460,9 @@ The table below is generated from the spec; a test fails when they differ.
 | `load-seconds-jabara` | `numbers.tex` | run | s | `decimal1` | As load-seconds-plain with attach, the restore from the archives included: load_seconds.warm.jabara.mean. Amended: the warm page cache, as for load-seconds-plain. |
 | `load-seconds-plain-cold` | `numbers-extra.tex` | run, cold page cache | s | `decimal1` | As load-seconds-plain with the checkpoint's pages dropped from the page cache before each load: load_seconds.cold.plain.mean. Emitted when the report config's page_cache lists cold. |
 | `load-seconds-jabara-cold` | `numbers-extra.tex` | run, cold page cache | s | `decimal1` | As load-seconds-jabara with a cold page cache: load_seconds.cold.jabara.mean. Emitted when the report config's page_cache lists cold. |
-| `loc-codec` | `numbers.tex` | global | lines | `count` | Non-blank lines of ZlibCodec: the codec_with_params.py row of the checked table in examples/extend/README.md. |
-| `loc-schema` | `numbers.tex` | global | lines | `count` | Non-blank lines of ROLES and AdafactorSchema: the custom_schema.py row of the checked table in examples/extend/README.md. |
-| `loc-assigner` | `numbers.tex` | global | lines | `count` | Non-blank lines of MomentsLossy: the custom_assigner.py row of the checked table in examples/extend/README.md. |
+| `loc-codec` | `numbers.tex` | global | lines | `count` | Non-blank lines of ZlibCodec: the codec_with_params.py row of the checked table in examples/extend/README.md at setup-commit. |
+| `loc-schema` | `numbers.tex` | global | lines | `count` | Non-blank lines of ROLES and AdafactorSchema: the custom_schema.py row of the checked table in examples/extend/README.md at setup-commit. |
+| `loc-assigner` | `numbers.tex` | global | lines | `count` | Non-blank lines of MomentsLossy: the custom_assigner.py row of the checked table in examples/extend/README.md at setup-commit. |
 
 `table-lossless.tex`: Table 2: lossless codecs over every checkpoint of every run. Rows without a base come from the lossless sections; the delta rows from the delta_prev sections (base: the previous checkpoint of the same run; the first checkpoint of a run has none). The report refuses a delta row with a fallback tensor.
 

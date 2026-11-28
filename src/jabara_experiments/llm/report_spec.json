@@ -88,7 +88,7 @@
       "in_paper": false,
       "unit": "text",
       "format": "text",
-      "definition": "Git commit of the code that ran the comparisons (RunEnvironment.git_commit of every compare.json; every result file is from a clean tree). The report refuses when the comparisons disagree."
+      "definition": "Git commit of the code that produced every result the report reads (RunEnvironment.git_commit of train.json, compare.json, resume.json and overhead.json of every run, each from a clean tree). The report refuses when they disagree or the repository lacks the commit."
     },
     {
       "key": "ratio-whole-best-codec",
@@ -436,7 +436,7 @@
       "in_paper": true,
       "unit": "lines",
       "format": "count",
-      "definition": "Non-blank lines of ZlibCodec: the codec_with_params.py row of the checked table in examples/extend/README.md."
+      "definition": "Non-blank lines of ZlibCodec: the codec_with_params.py row of the checked table in examples/extend/README.md at setup-commit."
     },
     {
       "key": "loc-schema",
@@ -444,7 +444,7 @@
       "in_paper": true,
       "unit": "lines",
       "format": "count",
-      "definition": "Non-blank lines of ROLES and AdafactorSchema: the custom_schema.py row of the checked table in examples/extend/README.md."
+      "definition": "Non-blank lines of ROLES and AdafactorSchema: the custom_schema.py row of the checked table in examples/extend/README.md at setup-commit."
     },
     {
       "key": "loc-assigner",
@@ -452,7 +452,7 @@
       "in_paper": true,
       "unit": "lines",
       "format": "count",
-      "definition": "Non-blank lines of MomentsLossy: the custom_assigner.py row of the checked table in examples/extend/README.md."
+      "definition": "Non-blank lines of MomentsLossy: the custom_assigner.py row of the checked table in examples/extend/README.md at setup-commit."
     }
   ],
   "tables": [

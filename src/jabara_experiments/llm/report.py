@@ -20,11 +20,13 @@ validate, is stale, was measured on a dirty tree, or disagrees with the others.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
 import os
 import re
+import subprocess
 import tempfile
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -37,7 +39,6 @@ from typing import Any, Literal, TypeVar
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from jabara.bench import BenchRow
-from jabara_experiments.common import environment
 from jabara_experiments.common.config import Frozen
 from jabara_experiments.common.environment import REPO
 from jabara_experiments.common.results import RunResult, StaleResultError, read_result, sha256_file
@@ -50,7 +51,7 @@ from jabara_experiments.llm.train import TrainResult
 logger = logging.getLogger(__name__)
 
 SPEC_FILE = Path(__file__).with_name("report_spec.json")
-EXTEND_README = REPO / "examples" / "extend" / "README.md"
+EXTEND_README = "examples/extend/README.md"
 NO_BASE = ("zstd/1", "bytegroup-zstd/1", "zipnn/1")
 LOSSY_ROLES = {"adamw": ["adam_m", "adam_v"], "muon": ["adam_m", "adam_v", "momentum"]}
 OPTIMIZER_NAMES = {"adamw": "AdamW", "muon": "Muon"}
@@ -301,6 +302,10 @@ class Run:
     resume: ResumeResult
     overhead: OverheadResult
 
+    def result(self, stage: Stage) -> RunResult:
+        result: RunResult = getattr(self, stage)
+        return result
+
     @property
     def optimizer(self) -> Optimizer:
         return self.train.config.optimizer
@@ -410,6 +415,8 @@ def load_runs(cfg: ReportConfig) -> list[Run]:
         )
     if not problems:
         problems += _run_list_problems(cfg, runs)
+    if not problems:
+        problems += _commit_problems(runs)
     if problems:
         raise ReportRefused("the report refuses to write anything:\n" + "\n".join(f"- {p}" for p in problems))
     return runs
@@ -438,6 +445,51 @@ def _run_list_problems(cfg: ReportConfig, runs: list[Run]) -> list[str]:
                 f"{sorted(cfg.page_cache)}"
             )
     return problems
+
+
+def _commit_problems(runs: list[Run]) -> list[str]:
+    """Every result of every run records one commit, which the repository has: the commit the report cites, and the
+    commit whose extension table it reads."""
+    by_commit: dict[str, list[str]] = {}
+    for r in runs:
+        for stage in MODELS:
+            by_commit.setdefault(r.result(stage).environment.git_commit, []).append(str(r.paths[stage]))
+    if len(by_commit) > 1:
+        detail = "; ".join(f"{commit} in {', '.join(paths)}" for commit, paths in by_commit.items())
+        message = (
+            f"the results come from {len(by_commit)} commits: {detail}. A report reads the results of one commit, "
+            "each measured on a clean tree. A stage whose result file exists does not run again at a newer commit "
+            "(the commit is not part of its run key), so run every stage of every run at one commit into empty "
+            "output directories, then run the report again"
+        )
+        return [message]
+    (commit,) = by_commit
+    if _git("cat-file", "-e", f"{commit}^{{commit}}") is None:
+        message = (
+            f"{REPO}: the repository has no commit {commit}, the commit of every result; fetch it, or run the report "
+            "in the clone that ran the stages"
+        )
+        return [message]
+    return []
+
+
+def measured_commit(runs: Sequence[Run]) -> str:
+    """The commit of every result, which `load_runs` checked is one."""
+    return runs[0].train.environment.git_commit
+
+
+def _git(*args: str) -> bytes | None:
+    """The output of `git *args` in the repository, `None` when git fails."""
+    done = subprocess.run(["git", *args], cwd=REPO, capture_output=True, check=False)
+    return done.stdout if done.returncode == 0 else None
+
+
+def committed_file(commit: str, path: str) -> bytes:
+    """The bytes of `path` (relative to the repository root) at `commit`."""
+    content = _git("show", f"{commit}:{path}")
+    if content is None:
+        raise ReportRefused(f"{REPO}: commit {commit} has no file {path}")
+    return content
 
 
 def _by_model(runs: Sequence[Run]) -> dict[str, list[Run]]:
@@ -850,33 +902,22 @@ def _cpu(ctx: Context) -> Value:
 
 
 def _commit(ctx: Context) -> Value:
-    values = [(r.compare.environment.git_commit, str(r.paths["compare"])) for r in ctx.runs]
-    fields = tuple(f"{r.paths['compare']}: environment.git_commit" for r in ctx.runs)
-    return Value(one(values, "git commits of the comparisons"), "the one git commit", fields)
+    fields = tuple(f"{r.paths[s]}: environment.git_commit" for r in ctx.runs for s in MODELS)
+    return Value(measured_commit(ctx.runs), "the one git commit of every result", fields)
 
 
-def extension_lines(readme: Path = EXTEND_README) -> dict[str, int]:
+def extension_lines(text: str) -> dict[str, int]:
     """The checked table of examples/extend/README.md: non-blank lines per example file."""
-    text = readme.read_text(encoding="utf-8")
     table = text.split("<!-- extension-lines -->")[1].split("<!-- /extension-lines -->")[0]
     return {m[1]: int(m[3]) for m in re.finditer(r"^\| `(\w+\.py)` \| (.+?) \| (\d+) \|$", table, re.MULTILINE)}
 
 
-def readme_commit() -> str:
-    """The commit that last changed examples/extend/README.md. `ReportRefused` when the file has uncommitted
-    changes: the loc-* keys, like every other number, come from committed files."""
-    relative = str(EXTEND_README.relative_to(REPO))
-    if environment._git("status", "--porcelain", "--", relative):
-        raise ReportRefused(f"{EXTEND_README}: has uncommitted changes, so the loc-* keys would not be traceable")
-    return environment._git("log", "-1", "--format=%H", "--", relative)
-
-
 def _loc(ctx: Context, file: str) -> Value:
-    readme_commit()
-    lines = extension_lines()
+    commit = measured_commit(ctx.runs)
+    lines = extension_lines(committed_file(commit, EXTEND_README).decode("utf-8"))
     if file not in lines:
-        raise ReportRefused(f"{EXTEND_README}: the extension-lines table has no row {file}")
-    where = f"{EXTEND_README.relative_to(REPO)}: extension-lines table, row {file}, column Non-blank lines"
+        raise ReportRefused(f"{EXTEND_README} at {commit}: the extension-lines table has no row {file}")
+    where = f"{EXTEND_README}: extension-lines table, row {file}, column Non-blank lines, at {commit}"
     return Value(lines[file], "the table's count", (where,))
 
 
@@ -1071,14 +1112,14 @@ def _sources(runs: list[Run]) -> list[Source]:
                     started_at=env.started_at,
                 )
             )
-    readme = str(EXTEND_README.relative_to(REPO))
+    commit = measured_commit(runs)
     out.append(
         Source(
-            path=readme,
+            path=EXTEND_README,
             stage="examples",
             run="",
-            sha256=sha256_file(EXTEND_README),
-            git_commit=readme_commit(),
+            sha256=hashlib.sha256(committed_file(commit, EXTEND_README)).hexdigest(),
+            git_commit=commit,
             git_dirty=False,
             device="",
             cpu_model=None,

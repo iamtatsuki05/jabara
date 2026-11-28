@@ -4,6 +4,7 @@ JSON of the result files, against the paper checker's rules, and against broken 
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import math
 import os
@@ -563,6 +564,48 @@ def test_a_checkpoint_changed_after_the_comparison_is_refused(
     )
 
 
+def set_commit(copied: dict[str, dict[str, Path]], variant: str, stage: str, commit: str, tmp_path: Path) -> Path:
+    """Record `commit` in the copied result of `stage` (for train.json, in a copy of the train directory) and return
+    its path."""
+    if stage == "train" and not copied[variant]["train"].is_relative_to(tmp_path):
+        copy_train(copied, variant, tmp_path)
+    path = copied[variant][stage] / f"{stage}.json"
+    edit(path, lambda d: d["environment"].update(git_commit=commit))
+    if stage == "train":
+        repoint(copied, variant)
+    return path
+
+
+def smoke_commit(smoke: Smoke) -> str:
+    commit: str = _json(smoke.dirs["smoke_cpu"]["train"] / "train.json")["environment"]["git_commit"]
+    return commit
+
+
+@pytest.mark.parametrize("stage", STAGES)
+def test_a_result_from_another_commit_is_refused(
+    smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path, stage: str
+) -> None:
+    other = "1" * 40
+    path = set_commit(copied, "smoke_cpu_muon", stage, other, tmp_path)
+    refused(
+        config_for(smoke, copied, tmp_path),
+        r"the results come from 2 commits",
+        rf"{other} in {re.escape(str(path))}[;.]",
+        rf"{smoke_commit(smoke)} in {re.escape(str(copied['smoke_cpu']['train'] / 'train.json'))}, ",
+        r"run every stage of every run at one commit into empty output directories",
+    )
+
+
+def test_results_from_a_commit_the_repository_lacks_are_refused(
+    smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path
+) -> None:
+    missing = "0" * 40
+    for variant in VARIANTS:
+        for stage in STAGES:
+            set_commit(copied, variant, stage, missing, tmp_path)
+    refused(config_for(smoke, copied, tmp_path), rf"has no commit {missing}")
+
+
 def test_a_result_from_a_dirty_tree_is_refused(
     smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path
 ) -> None:
@@ -754,12 +797,24 @@ def test_several_models_get_keys_of_their_own(smoke: Smoke) -> None:
         report.compute_keys(load_spec(), runs + renamed("org/Muon"), smoke.config)
 
 
-def test_a_changed_extension_table_is_refused(smoke: Smoke, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    real = environment._git
-    monkeypatch.setattr(
-        environment, "_git", lambda *a: " M examples/extend/README.md" if a[0] == "status" else real(*a)
+def test_the_commit_and_the_extension_lines_are_those_of_the_results(smoke: Smoke) -> None:
+    """setup-commit is the commit every result records, and the loc-* keys come from examples/extend/README.md as
+    that commit holds it, not from the working tree."""
+    commit = smoke_commit(smoke)
+    readme = subprocess.run(
+        ["git", "show", f"{commit}:examples/extend/README.md"], cwd=REPO, capture_output=True, check=True
+    ).stdout
+    rows = dict(re.findall(r"^\| `(\w+\.py)` \| .+? \| (\d+) \|$", readme.decode(), re.MULTILINE))
+    data = json.loads(written(smoke.config.out_dir)["numbers.json"])
+    keys = {k["key"]: k["value"] for k in data["keys"]}
+    assert keys["setup-commit"] == commit
+    assert (keys["loc-codec"], keys["loc-schema"], keys["loc-assigner"]) == (
+        rows["codec_with_params.py"],
+        rows["custom_schema.py"],
+        rows["custom_assigner.py"],
     )
-    refused(smoke.config.model_copy(update={"out_dir": tmp_path / "out"}), r"README\.md: has uncommitted changes")
+    (source,) = (s for s in data["sources"] if s["stage"] == "examples")
+    assert (source["git_commit"], source["sha256"]) == (commit, hashlib.sha256(readme).hexdigest())
 
 
 # --- the specification and the formatter ---------------------------------------------------------------------------

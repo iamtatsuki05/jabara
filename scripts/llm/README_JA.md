@@ -29,6 +29,11 @@ done
 uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smoke_cpu.json
 ```
 
+論文に載せる数値を出す一連の実行は、一つのコミットで、未コミットの変更のない作業ツリーから、空の出力ディレクトリに対して行う。
+レポートは異なるコミットの結果を受け付けない。一方、コミットは各段階の `run_key` に含まれない。結果ファイルがすでにある段階は
+新しいコミットでも実行し直さないので、その結果は古いコミットのままになる。別のコミットで論文用の実行をやり直すときは、
+先に出力ディレクトリを消す（または新しいディレクトリを選ぶ）。
+
 ## train/run_train.py
 
 ```bash
@@ -344,14 +349,17 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smol
 - 結果ファイルがない。または段階が `<stage>.failed.json` を残した。
 - 結果ファイルが検証を通らない。または、それが対象とするファイル（`train.json` やチェックポイントのファイル）が書いた後に変わった。
 - その段階自身の `failures()` が何かを見つける。可逆な再開の損失が NaN である場合などである。
-- 作業ツリーに未コミットの変更がある状態で計測した（`environment.git_dirty`）。または `loc-*` のキーの出典である
-  `examples/extend/README.md` に未コミットの変更がある。
+- 作業ツリーに未コミットの変更がある状態で計測した（`environment.git_dirty`）。
+- 結果が一つのコミットにそろっていない（すべての実行の四つの段階の `environment.git_commit`）。またはリポジトリにそのコミットが
+  ない。メッセージはコミットごとにそのファイルを挙げ、どうすればよいか（すべての実行のすべての段階を一つのコミットで、空の
+  出力ディレクトリに対して実行し直す）を示す。`setup-commit` はそのコミットであり、`loc-*` のキーは作業ツリーではなく、
+  そのコミットにある `examples/extend/README.md`（`git show <commit>:<path>`）から読む。
 - 段階がその実行のものとは別の `train.json` を読んだ。または再開の段階が、`quant8-linear/1` と `quant8-log/1` 以外の
   コーデックを、`adam_m` と `adam_v`（Muon では `momentum` も）以外のロールにかけた。
 - あるモデルに AdamW か Muon の実行がない。二つの実行のディレクトリ名が同じである。二つのモデルの名前が同じである。
 - `overhead.json` が `page_cache` と異なるページキャッシュの状態の読み込みの標本を持つ。
-- 比較の段階どうしで、スレッド数（overhead の段階の `attach` のものを含む）、反復回数、CPU のモデルや数、コミットが
-  異なる。この場合、秒数を一つの表に合算できない。
+- 比較の段階どうしで、スレッド数（overhead の段階の `attach` のものを含む）、反復回数、CPU のモデルや数が異なる。
+  この場合、秒数を一つの表に合算できない。
 - 差分の間隔が一致しない。あるセクションの候補どうしでロールの元のバイト数が一致しない。セルに必要な行がない。差分の行が
   基準なしでテンソルを符号化した。復号が失敗した。可逆な再開が発散した。`ratio-whole-best-codec` で二つのコーデックが並んだ。
 
@@ -385,7 +393,7 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smol
 | `setup-threads` | `numbers.tex` | global | threads | `count` | Thread count of every jabara bench comparison (BenchReport.environment.threads of every section of every compare.json) and of attach in the save and load measurement (OverheadConfig.threads). The report refuses when they differ. |
 | `setup-repeats` | `numbers.tex` | global | count | `count` | Timed passes per row of every jabara bench comparison (BenchReport.environment.repeats of every section). The report refuses when they differ. |
 | `setup-cpu` | `numbers.tex` | global | text | `text` | CPU model and logical CPU count of the machine that ran the comparisons (RunEnvironment.cpu_model and cpu_count of every compare.json, and BenchEnvironment.cpu_model and cpu_count of every section). The report refuses when they differ or the model is unknown. Amended: os.cpu_count() counts logical CPUs, so the value says logical CPUs, not cores. |
-| `setup-commit` | `numbers-extra.tex` | global | text | `text` | Git commit of the code that ran the comparisons (RunEnvironment.git_commit of every compare.json; every result file is from a clean tree). The report refuses when the comparisons disagree. |
+| `setup-commit` | `numbers-extra.tex` | global | text | `text` | Git commit of the code that produced every result the report reads (RunEnvironment.git_commit of train.json, compare.json, resume.json and overhead.json of every run, each from a clean tree). The report refuses when they disagree or the repository lacks the commit. |
 | `ratio-whole-best-codec` | `numbers.tex` | pooled | text | `text` | Codec id, among the lossless candidates without a base, with the lowest sum(stored_bytes) / sum(raw_bytes) over every role of every lossless section. The report refuses a tie. |
 | `ratio-whole-best` | `numbers.tex` | pooled | % of raw | `decimal1` | Size of ratio-whole-best-codec over every role of every lossless section. |
 | `ratio-whole-zstd` | `numbers.tex` | pooled | % of raw | `decimal1` | Size of zstd/1 (level 3) over every role of every lossless section. |
@@ -428,9 +436,9 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smol
 | `load-seconds-jabara` | `numbers.tex` | run | s | `decimal1` | As load-seconds-plain with attach, the restore from the archives included: load_seconds.warm.jabara.mean. Amended: the warm page cache, as for load-seconds-plain. |
 | `load-seconds-plain-cold` | `numbers-extra.tex` | run, cold page cache | s | `decimal1` | As load-seconds-plain with the checkpoint's pages dropped from the page cache before each load: load_seconds.cold.plain.mean. Emitted when the report config's page_cache lists cold. |
 | `load-seconds-jabara-cold` | `numbers-extra.tex` | run, cold page cache | s | `decimal1` | As load-seconds-jabara with a cold page cache: load_seconds.cold.jabara.mean. Emitted when the report config's page_cache lists cold. |
-| `loc-codec` | `numbers.tex` | global | lines | `count` | Non-blank lines of ZlibCodec: the codec_with_params.py row of the checked table in examples/extend/README.md. |
-| `loc-schema` | `numbers.tex` | global | lines | `count` | Non-blank lines of ROLES and AdafactorSchema: the custom_schema.py row of the checked table in examples/extend/README.md. |
-| `loc-assigner` | `numbers.tex` | global | lines | `count` | Non-blank lines of MomentsLossy: the custom_assigner.py row of the checked table in examples/extend/README.md. |
+| `loc-codec` | `numbers.tex` | global | lines | `count` | Non-blank lines of ZlibCodec: the codec_with_params.py row of the checked table in examples/extend/README.md at setup-commit. |
+| `loc-schema` | `numbers.tex` | global | lines | `count` | Non-blank lines of ROLES and AdafactorSchema: the custom_schema.py row of the checked table in examples/extend/README.md at setup-commit. |
+| `loc-assigner` | `numbers.tex` | global | lines | `count` | Non-blank lines of MomentsLossy: the custom_assigner.py row of the checked table in examples/extend/README.md at setup-commit. |
 
 `table-lossless.tex`: Table 2: lossless codecs over every checkpoint of every run. Rows without a base come from the lossless sections; the delta rows from the delta_prev sections (base: the previous checkpoint of the same run; the first checkpoint of a run has none). The report refuses a delta row with a fallback tensor.
 
