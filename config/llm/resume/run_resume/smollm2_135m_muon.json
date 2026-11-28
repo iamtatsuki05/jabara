@@ -1,0 +1,9 @@
+{
+  "train_result": "data/outputs/llm/train/smollm2_135m_muon/train.json",
+  "out_dir": "data/outputs/llm/resume/smollm2_135m_muon",
+  "from_step": 50,
+  "resume_steps": 100,
+  "threads": 8,
+  "lossy_codecs": ["quant8-linear/1", "quant8-log/1"],
+  "lossy_roles": ["adam_m", "adam_v", "momentum"]
+}

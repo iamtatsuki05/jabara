@@ -29,4 +29,4 @@ uv run python scripts/<pipeline>/<stage>/<script>.py config/<pipeline>/<stage>/<
 
 | ディレクトリ | 内容 |
 |---|---|
-| [`llm/`](llm/README_JA.md) | 因果言語モデルを AdamW または Muon でファインチューニングし、そのチェックポイントで全コーデックを比較する |
+| [`llm/`](llm/README_JA.md) | 因果言語モデルを AdamW または Muon でファインチューニングし、そのチェックポイントで全コーデックを比較し、Jabara のアーカイブから学習を再開し、`Trainer` の保存と読み込みの時間を Jabara 付きで測る |

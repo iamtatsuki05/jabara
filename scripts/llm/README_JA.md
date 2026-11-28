@@ -2,21 +2,25 @@
 
 [English](README.md) / 日本語
 
-二つの段階を順に実行する。`train/run_train.py` は因果言語モデルをファインチューニングしてチェックポイントを保存し、
-`compare/run_compare.py` はそのチェックポイントに登録済みの全コーデックをかける。どちらのスクリプトも JSON の設定を一つ読み、
-JSON の結果ファイルを一つ書く。結果ファイルが同じ `run_key` をすでに記録していれば、何もせずに終わる。
-リポジトリのルートで実行する。
+四つの段階がある。`train/run_train.py` は因果言語モデルをファインチューニングしてチェックポイントを保存する。
+残りの三つはその `train.json` を読む。`compare/run_compare.py` はそのチェックポイントに登録済みの全コーデックをかけ、
+`resume/run_resume.py` は Jabara のアーカイブと元のチェックポイントのそれぞれから学習を再開し、
+`overhead/run_overhead.py` は `Trainer` のチェックポイント保存と読み込みの時間を Jabara の有無で測る。
+どのスクリプトも JSON の設定を一つ読み、JSON の結果ファイルを一つ書く。結果ファイルが同じ `run_key` をすでに記録していれば、
+何もせずに終わる。リポジトリのルートで実行する。
 
 設定は `config/llm/<stage>/<script>/` の下にある。
 
 | バリアント | デバイス | 内容 |
 |---|---|---|
-| `smoke_cpu` | CPU | SmolLM2 のトークナイザと乱数で初期化した 2 層のモデル、6 ステップ、チェックポイント 3 個。二つの段階で約 1 分 |
+| `smoke_cpu` | CPU | SmolLM2 のトークナイザと乱数で初期化した 2 層のモデル、6 ステップ、チェックポイント 3 個。四つの段階で約 1 分 |
 | `smollm2_135m_adamw`、`smollm2_135m_muon` | CUDA | 論文の実行。研究室クラスタの GPU 1 枚（RTX 3090）で行う |
 
 ```bash
 uv run python scripts/llm/train/run_train.py config/llm/train/run_train/smoke_cpu.json
 uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/smoke_cpu.json
+uv run python scripts/llm/resume/run_resume.py config/llm/resume/run_resume/smoke_cpu.json
+uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overhead/smoke_cpu.json
 ```
 
 ## train/run_train.py
@@ -151,3 +155,105 @@ uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/
 
 計測は他の作業と共有しているかもしれないマシンで行う。実行開始時の混み具合は、
 `environment.load_average_1m` と各レポートの `load_average_1m` に記録される。
+
+## フレームワーク内での学習
+
+`resume` と `overhead` は `train.json` の実行を Hugging Face の `Trainer` の中で、`resume` はさらに PyTorch Lightning
+の中でも学習する（`src/jabara_experiments/llm/frameworks.py`）。モデルと初期重み、オプティマイザ、勾配クリッピング、
+各ステップのバッチは学習段階と同じにする。オプティマイザは Muon の二つをまとめて進める `torch.optim.Optimizer` 一つで、
+各フレームワークにはオプティマイザが一つに見え、`optimizer.pt` は学習段階と同じ `{名前: state_dict}` の形になる。
+バッチは学習段階と同じくステップ番号で決まる。`Trainer` は `sequential` サンプラでステップ順に読み、再開時は学習済みの
+ステップの分を読み飛ばす。Lightning のモジュールはステップ `global_step + 1` のバッチを自分で引く。各実行は各ステップの
+`input_ids` の SHA-256 を記録し、同じステップの学習段階のバッチと一致しなければ段階は失敗する。CPU では記録した損失が
+`train.json` の損失とビット単位で一致し、その差を `resume.json` に記録する。
+
+## resume/run_resume.py
+
+```bash
+uv run python scripts/llm/resume/run_resume.py config/llm/resume/run_resume/smollm2_135m_adamw.json
+uv run python scripts/llm/resume/run_resume.py config/llm/resume/run_resume/smollm2_135m_muon.json
+```
+
+各フレームワークは `from_step` まで学習し、そこで得た状態を条件（アーム）ごとに 1 回ずつ保存する。どの保存も同じメモリ上の
+状態から行う。
+
+| フレームワーク | アーム | 保存のしかた |
+|---|---|---|
+| `Trainer` | `original` | `Trainer` 自身の保存（`attach` が包むメソッド `Trainer._save_checkpoint`） |
+| `Trainer` | `jabara` | 同じ保存を `jabara.hf.attach(trainer, threads=...)` 付きで行う。可逆 |
+| `Trainer` | `lossy_codecs` の各コーデック | `attach(..., allow_lossy=True, assign=...)`。`lossy_roles` のロールにそのコーデックを使い、重みを含む他のテンソルは既定の可逆コーデックのまま |
+| Lightning | `original` | 既定のチェックポイント IO での `Trainer.save_checkpoint` |
+| Lightning | `jabara` | 同じ呼び出しを `JabaraCheckpointIO(threads=...)` で行う。非可逆コーデックは受け付けない |
+
+`lossy_roles` のロール名は、`jabara.files` が `optimizer.pt` のテンソルに付ける名前に従う。`adam_m`、`adam_v`、
+そして Muon の `momentum_buffer` は `momentum` になる（比較段階では同じバッファを `muon_momentum` として読む）。
+論文用の設定は `adam_m` と `adam_v`、Muon ではさらに `momentum` を指定する。
+
+続いて、実行ごとに新しいトレーナーが `from_step + resume_steps` まで学習を再開する。`original_a` と `original_b` は
+`original` から Jabara なしで、他のアームはそれぞれ自分のチェックポイントから Jabara 付きで再開する。`original_a` と
+`original_b` は同じファイルを読むので、両者の差はデバイスの実行ごとのばらつきの下限になる。`resume.json` は
+フレームワーク（`hf`、`lightning`）ごとに次を持つ。
+
+- `loss_before`、`batch_sha256_before`: チェックポイントを保存した実行のステップ 1 から `from_step` まで。
+  `saved_state_sha256`: 保存したモデルとオプティマイザの状態の全テンソルにわたる SHA-256。
+- `checkpoints`: アームごとのパス、全ファイルのサイズと SHA-256、アーカイブならロールごとのコーデック、サイズ、
+  アーカイブが記録した最大誤差。
+- `runs`: 再開した実行ごとの `loss`（ステップ `from_step + 1` 以降に記録した損失。定義は `train.json` と同じ）、
+  `batch_sha256`、`loaded_state_sha256`（読み込み後、学習開始時の状態）、`optimizer_max_abs_err`（読み込んだオプティマイザの
+  状態と `original_a` が読み込んだ状態との、ロールごとの最大絶対差）。
+- `diffs`: 各実行と `original_a` の比較（`max_abs` は再開後の各ステップの損失の差の絶対値の最大、`final_abs` は最後の
+  ステップでの差、`identical_steps` は損失が一致したステップ数）。最後に、`loss_before` と `original_a` の損失をつないだものと
+  `train.json` の損失の比較（`against: train_stage`）。
+
+論文の数値はこれらのフィールドから取る。`resume-steps` は `config.resume_steps`、`resume-maxdiff-hf` と
+`resume-maxdiff-lightning` は `hf.diffs` と `lightning.diffs` の `jabara` の `max_abs`、`resume-maxdiff-baseline` は
+`original_b` の `max_abs`（フレームワークごとに一つ）、`quant-resume-loss-diff` は `hf.diffs` の非可逆コーデックの実行の
+`final_abs` で、その `max_abs` も併記できる。
+
+次の場合、段階は `resume.json` の代わりに `resume.failed.json` を書いて失敗する。あるステップが別のバッチで学習した、
+実行のステップ数が違う、可逆の実行が保存した状態と異なる状態を読み込んだ、非可逆の実行が保存した状態をそのまま読み込んだ、
+Jabara のチェックポイントに元の `model.safetensors` や `optimizer.pt` が残っているかアームと異なるコーデックが入っている、
+`lossy_roles` のロールにテンソルがない、保存後にチェックポイントのファイルが変わった。チェックポイントは
+`<out_dir>/hf/checkpoints` と `<out_dir>/lightning/checkpoints` に残る。`resume.json` が同じ `run_key`（設定、環境、
+`train.json` の SHA-256）を記録していれば実行を省略し、そうでなければ先に `resume.json`、`resume.failed.json`、
+両ディレクトリを削除する。CPU では可逆の差はすべて 0.0 になり、テストがそれを確かめる。
+
+## overhead/run_overhead.py
+
+```bash
+uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overhead/smollm2_135m_adamw.json
+uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overhead/smollm2_135m_muon.json
+```
+
+`Trainer` が `train_steps` ステップ学習し、同じメモリ上の状態をアームごとに `saves` 回、`<out_dir>/hf` に保存する。
+順序は plain、jabara、jabara、plain と交互にする。`plain` は `Trainer` 自身の保存、`jabara` は同じ保存を
+`attach(trainer, threads=threads)` 付きで行う。
+
+- 保存時間: `Trainer` がチェックポイントのたびに呼ぶメソッド `Trainer._save_checkpoint` 1 回の実時間。どちらのアームも
+  `Trainer` によるモデル、オプティマイザ、スケジューラ、乱数状態、トレーナー状態の書き出しを含む。`jabara` はさらに
+  `model.safetensors` と `optimizer.pt` の圧縮、各アーカイブの fsync と検証、元ファイルの削除を含む。各保存の前に直前の
+  チェックポイントを消し、`os.sync()` で未書き込みのページをすべてストレージに書き出すので、別の保存の書き戻しを
+  負担する標本はない。`sync_seconds` は `seconds` に含めずに、保存後に全ファイルを fsync した時間を記録する。plain の
+  `Trainer` はファイルをページキャッシュに残したまま戻るが、`attach` はアーカイブを fsync 済みである。CUDA では
+  計測する各呼び出しの最後に `torch.cuda.synchronize()` を行う。
+- 読み込み時間: 新しい `Trainer` がそのアームの最後のチェックポイントから再開し（`jabara` は `attach` 付き）、
+  `attach` が包む二つの読み込み処理の時間を測る。`_load_from_checkpoint`（`model_seconds`）と
+  `_load_optimizer_and_scheduler`（`optimizer_seconds`）で、Jabara の場合は元ファイルの復元と削除を含む。
+  アームと `page_cache` の状態ごとに `loads` 回、順序を交互にして測る。
+- ページキャッシュ: `warm` は読み込みの前にチェックポイントの全ファイルを 1 回読む。`cold` は `os.sync()` の後、
+  `posix_fadvise(POSIX_FADV_DONTNEED)` でファイルのページを捨てる（Linux のみ）。`resident_fraction` は読み込みの直前に
+  `mincore(2)` がキャッシュ済みと報告したページの割合で、ページを捨てきれなかった `cold` の標本はここに表れる。
+  論文用の設定は両方の状態を測る。
+
+`overhead.json` は全標本（`saves`、`loads`。それぞれ `order` と `arm` を持つ）、要約（`save_seconds[arm]`、
+`load_seconds[page_cache][arm]`。`samples`、`mean`、標本標準偏差 `stdev`、`min`、`max`）、保存した各チェックポイントの
+ファイルサイズ（`saves[i].files`。圧縮前と圧縮後）、`raw_tensor_bytes`（`model.safetensors` と `optimizer.pt` の
+テンソルの大きさ）、`storage`（解決済みの `out_dir` と、そのマウントポイント、ファイルシステム、元デバイス）、
+`config.threads` を持つ。論文の `save-checkpoint-gb` は `raw_tensor_bytes / 1e9`、`save-seconds-plain` と
+`save-seconds-jabara` は `save_seconds[arm].mean`、`load-seconds-plain` と `load-seconds-jabara` は
+`load_seconds[state][arm].mean`、`setup-threads` の `attach` の分は `config.threads` である。plain の保存がアーカイブを
+書いたか元ファイルを欠く、jabara の保存が元ファイルを残したかアーカイブを欠く、読み込みが保存したものと異なる状態を復元した、
+のいずれかで段階は `overhead.failed.json` を書いて失敗する。省略と再実行の規則は `resume` と同じである。
+
+計測値はマシン次第である。論文用の設定はノート PC ではなくクラスタのノードで実行し、`environment`（CPU、GPU、
+ロードアベレージ）と `storage` を添えて引用する。

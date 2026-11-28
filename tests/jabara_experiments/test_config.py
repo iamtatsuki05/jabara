@@ -8,6 +8,8 @@ from pydantic import ValidationError
 
 from jabara_experiments.common.config import load_cli_config
 from jabara_experiments.llm.compare import CompareConfig
+from jabara_experiments.llm.overhead import OverheadConfig
+from jabara_experiments.llm.resume import ResumeConfig
 from jabara_experiments.llm.train import TrainConfig
 
 from .conftest import REPO
@@ -64,9 +66,16 @@ def test_train_config_needs_saves_to_divide_steps() -> None:
 
 @pytest.mark.parametrize(
     ("pattern", "model"),
-    [("config/llm/train/run_train/*.json", TrainConfig), ("config/llm/compare/run_compare/*.json", CompareConfig)],
+    [
+        ("config/llm/train/run_train/*.json", TrainConfig),
+        ("config/llm/compare/run_compare/*.json", CompareConfig),
+        ("config/llm/resume/run_resume/*.json", ResumeConfig),
+        ("config/llm/overhead/run_overhead/*.json", OverheadConfig),
+    ],
 )
-def test_committed_configs_load(pattern: str, model: type[TrainConfig | CompareConfig]) -> None:
+def test_committed_configs_load(
+    pattern: str, model: type[TrainConfig | CompareConfig | ResumeConfig | OverheadConfig]
+) -> None:
     paths = sorted(REPO.glob(pattern))
     assert [p.stem for p in paths] == ["smoke_cpu", "smollm2_135m_adamw", "smollm2_135m_muon"]
     for path in paths:
@@ -78,8 +87,19 @@ def test_paper_configs_train_on_cuda_and_the_smoke_config_on_cpu() -> None:
     assert devices == {"smoke_cpu": "cpu", "smollm2_135m_adamw": "cuda", "smollm2_135m_muon": "cuda"}
 
 
-def test_compare_configs_read_the_train_run_of_the_same_name() -> None:
-    for path in sorted(REPO.glob("config/llm/compare/run_compare/*.json")):
-        compare = load_cli_config(CompareConfig, path)
+@pytest.mark.parametrize("stage", ["compare", "resume", "overhead"])
+def test_stage_configs_read_the_train_run_of_the_same_name(stage: str) -> None:
+    models: dict[str, type[CompareConfig | ResumeConfig | OverheadConfig]] = {
+        "compare": CompareConfig,
+        "resume": ResumeConfig,
+        "overhead": OverheadConfig,
+    }
+    for path in sorted(REPO.glob(f"config/llm/{stage}/run_{stage}/*.json")):
+        cfg: CompareConfig | ResumeConfig | OverheadConfig = load_cli_config(models[stage], path)
         train = load_cli_config(TrainConfig, REPO / "config/llm/train/run_train" / path.name)
-        assert compare.train_result == train.out_dir / "train.json"
+        assert cfg.train_result == train.out_dir / "train.json"
+        # The checks run_resume and run_overhead make before anything runs.
+        if isinstance(cfg, ResumeConfig):
+            assert cfg.from_step + cfg.resume_steps <= train.steps
+        if isinstance(cfg, OverheadConfig):
+            assert cfg.train_steps + 1 <= train.steps
