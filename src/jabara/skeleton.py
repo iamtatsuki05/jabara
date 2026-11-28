@@ -41,15 +41,17 @@ def flatten(
 ) -> tuple[JSON, list[tuple[str, object]]]:
     """Split a nested state into a JSON skeleton and its tensors. A leaf for which `is_tensor` is true becomes
     `{"$t": name}`, with the path joined by `/` as its name, or `{"$t": [name, attrs]}` when `attrs` gives it a
-    non-empty dict of JSON attributes (what `unflatten`'s `rebuild` needs besides the bytes). Returns the
-    skeleton and the `(name, tensor)` pairs. Raises `UnsupportedStateError` for an unsupported type, a subclass
-    of a container type, or two tensors with the same name.
+    non-empty dict of JSON attributes (what `unflatten`'s `rebuild` needs besides the bytes). The `_metadata`
+    attribute of an `OrderedDict` (a module `state_dict()` sets one) is stored beside its items; it holds no
+    tensors. Other attributes are not stored. Returns the skeleton and the `(name, tensor)` pairs. Raises
+    `UnsupportedStateError` for an unsupported type, a subclass of a container type, a tensor in `_metadata`, or
+    two tensors with the same name.
     """
     tensors: list[tuple[str, object]] = []
     seen: set[str] = set()
 
-    def walk(x: object, path: tuple[object, ...]) -> JSON:
-        if is_tensor(x):
+    def walk(x: object, path: tuple[object, ...], in_metadata: bool = False) -> JSON:
+        if not in_metadata and is_tensor(x):
             name = "/".join(str(p) for p in path)
             if name in seen:
                 raise UnsupportedStateError(
@@ -62,18 +64,23 @@ def flatten(
         t = type(x)
         if t is list:
             assert isinstance(x, list)
-            return [walk(v, (*path, i)) for i, v in enumerate(x)]
+            return [walk(v, (*path, i), in_metadata) for i, v in enumerate(x)]
         if t is tuple:
             assert isinstance(x, tuple)
-            return {"$tuple": [walk(v, (*path, i)) for i, v in enumerate(x)]}
+            return {"$tuple": [walk(v, (*path, i), in_metadata) for i, v in enumerate(x)]}
         if t is dict:
             assert isinstance(x, dict)
             if all(type(k) is str for k in x):
-                return {("$" + k if k.startswith("$") else k): walk(v, (*path, k)) for k, v in x.items()}
-            return {"$dict": [[_plain(k, (*path, k)), walk(v, (*path, k))] for k, v in x.items()]}
+                return {("$" + k if k.startswith("$") else k): walk(v, (*path, k), in_metadata) for k, v in x.items()}
+            return {"$dict": [[_plain(k, (*path, k)), walk(v, (*path, k), in_metadata)] for k, v in x.items()]}
         if t is OrderedDict:
             assert isinstance(x, OrderedDict)
-            return {"$odict": [[_plain(k, (*path, k)), walk(v, (*path, k))] for k, v in x.items()]}
+            node: dict[str, JSON] = {
+                "$odict": [[_plain(k, (*path, k)), walk(v, (*path, k), in_metadata)] for k, v in x.items()]
+            }
+            if "_metadata" in vars(x):
+                node["$metadata"] = walk(vars(x)["_metadata"], (*path, "_metadata"), True)
+            return node
         return _plain(x, path)
 
     return walk(obj, ()), tensors
@@ -85,8 +92,9 @@ def unflatten(
     rebuild: Callable[[object, dict[str, JSON]], object] | None = None,
 ) -> object:
     """Rebuild the nested state from a skeleton and a mapping of tensors by name. A tensor stored with attributes
-    becomes `rebuild(tensor, attrs)`. Raises `ArchiveFormatError`, naming the path in the skeleton, for a malformed
-    skeleton, a tensor missing from `tensors`, or attributes with no `rebuild`.
+    becomes `rebuild(tensor, attrs)`, and an `OrderedDict` stored with `$metadata` gets it back as `_metadata`.
+    Raises `ArchiveFormatError`, naming the path in the skeleton, for a malformed skeleton, a tensor missing from
+    `tensors` or inside `$metadata`, or attributes with no `rebuild`.
     """
 
     def bad(path: tuple[object, ...], msg: str) -> ArchiveFormatError:
@@ -105,25 +113,31 @@ def unflatten(
             return non_finite(node["$f"], (*path, "$f"))
         raise bad(path, f"a key must be a plain value, not {type(node).__name__}")
 
-    def items(value: object, path: tuple[object, ...]) -> list[tuple[object, object]]:
+    def items(value: object, path: tuple[object, ...], in_metadata: bool) -> list[tuple[object, object]]:
         if not isinstance(value, list):
             raise bad(path, f"expected a list of [key, value] pairs, not {type(value).__name__}")
         out = []
         for i, item in enumerate(value):
             if not isinstance(item, list) or len(item) != 2:
                 raise bad((*path, i), "expected a [key, value] pair")
-            out.append((key(item[0], (*path, i, 0)), walk(item[1], (*path, i, 1))))
+            out.append((key(item[0], (*path, i, 0)), walk(item[1], (*path, i, 1), in_metadata)))
         return out
 
-    def walk(node: Any, path: tuple[object, ...]) -> object:
+    def walk(node: Any, path: tuple[object, ...], in_metadata: bool = False) -> object:
         if isinstance(node, list):
-            return [walk(v, (*path, i)) for i, v in enumerate(node)]
+            return [walk(v, (*path, i), in_metadata) for i, v in enumerate(node)]
         if not isinstance(node, dict):
             return node
+        if node.keys() == {"$odict", "$metadata"}:
+            odict = OrderedDict(items(node["$odict"], (*path, "$odict"), in_metadata))
+            odict._metadata = walk(node["$metadata"], (*path, "$metadata"), True)  # type: ignore[attr-defined]
+            return odict
         if len(node) == 1:
             ((marker, value),) = node.items()
             at = (*path, marker)
             if marker == "$t":
+                if in_metadata:
+                    raise bad(at, "a tensor inside $metadata")
                 name, extra = value if isinstance(value, list) and len(value) == 2 else (value, {})
                 if not isinstance(name, str) or not isinstance(extra, dict):
                     raise bad(at, f"tensor marker {value!r}")
@@ -139,11 +153,11 @@ def unflatten(
             if marker == "$tuple":
                 if not isinstance(value, list):
                     raise bad(at, f"expected a list, not {type(value).__name__}")
-                return tuple(walk(v, (*at, i)) for i, v in enumerate(value))
+                return tuple(walk(v, (*at, i), in_metadata) for i, v in enumerate(value))
             if marker == "$dict":
-                return dict(items(value, at))
+                return dict(items(value, at, in_metadata))
             if marker == "$odict":
-                return OrderedDict(items(value, at))
+                return OrderedDict(items(value, at, in_metadata))
         out: dict[str, object] = {}
         for k, v in node.items():
             at = (*path, k)
@@ -151,7 +165,7 @@ def unflatten(
                 if not k.startswith("$$"):
                     raise bad(at, "unknown marker")
                 k = k[1:]
-            out[k] = walk(v, at)
+            out[k] = walk(v, at, in_metadata)
         return out
 
     return walk(skeleton, ())

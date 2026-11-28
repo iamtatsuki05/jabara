@@ -27,7 +27,7 @@ from jabara.schemas import WeightsSchema
 from jabara.torch import save_state
 from jabara.types import TensorMeta, TensorRecord
 from tests.jabara.statecmp import assert_same_state
-from tests.jabara.test_torch import adamw_pair, stepped
+from tests.jabara.test_torch import Versioned, adamw_pair, stepped, stepped_checkpoint
 
 
 def sha(p: Path) -> str:
@@ -79,6 +79,23 @@ def test_optimizer_file_restores_an_equal_state(tmp_path: Path) -> None:
     assert not src.exists()
     decompress_file(tmp_path / "optimizer.pt.jbr")
     assert_same_state(torch.load(src, weights_only=True), state)
+
+
+@pytest.mark.parametrize("form", ["file", "dir"])
+def test_torch_file_restores_ordered_dict_metadata(tmp_path: Path, form: str) -> None:
+    src = tmp_path / "optimizer.pt"  # the one torch file name compress_dir takes
+    torch.save(stepped_checkpoint(), src)
+    want = torch.load(src, weights_only=True)
+    if form == "file":
+        compress_file(src)
+        decompress_file(tmp_path / "optimizer.pt.jbr")
+    else:
+        compress_dir(tmp_path)
+        decompress_dir(tmp_path)
+    got = torch.load(src, weights_only=True)
+    assert_same_state(got, want)
+    assert got["state_dict"]._metadata
+    Versioned().load_state_dict(got["state_dict"])
 
 
 def test_directory_handles_known_files_and_leaves_the_rest(tmp_path: Path) -> None:

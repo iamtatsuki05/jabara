@@ -101,17 +101,6 @@ def test_load_returns_what_torch_checkpoint_io_stores(plain: tuple[L.Trainer, Re
     assert got["state_dict"]._metadata == want["state_dict"]._metadata
 
 
-def assert_same_metadata(a: Any, b: Any, path: str = "") -> None:
-    """`assert_same_state` ignores `_metadata`, so compare it on every dict that carries it."""
-    if isinstance(a, dict):
-        assert getattr(a, "_metadata", None) == getattr(b, "_metadata", None), f"{path}: _metadata differs"
-        for k in a:
-            assert_same_metadata(a[k], b[k], f"{path}/{k}")
-    elif isinstance(a, (list, tuple)):
-        for i, (x, y) in enumerate(zip(a, b)):
-            assert_same_metadata(x, y, f"{path}/{i}")
-
-
 class TeeCheckpointIO(JabaraCheckpointIO):
     """Writes each checkpoint twice, as a Jabara archive and, beside it, as `TorchCheckpointIO` would."""
 
@@ -167,8 +156,7 @@ def test_real_checkpoint_dict_round_trips(
     for path in paths:
         want = TorchCheckpointIO().load_checkpoint(f"{path}.torch", weights_only=False)
         got = JabaraCheckpointIO().load_checkpoint(path)
-        assert_same_state(got, want)
-        assert_same_metadata(got, want)
+        assert_same_state(got, want)  # `_metadata` of every OrderedDict included
     assert ("hyper_parameters" in got) is hparams
     assert len(got["callbacks"]) == (2 if swa else 1)
     if swa == "wa":
@@ -246,15 +234,26 @@ def checkpoint_with(**extra: Any) -> dict[str, Any]:
         pytest.param({"hyper_parameters": {"root": Path("/tmp")}}, "pathlib", id="path"),
         pytest.param(
             {"callbacks": {"x": {"best": np.float32(0.5)}}},
-            "numpy.float32 at 'checkpoint/callbacks/x/best'",
+            "numpy.float32 at 'callbacks/x/best'",
             id="numpy",
         ),
-        pytest.param({"loops": {"n": np.int64(3)}}, "numpy.int64 at 'checkpoint/loops/n'", id="numpy-int"),
+        pytest.param({"loops": {"n": np.int64(3)}}, "numpy.int64 at 'loops/n'", id="numpy-int"),
     ],
 )
 def test_unstorable_value_names_its_path(tmp_path: Path, extra: dict[str, Any], needle: str) -> None:
     with pytest.raises(UnsupportedStateError, match=needle):
         JabaraCheckpointIO().save_checkpoint(checkpoint_with(**extra), tmp_path / "x.ckpt")
+
+
+def test_state_dict_tensors_get_the_weight_role(tmp_path: Path) -> None:
+    JabaraCheckpointIO().save_checkpoint(
+        checkpoint_with(optimizer_states=[{"exp_avg": torch.ones(2)}]), tmp_path / "x"
+    )
+    with Archive.open(tmp_path / "x") as archive:
+        assert {n: archive.meta(n).role for n in archive.names()} == {
+            "state_dict/w": "weight",
+            "optimizer_states/0/exp_avg": "adam_m",
+        }
 
 
 @pytest.mark.parametrize("threads", [0, -1])
