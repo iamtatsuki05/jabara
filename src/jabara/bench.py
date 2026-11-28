@@ -22,8 +22,9 @@ import subprocess
 import sys
 import time
 import warnings
+import zlib
 from collections import Counter, defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext, suppress
 from importlib.metadata import version
@@ -163,15 +164,6 @@ class _Job(NamedTuple):
     fell_back: bool
 
 
-def _times(repeats: int, fn: Callable[[], object]) -> list[float]:
-    times = []
-    for _ in range(repeats):
-        start = time.perf_counter()
-        fn()
-        times.append(time.perf_counter() - start)
-    return times
-
-
 def _jobs(records: list[TensorRecord], assigner: Assigner, base: Mapping[str, TensorRecord] | None) -> list[_Job]:
     jobs = []
     for record in records:
@@ -218,6 +210,10 @@ def _seal(jobs: list[_Job], payloads: list[list[bytes]], pool: ThreadPoolExecuto
     ]
 
 
+def _fingerprint(payloads: list[list[bytes]]) -> list[list[int]]:
+    return [[zlib.crc32(c) for c in p] for p in payloads]
+
+
 def _warm_up(jobs: list[_Job], pool: ThreadPoolExecutor | None, n_threads: int) -> None:
     """Encode, seal, and decode a small slice once with each distinct codec, split over every pool thread, so that
     no row pays for starting the pool's threads or for a codec's lazy imports (`zipnn/1` loads torch).
@@ -259,51 +255,89 @@ def _cpu_model() -> str | None:
     return None
 
 
-def _row(name: str, role: str, jobs: list[_Job], pool: ThreadPoolExecutor | None, repeats: int) -> BenchRow:
-    payloads = _encode(jobs, pool)
-    crcs = _seal(jobs, payloads, pool)
-    for _ in range(WARMUP_PASSES):
-        _encode(jobs, pool)
-    encode_times = _times(repeats, lambda: _encode(jobs, pool))
+class _Run:
+    """One candidate on one role while `_measure` takes its timings in rounds."""
 
-    decoded: list[list[bytes]] = []
+    def __init__(self, name: str, role: str, jobs: list[_Job], pool: ThreadPoolExecutor | None) -> None:
+        self.name = name
+        self.role = role
+        self.jobs = jobs
+        payloads = _encode(jobs, pool)
+        self.crcs = _seal(jobs, payloads, pool)
+        self.fingerprint = _fingerprint(payloads)
+        self.stored_bytes = sum(len(c) for p in payloads for c in p)
+        self.encode_times: list[float] = []
+        self.decode_times: list[float] = []
+        self.decode_error: str | None = None
+        self.exact = False
+        self.max_err: float | None = None
 
-    def decode() -> None:
-        nonlocal decoded
-        decoded = _decode(jobs, payloads, crcs, pool)
+    def take_pass(self, pool: ThreadPoolExecutor | None, *, timed: bool, judge: bool) -> None:
+        """Encode, then decode the payloads that encode produced, and drop them, so that no candidate's payloads are
+        held while the others run. Only the encode and the decode are timed, and only when `timed`.
+        """
+        start = time.perf_counter()
+        payloads = _encode(self.jobs, pool)
+        encode_time = time.perf_counter() - start
+        if timed:
+            self.encode_times.append(encode_time)
+        if self.decode_error is not None:
+            return
+        fingerprint = _fingerprint(payloads)
+        if fingerprint != self.fingerprint:  # a random encode: the checksums must come from these payloads
+            self.crcs = _seal(self.jobs, payloads, pool)
+            self.fingerprint = fingerprint
+        try:
+            start = time.perf_counter()
+            decoded = _decode(self.jobs, payloads, self.crcs, pool)
+            decode_time = time.perf_counter() - start
+        except ChecksumError as e:
+            self.decode_error = str(e)
+            return
+        if timed:
+            self.decode_times.append(decode_time)
+        if judge:
+            self.judge(decoded)
 
-    decode_times: list[float] | None = None
-    decode_error: str | None = None
-    try:
-        for _ in range(WARMUP_PASSES):
-            decode()
-        decode_times = _times(repeats, decode)
-    except ChecksumError as e:
-        decode_error = str(e)
-
-    exact = False
-    max_err: float | None = None
-    if decode_error is None:
+    def judge(self, decoded: list[list[bytes]]) -> None:
         outputs = [b"".join(parts) for parts in decoded]
-        exact = all(out == j.data for out, j in zip(outputs, jobs))
-        max_err = max((_max_abs_diff(j.data, out, j.record.meta.dtype) for out, j in zip(outputs, jobs)), default=0.0)
+        self.exact = all(out == j.data for out, j in zip(outputs, self.jobs))
+        self.max_err = max(
+            (_max_abs_diff(j.data, out, j.record.meta.dtype) for out, j in zip(outputs, self.jobs)), default=0.0
+        )
+
+
+def _measure(runs: list[_Run], pool: ThreadPoolExecutor | None, repeats: int) -> None:
+    """Take every run's timings round-robin: in each round every candidate in turn encodes and decodes once, so that
+    drift in the machine's speed is spread over all candidates instead of landing on whichever ran first or last.
+    The candidate order reverses on every other timed round, so a steady drift does not favour the same candidate.
+    """
+    for k in range(WARMUP_PASSES + repeats):
+        timed = k >= WARMUP_PASSES
+        for run in runs[::-1] if timed and (k - WARMUP_PASSES) % 2 else runs:
+            run.take_pass(pool, timed=timed, judge=k == 0)
+
+
+def _row(run: _Run) -> BenchRow:
+    jobs = run.jobs
+    failed = run.decode_error is not None
     uses: Counter[tuple[str, str]] = Counter((j.codec.id, _params_json(j.codec)) for j in jobs)
     return BenchRow(
-        candidate=name,
-        role=role,
+        candidate=run.name,
+        role=run.role,
         codecs=[CodecUse(codec_id=i, params=json.loads(p), tensors=n) for (i, p), n in sorted(uses.items())],
         raw_bytes=sum(len(j.data) for j in jobs),
-        stored_bytes=sum(len(c) for p in payloads for c in p),
-        encode_seconds=min(encode_times),
-        encode_seconds_all=encode_times,
-        decode_seconds=min(decode_times) if decode_times is not None else None,
-        decode_seconds_all=decode_times,
-        decode_error=decode_error,
+        stored_bytes=run.stored_bytes,
+        encode_seconds=min(run.encode_times),
+        encode_seconds_all=run.encode_times,
+        decode_seconds=None if failed else min(run.decode_times),
+        decode_seconds_all=None if failed else run.decode_times,
+        decode_error=run.decode_error,
         lossless=all(j.codec.lossless for j in jobs),
         needs_base=any(j.codec.needs_ref for j in jobs),
         check_decode=not all(j.codec.lossless for j in jobs),
-        bit_exact=exact,
-        max_abs_err=max_err,
+        bit_exact=not failed and run.exact,
+        max_abs_err=None if failed else run.max_err,
         fallback_tensors=sum(j.fell_back for j in jobs),
     )
 
@@ -352,7 +386,8 @@ def compare(
     functions (`encode_chunks`, `seal_chunks`, `decode_chunks`), so a row measures what `write_archive` and
     `Archive.read` ask of the codec, without the file. See `BenchRow` for what the seconds include and exclude,
     and `BenchEnvironment` for what is recorded about the run.
-    Before timing, each row does `WARMUP_PASSES` untimed passes. `bit_exact` and `max_abs_err` are
+    Before timing, each row does `WARMUP_PASSES` untimed passes, and the timed passes run round-robin across the
+    candidates of a role. `bit_exact` and `max_abs_err` are
     recomputed from the decoded bytes, never taken from a codec's claim. Lossy candidates run without any
     opt-in; `base` holds the tensors that delta candidates refer to, and a delta tensor with no match in it
     uses the choice's `fallback` or raises `MissingBaseError`. A candidate that chose a delta codec for some
@@ -373,11 +408,14 @@ def compare(
     }
     for name, by_candidate_role in jobs.items():
         _check_reference(name, [j for role_jobs in by_candidate_role.values() for j in role_jobs])
-    rows: list[BenchRow] = []
     with ThreadPoolExecutor(n_threads) if n_threads > 1 else nullcontext() as pool:
         _warm_up([j for c in jobs.values() for role_jobs in c.values() for j in role_jobs], pool, n_threads)
-        for name, by_candidate_role in jobs.items():
-            rows.extend(_row(name, role, role_jobs, pool, repeats) for role, role_jobs in by_candidate_role.items())
+        runs = {}
+        for role in by_role:
+            role_runs = [_Run(name, role, by_candidate_role[role], pool) for name, by_candidate_role in jobs.items()]
+            _measure(role_runs, pool, repeats)
+            runs.update({(r.name, role): r for r in role_runs})
+        rows = [_row(runs[name, role]) for name in jobs for role in by_role]
     env = BenchEnvironment(
         jabara=__version__,
         python=platform.python_version(),

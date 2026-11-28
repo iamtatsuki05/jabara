@@ -11,10 +11,10 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, RoleAssigner, UniformAssigner
-from jabara.bench import BenchReport, BenchRow, candidates_for, compare
+from jabara.bench import WARMUP_PASSES, BenchReport, BenchRow, candidates_for, compare
 from jabara.codecs import Codec, register_codec
 from jabara.errors import MissingBaseError, MissingDependencyError
 from jabara.types import TensorMeta, TensorRecord
@@ -50,6 +50,45 @@ class ZeroesTheLowBit(Codec):
 
     def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
         return bytes(payload)
+
+
+@register_codec
+class RandomizesTheLowBit(Codec):
+    """Lossy with a random encode (stochastic rounding): the payload differs from call to call, but decoding one
+    payload always gives the same bytes, as DESIGN.md requires of a lossy codec.
+    """
+
+    id = "test-random-lowbit/1"
+    lossless = False
+    rng = np.random.default_rng(0)
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        noise = self.rng.integers(0, 2, len(data), dtype=np.uint8)
+        return bytes((np.frombuffer(data, dtype=np.uint8) & 0xFE) | noise)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        return bytes(payload)
+
+
+@register_codec
+class TagsItsPayload(Codec):
+    """Lossless; the payload starts with the codec's own `tag`, and decoding a payload with another tag raises."""
+
+    id = "test-tagged/1"
+    lossless = True
+
+    class Params(BaseModel, frozen=True, extra="forbid"):
+        tag: int = 0
+
+    params: Params
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        return bytes([self.params.tag]) + bytes(data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        if payload[0] != self.params.tag:
+            raise RuntimeError(f"tag {self.params.tag} decoded a payload tagged {payload[0]}")
+        return bytes(payload[1:])
 
 
 def uniform(codec_id: str) -> Assigner:
@@ -329,3 +368,127 @@ def test_every_codec_is_warmed_up_before_the_first_candidate_runs() -> None:
     assert {codec for codec, _ in warm} == {"test-records-a/1", "test-records-b/1"}
     assert all(0 < n < record.meta.nbytes for _, n in warm)
     assert sum(codec == "test-records-b/1" for codec, _ in warm) >= 2  # spread over both pool threads
+
+
+EVENTS: list[tuple[str, str]] = []
+
+
+@register_codec
+class LogsEvery(Codec):
+    """Lossless identity that logs (codec id, "encode" or "decode") for each call on a whole test tensor."""
+
+    id = "test-logs-a/1"
+    lossless = True
+    full = 0  # byte length of the test tensor; the warm-up calls on smaller slices are not logged
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        if len(data) == LogsEvery.full:
+            EVENTS.append((self.id, "encode"))
+        return bytes(data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        if len(payload) == LogsEvery.full:
+            EVENTS.append((self.id, "decode"))
+        return bytes(payload)
+
+
+@register_codec
+class LogsEveryB(LogsEvery):
+    id = "test-logs-b/1"
+
+
+def test_repeats_run_round_robin_across_candidates() -> None:
+    EVENTS.clear()
+    record = make_record("w", "float32", (1 << 15,), seed=1, role="weight")
+    LogsEvery.full = record.meta.nbytes
+    a, b = "test-logs-a/1", "test-logs-b/1"
+    compare([record], {"a": uniform(a), "b": uniform(b)}, threads=1, repeats=3)
+    assert EVENTS[:2] == [(a, "encode"), (b, "encode")]  # the sealing pass of each candidate
+    # a warm-up round, then 3 timed rounds: each candidate encodes, then decodes what it just encoded
+    forward, reverse = [a, b], [b, a]
+    order = forward + forward + reverse + forward  # the order reverses on every other timed round
+    assert [codec for codec, _ in EVENTS[2::2]] == order
+    assert [codec for codec, _ in EVENTS[3::2]] == order
+    assert [op for _, op in EVENTS[2:]] == ["encode", "decode"] * 8
+
+
+@pytest.mark.parametrize("repeats", [1, 3])
+def test_each_candidate_codes_as_often_as_when_it_ran_alone(repeats: int) -> None:
+    EVENTS.clear()
+    record = make_record("w", "float32", (1 << 15,), seed=1, role="weight")
+    LogsEvery.full = record.meta.nbytes
+    a, b = "test-logs-a/1", "test-logs-b/1"
+    compare([record], {"a": uniform(a), "b": uniform(b)}, threads=1, repeats=repeats)
+    for codec in (a, b):
+        # one sealing encode, then the warm-up pass and the timed passes
+        assert EVENTS.count((codec, "encode")) == 1 + WARMUP_PASSES + repeats
+        assert EVENTS.count((codec, "decode")) == WARMUP_PASSES + repeats
+
+
+def test_rounds_stay_within_each_role() -> None:
+    EVENTS.clear()
+    weights = make_record("w", "float32", (1 << 15,), seed=1, role="weight")
+    LogsEvery.full = weights.meta.nbytes
+    cands = {"a": uniform("test-logs-a/1"), "b": uniform("test-logs-b/1")}
+    report = compare([weights, make_record("m", "float32", (64,), seed=2, role="adam_m")], cands, repeats=2)
+    assert [(r.candidate, r.role) for r in report.rows] == [
+        ("a", "weight"),
+        ("a", "adam_m"),
+        ("b", "weight"),
+        ("b", "adam_m"),
+    ]
+
+
+TIMINGS = {"encode_seconds", "encode_seconds_all", "decode_seconds", "decode_seconds_all"}
+
+
+def test_non_timing_fields_do_not_depend_on_what_else_runs() -> None:
+    old = tensors()
+    new = []
+    for r in old:
+        raw = bytearray(bytes(r.data))
+        raw[::97] = bytes(len(raw[::97]))
+        new.append(TensorRecord(r.meta, bytes(raw)))
+    fallback = CodecChoice(codec_id="zstd/1")
+    cands: dict[str, Assigner] = {
+        "lossless": DefaultAssigner(),
+        "lossy": uniform("test-lowbit/1"),
+        "delta": UniformAssigner(CodecChoice(codec_id="xor-delta/1", fallback=fallback)),
+        "failing": uniform("test-flip/1"),
+    }
+    base = old[:1]  # only w1 has a reference; the delta candidates code w2 and m with the fallback
+    together = compare(new, cands, base=base, threads=2, repeats=3)
+    assert len(together.rows) == len(cands) * 2
+    for row in together.rows:
+        alone = compare(new, {row.candidate: cands[row.candidate]}, base=base, threads=2, repeats=3)
+        (match,) = [r for r in alone.rows if r.role == row.role]
+        assert row.model_dump(exclude=TIMINGS) == match.model_dump(exclude=TIMINGS)
+        assert len(row.encode_seconds_all) == 3
+        assert (row.decode_seconds_all is None) == (row.decode_error is not None)
+    by = {(r.candidate, r.role): r for r in together.rows}
+    assert by["lossy", "weight"].check_decode and by["lossy", "weight"].max_abs_err
+    assert by["failing", "weight"].decode_error is not None and not by["failing", "weight"].bit_exact
+    assert by["delta", "adam_m"].fallback_tensors == 1 and by["lossless", "weight"].bit_exact
+
+
+def test_one_failing_candidate_leaves_the_others_timed() -> None:
+    row_good, row_bad = compare(one_chunk(), {"good": uniform("raw/1"), "bad": uniform("test-flip/1")}, repeats=3).rows
+    assert row_bad.decode_error is not None and row_bad.decode_seconds_all is None
+    assert row_good.decode_error is None and row_good.decode_seconds_all is not None
+    assert len(row_good.decode_seconds_all) == len(row_good.encode_seconds_all) == 3
+
+
+@pytest.mark.parametrize("threads", [1, 2])
+def test_a_lossy_codec_with_a_random_encode_still_decodes(threads: int) -> None:
+    (row,) = compare(one_chunk(), {"random": uniform("test-random-lowbit/1")}, threads=threads, repeats=3).rows
+    assert row.decode_error is None
+    assert row.decode_seconds_all is not None and len(row.decode_seconds_all) == 3
+    assert row.max_abs_err is not None and row.max_abs_err > 0
+
+
+@pytest.mark.parametrize("threads", [1, 2])
+def test_each_candidate_decodes_its_own_payloads_even_with_one_codec_id(threads: int) -> None:
+    cands = {f"tag{t}": UniformAssigner(CodecChoice(codec_id="test-tagged/1", params={"tag": t})) for t in (1, 2, 3)}
+    report = compare(one_chunk(), cands, threads=threads, repeats=3)
+    assert [r.candidate for r in report.rows] == list(cands)
+    assert all(r.decode_error is None and r.bit_exact for r in report.rows)
