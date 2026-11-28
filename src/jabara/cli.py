@@ -209,12 +209,17 @@ def bench(
     _print_bench(report)
 
 
+def _rate(nbytes: int, seconds: float) -> str:
+    mb_s = nbytes / seconds / 1e6
+    return f"{mb_s:.0f} MB/s" if mb_s >= 10 else f"{mb_s:.2g} MB/s"
+
+
 def _row_line(r: BenchRow) -> str:
-    enc = f"{r.raw_bytes / r.encode_seconds / 1e6:.0f} MB/s" if r.encode_seconds else "encode time 0"
+    enc = _rate(r.raw_bytes, r.encode_seconds) if r.encode_seconds else "encode time 0"
     if r.decode_error is not None:
         dec = f"decode failed ({_one_line(r.decode_error)})"
     elif r.decode_seconds:
-        dec = f"decode {r.raw_bytes / r.decode_seconds / 1e6:.0f} MB/s"
+        dec = f"decode {_rate(r.raw_bytes, r.decode_seconds)}"
     else:
         dec = "decode time 0"
     err = "" if r.max_abs_err is None or r.lossless else f" max_abs_err={r.max_abs_err:g}"
