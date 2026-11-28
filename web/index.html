@@ -27,36 +27,165 @@
         </p>
 
         <h2>Install</h2>
-        <pre tabindex="0"><code id="install"></code></pre>
-        <p>Python 3.10 or newer.</p>
+        <!-- generated:install -->
+<p>Jabara is not on PyPI yet. Install it from source:</p>
+<pre tabindex="0"><code>git clone https://github.com/iamtatsuki05/jabara
+cd jabara
+pip install .</code></pre>
+        <!-- /generated:install -->
+        <p>Python 3.10 or newer. An integration needs its extra, for example <code>pip install ".[torch]"</code>; the extras are <code>torch</code>, <code>hf</code>, <code>lightning</code>, and <code>zipnn</code>.</p>
 
         <h2>Three extension points</h2>
-        <p>Each one is an abstract base class. You extend Jabara by subclassing one of them. The samples below are classes from the test suite, unchanged.</p>
+        <p>Each one is an abstract base class. You extend Jabara by subclassing one of them. Each sample below is a complete script that defines one extension, uses it through <code>write_archive</code> and <code>Archive</code>, and checks the round trip. A test runs all three.</p>
 
         <h3>Codec</h3>
         <p>Turns one chunk of one tensor into bytes and back. A codec sets <code>id</code> and <code>lossless</code>, sets <code>needs_ref</code> when it reads the same chunk of a base checkpoint, and is registered with <code>register_codec</code>.</p>
-        <pre tabindex="0"><code id="sample-codec"></code></pre>
-        <p class="source">From <code>tests/jabara/test_container.py</code></p>
+        <!-- generated:custom_codec -->
+<pre tabindex="0"><code>import lzma
+import struct
+import tempfile
+from pathlib import Path
+
+import numpy as np
+
+from jabara.assign import CodecChoice, UniformAssigner
+from jabara.codecs import Codec, register_codec
+from jabara.container import Archive, write_archive
+from jabara.types import TensorMeta, TensorRecord
+
+
+@register_codec
+class ByteGroupLzma(Codec):
+    id = "bytegroup-lzma/1"
+    lossless = True
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -&gt; bytes:
+        planes = np.frombuffer(data, dtype=np.uint8).reshape(-1, meta.itemsize).T
+        packed = [lzma.compress(plane.tobytes()) for plane in planes]
+        return struct.pack(f"&lt;{len(packed)}Q", *map(len, packed)) + b"".join(packed)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -&gt; bytes:
+        size = meta.itemsize
+        lengths = struct.unpack(f"&lt;{size}Q", payload[: 8 * size])
+        out, pos = np.empty((size, raw_length // size), dtype=np.uint8), 8 * size
+        for i, n in enumerate(lengths):
+            out[i] = np.frombuffer(lzma.decompress(payload[pos : pos + n]), dtype=np.uint8)
+            pos += n
+        return out.T.tobytes()
+
+
+weights = np.random.default_rng(0).standard_normal((64, 64)).astype("&lt;f4")
+record = TensorRecord(TensorMeta(name="w", dtype="float32", shape=weights.shape), weights)
+with tempfile.TemporaryDirectory() as tmp:
+    path = Path(tmp) / "checkpoint.jabara"
+    write_archive(path, [record], assign=UniformAssigner(CodecChoice(codec_id=ByteGroupLzma.id)))
+    with Archive.open(path) as archive:
+        assert archive.read("w") == weights.tobytes()</code></pre>
+<p class="source">A codec: split each tensor into byte planes and compress every plane with lzma from the standard library. From <code>examples/extend/custom_codec.py</code>.</p>
+        <!-- /generated:custom_codec -->
 
         <h3>Assigner</h3>
         <p>Chooses the codec for each tensor. It returns a <code>CodecChoice</code>: a codec id, its parameters, and an optional fallback for a delta codec whose base has no matching tensor. The library ships <code>DefaultAssigner</code>, <code>UniformAssigner</code>, and <code>RoleAssigner</code>.</p>
-        <pre tabindex="0"><code id="sample-assigner"></code></pre>
-        <p class="source">From <code>tests/jabara/test_delta_archive.py</code></p>
+        <!-- generated:custom_assigner -->
+<pre tabindex="0"><code>import tempfile
+from pathlib import Path
+
+import numpy as np
+
+from jabara.assign import Assigner, CodecChoice
+from jabara.container import Archive, write_archive
+from jabara.types import TensorMeta, TensorRecord
+
+
+class MomentsLossy(Assigner):
+    def choose(self, meta: TensorMeta) -&gt; CodecChoice:
+        if meta.role.startswith("adam_"):
+            return CodecChoice(codec_id="quant8-linear/1")  # lossy: write_archive needs allow_lossy=True
+        return CodecChoice(codec_id="bytegroup-zstd/1")
+
+
+rng = np.random.default_rng(0)
+arrays = {
+    role: (rng.standard_normal(4096) * scale).astype("&lt;f4") for role, scale in [("weight", 0.02), ("adam_m", 1e-3)]
+}
+records = [TensorRecord(TensorMeta(name=r, dtype="float32", shape=a.shape, role=r), a) for r, a in arrays.items()]
+with tempfile.TemporaryDirectory() as tmp:
+    path = Path(tmp) / "checkpoint.jabara"
+    write_archive(path, records, assign=MomentsLossy(), allow_lossy=True)
+    with Archive.open(path) as archive:
+        assert archive.read("weight") == arrays["weight"].tobytes()
+        moment = np.frombuffer(archive.read("adam_m"), dtype="&lt;f4")
+        step = (arrays["adam_m"].max() - arrays["adam_m"].min()) / 255
+        assert 0 &lt; np.abs(moment - arrays["adam_m"]).max() &lt;= step  # close, not bit-exact</code></pre>
+<p class="source">An assigner: keep weights bit-exact and store every Adam moment as 8-bit codes. From <code>examples/extend/custom_assigner.py</code>.</p>
+        <!-- /generated:custom_assigner -->
 
         <h3>State schema</h3>
         <p>Names the role of each tensor from its path in the nested state, so that an assigner can treat weights, first moments, and second moments differently. The library ships <code>OptimizerSchema</code>, <code>MuonSchema</code>, and <code>WeightsSchema</code>.</p>
-        <pre tabindex="0"><code id="sample-schema"></code></pre>
-        <p class="source">From <code>tests/jabara/test_schemas.py</code></p>
+        <!-- generated:custom_schema -->
+<pre tabindex="0"><code>import tempfile
+from pathlib import Path
+
+import numpy as np
+
+from jabara.container import Archive, write_archive
+from jabara.schemas import StateSchema
+from jabara.skeleton import flatten
+from jabara.types import TensorMeta, TensorRecord
+
+ROLES = {"exp_avg_sq_row": "adafactor_row", "exp_avg_sq_col": "adafactor_col", "step": "step"}
+
+
+class AdafactorSchema(StateSchema):
+    def role(self, path: tuple[object, ...]) -&gt; str:
+        return ROLES.get(str(path[-1]), "other") if path else "other"
+
+
+state = {
+    "state": {
+        0: {"step": np.array([10], "&lt;i8"), "exp_avg_sq_row": np.ones(8, "&lt;f4"), "exp_avg_sq_col": np.ones(4, "&lt;f4")}
+    }
+}
+skeleton, leaves = flatten(state, lambda x: isinstance(x, np.ndarray))
+schema = AdafactorSchema()
+records = []
+for name, leaf in leaves:
+    array = np.asarray(leaf)
+    meta = TensorMeta(name=name, dtype=str(array.dtype), shape=array.shape, role=schema.role(tuple(name.split("/"))))
+    records.append(TensorRecord(meta, array))
+with tempfile.TemporaryDirectory() as tmp:
+    path = Path(tmp) / "checkpoint.jabara"
+    write_archive(path, records, skeleton=skeleton)
+    with Archive.open(path) as archive:
+        roles = {name: archive.meta(name).role for name in archive.names()}
+assert roles == {
+    "state/0/step": "step",
+    "state/0/exp_avg_sq_row": "adafactor_row",
+    "state/0/exp_avg_sq_col": "adafactor_col",
+}</code></pre>
+<p class="source">A schema: name the roles of an Adafactor state, whose keys differ from Adam's, and keep them in the archive. From <code>examples/extend/custom_schema.py</code>.</p>
+        <!-- /generated:custom_schema -->
 
         <h2>Built-in codecs</h2>
-        <p>The table is generated from the codec registry. A lossy codec runs only when the caller passes <code>allow_lossy=True</code>. A codec that needs a base codes a tensor as its difference from the same tensor of an earlier checkpoint.</p>
+        <p>The table is generated from the codec registry. Writing an archive with a lossy codec requires <code>allow_lossy=True</code>; without it, <code>write_archive</code> raises <code>LossyNotAllowedError</code>. <code>jabara.bench.compare</code> runs any candidate it is given, lossy ones included, and reports the error each one introduced, so the results page lists lossy rows that no archive was written for. <code>zipnn/1</code> needs the <code>zipnn</code> extra and raises <code>MissingDependencyError</code> without it. A codec that needs a base codes a tensor as its difference from the same tensor of an earlier checkpoint.</p>
         <div class="table-wrap">
           <table id="codecs">
             <caption class="sr-only">Built-in codecs</caption>
             <thead>
               <tr><th scope="col">Codec</th><th scope="col">Kind</th><th scope="col">Needs a base</th></tr>
             </thead>
-            <tbody></tbody>
+            <tbody>
+              <!-- generated:codecs -->
+<tr><th scope="row"><code>bytegroup-zstd/1</code></th><td>lossless</td><td>no</td></tr>
+<tr><th scope="row"><code>quant8-linear/1</code></th><td>lossy</td><td>no</td></tr>
+<tr><th scope="row"><code>quant8-log/1</code></th><td>lossy</td><td>no</td></tr>
+<tr><th scope="row"><code>raw/1</code></th><td>lossless</td><td>no</td></tr>
+<tr><th scope="row"><code>sub-delta/1</code></th><td>lossless</td><td>yes</td></tr>
+<tr><th scope="row"><code>xor-delta/1</code></th><td>lossless</td><td>yes</td></tr>
+<tr><th scope="row"><code>zipnn/1</code></th><td>lossless</td><td>no</td></tr>
+<tr><th scope="row"><code>zstd/1</code></th><td>lossless</td><td>no</td></tr>
+              <!-- /generated:codecs -->
+            </tbody>
           </table>
         </div>
 
@@ -68,6 +197,5 @@
         </ul>
       </main>
     </div>
-    <script type="module" src="./src/main.ts"></script>
   </body>
 </html>

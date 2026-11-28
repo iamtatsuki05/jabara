@@ -25,18 +25,42 @@ def gen() -> ModuleType:
     return module
 
 
-@pytest.mark.parametrize("name", ["report.generated.ts", "codecs.generated.ts", "snippets.generated.ts"])
+@pytest.mark.parametrize("name", ["src/report.generated.ts", "index.html"])
 def test_generated_file_is_current(gen: ModuleType, name: str) -> None:
-    path = WEB / "src" / name
-    assert path.exists() and path.read_text() == gen.outputs()[path], STALE.format(name=name)
+    path = WEB / name
+    assert path.read_text() == gen.outputs()[path], STALE.format(name=name)
 
 
-def test_codec_table_lists_every_registered_codec(gen: ModuleType) -> None:
-    table = (WEB / "src" / "codecs.generated.ts").read_text()
-    for codec_id in gen.builtin_codec_ids():
+def test_project_page_carries_its_content_in_static_html() -> None:
+    page = (WEB / "index.html").read_text()
+    assert "<script" not in page  # nothing is filled in after load, so the page reads without JavaScript
+    assert "git clone" in page and "pip install ." in page
+    assert page.count("<pre") == 4
+    for name in ("custom_codec", "custom_assigner", "custom_schema"):
+        assert f"examples/extend/{name}.py" in page
+
+
+def test_codec_table_lists_every_builtin_codec_with_its_kind(gen: ModuleType) -> None:
+    page = (WEB / "index.html").read_text()
+    ids = gen.builtin_codec_ids()
+    assert len(ids) == 8
+    for codec_id in ids:
         codec = get_codec(codec_id)
-        entry = {"id": codec_id, "lossless": codec.lossless, "needsBase": codec.needs_ref}
-        assert json.dumps(entry, indent=2).replace("\n", "\n  ") in table
+        row = (
+            f'<tr><th scope="row"><code>{codec_id}</code></th>'
+            f"<td>{'lossless' if codec.lossless else 'lossy'}</td><td>{'yes' if codec.needs_ref else 'no'}</td></tr>"
+        )
+        assert row in page
+
+
+def test_install_section_is_from_source_until_the_package_is_published(gen: ModuleType) -> None:
+    assert gen.PUBLISHED_ON_PYPI is False
+    assert "pip install git+" not in (WEB / "index.html").read_text()
+    gen.PUBLISHED_ON_PYPI = True
+    try:
+        assert "pip install jabara" in gen.install_html() and "git clone" not in gen.install_html()
+    finally:
+        gen.PUBLISHED_ON_PYPI = False
 
 
 def test_every_manifest_report_validates_as_bench_report() -> None:
