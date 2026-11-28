@@ -8,6 +8,7 @@ export type ErrorCode =
   | 'library-install'
   | 'stalled'
   | 'file-too-large'
+  | 'unreadable-file'
   | 'not-safetensors'
   | 'unsupported-dtype'
   | 'out-of-memory'
@@ -72,6 +73,11 @@ export function messageFor(e: DemoError): Message {
       return {
         title: `This file is larger than the demo accepts (${limit}).`,
         hint: 'The file was not read. Pick a smaller one, or use the Python library on your own machine for a full checkpoint.',
+      }
+    case 'unreadable-file':
+      return {
+        title: 'The browser could not read this file.',
+        hint: 'A folder cannot be used: pick one .safetensors file. A file that changed on disk after it was picked must be picked again.',
       }
     case 'not-safetensors':
       return {

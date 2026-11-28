@@ -77,6 +77,22 @@ test('a file that is not safetensors is named as such', async ({ page }) => {
   await expect(page.locator('#file-error')).toContainText('not a safetensors file')
 })
 
+test('a dropped folder is named as unreadable', async ({ page }) => {
+  await page.goto('/demo/')
+  await page.getByLabel('Your own file').check()
+  // Playwright cannot drop a folder; Chromium's DevTools protocol drops one as the operating system would.
+  const folder = mkdtempSync(join(tmpdir(), 'jabara-e2e-folder-'))
+  const cdp = await page.context().newCDPSession(page)
+  // The protocol takes viewport coordinates, so the drop zone must be on screen.
+  await page.locator('#drop').scrollIntoViewIfNeeded()
+  const box = (await page.locator('#drop').boundingBox())!
+  const data = { items: [], files: [folder], dragOperationsMask: 1 }
+  for (const type of ['dragEnter', 'dragOver', 'drop'] as const) {
+    await cdp.send('Input.dispatchDragEvent', { type, x: box.x + box.width / 2, y: box.y + box.height / 2, data })
+  }
+  await expect(page.locator('#file-error')).toContainText('could not read this file')
+})
+
 test('blocking the runtime download shows a message and a way to retry', async ({ page }) => {
   await page.route('**/cdn.jsdelivr.net/**', (route) => route.abort())
   await page.goto('/demo/')

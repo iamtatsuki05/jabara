@@ -73,6 +73,12 @@ describe('safetensors header', () => {
     const picked = await inspect(Object.assign(new Blob([new Uint8Array(bytes)]), { name: 'a.safetensors' }))
     expect(picked).toEqual({ name: 'a.safetensors', size: bytes.length, roles: { w: 'weight', 's.step': 'step' } })
   })
+  it('names a file the browser cannot read, such as a dropped folder, instead of throwing', async () => {
+    const unreadable = new DOMException('A requested file or directory could not be found', 'NotFoundError')
+    const folder = { name: 'checkpoints', size: 4096, slice: () => ({ arrayBuffer: () => Promise.reject(unreadable) }) }
+    const result = await inspect(folder as unknown as Blob & { name: string })
+    expect(isError(result) && result.code).toBe('unreadable-file')
+  })
 })
 
 const outcome = { report: { bench: 1, environment, rows: [] }, stats: { heapBytes: 1, rawBytes: 1, seconds: 1 }, label: 'x' } as Outcome
@@ -110,7 +116,7 @@ describe('state machine', () => {
 })
 
 describe('messages', () => {
-  const codes: ErrorCode[] = ['unsupported-browser', 'offline', 'runtime-load', 'library-install', 'stalled', 'file-too-large', 'not-safetensors', 'unsupported-dtype', 'out-of-memory', 'run-failed']
+  const codes: ErrorCode[] = ['unsupported-browser', 'offline', 'runtime-load', 'library-install', 'stalled', 'file-too-large', 'unreadable-file', 'not-safetensors', 'unsupported-dtype', 'out-of-memory', 'run-failed']
   it('has a title and something to do for every code', () => {
     for (const code of codes) {
       const m = messageFor({ code, detail: '' })

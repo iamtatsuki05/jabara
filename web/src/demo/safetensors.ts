@@ -39,13 +39,22 @@ export interface Picked {
   roles: Record<string, string>
 }
 
-/** Validate a file the visitor picked: size first, without reading it, then the header only. */
+/**
+ * Validate a file the visitor picked: size first, without reading it, then the header only. A read the browser
+ * refuses, as for a dropped folder (`NotFoundError`) or a file changed since it was picked (`NotReadableError`),
+ * becomes `unreadable-file`.
+ */
 export async function inspect(file: Blob & { name: string }): Promise<Picked | DemoError> {
   const tooLarge = checkSize(file.size)
   if (tooLarge) return tooLarge
-  const prefix = new Uint8Array(await file.slice(0, 8).arrayBuffer())
-  const size = prefix.length < 8 ? 0 : Number(new DataView(prefix.buffer).getBigUint64(0, true))
-  const head = new Uint8Array(await file.slice(0, Math.min(file.size, 8 + Math.min(size, MAX_HEADER_BYTES))).arrayBuffer())
+  let head: Uint8Array
+  try {
+    const prefix = new Uint8Array(await file.slice(0, 8).arrayBuffer())
+    const size = prefix.length < 8 ? 0 : Number(new DataView(prefix.buffer).getBigUint64(0, true))
+    head = new Uint8Array(await file.slice(0, Math.min(file.size, 8 + Math.min(size, MAX_HEADER_BYTES))).arrayBuffer())
+  } catch (e) {
+    return { code: 'unreadable-file', detail: e instanceof Error ? `${e.name}: ${e.message}` : String(e) }
+  }
   const names = readHeader(head, file.size)
   if (!Array.isArray(names)) return names
   return { name: file.name, size: file.size, roles: rolesFor(names) }
