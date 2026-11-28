@@ -14,6 +14,7 @@ from pydantic import TypeAdapter
 from safetensors.torch import load_file, save_file
 
 from jabara import cli
+from jabara.assign import CodecChoice, UniformAssigner
 from jabara.bench import BenchReport, BenchRow, candidates_for
 from jabara.cli import Listing, _row_line, main
 from jabara.container import Archive
@@ -931,3 +932,45 @@ def test_bench_with_zipnn_prints_nothing_on_stderr(model: Path) -> None:
     assert done.stderr == ""
     assert len(done.stdout.splitlines()) == 1
     assert "zipnn/1" in {r.candidate for r in BenchReport.model_validate_json(done.stdout).rows}
+
+
+@pytest.fixture
+def zipnn_archive(tmp_path: Path) -> Path:
+    path = tmp_path / "z.pt.jbr"
+    save_state(
+        {"weight": torch.randn(8, 8)},
+        path,
+        schema=WeightsSchema(),
+        assign=UniformAssigner(CodecChoice(codec_id="zipnn/1")),
+    )
+    return path
+
+
+ZIPNN_ARCHIVE_COMMANDS = [
+    ["ls", "{a}"],
+    ["verify", "{a}"],
+    ["decompress", "--keep", "{a}"],
+    ["export-weights", "{a}", "{a}.safetensors"],
+    ["bench", "{a}", "--repeats", "1"],
+    ["bench", "{a}", "--repeats", "1", "--candidates", "zipnn/1"],
+]
+
+
+@pytest.mark.parametrize("argv", ZIPNN_ARCHIVE_COMMANDS, ids=lambda argv: " ".join(argv[:1] + argv[2:3]))
+@pytest.mark.parametrize("zipnn_importable", [True, False], ids=["zipnn", "no-zipnn"])
+def test_commands_on_a_zipnn_archive_print_nothing_raw(
+    zipnn_archive: Path, argv: list[str], zipnn_importable: bool
+) -> None:
+    if zipnn_importable:
+        pytest.importorskip("zipnn")
+    block = "" if zipnn_importable else "sys.modules['zipnn'] = None; "
+    args = [part.format(a=zipnn_archive) for part in argv]
+    code = f"import sys; {block}from jabara.cli import main; main({args!r})"
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    if zipnn_importable or argv[0] == "ls":  # `ls` reads the index only and decodes nothing
+        assert done.returncode == 0 and done.stderr == "", done.stderr
+    else:
+        # One `jabara:` line from the library's error, which names the extra; no traceback, no Python warning.
+        assert done.returncode == 1 and done.stdout == ""
+        assert done.stderr.startswith("jabara: ") and len(done.stderr.splitlines()) == 1
+        assert "install the zipnn extra" in done.stderr
