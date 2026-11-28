@@ -10,11 +10,9 @@ What a `BenchRow` number is, exactly (all runs are in memory; no file is read or
   It excludes joining the chunks and comparing them with the input.
 - `stored_bytes`: the sum of chunk payload lengths from one untimed encode pass. It excludes the archive index
   and magic, so it is smaller than the file `write_archive` would produce.
-- `peak_traced_bytes`: the `tracemalloc` peak of Python-level allocations (bytes and numpy arrays) during one
-  extra untimed encode and decode pass, minus what was traced when the pass began. That pass holds every payload
-  and every decoded chunk of the role at once, which a streaming writer does not, so the number compares codecs
-  and is not a process maximum. Tracing is process-wide, so allocations by other threads count. It excludes the
-  input, the base, and memory that native code allocates itself (zstd contexts).
+
+No memory number is reported: a `tracemalloc` peak counts mostly the payloads held, misses the memory native code
+allocates, and grows with `threads`, so it does not compare codecs.
 
 Parallelism is across the chunks of one tensor; tensors run one after another, and with `threads=1` or a tensor
 of one chunk nothing runs in parallel.
@@ -25,7 +23,6 @@ from __future__ import annotations
 import os
 import platform
 import time
-import tracemalloc
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -80,10 +77,7 @@ class BenchRow(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="constan
     start from bytes in memory: neither includes file I/O, the CRC-32 of the input, the check decode that
     computes a lossy codec's error, reading the base from disk, or joining and comparing the output.
     Throughput is `raw_bytes / seconds`. `stored_bytes` is the sum of chunk payload lengths, without the
-    index. `peak_traced_bytes` is the peak of Python-level allocations (`tracemalloc`, numpy included) during
-    one extra untimed encode and decode pass, minus what was allocated before it; it counts payloads and
-    decoded chunks held at once, and leaves out the input tensors and memory that native code (zstd's
-    contexts) allocates itself. `bit_exact` compares the decoded bytes with the input; it is false when
+    index. `bit_exact` compares the decoded bytes with the input; it is false when
     the reader's checksum fails. `fallback_tensors` counts the tensors for which the candidate chose a delta
     codec but the base had no reference, so they were coded with the choice's `fallback`.
     """
@@ -94,7 +88,6 @@ class BenchRow(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="constan
     stored_bytes: int
     encode_seconds: float
     decode_seconds: float
-    peak_traced_bytes: int
     lossless: bool
     bit_exact: bool
     max_abs_err: float | None
@@ -169,20 +162,6 @@ def _decode(
         return None
 
 
-def _peak_traced(jobs: list[_Job], crcs: list[list[int]], pool: ThreadPoolExecutor | None) -> int:
-    started = not tracemalloc.is_tracing()
-    if started:
-        tracemalloc.start()
-    try:
-        tracemalloc.reset_peak()
-        before = tracemalloc.get_traced_memory()[0]
-        _decode(jobs, _encode(jobs, pool), crcs, pool)
-        return tracemalloc.get_traced_memory()[1] - before
-    finally:
-        if started:
-            tracemalloc.stop()
-
-
 def _row(name: str, role: str, jobs: list[_Job], pool: ThreadPoolExecutor | None, repeats: int) -> BenchRow:
     payloads = _encode(jobs, pool)
     crcs = [
@@ -201,7 +180,6 @@ def _row(name: str, role: str, jobs: list[_Job], pool: ThreadPoolExecutor | None
         decoded = _decode(jobs, payloads, crcs, pool)
 
     decode_seconds = _best(repeats, decode)
-    peak = _peak_traced(jobs, crcs, pool)
 
     exact = decoded is not None
     max_err: float | None = None
@@ -216,7 +194,6 @@ def _row(name: str, role: str, jobs: list[_Job], pool: ThreadPoolExecutor | None
         stored_bytes=sum(len(c) for p in payloads for c in p),
         encode_seconds=encode_seconds,
         decode_seconds=decode_seconds,
-        peak_traced_bytes=peak,
         lossless=all(j.codec.lossless for j in jobs),
         bit_exact=exact,
         max_abs_err=max_err,
@@ -255,8 +232,7 @@ def compare(
 
     Chunking, the thread pool, the delta reference slicing, and the decode checks are the container's own
     functions (`encode_chunks`, `seal_chunks`, `decode_chunks`), so a row measures what `write_archive` and
-    `Archive.read` ask of the codec, without the file. See `BenchRow` for what the seconds and
-    `peak_traced_bytes` include and exclude, and `BenchEnvironment` for what is recorded about the run.
+    `Archive.read` ask of the codec, without the file. See `BenchRow` for what the seconds include and exclude, and `BenchEnvironment` for what is recorded about the run.
     Before timing, each row does `WARMUP_PASSES` untimed passes. `bit_exact` and `max_abs_err` are
     recomputed from the decoded bytes, never taken from a codec's claim. Lossy candidates run without any
     opt-in; `base` holds the tensors that delta candidates refer to, and a delta tensor with no match in it

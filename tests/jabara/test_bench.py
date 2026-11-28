@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import time
+import tracemalloc
 from pathlib import Path
 
 import numpy as np
@@ -156,19 +158,6 @@ class SlowCheck(Sleepy):
     decode_delay = 0.2
 
 
-@register_codec
-class Hoards(Sleepy):
-    """Holds a 4 MiB scratch buffer while encoding."""
-
-    id = "test-hoards/1"
-    encode_delay = 0.0
-
-    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
-        scratch = bytearray(4 << 20)
-        scratch[0] = 1
-        return bytes(data)
-
-
 def one_chunk() -> list[TensorRecord]:
     return [make_record("w", "float32", (100,), seed=1, role="weight")]
 
@@ -193,11 +182,18 @@ def test_bench_does_not_touch_the_disk(tmp_path: Path, monkeypatch: pytest.Monke
     assert list(tmp_path.iterdir()) == []
 
 
-def test_peak_traced_bytes_sees_scratch_memory() -> None:
-    rows = compare(one_chunk(), {"plain": uniform("raw/1"), "hoard": uniform("test-hoards/1")}).rows
-    plain, hoard = rows
-    assert plain.peak_traced_bytes < 1 << 20
-    assert hoard.peak_traced_bytes >= 4 << 20
+def test_report_has_no_memory_number_and_leaves_the_callers_tracing_alone() -> None:
+    # A tracemalloc peak does not compare codecs (it is mostly the payloads held, misses native memory, and scales
+    # with threads), so the report publishes no memory number and compare does not trace.
+    tracemalloc.start()
+    try:
+        bytearray(8 << 20)
+        peak = tracemalloc.get_traced_memory()[1]
+        report = compare(one_chunk(), {"raw": uniform("raw/1")})
+        assert tracemalloc.get_traced_memory()[1] >= peak
+    finally:
+        tracemalloc.stop()
+    assert not any("peak" in key or "memory" in key for key in json.loads(report.model_dump_json())["rows"][0])
 
 
 def test_environment_records_the_run() -> None:
