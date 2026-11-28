@@ -3,12 +3,13 @@
 Each section of a checkpoint is one `jabara.bench.compare` call on the same in-memory tensors, embedded unchanged:
 
 - `lossless`: every registered lossless codec that needs no reference, on every float tensor.
-- `quant8`: `quant8-linear/1` and `quant8-log/1` on the optimizer state (every tensor of `optimizer.pt`).
+- `quant8`: `quant8-linear/1` and `quant8-log/1` on every float tensor, weights and optimizer state.
 - `delta_prev`, `delta_first`: `xor-delta/1` and `sub-delta/1` against the previous and against the first
   checkpoint. The first checkpoint has neither; the second has only `delta_prev`, because its previous checkpoint
   is the first.
 
-Apart from the sections, `bf16_cast` is a lossy transformation: the weights cast to bfloat16, then coded by each
+`archive_checks` writes the checkpoint with each lossless codec through `write_archive` and reads every tensor back
+with `Archive.read`, the file path a real save and load take. Apart from the sections, `bf16_cast` is a lossy transformation: the weights cast to bfloat16, then coded by each
 lossless codec. Its results carry the cast's error and are never part of a lossless section.
 """
 
@@ -19,7 +20,9 @@ import logging
 import shutil
 import subprocess
 import tarfile
+import tempfile
 import time
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Literal
 
@@ -28,9 +31,11 @@ from pydantic import Field, PositiveInt, model_validator
 
 from jabara.assign import Assigner
 from jabara.bench import BenchReport, BenchRow, candidates_for, compare
+from jabara.container import Archive, write_archive
+from jabara.errors import JabaraError
 from jabara.formats.safetensors import read_safetensors
 from jabara.schemas import MuonSchema, OptimizerSchema
-from jabara.types import TensorMeta, TensorRecord
+from jabara.types import TensorMeta, TensorRecord, as_memoryview
 from jabara_experiments.common.config import Frozen
 from jabara_experiments.common.environment import run_environment
 from jabara_experiments.common.results import (
@@ -167,9 +172,27 @@ class TarZstd(Frozen):
     bit_exact: bool
 
 
+class ArchiveCheck(Frozen):
+    """The checkpoint written with one lossless candidate through `write_archive` and read back with `Archive.read`,
+    tensor by tensor. `identical` counts the tensors whose bytes read back equal the original. `errors` names every
+    other tensor and why: different bytes, or the error a read raised. A `write_archive` that raised leaves no
+    tensor identical. `base_step` is the checkpoint a delta archive refers to (written as a full archive with the
+    default assigner)."""
+
+    candidate: str
+    base_step: int | None
+    tensors: int
+    identical: int
+    errors: list[str]
+
+
 class CheckpointComparison(Frozen):
+    """`dtypes` maps each role to the dtypes of its tensors as stored in the checkpoint files."""
+
     step: int
+    dtypes: dict[str, list[str]]
     sections: list[Section]
+    archive_checks: list[ArchiveCheck]
     bf16_cast: CastSection
     tar_zstd: list[TarZstd]
 
@@ -294,6 +317,52 @@ def _section(name: SectionName, base_step: int | None, report: BenchReport) -> S
     return Section(name=name, base_step=base_step, report=report, totals=totals(report))
 
 
+def archive_checks(
+    records: list[TensorRecord],
+    base: list[TensorRecord] | None,
+    base_step: int | None,
+    candidates: dict[str, Assigner],
+    tmp: Path,
+    threads: int | None = None,
+) -> list[ArchiveCheck]:
+    """Write `records` with each candidate through `write_archive` in the directory `tmp`, read every tensor back with
+    `Archive.read`, and count the tensors whose bytes are unchanged. With `base`, each archive refers to a full archive
+    of `base` written with the default assigner."""
+    base_path, path = tmp / "base.jbr", tmp / "candidate.jbr"
+    out = []
+    with ExitStack() as stack:
+        base_archive = None
+        if base is not None:
+            write_archive(base_path, base, threads=threads)
+            base_archive = stack.enter_context(Archive.open(base_path))
+        for candidate, assigner in candidates.items():
+            errors = []
+            try:
+                write_archive(path, records, assign=assigner, threads=threads, base=base_archive)
+            except (JabaraError, ValueError) as e:  # what write_archive documents; counted as not identical
+                errors = [f"{r.meta.name}: write_archive raised {type(e).__name__}: {e}" for r in records]
+            else:
+                with Archive.open(path, base=base_archive) as archive:
+                    for r in records:
+                        try:
+                            if archive.read(r.meta.name, threads=threads) != as_memoryview(r.data):
+                                errors.append(f"{r.meta.name}: bytes differ")
+                        except (JabaraError, KeyError) as e:  # what Archive.read documents; not identical
+                            errors.append(f"{r.meta.name}: {type(e).__name__}: {e}")
+                path.unlink()
+            out.append(
+                ArchiveCheck(
+                    candidate=candidate,
+                    base_step=base_step,
+                    tensors=len(records),
+                    identical=len(records) - len(errors),
+                    errors=errors,
+                )
+            )
+    base_path.unlink(missing_ok=True)
+    return out
+
+
 def compare_checkpoint(train: TrainResult, index: int, cfg: CompareConfig) -> CheckpointComparison:
     """All sections and the tar | zstd baseline for checkpoint `index` of `train`."""
     out_dir, optimizer = train.config.out_dir, train.config.optimizer
@@ -305,7 +374,7 @@ def compare_checkpoint(train: TrainResult, index: int, cfg: CompareConfig) -> Ch
     # (section, tensors, candidates, index of the base checkpoint)
     plan: list[tuple[SectionName, list[TensorRecord], dict[str, Assigner], int | None]] = [
         ("lossless", records, candidates_for(), None),
-        ("quant8", [r for r in records if r.meta.role != "weight"], candidates_for(QUANTIZERS), None),
+        ("quant8", records, candidates_for(QUANTIZERS), None),
     ]
     if index >= 1:
         plan.append(("delta_prev", records, candidates_for(DELTAS), index - 1))
@@ -318,14 +387,29 @@ def compare_checkpoint(train: TrainResult, index: int, cfg: CompareConfig) -> Ch
         )
         report = compare(tensors, candidates, base=base, threads=cfg.threads, repeats=cfg.repeats)
         sections.append(_section(name, None if base_index is None else steps[base_index], report))
+    cfg.out_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cfg.out_dir, prefix=".archives-") as tmp:
+        checks = archive_checks(records, None, None, candidates_for(), Path(tmp), cfg.threads)
+        if index >= 1:
+            base = checkpoint_records(checkpoint_dir(out_dir, steps[index - 1]), optimizer)
+            checks += archive_checks(records, base, steps[index - 1], candidates_for(DELTAS), Path(tmp), cfg.threads)
+    dtypes: dict[str, set[str]] = {}
+    for r in records:
+        dtypes.setdefault(r.meta.role, set()).add(r.meta.dtype)
     return CheckpointComparison(
-        step=steps[index], sections=sections, bf16_cast=cast_section(weights, cfg), tar_zstd=tar_zstd(src, cfg)
+        step=steps[index],
+        dtypes={role: sorted(d) for role, d in sorted(dtypes.items())},
+        sections=sections,
+        archive_checks=checks,
+        bf16_cast=cast_section(weights, cfg),
+        tar_zstd=tar_zstd(src, cfg),
     )
 
 
 def failures(ckpt: CheckpointComparison) -> list[str]:
     """What makes a comparison unusable: a lossless row that is not bit-exact, a failed decode, a delta tensor that
-    fell back to a non-delta codec, or a tar | zstd round trip that changed the bytes."""
+    fell back to a non-delta codec, a tar | zstd round trip that changed the bytes, or a tensor that did not read
+    back identical from its archive."""
     rows: list[tuple[str, BenchRow]] = [(s.name, r) for s in ckpt.sections for r in s.report.rows]
     rows += [("bf16_cast", r) for r in ckpt.bf16_cast.report.rows]
     bad = [
@@ -340,6 +424,7 @@ def failures(ckpt: CheckpointComparison) -> list[str]:
         if r.fallback_tensors
     ]
     bad += [f"step {ckpt.step} tar | zstd -{t.level}: round trip differs" for t in ckpt.tar_zstd if not t.bit_exact]
+    bad += [f"step {ckpt.step} archive {a.candidate}: {e}" for a in ckpt.archive_checks for e in a.errors]
     return bad
 
 

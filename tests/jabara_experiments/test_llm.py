@@ -145,7 +145,7 @@ def test_compare_rows_are_exact_and_totals_add_up(
     )
     expected = {
         "lossless": (roles, LOSSLESS),
-        "quant8": (roles - {"weight"}, list(QUANTIZERS)),
+        "quant8": (roles, list(QUANTIZERS)),
         "delta_prev": (roles, DELTAS),
         "delta_first": (roles, DELTAS),
     }
@@ -195,6 +195,42 @@ def test_bf16_cast_rows_are_lossy_and_carry_the_cast_error(
             rows = [r for r in cast.report.rows if r.candidate == total.candidate]
             assert total.stored_bytes == sum(r.stored_bytes for r in rows)
             assert total.coding_bit_exact and all(r.bit_exact for r in rows)
+
+
+def test_compare_records_dtypes_and_archive_round_trips(
+    trained: TrainResult, zstd_cli: str, builtin_codecs: None, tmp_path: Path
+) -> None:
+    result = run_compare(compare_config(trained, tmp_path, zstd_cli, repeats=1))
+    roles = ["adam_m", "adam_v", "step", "weight"] + (["muon_momentum"] if trained.config.optimizer == "muon" else [])
+    for i, (c, ckpt) in enumerate(zip(trained.checkpoints, result.checkpoints)):
+        assert ckpt.dtypes == {role: ["float32"] for role in sorted(roles)}
+        tensors = len(load_records(checkpoint_dir(trained.config.out_dir, c.step)))
+        expected: list[tuple[str, int | None]] = [(codec, None) for codec in LOSSLESS]
+        if i:
+            expected += [(codec, trained.checkpoints[i - 1].step) for codec in DELTAS]
+        assert [(a.candidate, a.base_step) for a in ckpt.archive_checks] == expected
+        assert all((a.tensors, a.identical, a.errors) == (tensors, tensors, []) for a in ckpt.archive_checks)
+
+
+def test_an_archive_read_that_raises_counts_as_not_identical(
+    trained: TrainResult, builtin_codecs: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from jabara.container import Archive
+    from jabara.errors import ChecksumError
+
+    read = Archive.read
+
+    def broken(self: Archive, name: str, **kwargs: object) -> bytes:
+        if name.endswith("exp_avg"):
+            raise ChecksumError(f"{name}: broken on purpose")
+        return read(self, name)
+
+    monkeypatch.setattr(Archive, "read", broken)
+    records = load_records(checkpoint_dir(trained.config.out_dir, trained.checkpoints[0].step))
+    (check,) = compare.archive_checks(records, None, None, {"zstd/1": candidates_for(["zstd/1"])["zstd/1"]}, tmp_path)
+    assert check.tensors == len(records)
+    assert check.identical == len(records) - len(check.errors) > 0
+    assert check.errors and all("broken on purpose" in e for e in check.errors)
 
 
 def _stored_by_candidate(report: BenchReport) -> dict[str, int]:
