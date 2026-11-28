@@ -64,6 +64,7 @@ def make_train_config(model: Path, text: Path, out_dir: Path, **overrides: Any) 
     fields: dict[str, Any] = {
         "model": str(model),
         "revision": None,
+        "random_init": None,
         "optimizer": "adamw",
         "steps": 6,
         "saves": 3,

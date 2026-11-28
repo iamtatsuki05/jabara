@@ -60,6 +60,7 @@ def test_train_writes_a_complete_result(trained: TrainResult) -> None:
     assert read_result(cfg.out_dir / "train.json", TrainResult) == trained
     assert len(trained.loss) == 6 and all(math.isfinite(x) for x in trained.loss)
     assert [c.step for c in trained.checkpoints] == [2, 4, 6]
+    assert trained.environment.device == "cpu" and trained.expected_bit_reproducible
     assert len(trained.unsaved_names) == 1
     assert trained.unsaved_names[0] in {"model.embed_tokens.weight", "lm_head.weight"}
     expected = {"adamw": {"adamw"}, "muon": {"muon", "adamw"}}[cfg.optimizer]
@@ -409,25 +410,54 @@ def test_a_failed_compare_replaces_the_result_with_the_failure_file(
     assert (tmp_path / "compare.json").exists() and not (tmp_path / "compare.failed.json").exists()
 
 
-def test_scripts_run_from_their_config_files(tiny_model: Path, text_file: Path, zstd_cli: str, tmp_path: Path) -> None:
-    """The commands of scripts/llm/README.md, in a fresh process, with configs written as JSON files."""
-    train_cfg = make_train_config(tiny_model, text_file, tmp_path / "train", optimizer="muon")
-    (tmp_path / "train.json").write_text(train_cfg.model_dump_json(), encoding="utf-8")
-    compare_fields = {
-        "train_result": str(tmp_path / "train" / "train.json"),
-        "out_dir": str(tmp_path / "compare"),
-        "threads": 2,
-        "repeats": 3,
-        "zstd": zstd_cli,
-    }
+def test_the_smoke_configs_run_both_scripts(tiny_model: Path, text_file: Path, zstd_cli: str, tmp_path: Path) -> None:
+    """The committed CPU smoke configs through the commands of scripts/llm/README.md, in fresh processes. The Hub model
+    and the downloaded text are replaced by local files, so the test needs no network; every other field, the random
+    init included, is the committed one."""
+    train_fields = json.loads((REPO / "config/llm/train/run_train/smoke_cpu.json").read_text(encoding="utf-8"))
+    train_fields.update(
+        model=str(tiny_model),
+        revision=None,
+        dataset_path=str(text_file),
+        dataset_sha256=sha256_file(text_file),
+        out_dir=str(tmp_path / "train"),
+    )
+    compare_fields = json.loads((REPO / "config/llm/compare/run_compare/smoke_cpu.json").read_text(encoding="utf-8"))
+    compare_fields.update(train_result=str(tmp_path / "train" / "train.json"), out_dir=str(tmp_path / "compare"))
+    (tmp_path / "train.json").write_text(json.dumps(train_fields), encoding="utf-8")
     (tmp_path / "compare.json").write_text(json.dumps(compare_fields), encoding="utf-8")
     run = [sys.executable, "-I"]
     subprocess.run([*run, "scripts/llm/train/run_train.py", str(tmp_path / "train.json")], cwd=REPO, check=True)
     subprocess.run(
-        [*run, "scripts/llm/compare/run_compare.py", str(tmp_path / "compare.json"), "--repeats=1"],
+        [*run, "scripts/llm/compare/run_compare.py", str(tmp_path / "compare.json"), f"--zstd={zstd_cli}"],
         cwd=REPO,
         check=True,
     )
+    trained = read_result(tmp_path / "train" / "train.json", TrainResult)
+    hidden = train_fields["random_init"]["hidden_size"]
+    weights = load_records(checkpoint_dir(trained.config.out_dir, trained.checkpoints[0].step) / MODEL_FILE)
+    assert {r.meta.shape[-1] for r in weights if r.meta.name.endswith("norm.weight")} == {hidden}
     result = read_result(tmp_path / "compare" / "compare.json", CompareResult)
-    assert result.config.repeats == 1
-    assert [t.candidate for t in result.checkpoints[0].sections[0].totals] == LOSSLESS
+    assert result.config.zstd == zstd_cli and len(result.checkpoints) == trained.config.saves
+    assert [s.name for s in result.checkpoints[-1].sections] == ["lossless", "quant8", "delta_prev", "delta_first"]
+
+
+def test_random_init_refuses_a_field_the_model_config_lacks(train_config: TrainConfig) -> None:
+    with pytest.raises(ValueError, match=r"\['hiden_size'\] are not fields"):
+        run_train(train_config.model_copy(update={"random_init": {"hiden_size": 8}}))
+
+
+def test_the_environment_records_the_cuda_determinism_switches() -> None:
+    """`run_train` sets them only for `cuda`; they are process-wide, so this runs in a fresh process."""
+    code = (
+        "from jabara_experiments.llm.train import _deterministic_cuda\n"
+        "from jabara_experiments.common.environment import run_environment\n"
+        "before = run_environment('cpu', None)\n"
+        "_deterministic_cuda()\n"
+        "print(before.model_dump_json(), run_environment('cpu', None).model_dump_json(), sep='\\n')\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True, check=True).stdout
+    before, after = (json.loads(line) for line in out.splitlines()[-2:])
+    switches = ["deterministic_algorithms", "cudnn_benchmark", "cublas_workspace_config", "float32_matmul_precision"]
+    assert [after[k] for k in switches] == [True, False, ":4096:8", "highest"]
+    assert before["deterministic_algorithms"] is False

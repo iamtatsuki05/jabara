@@ -68,9 +68,14 @@ def test_train_config_needs_saves_to_divide_steps() -> None:
 )
 def test_committed_configs_load(pattern: str, model: type[TrainConfig | CompareConfig]) -> None:
     paths = sorted(REPO.glob(pattern))
-    assert [p.stem for p in paths] == ["smollm2_135m_adamw", "smollm2_135m_muon"]
+    assert [p.stem for p in paths] == ["smoke_cpu", "smollm2_135m_adamw", "smollm2_135m_muon"]
     for path in paths:
         load_cli_config(model, path)
+
+
+def test_paper_configs_train_on_cuda_and_the_smoke_config_on_cpu() -> None:
+    devices = {p.stem: load_cli_config(TrainConfig, p).device for p in REPO.glob("config/llm/train/run_train/*.json")}
+    assert devices == {"smoke_cpu": "cpu", "smollm2_135m_adamw": "cuda", "smollm2_135m_muon": "cuda"}
 
 
 def test_compare_configs_read_the_train_run_of_the_same_name() -> None:

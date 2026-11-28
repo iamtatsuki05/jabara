@@ -8,7 +8,7 @@ import os
 import platform
 import subprocess
 from datetime import datetime, timezone
-from importlib.metadata import version
+from importlib.metadata import distributions, version
 from pathlib import Path
 from typing import Literal
 
@@ -24,9 +24,14 @@ Device = Literal["cpu", "mps", "cuda"]
 
 
 class RunEnvironment(Frozen):
-    """Recorded once, when a run starts. `device_name` is the GPU name for `cuda` and `None` otherwise (`mps` runs on
-    the CPU's own GPU, named by `cpu_model`). `torch_threads` is `torch.get_num_threads()`, the CPU thread count of
-    torch's own kernels, which changes the order of floating-point sums. `git_dirty` is true when files under
+    """Recorded once, when a run starts. `packages` holds the versions of `PACKAGES` and of every installed
+    `nvidia-*` distribution (the CUDA libraries torch loads on Linux). `device_name` is the GPU name for `cuda` and
+    `None` otherwise (`mps` runs on the CPU's own GPU, named by `cpu_model`). `torch_threads` is
+    `torch.get_num_threads()`, the CPU thread count of torch's own kernels, which changes the order of floating-point
+    sums. The PyTorch switches that decide whether a CUDA run can repeat its numbers, as they stood when the run
+    started: `deterministic_algorithms` (`torch.are_deterministic_algorithms_enabled()`), `cudnn_benchmark`,
+    `cudnn_deterministic`, `cublas_workspace_config` (the `CUBLAS_WORKSPACE_CONFIG` environment variable), and
+    `float32_matmul_precision` (`"highest"` keeps FP32 matmuls off TF32). `git_dirty` is true when files under
     `SOURCE_PATHS` differ from `git_commit`, untracked files included. `code_sha256` is `code_fingerprint()`.
 
     Every field except `VOLATILE` can change a number a run writes, so `identity()` (all other fields) is part of
@@ -42,6 +47,11 @@ class RunEnvironment(Frozen):
     device: Device
     device_name: str | None
     torch_threads: int
+    deterministic_algorithms: bool
+    cudnn_benchmark: bool
+    cudnn_deterministic: bool
+    cublas_workspace_config: str | None
+    float32_matmul_precision: str
     git_commit: str
     git_dirty: bool
     code_sha256: str
@@ -62,14 +72,20 @@ def _git(*args: str) -> str:
     return subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True, check=True).stdout.strip()
 
 
+def package_versions() -> dict[str, str]:
+    """Versions of `PACKAGES` and of every installed `nvidia-*` distribution."""
+    nvidia = {d.metadata["Name"]: d.version for d in distributions() if d.metadata["Name"].startswith("nvidia-")}
+    return {**{name: version(name) for name in PACKAGES}, **dict(sorted(nvidia.items()))}
+
+
 def code_fingerprint() -> str:
-    """SHA-256 over the Python sources under `src/` (paths and contents) and the versions of `PACKAGES`: what a
-    number can depend on besides its config and inputs, committed or not."""
+    """SHA-256 over the Python sources under `src/` (paths and contents) and `package_versions()`: what a number can
+    depend on besides its config and inputs, committed or not."""
     h = hashlib.sha256()
     for path in sorted((REPO / "src").rglob("*.py")):
         h.update(f"{path.relative_to(REPO)}\0".encode())
         h.update(path.read_bytes())
-    h.update(json.dumps({name: version(name) for name in PACKAGES}, sort_keys=True).encode())
+    h.update(json.dumps(package_versions(), sort_keys=True).encode())
     return h.hexdigest()
 
 
@@ -84,10 +100,15 @@ def run_environment(device: Device, seed: int | None) -> RunEnvironment:
         machine=platform.machine(),
         cpu_model=_cpu_model(),
         cpu_count=os.cpu_count(),
-        packages={name: version(name) for name in PACKAGES},
+        packages=package_versions(),
         device=device,
         device_name=torch.cuda.get_device_name(device) if device == "cuda" else None,
         torch_threads=torch.get_num_threads(),
+        deterministic_algorithms=torch.are_deterministic_algorithms_enabled(),
+        cudnn_benchmark=torch.backends.cudnn.benchmark,
+        cudnn_deterministic=torch.backends.cudnn.deterministic,
+        cublas_workspace_config=os.environ.get("CUBLAS_WORKSPACE_CONFIG"),
+        float32_matmul_precision=torch.get_float32_matmul_precision(),
         git_commit=_git("rev-parse", "HEAD"),
         git_dirty=bool(_git("status", "--porcelain", "--", *SOURCE_PATHS)),
         code_sha256=code_fingerprint(),

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -35,6 +36,12 @@ RESULT_FILE = "train.json"
 class TrainConfig(Frozen):
     model: str = Field(description="Hugging Face Hub id, or local directory, of a causal LM and its tokenizer.")
     revision: str | None = Field(description="Hub commit of the model and tokenizer; null for a local directory.")
+    random_init: dict[str, int] | None = Field(
+        description="null: start from the model's pretrained weights. An object: start from random weights drawn "
+        "with `seed`, with these fields of the model's config replaced (for example a smaller `hidden_size`); every "
+        "key must be a field of that config, and the other fields, `head_dim` included, keep their value. {} keeps "
+        "the architecture."
+    )
     optimizer: Literal["adamw", "muon"] = Field(
         description="`adamw`: AdamW on every parameter. `muon`: torch.optim.Muon on the 2-D hidden matrices and "
         "AdamW on the embeddings, the output head, and the 1-D parameters."
@@ -42,7 +49,7 @@ class TrainConfig(Frozen):
     steps: PositiveInt = Field(description="Optimizer steps.")
     saves: PositiveInt = Field(description="Checkpoints, saved every steps / saves steps; must divide steps.")
     device: Device = Field(description="Device that runs the training.")
-    seed: int = Field(description="Seed of torch and of the batch generator.")
+    seed: int = Field(description="Seed of torch, of a random init, and of the batch generator.")
     dataset_url: str = Field(description="Where the training text is downloaded from when dataset_path is missing.")
     dataset_sha256: str = Field(pattern="^[0-9a-f]{64}$", description="SHA-256 the training text must have.")
     dataset_path: Path = Field(description="Local copy of the training text.")
@@ -87,12 +94,21 @@ class Checkpoint(Frozen):
     files: list[CheckpointFile]
 
 
+# Whether two runs of one config on the device are expected to write identical losses and checkpoint files. cpu:
+# tested (two runs give identical files). cuda: expected under the determinism switches `run_train` sets, on the same
+# GPU model, driver, and library versions, as PyTorch's reproducibility notes describe; not yet verified on the
+# cluster. mps: two runs diverge within a few steps.
+BIT_REPRODUCIBLE: dict[Device, bool] = {"cpu": True, "cuda": True, "mps": False}
+
+
 class TrainResult(RunResult):
     """`loss[i]` is the mean token loss of the batch of step `i + 1`, before that step's update. `unsaved_names` are
     the `state_dict` names absent from `model.safetensors`: names that share storage with a saved tensor.
-    `optimizer_parameters` counts the parameter tensors of each optimizer."""
+    `optimizer_parameters` counts the parameter tensors of each optimizer. `expected_bit_reproducible` is
+    `BIT_REPRODUCIBLE[config.device]`."""
 
     config: TrainConfig
+    expected_bit_reproducible: bool
     dataset: DatasetRecord
     parameters: int
     unsaved_names: list[str]
@@ -184,6 +200,32 @@ def _save(model: torch.nn.Module, opts: dict[str, torch.optim.Optimizer], out: P
     ]
 
 
+def _deterministic_cuda() -> None:
+    """The switches PyTorch's reproducibility notes name for CUDA, set before the first CUDA kernel runs."""
+    import torch
+
+    os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
+    torch.use_deterministic_algorithms(True)
+    torch.backends.cudnn.benchmark = False
+    torch.set_float32_matmul_precision("highest")
+
+
+def _init_model(cfg: TrainConfig) -> torch.nn.Module:
+    """The model in FP32: pretrained, or drawn at random from the seeded torch generator as `cfg.random_init` says."""
+    import torch
+    from transformers import AutoConfig, AutoModelForCausalLM
+
+    if cfg.random_init is None:
+        return AutoModelForCausalLM.from_pretrained(cfg.model, revision=cfg.revision, dtype=torch.float32)
+    pretrained = AutoConfig.from_pretrained(cfg.model, revision=cfg.revision)
+    fields = pretrained.to_dict()
+    unknown = sorted(set(cfg.random_init) - set(fields))
+    if unknown:
+        raise ValueError(f"random_init: {unknown} are not fields of the config of {cfg.model}")
+    config = type(pretrained).from_dict({**fields, **cfg.random_init})
+    return AutoModelForCausalLM.from_config(config, dtype=torch.float32)
+
+
 def model_fingerprint(cfg: TrainConfig) -> str:
     """What pins the model and tokenizer files: the Hub `revision`, or for a local directory the SHA-256 over the
     paths and contents of its files."""
@@ -199,10 +241,12 @@ def model_fingerprint(cfg: TrainConfig) -> str:
 def run_train(cfg: TrainConfig) -> TrainResult:
     """Train as `cfg` says and write `train.json` in `cfg.out_dir`. Skipped when that file records the same run key
     (config, environment identity, and model files) and the checkpoint files it lists still have their recorded
-    SHA-256; otherwise the old `train.json` is deleted before training starts."""
+    SHA-256; otherwise the old `train.json` is deleted before training starts. On `cuda` it first turns on the
+    determinism switches (`_deterministic_cuda`), which stay on for the rest of the process."""
     import torch
-    from transformers import AutoModelForCausalLM
 
+    if cfg.device == "cuda":
+        _deterministic_cuda()
     path = cfg.out_dir / RESULT_FILE
     environment = run_environment(cfg.device, cfg.seed)
     key = run_key(cfg, environment, model_fingerprint(cfg))
@@ -211,8 +255,7 @@ def run_train(cfg: TrainConfig) -> TrainResult:
         return done
     tokens, dataset = _tokens(cfg)
     torch.manual_seed(cfg.seed)
-    model = AutoModelForCausalLM.from_pretrained(cfg.model, revision=cfg.revision, dtype=torch.float32)
-    model = model.to(cfg.device).train()
+    model = _init_model(cfg).to(cfg.device).train()
     dtypes = {p.dtype for p in model.parameters()}
     if dtypes != {torch.float32}:
         raise RuntimeError(f"expected FP32 parameters, got {sorted(map(str, dtypes))}")
@@ -238,6 +281,7 @@ def run_train(cfg: TrainConfig) -> TrainResult:
         run_key=key,
         environment=environment,
         config=cfg,
+        expected_bit_reproducible=BIT_REPRODUCIBLE[cfg.device],
         dataset=dataset,
         parameters=sum(p.numel() for p in params),
         unsaved_names=sorted(set(model.state_dict()) - _saved_names(cfg.out_dir, cfg.save_steps[0])),
