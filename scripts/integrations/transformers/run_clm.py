@@ -244,9 +244,13 @@ class DataTrainingArguments:
                 assert extension in ["csv", "json", "txt"], "`validation_file` should be a csv, a json or a txt file."
 
 
-# >>> jabara: add the --jabara and --jabara_threads options to the training arguments
+# >>> jabara: define the --jabara and --jabara_threads options
 @dataclass
-class JabaraTrainingArguments(TrainingArguments):
+class JabaraArguments:
+    """
+    Arguments pertaining to checkpoint compression with Jabara.
+    """
+
     jabara: bool = field(
         default=False, metadata={"help": "Compress every checkpoint with Jabara and restore it on resume."}
     )
@@ -300,16 +304,22 @@ def main():
     # or by passing the --help flag to this script.
     # We now keep distinct sets of args, for a cleaner separation of concerns.
 
-    # >>> jabara: parse the training arguments with the Jabara options
+    # >>> jabara: parse the Jabara options alongside the upstream ones
     # upstream: parser = HfArgumentParser((ModelArguments, DataTrainingArguments, TrainingArguments))
-    parser = HfArgumentParser((ModelArguments, DataTrainingArguments, JabaraTrainingArguments))
+    parser = HfArgumentParser((ModelArguments, DataTrainingArguments, TrainingArguments, JabaraArguments))
     # <<< jabara
     if len(sys.argv) == 2 and sys.argv[1].endswith(".json"):
         # If we pass only one argument to the script and it's the path to a json file,
         # let's parse it to get our arguments.
-        model_args, data_args, training_args = parser.parse_json_file(json_file=os.path.abspath(sys.argv[1]))
+        # >>> jabara: receive the Jabara options from a JSON file
+        # upstream: model_args, data_args, training_args = parser.parse_json_file(json_file=os.path.abspath(sys.argv[1]))
+        model_args, data_args, training_args, jabara_args = parser.parse_json_file(json_file=os.path.abspath(sys.argv[1]))
+        # <<< jabara
     else:
-        model_args, data_args, training_args = parser.parse_args_into_dataclasses()
+        # >>> jabara: receive the Jabara options from the command line
+        # upstream: model_args, data_args, training_args = parser.parse_args_into_dataclasses()
+        model_args, data_args, training_args, jabara_args = parser.parse_args_into_dataclasses()
+        # <<< jabara
 
     # Setup logging
     logging.basicConfig(
@@ -664,8 +674,8 @@ def main():
         else None,
     )
     # >>> jabara: compress the checkpoints this Trainer saves, and restore them on resume
-    if training_args.jabara:
-        jabara.hf.attach(trainer, threads=training_args.jabara_threads)
+    if jabara_args.jabara:
+        jabara.hf.attach(trainer, threads=jabara_args.jabara_threads)
     # <<< jabara
 
     # Training

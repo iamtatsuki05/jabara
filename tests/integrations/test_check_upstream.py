@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -52,3 +53,37 @@ def test_an_edit_outside_a_jabara_block_fails(tmp_path: Path, script: str) -> No
     result = check(tmp_path / "upstream.json")
     assert result.returncode == 1
     assert f"FAIL {script}: restored file does not have the recorded sha256" in result.stderr
+
+
+def check_one(tmp_path: Path, script: bytes, upstream: bytes) -> subprocess.CompletedProcess[str]:
+    """Check `script` against a manifest that records the hash of `upstream`."""
+    entry = {"script": "s.py", "repository": "o/r", "path": "s.py", "tag": "v1", "commit": "0" * 40}
+    entry["sha256"] = hashlib.sha256(upstream).hexdigest()
+    (tmp_path / "upstream.json").write_text(json.dumps({"scripts": [entry]}))
+    (tmp_path / "s.py").write_bytes(script)
+    return check(tmp_path / "upstream.json")
+
+
+@pytest.mark.parametrize(
+    ("script", "problem"),
+    [
+        (
+            b"a\n# >>> jabara: x\n# >>> jabara: y\n# <<< jabara\n",
+            "line 3: block opened inside the block opened at line 2",
+        ),
+        (b"a\n# >>> jabara: x\nb\n", "line 2: block is never closed"),
+        (b"a\n# <<< jabara\n", "line 2: '# <<< jabara' without an open block"),
+        (b"a\n# >>> jabara\n# <<< jabara\n", "line 2: a block opens with '# >>> jabara: <what this block does>'"),
+    ],
+)
+def test_a_malformed_block_fails(tmp_path: Path, script: bytes, problem: str) -> None:
+    result = check_one(tmp_path, script, b"a\n")
+    assert result.returncode == 1
+    assert f"FAIL s.py: {problem}" in result.stderr
+
+
+def test_a_changed_line_ending_fails(tmp_path: Path) -> None:
+    assert check_one(tmp_path, b"a\n# >>> jabara: x\n# <<< jabara\nb\n", b"a\nb\n").returncode == 0
+    result = check_one(tmp_path, b"a\r\n# >>> jabara: x\n# <<< jabara\nb\n", b"a\nb\n")
+    assert result.returncode == 1
+    assert "FAIL s.py: restored file does not have the recorded sha256" in result.stderr

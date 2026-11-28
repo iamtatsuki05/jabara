@@ -10,7 +10,7 @@ Each script in this directory is a framework's official example, copied unchange
 | --- | --- | --- |
 | [`transformers/run_clm.py`](transformers/README.md) | `huggingface/transformers` `examples/pytorch/language-modeling/run_clm.py` at `v5.19.0` | `jabara.hf.attach` |
 
-[`upstream.json`](upstream.json) records, for each script, the upstream repository, path, release tag, commit SHA, and the SHA-256 of the upstream file. [`THIRD_PARTY.md`](THIRD_PARTY.md) lists the upstream licenses.
+[`upstream.json`](upstream.json) records, for each script, the upstream repository, path, release tag, commit SHA, and the SHA-256 of the upstream file. [`THIRD_PARTY.md`](THIRD_PARTY.md) lists the upstream licenses, and each script directory holds the full text of its upstream license.
 
 ## Jabara blocks
 
@@ -22,12 +22,12 @@ A block starts with a comment that says what it does and ends with a closing com
 # <<< jabara
 ```
 
-Every line outside a block is the upstream line, byte for byte. When a block replaces an upstream line, the block keeps that line as a comment that starts with `# upstream: `, at the indentation of the line it replaces:
+Every line outside a block is the upstream line, byte for byte, line ending included. When a block replaces an upstream line, the block keeps that line as a comment that starts with `# upstream: `, at the indentation of the line it replaces:
 
 ```python
-    # >>> jabara: parse the training arguments with the Jabara options
+    # >>> jabara: parse the Jabara options alongside the upstream ones
     # upstream: parser = HfArgumentParser((ModelArguments, DataTrainingArguments, TrainingArguments))
-    parser = HfArgumentParser((ModelArguments, DataTrainingArguments, JabaraTrainingArguments))
+    parser = HfArgumentParser((ModelArguments, DataTrainingArguments, TrainingArguments, JabaraArguments))
     # <<< jabara
 ```
 
@@ -42,15 +42,17 @@ uv run python scripts/integrations/check_upstream.py
 ```
 
 ```text
-ok transformers/run_clm.py: huggingface/transformers@v5.19.0:examples/pytorch/language-modeling/run_clm.py plus 5 jabara blocks
+ok transformers/run_clm.py: huggingface/transformers@v5.19.0:examples/pytorch/language-modeling/run_clm.py plus 7 jabara blocks
   line 15: state that this copy is modified, as Apache License 2.0 section 4(b) requires
   line 70: import the Hugging Face Trainer adapter
-  line 247: add the --jabara and --jabara_threads options to the training arguments
-  line 303: parse the training arguments with the Jabara options
-  line 666: compress the checkpoints this Trainer saves, and restore them on resume
+  line 247: define the --jabara and --jabara_threads options
+  line 307: parse the Jabara options alongside the upstream ones
+  line 314: receive the Jabara options from a JSON file
+  line 319: receive the Jabara options from the command line
+  line 676: compress the checkpoints this Trainer saves, and restore them on resume
 ```
 
-The check runs offline, and `tests/integrations/test_check_upstream.py` runs it on every script in the manifest. With `--fetch`, the checker also downloads each upstream file at the recorded commit, confirms the recorded SHA-256 and that the tag points to the recorded commit, and names the first line where a script differs from its upstream file. Offline, a mismatch reports only that the hashes differ. The exit status is 0 when every script matches and 1 otherwise.
+The check proves that no line outside the blocks changed. It does not judge what the blocks do. The check runs offline, and `tests/integrations/test_check_upstream.py` runs it on every script in the manifest. With `--fetch`, the checker also downloads each upstream file at the recorded commit, confirms the recorded SHA-256 and that the tag points to the recorded commit, and names the first line where a script differs from its upstream file. Offline, a mismatch reports only that the hashes differ. The exit status is 0 when every script matches and 1 otherwise.
 
 ## Run the scripts
 
@@ -60,4 +62,4 @@ The scripts need the `integrations` dependency group on top of the default `dev`
 uv sync --group integrations
 ```
 
-Each script directory has a README with the commands to run the script with and without Jabara, and to resume.
+Each script directory has a README with the commands to run the script with and without Jabara, and to resume. Start a script with `uv run python <script>`, not `uv run <script>`. A script keeps upstream's inline script metadata (PEP 723), so `uv run <script>` builds a separate environment from that metadata, without Jabara.

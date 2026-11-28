@@ -102,7 +102,7 @@ def fetch(url: str) -> bytes:
 def check(entry: UpstreamFile, root: Path, *, online: bool) -> list[str]:
     """Check one script; return the problems found, empty when it matches."""
     try:
-        restored, blocks = restore((root / entry.script).read_text(encoding="utf-8"))
+        restored, blocks = restore((root / entry.script).read_bytes().decode("utf-8"))
     except FenceError as e:
         return [str(e)]
     problems: list[str] = []
