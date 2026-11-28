@@ -388,6 +388,12 @@ select {
   color: var(--ink-2);
   font-size: 0.9rem;
   max-width: 60rem;
+  overflow-wrap: anywhere;
+}
+
+/* A file name has no space to wrap at. */
+#outcome-summary {
+  overflow-wrap: anywhere;
 }
 
 /* Live demo */

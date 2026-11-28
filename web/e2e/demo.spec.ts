@@ -175,3 +175,20 @@ test('a dropped safetensors file runs with roles taken from its names', async ({
   expect([...new Set(rows.map((r) => r.role))].sort()).toEqual(['adam_m', 'adam_v', 'weight'])
   expect(rows.filter((r) => r.lossless).every((r) => r.bit_exact)).toBe(true)
 })
+
+test('a long file name does not widen the page', async ({ page }) => {
+  const wide = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  await page.setViewportSize({ width: 360, height: 800 })
+  await loadLibrary(page)
+  expect(await wide()).toBe(0)
+  await page.getByLabel('Your own file').check()
+  const name = `${'checkpoint'.repeat(22)}.safetensors` // no hyphen or space to break at
+  await page.locator('#file').setInputFiles({ name, mimeType: 'application/octet-stream', buffer: safetensors(['w']) })
+  await expect(page.locator('#file-hint')).toContainText(name)
+  expect(await wide()).toBe(0)
+  await page.getByRole('button', { name: 'Run the comparison' }).click()
+  await expect(page.locator('#outcome-summary')).toContainText(name, { timeout: 60_000 })
+  expect(await wide()).toBe(0)
+  await page.setViewportSize({ width: 1280, height: 800 })
+  expect(await wide()).toBe(0)
+})
