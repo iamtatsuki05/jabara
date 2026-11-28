@@ -29,7 +29,7 @@ print(sorted(os.listdir("checkpoints")))
 ['epoch=0-step=4.ckpt', 'epoch=1-step=8.ckpt']
 ```
 
-The files keep the `.ckpt` names that Lightning gives them. They are Jabara archives, not files for `torch.load`. `JabaraCheckpointIO` reads them, and `jabara ls`, `jabara verify`, and `jabara.container.Archive` open them like any other archive.
+The files keep the `.ckpt` names that Lightning gives them. They are Jabara archives, not files for `torch.load`. `JabaraCheckpointIO` reads them, and `jabara ls`, `jabara verify`, and `jabara.container.Archive` open them like any other archive. The section "What reads an archive" below says which Lightning calls cannot.
 
 The constructor takes `threads` (below 1 raises `ValueError`) and `assign`, an assigner (see {doc}`choose-codecs`). The plugin never writes a lossy tensor. It has no `allow_lossy`, and an assigner that picks a lossy codec makes the save fail with `LossyNotAllowedError`.
 
@@ -71,6 +71,71 @@ print(resumed.current_epoch, resumed.global_step)
 ```
 
 `load_checkpoint` returns the dictionary that was saved, with every tensor bit for bit. `map_location` can be `None`, a string, or a `torch.device`. A dict or a callable, which `TorchCheckpointIO` accepts, raises `ValueError`. `weights_only` is ignored, because the plugin never unpickles.
+
+## What reads an archive
+
+The plugin reads an archive, so the calls that go through it work: `Trainer.fit`, `validate`, `test`, and `predict` with `ckpt_path`, on a `Trainer` that has the plugin. Two Lightning calls open the file with `torch.load` themselves and do not ask the plugin, so they cannot read an archive:
+
+- `LightningModule.load_from_checkpoint(path)`.
+- `LightningCLI` with `--ckpt_path` for any subcommand, in Lightning 2.5.5 and later. It reads the checkpoint's hyperparameters to merge them into the model configuration. Earlier versions do not read the file.
+
+Both raise `UnpicklingError`:
+
+```{testcode}
+try:
+    Regressor.load_from_checkpoint("checkpoints/epoch=1-step=8.ckpt")
+except Exception as error:
+    print(type(error).__name__)
+```
+
+```{testoutput}
+UnpicklingError
+```
+
+To load a module for inference, read the archive with `load_state` and load the weights. `state_dict` is the model's `state_dict`, bit for bit:
+
+```{testcode}
+import torch
+
+from jabara.torch import load_state
+
+state = load_state("checkpoints/epoch=1-step=8.ckpt")
+model = Regressor()
+model.load_state_dict(state["state_dict"])
+print(all(torch.equal(a, b) for a, b in zip(model.parameters(), trainer.lightning_module.parameters())))
+```
+
+```{testoutput}
+True
+```
+
+`load_from_checkpoint` builds the model from the hyperparameters in the file, and it accepts a file object. To use it, save the dictionary that `load_state` returns to an in-memory buffer:
+
+```{testcode}
+import io
+
+buffer = io.BytesIO()
+torch.save(state, buffer)
+buffer.seek(0)
+model = Regressor.load_from_checkpoint(buffer)
+```
+
+To get a plain checkpoint that every Lightning call reads, restore the archive. `decompress_file` and `jabara decompress` accept only a path that ends in `.jbr`, so copy the archive to such a name first. The restored file is named without `.jbr`, and `LightningCLI` reads it too:
+
+```{testcode}
+import shutil
+
+from jabara.files import decompress_file
+
+shutil.copy("checkpoints/epoch=1-step=8.ckpt", "restored.ckpt.jbr")
+restored = decompress_file("restored.ckpt.jbr")
+model = Regressor.load_from_checkpoint(restored)
+print(restored)
+```
+
+```{testoutput}
+restored.ckpt
+```
 
 ## Local paths only
 
