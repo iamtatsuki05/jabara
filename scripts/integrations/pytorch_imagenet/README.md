@@ -88,7 +88,7 @@ Upstream lets every process of a multi-node run, or the first process of each no
 
 ## Determinism
 
-With `--seed`, two runs on the same machine, plain or Jabara, end with the same checkpoint, and the test asserts it. A run resumed from a checkpoint does not equal a run that never stopped, with or without Jabara. Upstream keeps the random state out of the checkpoint, so the resumed run seeds again and its first epoch draws the shuffle that epoch 1 drew. The test asserts that a run resumed from a Jabara checkpoint equals a run resumed from the plain checkpoint of the same epoch.
+With `--seed`, two runs on the same machine, plain or Jabara, end with the same checkpoint, and the test asserts it. A run resumed from a checkpoint does not equal a run that never stopped, with or without Jabara. Upstream keeps the random state out of the checkpoint, so the resumed run seeds again and its first epoch draws the shuffle, and the random crops and flips, that epoch 1 drew. The test asserts that a run resumed from a Jabara checkpoint equals a run resumed from the plain checkpoint of the same epoch.
 
 ## Tests
 

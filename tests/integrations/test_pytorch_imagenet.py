@@ -142,8 +142,12 @@ def test_a_run_resumed_from_a_jabara_checkpoint_matches_one_resumed_from_a_plain
 @pytest.mark.parametrize("option", [["--world-size", "2", "--rank", "0"], ["--multiprocessing-distributed"]])
 def test_distributed_training_is_refused_before_it_trains(tmp_path: Path, option: list[str]) -> None:
     out = tmp_path / "refused"
-    process = run(out, "--epochs", "1", "--jabara", *option)
-    assert process.wait(timeout=600) == 2
+    # Without the refusal the script would wait on upstream's default --dist-url for the whole timeout.
+    process = run(out, "--epochs", "1", "--jabara", "--dist-url", "tcp://127.0.0.1:1", *option)
+    try:
+        assert process.wait(timeout=60) == 2
+    finally:
+        process.kill()
     log = (tmp_path / "refused.log").read_text()
     assert "--jabara does not support distributed training" in log
     assert "Epoch:" not in log

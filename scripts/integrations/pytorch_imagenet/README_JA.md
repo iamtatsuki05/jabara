@@ -2,7 +2,7 @@
 
 [English](README.md) / 日本語
 
-[`main.py`](main.py) は、PyTorch 公式の ImageNet 学習サンプル（ResNet などの `torchvision` モデル、モーメンタム付き SGD、`StepLR`）に、Jabara の行を囲みのブロックとして加えたものである。`--jabara` を付けると、エポックごとに保存するチェックポイントが Jabara アーカイブになり、`--resume` もアーカイブを読む。`--jabara` を付けなければ、スクリプトは複製元と同じに動く。このサンプルには学習ループを包むフレームワークがないため、ブロックを読めば、素の PyTorch の学習ループに必要な Jabara の行がわかる。
+[`main.py`](main.py) は、PyTorch 公式の ImageNet 学習サンプル（ResNet などの `torchvision` モデル、モーメンタム付き SGD、`StepLR`）に、Jabara の行を囲みのブロックとして加えたものである。`--jabara` を付けると、エポックごとに保存するチェックポイントが Jabara アーカイブになり、`--resume` もアーカイブを読む。`--jabara` を付けなければ、スクリプトは複製元と同じように動く。このサンプルには学習ループを包むフレームワークがないため、ブロックを読めば、素の PyTorch の学習ループに必要な Jabara の行がわかる。
 
 ## 複製元
 
@@ -84,11 +84,11 @@ Jabara の実行では、`.tar` のファイルは残らない。どちらのフ
 main.py: error: --jabara does not support distributed training (--world-size above 1 or --multiprocessing-distributed); run a single process, or run without --jabara
 ```
 
-複製元では、複数ノードの実行なら全プロセスが、そうでなければ各ノードの先頭のプロセスが、同じ `checkpoint.pth.tar` を書く。さらに、ラップしたモデルの `state_dict` のキーは `module.` で始まる。この経路を Jabara つきで出荷しないのは、ここにそれを試すテストがないからである。1 プロセスで複数の GPU を使う場合（`DataParallel`）は拒否しない。`module.` つきのキーは `save_state` と `load_state` を往復でき、`tests/integrations/test_pytorch_imagenet.py` が CPU 上の `DataParallel` モデルで確かめている。スクリプト自体を複数の GPU で実行してはいない。
+複製元では、複数ノードの実行なら全プロセスが、そうでなければ各ノードの先頭のプロセスが、同じ `checkpoint.pth.tar` を書く。さらに、ラップしたモデルの `state_dict` のキーは `module.` で始まる。この経路を Jabara つきで提供しないのは、ここにそれを試すテストがないからである。1 プロセスで複数の GPU を使う場合（`DataParallel`）は拒否しない。`module.` つきのキーは `save_state` と `load_state` を往復でき、`tests/integrations/test_pytorch_imagenet.py` が CPU 上の `DataParallel` モデルで確かめている。スクリプト自体を複数の GPU で実行してはいない。
 
 ## 決定性
 
-`--seed` を付けると、同じマシンでの 2 回の実行は、素でも Jabara でも同じチェックポイントで終わり、テストがそれを確かめる。チェックポイントから再開した実行は、Jabara の有無にかかわらず、止まらずに続けた実行とは一致しない。複製元は乱数の状態をチェックポイントに入れないので、再開した実行はもう一度シードを設定し、最初のエポックでエポック 1 と同じシャッフルを引く。テストは、Jabara のチェックポイントから再開した実行が、同じエポックの素のチェックポイントから再開した実行と一致することを確かめる。
+`--seed` を付けると、同じマシンでの 2 回の実行は、素でも Jabara でも同じチェックポイントで終わり、テストがそれを確かめる。チェックポイントから再開した実行は、Jabara の有無にかかわらず、止まらずに続けた実行とは一致しない。複製元は乱数の状態をチェックポイントに入れないので、再開した実行はもう一度シードを設定し、最初のエポックでエポック 1 と同じシャッフルとランダムクロップ、反転を引く。テストは、Jabara のチェックポイントから再開した実行が、同じエポックの素のチェックポイントから再開した実行と一致することを確かめる。
 
 ## テスト
 
