@@ -1084,6 +1084,62 @@ def test_the_tables_and_pooled_keys_cover_every_listed_run(smoke: Smoke, tmp_pat
     assert keys["setup-num-runs"].value == str(len(dirs))
 
 
+def test_each_run_specific_key_comes_from_its_own_run(smoke: Smoke, tmp_path: Path) -> None:
+    """The keys without a model suffix come from the primary model's AdamW run, the `-muon` keys from its Muon run, and
+    `-<model>` keys from that model's run of the optimizer: the value is the one recomputed from that run's raw
+    results, and the provenance record names only that run's result files."""
+    cfg, dirs = with_secondary_models(smoke, tmp_path)
+    keys = {k.key: k for k in build(cfg)[0].keys}
+    quant = smoke.config.quant_resume_codec
+    by_name = {d["train"].name: d for d in dirs}
+    expected = {}
+    for variant, suffix, slug in [
+        (VARIANTS[0], "", ""),
+        (VARIANTS[1], "-muon", ""),
+        (THIRD[0], "", "-third-model"),
+        (THIRD[1], "-muon", "-third-model"),
+    ]:
+        d = by_name[variant]
+        run_keys = expected_run_keys(_json(d["resume"] / "resume.json"), _json(d["overhead"] / "overhead.json"), quant)
+        expected[variant] = {k + suffix + slug: v for k, v in run_keys.items()}
+    # The runs' own values differ where a mix-up would show: tensor counts and checkpoint sizes.
+    for key in ("resume-restored-tensors-hf", "save-checkpoint-gb"):
+        values = {
+            expected[v][key + suffix + slug][1]
+            for v, suffix, slug in [
+                (VARIANTS[0], "", ""),
+                (VARIANTS[1], "-muon", ""),
+                (THIRD[0], "", "-third-model"),
+                (THIRD[1], "-muon", "-third-model"),
+            ]
+        }
+        assert len(values) > 1, key
+    assert (
+        expected[VARIANTS[0]]["resume-restored-tensors-hf"]
+        != expected[THIRD[0]]["resume-restored-tensors-hf-third-model"]
+    )
+    assert (
+        expected[VARIANTS[1]]["save-checkpoint-gb-muon"][1]
+        != expected[THIRD[1]]["save-checkpoint-gb-muon-third-model"][1]
+    )
+    for variant, per_key in expected.items():
+        d = by_name[variant]
+        own = {os.path.relpath(d[s] / f"{s}.json", cfg.out_dir) for s in STAGES}
+        for name, (value, text) in per_key.items():
+            found = keys[name]
+            assert found.value == text, name
+            if isinstance(value, float):
+                assert found.number is not None and math.isclose(found.number, value, rel_tol=1e-9, abs_tol=1e-300), (
+                    name
+                )
+            sources = {f.split(": ")[0] for f in found.fields}  # the result files the provenance names
+            assert sources and sources <= own, (name, sources - own)
+    # No key of the primary model's runs names another run's files, and no key has a copy for the model that lists
+    # train and compare only.
+    other_slug = "-other-model"
+    assert not [k for k in keys if k.startswith(("resume-", "save-", "load-", "overhead-")) and k.endswith(other_slug)]
+
+
 def test_the_primary_model_needs_all_four_stages(smoke: Smoke, tmp_path: Path) -> None:
     raw = smoke.config.model_dump(mode="json")
     for stage in ("resume", "overhead"):
