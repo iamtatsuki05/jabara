@@ -24,3 +24,4 @@ data/**
 
 # Documentation build output
 docs/_build/
+docs/ja/locale/**/*.mo

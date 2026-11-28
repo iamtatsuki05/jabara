@@ -27,7 +27,7 @@ print(sorted(os.listdir("checkpoints")))
 ['epoch=0-step=4.ckpt', 'epoch=1-step=8.ckpt']
 ```
 
-The files keep the `.ckpt` names that Lightning gives them. They are Jabara archives, not files for `torch.load`. `JabaraCheckpointIO` reads them, and so do `jabara ls`, `jabara verify`, and `jabara.container.Archive` open them like any other archive.
+The files keep the `.ckpt` names that Lightning gives them. They are Jabara archives, not files for `torch.load`. `JabaraCheckpointIO` reads them, and `jabara ls`, `jabara verify`, and `jabara.container.Archive` open them like any other archive.
 
 The constructor takes `threads` (below 1 raises `ValueError`) and `assign`, an assigner (see {doc}`choose-codecs`). The plugin never writes a lossy tensor. It has no `allow_lossy`, and an assigner that picks a lossy codec makes the save fail with `LossyNotAllowedError`.
 
@@ -52,7 +52,7 @@ with Archive.open("checkpoints/epoch=1-step=8.ckpt") as archive:
 
 Tensors under `state_dict` have the role `weight`. The rest follow `OptimizerSchema`: the first and second moments of AdamW are `adam_m` and `adam_v`, and a tensor with an unknown name is `other`. Here the `other` tensor is the `kth_value` that `ModelCheckpoint` keeps. The tensors keep their dtype, shape, and bits.
 
-Every value that is not a tensor must be a plain JSON value, or a dict, list, or tuple of them. Any other value makes the save raise `UnsupportedStateError` and names the place in the checkpoint. Jabara never uses pickle. `storage_options` is not supported, and `save_checkpoint` raises `TypeError` if you pass it.
+Every value that is not a tensor must be a plain JSON value, or a dict, list, or tuple of them. Any other value makes the save raise `UnsupportedStateError` and names the place in the checkpoint. The plugin never uses pickle. `storage_options` is not supported, and `save_checkpoint` raises `TypeError` if you pass it.
 
 ## Resume
 
@@ -68,7 +68,7 @@ print(resumed.current_epoch, resumed.global_step)
 3 12
 ```
 
-`load_checkpoint` returns the dictionary that was saved, with every tensor bit for bit. `map_location` can be `None`, a string, or a `torch.device`. A dict or a callable, which `TorchCheckpointIO` accepts, raises `ValueError`. `weights_only` is ignored, because Jabara never unpickles.
+`load_checkpoint` returns the dictionary that was saved, with every tensor bit for bit. `map_location` can be `None`, a string, or a `torch.device`. A dict or a callable, which `TorchCheckpointIO` accepts, raises `ValueError`. `weights_only` is ignored, because the plugin never unpickles.
 
 ## Local paths only
 

@@ -46,18 +46,19 @@ Files that are not pages:
 
 ## Build
 
-Run these from the repository root. The CI job `docs` runs the same two commands.
+Run these from the repository root. The CI job `docs` runs the same three commands. The second builds the Japanese site into the `ja/` folder of the first, so that one deployment serves both (see Japanese translation below).
 
 ```console
 $ uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html
+$ uv run --group docs sphinx-build -W --keep-going -b html docs/ja docs/_build/html/ja
 $ uv run --group docs sphinx-build -W --keep-going -b doctest docs docs/_build/doctest
 ```
 
-The site is written to `docs/_build/html`, which git ignores. Internal cross references are checked by the HTML build, where a missing target is a warning and `-W` makes it an error. A `linkcheck` build would add nothing: it does not fetch external URLs, which keeps the build independent of the network, and the HTML build already fails on a broken internal link or anchor.
+The English site is written to `docs/_build/html` and the Japanese site to `docs/_build/html/ja`. Git ignores both. Build the English site first, because the Japanese output sits inside its output folder. Internal cross references are checked by the HTML build, where a missing target is a warning and `-W` makes it an error. A `linkcheck` build would add nothing: it does not fetch external URLs, which keeps the build independent of the network, and the HTML build already fails on a broken internal link or anchor.
 
 ### Links from the top-level README
 
-`README.md` is plain Markdown and links to the built pages by relative paths such as `docs/reference/cli.html`. These links assume that the site is deployed so that its root page is at `docs/index.html`, relative to the address that serves the README. If the site goes to another base path, change those links. `tests/docs/test_pages.py` checks that every relative link of the README names an existing file, and that a `docs/<page>.html` link names a page of this tree.
+`README.md` is plain Markdown and links to the built pages by relative paths such as `docs/reference/cli.html`. `README_JA.md` does the same for the Japanese site, with paths such as `docs/ja/reference/cli.html`. These links assume that the site is deployed so that its root page is at `docs/index.html`, relative to the address that serves the README. If the site goes to another base path, change those links. `tests/docs/test_pages.py` checks that every relative link of both READMEs names an existing file, and that a `docs/<page>.html` link names a page of this tree.
 
 ## Generated reference
 
@@ -78,4 +79,25 @@ The Sphinx build runs the generator when it starts, so the site always shows the
   - A shown output of one line that starts with `{` is JSON. The command must print exactly one line, which parses as a JSON object with the same top-level keys in the same order. `...` stands for a value that varies, and any other shown value must equal the printed one.
   - For `jabara bench`, the lines of a `zipnn/1` row are dropped before the comparison, because that row exists only where the optional package is installed.
   - Install and clone commands are not run, and the commands in this note are run by the CI job `docs`.
-- The Python blocks in the top-level `README.md` are run by the same test file.
+- The Python blocks in the top-level `README.md` and `README_JA.md` are run by the same test file. The Japanese pages have no tests of their own for examples: `tests/docs/test_translation.py` requires their blocks to equal the English ones, so the English examples are the ones that run.
+
+## Japanese translation
+
+`docs/ja/` holds the Japanese pages, with the same relative paths as the English ones, plus `README_JA.md` for the top-level README. `docs/ja/README.md` is the maintainers' note for it and keeps the term list.
+
+- **Build.** `docs/ja/conf.py` runs `docs/conf.py` and sets `language = "ja"`, the title, the source directory of the "Edit this page" link, and its own sidebar and templates, so the two sites share all other configuration. The English configuration excludes `ja/`, and the Japanese site is built into `ja/` of the English output. The site that is served has the English pages at its root and the Japanese pages below `ja/`.
+- **Generated fragments stay English.** A Japanese page includes the same files of `_generated/` and the same `automodule` directives as the English one, and translates the prose around them. The landing page says so.
+- **Includes.** A Japanese page sits one folder deeper, so its `literalinclude` and `include` paths have one more `../` (`../../_snippets/make_checkpoint.py`). Nothing else in a code block differs from the English page, comments in code included.
+- **Language switch.** The sidebar of every page links to the same page in the other language, with a relative link from `_templates/language-switch.html` (English) or `ja/_templates/language-switch.html` (Japanese). The Japanese sidebar also links back to the project page.
+- **Sphinx's own Japanese catalog** breaks the reStructuredText of one string ("alias of"), so `ja/locale/` overrides it.
+
+`tests/docs/test_translation.py` keeps the Japanese pages from drifting:
+
+- The page set equals the English one, apart from the page ids in `NOT_YET_TRANSLATED`. The list is empty when the translation is complete. A page that is listed must not exist in Japanese, so the list cannot hide a finished page.
+- The toctrees of the two `index.md` files have the same options and entries. Captions differ.
+- The fenced blocks of a page equal those of its English page, in order. An include counts by the file it names.
+- The inline code and the link targets of a page form the same set in both languages, with one exception. A file that has a Japanese version, such as `scripts/integrations/transformers/README_JA.md`, is declared in `TRANSLATED_FILES`; a Japanese page must link the Japanese version, which counts as the English file in the comparison. Any other difference fails.
+- The first line of a Japanese page records the git blob id (first 12 hex digits) of the English source it was translated from, as `% translated-from: blob <id>`. `README_JA.md` records the blob id of `README.md` in an HTML comment on its first line. The test computes the id from the file, so it needs no git history and runs in a shallow checkout. After an English edit it fails until the translation is updated and the line shows the new id. To see what changed in English, run `git diff <recorded id> $(git hash-object -w docs/<page>.md)`; in a shallow clone, run `git fetch --unshallow` first. Then translate the change and set the line to the output of `git hash-object docs/<page>.md | cut -c1-12`. `docs/ja/README.md` gives the same steps in Japanese.
+- `README_JA.md` has the sections and blocks of `README.md`, links the Japanese pages in the same places, and the two READMEs link to each other at the top.
+
+The doctest build is not repeated for the Japanese pages, because their blocks equal the English ones.
