@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import email.message
 import hashlib
+import http.client
 import io
 import json
 import subprocess
 import sys
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
@@ -191,22 +194,43 @@ def test_a_redirect_to_another_host_drops_the_token() -> None:
         assert (new.get_header("Authorization") == "Bearer t0k") is kept
 
 
-def run_main(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, effect: Exception | bytes) -> tuple[int, str]:
-    entry = {"script": "s.py", "repository": "o/r", "path": "s.py", "tag": None, "commit": "0" * 40}
+class Run(NamedTuple):
+    code: int
+    out: str
+    err: str
+
+
+Effect = Exception | bytes | Callable[[urllib.request.Request], bytes]
+
+
+def run_main_full(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, effect: Effect, *, tag: str | None = None, api: bytes = b"[]"
+) -> Run:
+    """Run `main --fetch` on one entry; `effect` answers the raw-file request and `api` answers the API requests."""
+    entry = {"script": "s.py", "repository": "o/r", "path": "s.py", "tag": tag, "commit": "0" * 40}
     entry["sha256"] = hashlib.sha256(b"a\n").hexdigest()
     (tmp_path / "upstream.json").write_text(json.dumps({"scripts": [entry]}))
     (tmp_path / "s.py").write_bytes(b"a\n# >>> jabara: x\n# <<< jabara\n")
 
     def fake(request: urllib.request.Request) -> bytes:
+        if callable(effect):
+            return effect(request)
         if isinstance(effect, Exception):
             raise effect
-        return effect if "raw." in request.full_url else b"[]"
+        return effect if "raw." in request.full_url else api
 
     monkeypatch.setattr(cu, "_open", fake)
     monkeypatch.setattr(cu.time, "sleep", lambda _: None)
-    err = io.StringIO()
+    out, err = io.StringIO(), io.StringIO()
+    monkeypatch.setattr(sys, "stdout", out)
     monkeypatch.setattr(sys, "stderr", err)
-    return cu.main(["--fetch", f"--manifest={tmp_path / 'upstream.json'}"]), err.getvalue()
+    code = cu.main(["--fetch", f"--manifest={tmp_path / 'upstream.json'}"])
+    return Run(code, out.getvalue(), err.getvalue())
+
+
+def run_main(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, effect: Exception | bytes) -> tuple[int, str]:
+    result = run_main_full(monkeypatch, tmp_path, effect)
+    return result.code, result.err
 
 
 @pytest.mark.parametrize(
@@ -253,3 +277,115 @@ def test_a_real_mismatch_still_exits_with_the_mismatch_code(monkeypatch: pytest.
     assert code == cu.EXIT_MISMATCH == 1
     assert "does not have the recorded sha256" in err
     assert "could not fetch" not in err
+
+
+def concrete_http_exceptions() -> list[type[Exception]]:
+    found: list[type[Exception]] = []
+    pending: list[type[Exception]] = [http.client.HTTPException]
+    while pending:
+        cls = pending.pop()
+        if cls.__module__ == "http.client":  # libraries imported by other tests add subclasses of their own
+            found.append(cls)
+        pending.extend(cls.__subclasses__())
+    return found
+
+
+# What http.client raises while it reads a response (see its HTTPResponse.begin/read and _read_status): a connection
+# that fails mid-response. Every HTTPException subclass is listed, so a class a future Python adds fails the test below.
+MID_RESPONSE = [
+    http.client.IncompleteRead(b"ab", 3),
+    http.client.BadStatusLine("garbage"),
+    http.client.RemoteDisconnected("Remote end closed connection without response"),
+    http.client.LineTooLong("header line"),
+    http.client.UnknownProtocol("HTTP/9"),
+    http.client.UnknownTransferEncoding(),
+    http.client.HTTPException("got more than 100 headers"),
+    http.client.NotConnected(),
+    http.client.CannotSendRequest(),
+    http.client.CannotSendHeader(),
+    http.client.ResponseNotReady(),
+    http.client.UnimplementedFileMode(),
+]
+
+
+def test_every_http_client_exception_is_either_handled_here_or_deliberately_not() -> None:
+    covered = {type(error) for error in MID_RESPONSE} | {http.client.InvalidURL, http.client.ImproperConnectionState}
+    assert set(concrete_http_exceptions()) == covered
+
+
+@pytest.mark.parametrize("error", MID_RESPONSE, ids=lambda e: type(e).__name__)
+def test_a_connection_that_fails_mid_response_is_retried_then_reported_as_not_fetched(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, error: Exception
+) -> None:
+    calls: list[str] = []
+
+    def fail(request: urllib.request.Request) -> bytes:
+        calls.append(request.full_url)
+        raise error
+
+    result = run_main_full(monkeypatch, tmp_path, fail)
+    assert result.code == cu.EXIT_UNREACHABLE == 3
+    assert len(calls) == cu.ATTEMPTS == 3
+    assert f"after {cu.ATTEMPTS} attempts" in result.err
+    assert type(error).__name__ in result.err
+    assert "comparison with upstream was not made" in result.err
+    assert "FAIL" not in result.err
+
+
+def test_a_connection_that_fails_mid_response_once_is_retried_and_then_passes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls: list[str] = []
+
+    def flaky(request: urllib.request.Request) -> bytes:
+        calls.append(request.full_url)
+        if len(calls) == 1:
+            raise http.client.IncompleteRead(b"a", 1)
+        return b"a\n" if "raw." in request.full_url else b"[]"
+
+    result = run_main_full(monkeypatch, tmp_path, flaky)
+    assert result.code == 0, result.err
+    assert len(calls) == 3  # the raw file twice, then the tag lookup
+
+
+def test_a_url_http_client_rejects_is_reported_without_retry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    calls: list[str] = []
+
+    def reject(request: urllib.request.Request) -> bytes:
+        calls.append(request.full_url)
+        raise http.client.InvalidURL("URL can't contain control characters.")
+
+    result = run_main_full(monkeypatch, tmp_path, reject)
+    assert result.code == 3
+    assert len(calls) == 1
+    assert "invalid URL" in result.err
+    assert "comparison with upstream was not made" in result.err
+
+
+@pytest.mark.parametrize("tag", [None, "v1"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"",
+        b"not json",
+        b"<html>Bad gateway</html>",
+        b"\xff\xff\xff\xff",
+        b"null",
+        b"{}",
+        b"[{}]",
+        b'[{"name": 5}]',
+        b"[1]",
+        b'{"sha": 5}',
+        b'{"sha": null}',
+    ],
+)
+def test_an_api_response_that_is_not_the_expected_json_is_reported_as_not_fetched(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, tag: str | None, body: bytes
+) -> None:
+    # None of these is a valid answer from either endpoint.
+    result = run_main_full(monkeypatch, tmp_path, b"a\n", tag=tag, api=body)
+    assert result.code == 3
+    assert "response could not be read" in result.err
+    assert "comparison with upstream was not made" in result.err
+    assert "FAIL" not in result.err
+    assert "ok s.py" not in result.out

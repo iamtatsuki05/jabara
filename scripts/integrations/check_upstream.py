@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -189,12 +190,44 @@ def fetch(url: str) -> bytes:
             if e.code < 500:
                 raise FetchError(f"HTTP {e.code} fetching {url}") from e
             reason = f"HTTP {e.code}"
+        except http.client.InvalidURL as e:
+            # The URL is built from the manifest, so asking again cannot help.
+            raise FetchError(f"invalid URL {url}") from e
+        except http.client.HTTPException as e:
+            # The response broke off or was not HTTP (IncompleteRead, BadStatusLine, LineTooLong, ...): a read fails
+            # this way when the connection does, and urllib does not wrap it in a URLError. The class name is enough.
+            reason = f"connection failed mid-response ({type(e).__name__})"
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             reason = str(getattr(e, "reason", e))
         if attempt == ATTEMPTS:
             raise FetchError(f"{reason} fetching {url}, after {ATTEMPTS} attempts")
         time.sleep(RETRY_DELAY_SECONDS * attempt)
     raise AssertionError("unreachable")
+
+
+def fetch_json(url: str) -> object:
+    """GET `url` and parse it; a body that is not JSON is a FetchError, as the answer cannot be compared."""
+    try:
+        return json.loads(fetch(url))
+    except ValueError as e:  # JSONDecodeError and UnicodeDecodeError
+        raise FetchError(f"response could not be read: {url} did not return JSON") from e
+
+
+def fetch_tags(repository: str) -> list[str]:
+    """Names of the newest tag (at most one) of `repository`."""
+    url = f"https://api.github.com/repos/{repository}/tags?per_page=1"
+    tags = fetch_json(url)
+    if not isinstance(tags, list) or not all(isinstance(t, dict) and isinstance(t.get("name"), str) for t in tags):
+        raise FetchError(f"response could not be read: {url} did not return a list of tags")
+    return [t["name"] for t in tags]
+
+
+def fetch_tag_commit(repository: str, tag: str) -> str:
+    url = f"https://api.github.com/repos/{repository}/commits/{tag}"
+    commit = fetch_json(url)
+    if not isinstance(commit, dict) or not isinstance(commit.get("sha"), str):
+        raise FetchError(f"response could not be read: {url} did not return a commit with a sha")
+    return commit["sha"]
 
 
 def check(entry: UpstreamFile, root: Path, *, online: bool) -> list[str]:
@@ -210,13 +243,13 @@ def check(entry: UpstreamFile, root: Path, *, online: bool) -> list[str]:
         if hashlib.sha256(upstream).hexdigest() != entry.sha256:
             problems.append(f"upstream file at {entry.commit} does not have the recorded sha256")
         if entry.tag is None:
-            tags = json.loads(fetch(f"https://api.github.com/repos/{entry.repository}/tags?per_page=1"))
+            tags = fetch_tags(entry.repository)
             if tags:
-                problems.append(f"the manifest records no tag, but {entry.repository} has tag {tags[0]['name']}")
+                problems.append(f"the manifest records no tag, but {entry.repository} has tag {tags[0]}")
         else:
-            api = json.loads(fetch(f"https://api.github.com/repos/{entry.repository}/commits/{entry.tag}"))
-            if api["sha"] != entry.commit:
-                problems.append(f"tag {entry.tag} points to {api['sha']}, not the recorded commit {entry.commit}")
+            sha = fetch_tag_commit(entry.repository, entry.tag)
+            if sha != entry.commit:
+                problems.append(f"tag {entry.tag} points to {sha}, not the recorded commit {entry.commit}")
     if hashlib.sha256(restored.encode("utf-8")).hexdigest() != entry.sha256:
         if upstream is None:
             problems.append("restored file does not have the recorded sha256 (run with --fetch to see the line)")
