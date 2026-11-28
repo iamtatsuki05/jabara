@@ -31,7 +31,7 @@ for name, leaf in leaves:
     meta = TensorMeta(name=name, dtype=str(array.dtype), shape=array.shape, role=schema.role(tuple(name.split("/"))))
     records.append(TensorRecord(meta, array))
 with tempfile.TemporaryDirectory() as tmp:
-    path = Path(tmp) / "checkpoint.jabara"
+    path = Path(tmp) / "checkpoint.jbr"
     write_archive(path, records, skeleton=skeleton)
     with Archive.open(path) as archive:
         roles = {name: archive.meta(name).role for name in archive.names()}

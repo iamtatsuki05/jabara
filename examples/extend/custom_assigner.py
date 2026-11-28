@@ -23,7 +23,7 @@ arrays = {
 }
 records = [TensorRecord(TensorMeta(name=r, dtype="float32", shape=a.shape, role=r), a) for r, a in arrays.items()]
 with tempfile.TemporaryDirectory() as tmp:
-    path = Path(tmp) / "checkpoint.jabara"
+    path = Path(tmp) / "checkpoint.jbr"
     write_archive(path, records, assign=MomentsLossy(), allow_lossy=True)
     with Archive.open(path) as archive:
         assert archive.read("weight") == arrays["weight"].tobytes()

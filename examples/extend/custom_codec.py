@@ -36,7 +36,7 @@ class ByteGroupLzma(Codec):
 weights = np.random.default_rng(0).standard_normal((64, 64)).astype("<f4")
 record = TensorRecord(TensorMeta(name="w", dtype="float32", shape=weights.shape), weights)
 with tempfile.TemporaryDirectory() as tmp:
-    path = Path(tmp) / "checkpoint.jabara"
+    path = Path(tmp) / "checkpoint.jbr"
     write_archive(path, [record], assign=UniformAssigner(CodecChoice(codec_id=ByteGroupLzma.id)))
     with Archive.open(path) as archive:
         assert archive.read("w") == weights.tobytes()
