@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { CANDIDATES, MAX_FILE_BYTES } from '../src/demo/config'
 import { classify, isFatal, messageFor, type ErrorCode } from '../src/demo/errors'
-import { baseOf, type Manifest } from '../src/demo/page'
+import { baseOf, environmentRows, type Manifest } from '../src/demo/page'
 import { roleFor, rolesFor } from '../src/demo/roles'
 import { checkSize, inspect, isError, readHeader } from '../src/demo/safetensors'
 import { initial, reduce, type Event, type Outcome, type State } from '../src/demo/state'
@@ -159,5 +159,20 @@ describe('presets', () => {
   it('takes the latest earlier step as the base', () => {
     expect(baseOf(manifest, p(100))?.step).toBe(50)
     expect(baseOf(manifest, p(50))).toBeNull()
+  })
+})
+
+describe('environment', () => {
+  const rows = environmentRows(environment, { userAgent: 'Mozilla/5.0 (test)', hardwareConcurrency: 8 })
+  const labels = rows.map(([label]) => label)
+  it('shows the browser and the versions of the runtime and the library', () => {
+    expect(Object.fromEntries(rows)).toMatchObject({ 'Browser (user agent)': 'Mozilla/5.0 (test)', jabara: '0.0.1', Python: '3.13', numpy: '2' })
+    expect(labels).toContain('Pyodide')
+  })
+  it('labels the processor count as the browser\'s report', () => {
+    expect(rows.find(([label]) => /processors/i.test(label))).toEqual(['Logical processors, as the browser reports them', '8'])
+  })
+  it('leaves out what the WebAssembly build cannot measure', () => {
+    expect(labels.filter((label) => /load|CPU|machine|platform/i.test(label))).toEqual([])
   })
 })

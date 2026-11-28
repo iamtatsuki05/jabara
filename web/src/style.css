@@ -391,6 +391,11 @@ select {
 }
 
 /* Live demo */
+/* An environment label can be long; let it wrap rather than widen a narrow page. */
+#env {
+  grid-template-columns: fit-content(50%) minmax(0, 1fr);
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;

@@ -42,9 +42,15 @@ def run(
     base: Sequence[TensorRecord] | None = None,
     repeats: int = 1,
 ) -> str:
-    """The JSON of the `BenchReport` for `codec_ids` applied to `records`, with `base` for the delta codecs."""
+    """The JSON of the `BenchReport` for `codec_ids` applied to `records`, with `base` for the delta codecs.
+
+    The load average, CPU count, and CPU model are left out: under Pyodide they are constants of Emscripten (a load
+    average of 0.1 and one CPU), not facts about the device.
+    """
     report = compare(records, candidates_for(codec_ids), base=base, threads=THREADS, repeats=repeats)
-    return report.model_dump_json()
+    unmeasured = {"load_average_1m": None, "cpu_count": None, "cpu_model": None}
+    environment = report.environment.model_copy(update=unmeasured)
+    return report.model_copy(update={"environment": environment}).model_dump_json()
 
 
 def raw_bytes(records: Sequence[TensorRecord]) -> int:

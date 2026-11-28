@@ -56,6 +56,9 @@ test('a preset comparison in the browser matches the host library byte for byte'
   expect(rows.filter((r) => r.lossless).length).toBeGreaterThanOrEqual(12)
   await expect(page.locator('#roles')).toContainText('bit-exact')
   await expect(page.locator('#roles')).toContainText('max abs error')
+  // Emscripten's constants (a load average of 0.1, one CPU) are not shown as facts about the device.
+  await expect(page.locator('#env')).toContainText('Browser (user agent)')
+  await expect(page.locator('#env')).not.toContainText(/load average|CPU count/i)
   // The wheel installs without its dependencies, so nothing is asked of PyPI.
   expect(requested.filter((u) => /pypi\.org|pythonhosted/.test(u))).toEqual([])
 })

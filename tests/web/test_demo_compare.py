@@ -44,6 +44,13 @@ def test_a_preset_round_trips_every_lossless_candidate_bit_exact(demo: Any) -> N
     assert report["environment"]["threads"] == 1
 
 
+def test_the_report_leaves_out_what_the_browser_build_cannot_measure(demo: Any) -> None:
+    """Under Pyodide, the load average and the CPU count are constants of Emscripten, not facts about the device."""
+    records = demo.load_archive(PRESETS / "tiny-gpt-step-100.jabara")
+    environment = json.loads(demo.run(records, ["raw/1"]))["environment"]
+    assert (environment["load_average_1m"], environment["cpu_count"], environment["cpu_model"]) == (None, None, None)
+
+
 def test_delta_candidates_use_the_earlier_checkpoint_as_the_base(demo: Any) -> None:
     late = demo.load_archive(PRESETS / "tiny-gpt-step-100.jabara")
     early = demo.load_archive(PRESETS / "tiny-gpt-step-050.jabara")

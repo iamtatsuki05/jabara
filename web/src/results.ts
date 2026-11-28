@@ -83,9 +83,13 @@ function sizeCell(row: BenchRow, kind: Kind, max: number): HTMLElement {
   return td
 }
 
-/** Options of `renderReport`. `seconds` adds the best time next to each throughput. */
+/**
+ * Options of `renderReport`. `seconds` adds the best time next to each throughput. `environment` replaces the rows
+ * of the environment table.
+ */
 export interface RenderOptions {
   seconds?: boolean
+  environment?: [string, string][]
 }
 
 function fmtSeconds(s: number): string {
@@ -222,7 +226,7 @@ export function renderReport(report: BenchReport, opts: RenderOptions = {}): voi
   const { charted, tiny } = splitTiny(groupByRole(report))
   $('roles').replaceChildren(...charted.map((g) => roleSection(g, lossy, opts)), ...tinyNote(tiny))
   const e = report.environment
-  const fields: [string, string][] = [
+  const fields: [string, string][] = opts.environment ?? [
     ['jabara', e.jabara],
     ['Python', e.python],
     ['Platform', e.platform],

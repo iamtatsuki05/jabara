@@ -1,4 +1,4 @@
-import { parseBench } from '../bench'
+import { parseBench, type BenchReport } from '../bench'
 import { renderReport } from '../results'
 import { CANDIDATES, DOWNLOAD_MB, MAX_FILE_BYTES, MIB, PYODIDE_HOST, PYODIDE_PACKAGES, PYODIDE_VERSION, UNAVAILABLE, type Group } from './config'
 import { messageFor, type DemoError } from './errors'
@@ -40,6 +40,27 @@ const GROUPS: [Group, string][] = [
 ]
 
 const mib = (bytes: number) => `${(bytes / MIB).toFixed(1)} MiB`
+
+/**
+ * The rows of the demo's environment table: what the browser and the runtime report truthfully. The load average,
+ * the CPU count, and the processor name are left out, because the WebAssembly build cannot see them.
+ */
+export function environmentRows(e: BenchReport['environment'], browser: { userAgent: string; hardwareConcurrency?: number }): [string, string][] {
+  return [
+    ['Browser (user agent)', browser.userAgent],
+    ['Logical processors, as the browser reports them', browser.hardwareConcurrency ? String(browser.hardwareConcurrency) : 'not reported'],
+    ['Pyodide', PYODIDE_VERSION],
+    ['Python', e.python],
+    ['jabara', e.jabara],
+    ['numpy', e.numpy],
+    ['zstandard', e.zstandard],
+    ['Optional packages', Object.entries(e.optional_packages).map(([k, v]) => `${k} ${v}`).join(', ') || 'none loaded'],
+    ['Threads', String(e.threads)],
+    ['Repeats', String(e.repeats)],
+    ['Warm-up passes', String(e.warmup_passes)],
+    ['Chunk size', mib(e.chunk_size)],
+  ]
+}
 
 /** The earlier step of the same run, if the preset has one: the base for the difference codecs. */
 export function baseOf(manifest: Manifest, preset: Preset): Preset | null {
@@ -214,13 +235,15 @@ export async function init(): Promise<void> {
       $('outcome-summary').textContent =
         `${outcome.label}: ${mib(kb.rawBytes)} of tensors. ` +
         `The WebAssembly heap grew to ${mib(kb.heapBytes)}.`
-      renderReport(outcome.report, { seconds: true })
+      renderReport(outcome.report, { seconds: true, environment: environmentRows(outcome.report.environment, navigator) })
       $('outcome').dataset.report = JSON.stringify(outcome.report.rows)
       const e = outcome.report.environment
       $('throughput-note').textContent =
         `Throughput is in MiB per second of raw data, with the best time beside it. Each value is the best of ${e.repeats} repeat(s); the line under it runs from the slowest repeat to the best. Each chart is scaled to the codecs of its role.`
       $('env-note').textContent =
-        `Each timing is the best of ${e.repeats} repeat(s) after ${e.warmup_passes} warm-up pass, on ${e.threads} thread. The browser reports no load average and no processor name.`
+        `Each timing is the best of ${e.repeats} repeat(s) after ${e.warmup_passes} warm-up pass, on ${e.threads} thread. ` +
+        'The browser reports no load average, no processor name, and no processor count that Python can see, so the table leaves them out. ' +
+        'The processor count shown is the one the browser gives to pages, which can be lower than the device has.'
     }
   }
 
