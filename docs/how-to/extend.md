@@ -27,7 +27,7 @@ An assigner picks a `CodecChoice` for each tensor. Subclass `Assigner` and imple
 :language: python
 ```
 
-`choose` sees the `TensorMeta`, so it can use the name, dtype, shape, and role. It runs for every tensor, and a choice that names a lossy codec needs `allow_lossy=True` where you use the assigner. Pass an instance as `assign=`, as in this script, or to `compress_file`, `save_state`, `jabara.hf.attach`, or `JabaraCheckpointIO`. For a choice by role alone, `RoleAssigner` does the same without a class (see {doc}`choose-codecs`).
+`choose` sees the `TensorMeta`, so it can use the name, dtype, shape, and role. It runs for every tensor, and a choice that names a lossy codec needs `allow_lossy=True` where you use the assigner. Pass an instance as `assign=`, as in this script, or to `compress_file`, `save_state`, or `jabara.hf.attach`. `JabaraCheckpointIO` also takes `assign=`, but it never writes a lossy tensor, so it raises `LossyNotAllowedError` for this assigner. For a choice by role alone, `RoleAssigner` does the same without a class (see {doc}`choose-codecs`).
 
 ## Add a state schema
 

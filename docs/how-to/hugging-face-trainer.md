@@ -74,6 +74,8 @@ True
 
 The `Trainer` opens `model.safetensors` and `optimizer.pt` by name. Before each load, the attached `Trainer` restores those two files next to their archives, runs the original loader, and deletes the files it restored. The archives are never touched, and the directory is as you left it.
 
+The resume prints `There were missing keys in the checkpoint model loaded: ['lm_head.weight']`. The model ties `lm_head.weight` to the embeddings, so no weights are lost, and a `Trainer` without Jabara prints the same line.
+
 Without `attach`, the same call fails, because the directory holds no `model.safetensors`:
 
 ```{testcode}

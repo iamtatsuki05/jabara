@@ -99,7 +99,7 @@ print(all(
 True
 ```
 
-A `CodecChoice` for a delta codec needs a `fallback`. It names the codec for a tensor that the base cannot supply.
+Give a delta `CodecChoice` a `fallback` for the tensors that the base cannot supply. Without one, the write raises `MissingBaseError` for such a tensor.
 
 ## What the archive records about its base
 

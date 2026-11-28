@@ -203,6 +203,26 @@ def test_a_page_that_uses_the_checkpoint_says_how_to_start(page: Path) -> None:
     assert "python make_checkpoint.py" in [c for c, _ in commands(page)]
 
 
+def test_page_list_matches_the_toctrees_and_the_files() -> None:
+    # A translation mirrors the page list of docs/README.md, so it must name the pages that the site has.
+    listed = re.search(r"```text\n(index\.md\n.*?)```", (DOCS / "README.md").read_text(encoding="utf-8"), re.DOTALL)
+    assert listed
+    pages, folder = ["index"], ""
+    for line in listed.group(1).splitlines()[1:]:
+        if not line.startswith(" "):
+            folder = line
+        else:
+            pages.append(folder + line.strip().removesuffix(".md"))
+    index = (DOCS / "index.md").read_text(encoding="utf-8")
+    bodies = re.findall(r"^`{3,}\{toctree\}[^\n]*\n(.*?)^`{3,}", index, re.MULTILINE | re.DOTALL)
+    in_toctrees = [e for body in bodies for e in body.splitlines() if e.strip() and not e.startswith(":")]
+    on_disk = sorted(
+        str(p.relative_to(DOCS).with_suffix("")) for p in PAGES if p.name not in ("index.md", "README.md")
+    )
+    assert sorted(pages[1:]) == on_disk
+    assert sorted(in_toctrees) == on_disk
+
+
 def test_api_page_lists_every_public_module() -> None:
     # Packages only re-export names of their modules, so the modules are what the page must list.
     public = {
