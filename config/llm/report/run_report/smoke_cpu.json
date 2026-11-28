@@ -1,0 +1,19 @@
+{
+  "runs": [
+    {
+      "train": "data/outputs/llm/train/smoke_cpu",
+      "compare": "data/outputs/llm/compare/smoke_cpu",
+      "resume": "data/outputs/llm/resume/smoke_cpu",
+      "overhead": "data/outputs/llm/overhead/smoke_cpu"
+    },
+    {
+      "train": "data/outputs/llm/train/smoke_cpu_muon",
+      "compare": "data/outputs/llm/compare/smoke_cpu_muon",
+      "resume": "data/outputs/llm/resume/smoke_cpu_muon",
+      "overhead": "data/outputs/llm/overhead/smoke_cpu_muon"
+    }
+  ],
+  "quant_resume_codec": "quant8-log/1",
+  "page_cache": ["warm"],
+  "out_dir": "data/outputs/llm/report/smoke_cpu"
+}
