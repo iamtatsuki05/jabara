@@ -302,3 +302,25 @@ def test_a_lightning_without_the_private_hook_is_refused_with_a_message(tmp_path
     assert "--jabara needs Lightning 2.5.5 to 2.6.6" in log
     assert "AttributeError" not in log and "TypeError" not in log
     assert "TRAINING" not in log
+
+
+def test_a_plugin_of_the_user_stays_beside_the_jabara_one(tmp_path: Path) -> None:
+    plugins = ("--trainer.plugins", "lightning.pytorch.plugins.precision.DoublePrecision")
+    code, log = run_tiny(tmp_path / "plain", *plugins)
+    assert code == 0, log
+    assert "precision=DoublePrecision checkpoint_io=TorchCheckpointIO" in log
+
+    code, log = run_tiny(tmp_path / "jabara", *plugins, "--jabara")
+    assert code == 0, log
+    assert "precision=DoublePrecision checkpoint_io=JabaraCheckpointIO" in log
+    assert read(only_checkpoint(tmp_path / "jabara"), archive=True)["epoch"] == 0
+
+
+def test_a_checkpoint_io_of_the_user_is_refused_with_jabara(tmp_path: Path) -> None:
+    code, log = run_tiny(
+        tmp_path / "refused", "--trainer.plugins", "lightning.pytorch.plugins.io.TorchCheckpointIO", "--jabara"
+    )
+    assert code == 1
+    assert "--jabara adds a CheckpointIO to the Trainer, and --trainer.plugins already holds TorchCheckpointIO" in log
+    assert "TRAINING" not in log
+    assert not (tmp_path / "refused" / "checkpoints").exists()

@@ -54,8 +54,9 @@ from lightning.pytorch.callbacks import ModelCheckpoint, TQDMProgressBar
 from lightning.pytorch.cli import LightningCLI
 from lightning.pytorch.strategies import ParallelStrategy
 from lightning.pytorch.utilities.model_helpers import get_torchvision_model
-# >>> jabara: import the checkpoint IO plugin that writes and reads Jabara archives, and the reader of one
+# >>> jabara: import the checkpoint IO plugin that writes and reads Jabara archives, and the reader of one, and the base class of checkpoint IO plugins
 import inspect
+from lightning.pytorch.plugins.io import CheckpointIO
 from jabara.lightning import JabaraCheckpointIO
 from jabara.torch import load_state
 # <<< jabara
@@ -190,7 +191,15 @@ class JabaraCLI(LightningCLI):
     def instantiate_trainer(self, **kwargs):
         if self.config[self.subcommand].jabara:
             self._check_ckpt_path_hook()
-            kwargs["plugins"] = [JabaraCheckpointIO()]
+            plugins = self.config_init[self.subcommand].trainer.get("plugins") or []
+            plugins = plugins if isinstance(plugins, list) else [plugins]
+            for plugin in plugins:
+                if isinstance(plugin, CheckpointIO):
+                    raise SystemExit(
+                        f"--jabara adds a CheckpointIO to the Trainer, and --trainer.plugins already holds "
+                        f"{type(plugin).__name__}; a Trainer takes one, so drop one of them"
+                    )
+            kwargs["plugins"] = [*plugins, JabaraCheckpointIO()]
         return super().instantiate_trainer(**kwargs)
 
     @staticmethod

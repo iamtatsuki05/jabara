@@ -26,7 +26,9 @@ class Tiny(LightningModule):
         self.net = torch.nn.Linear(8, 1)
 
     def on_train_start(self) -> None:
-        print(f"TRAINING batch_size={self.hparams.batch_size}", flush=True)
+        strategy = self.trainer.strategy
+        precision, io = type(strategy.precision_plugin).__name__, type(strategy.checkpoint_io).__name__
+        print(f"TRAINING batch_size={self.hparams.batch_size} precision={precision} checkpoint_io={io}", flush=True)
 
     def training_step(self, batch: tuple[torch.Tensor, torch.Tensor], batch_idx: int) -> torch.Tensor:
         x, y = batch
