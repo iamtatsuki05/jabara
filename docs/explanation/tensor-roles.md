@@ -2,11 +2,11 @@
 
 A role is a label on a tensor: `weight`, `adam_m`, `adam_v`, `adam_vmax`, `momentum`, `muon_momentum`, `step`, or `other`. It is not part of the tensor's bytes. A schema assigns it from the tensor's path in the saved state, and an assigner can read it to pick a codec.
 
-## Why optimizer state is treated per tensor
+## Why a tensor has a role
 
-A checkpoint holds tensors that behave differently. Weights are what the model computes with. The first moment of Adam is a running mean of gradients, and the second moment is a running mean of squared gradients. They differ in sign, in spread, and in what a small error does to the next step. A step counter is a single number. One codec for all of them would be a compromise, and a lossy codec would apply one error rule to tensors that tolerate different errors.
+A role lets a codec or an analysis treat first moments, second moments, and weights differently. An assigner reads the role of each tensor to pick its codec, so weights can stay with one codec while a moment uses another: see {doc}`../how-to/choose-codecs`. `jabara bench` and `jabara.bench.compare` report one row per candidate and role.
 
-Jabara therefore codes each tensor on its own and lets the assigner see its role. Weights can stay bit-exact while a moment uses another codec, and each can be compared separately: `jabara bench` and `jabara.bench.compare` report one row per candidate and role. See {doc}`../how-to/choose-codecs`.
+The codec interface codes one tensor at a time. A codec that codes several tensors jointly is not part of it.
 
 ## Why the role is a label, not data
 

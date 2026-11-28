@@ -71,7 +71,7 @@ Before the first row, each distinct codec with its parameters codes a slice of a
 `encode_seconds` and `decode_seconds` are the smallest of the timed runs, and `encode_seconds_all` and `decode_seconds_all` hold every run in order. Use them as follows:
 
 - With `repeats=1` there is one timed round, in the order that you gave, so a candidate's position affects its time. With an odd `repeats`, one more round runs forward than in reverse.
-- The warm-up and the rounds reduce the order effect and do not remove it. A comparison that rests on a small difference should run each order, or repeat the run.
+- The warm-up and the reversal of the order are meant to limit position effects. Their effect has not been measured, so a comparison that rests on a small difference should run each order, or repeat the run.
 - A difference between two candidates that is smaller than the spread of their `_all` lists is not a ranking.
 - `jabara bench` defaults to `--repeats 3`. `compare` defaults to `repeats=1`.
 
