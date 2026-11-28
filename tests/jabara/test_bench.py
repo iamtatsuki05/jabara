@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import platform
 import sys
 import time
 import tracemalloc
+from importlib.metadata import version
 from pathlib import Path
 
 import numpy as np
@@ -92,7 +94,7 @@ def test_broken_lossless_codec_is_not_trusted() -> None:
 def test_failed_decode_reports_no_decode_time() -> None:
     # A decode that stops at the first bad chunk is fast; a time for it would rank the broken codec first.
     row = compare(one_chunk(), {"bad": uniform("test-flip/1")}, repeats=2).rows[0]
-    assert row.decode_seconds is None
+    assert row.decode_seconds is None and row.decode_seconds_all is None
     assert row.decode_error is not None and "checksum mismatch" in row.decode_error
     assert not row.bit_exact and row.max_abs_err is None
     assert BenchRow.model_validate_json(row.model_dump_json()) == row
@@ -265,3 +267,27 @@ def test_default_candidates_skip_a_codec_whose_package_is_missing(monkeypatch: p
     compare(one_chunk(), {i: cands[i] for i in ("raw/1", "zstd/1")})
     with pytest.raises(MissingDependencyError, match="zipnn"):
         compare(one_chunk(), candidates_for(["zipnn/1"]))
+
+
+def test_rows_and_environment_record_what_reproduces_them() -> None:
+    by_role = RoleAssigner(
+        {"adam_m": CodecChoice(codec_id="zstd/1", params={"level": 9})},
+        default=UniformAssigner(CodecChoice(codec_id="zipnn/1")),
+    )
+    recs = [*tensors(), make_record("step", "int64", (1,), role="weight")]
+    report = compare(recs, {"mixed": by_role}, threads=1, repeats=3)
+    rows = {r.role: r for r in report.rows}
+    weight, moment = rows["weight"], rows["adam_m"]
+    assert [(c.codec_id, c.params, c.tensors) for c in weight.codecs] == [
+        ("zipnn/1", {}, 2),
+        ("zstd/1", {"level": 3}, 1),
+    ]
+    assert [(c.codec_id, c.params, c.tensors) for c in moment.codecs] == [("zstd/1", {"level": 9}, 1)]
+    for r in report.rows:
+        assert len(r.encode_seconds_all) == 3 and r.encode_seconds == min(r.encode_seconds_all)
+        assert r.decode_seconds_all is not None and len(r.decode_seconds_all) == 3
+        assert r.decode_seconds == min(r.decode_seconds_all)
+    env = report.environment
+    assert env.machine == platform.machine() and env.cpu_model
+    assert set(env.optional_packages) >= {"zipnn", "torch"}
+    assert env.optional_packages["zipnn"] == version("zipnn")

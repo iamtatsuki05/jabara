@@ -2,12 +2,15 @@
 
 What a `BenchRow` number is, exactly (all runs are in memory; no file is read or written):
 
-- `encode_seconds`: best of `repeats` wall-clock runs (`time.perf_counter`) of `Codec.encode` over every chunk of
-  every tensor of the role. It includes slicing the chunks and the base reference, and dispatching chunks to the
-  thread pool. It excludes the CRC-32 of the input, the check decode that measures a lossy codec's error, file
-  I/O, creating the pool, building codecs, and `repeats` runs other than the fastest. Garbage collection stays on.
-- `decode_seconds`: the same for `Codec.decode` plus the length and CRC-32 check that `Archive.read` performs.
-  It excludes joining the chunks and comparing them with the input.
+- `encode_seconds_all`: every one of `repeats` wall-clock runs (`time.perf_counter`) of `Codec.encode` over every
+  chunk of every tensor of the role, in run order. It includes slicing the chunks and the base reference, and
+  dispatching chunks to the thread pool. It excludes the CRC-32 of the input, the check decode that measures a
+  lossy codec's error, file I/O, creating the pool, and building codecs. Garbage collection stays on.
+  `encode_seconds` is the smallest of them.
+- `decode_seconds_all` and `decode_seconds`: the same for `Codec.decode` plus the length and CRC-32 check that
+  `Archive.read` performs. They exclude joining the chunks and comparing them with the input.
+- `codecs`: each distinct codec id and full parameters (defaults filled in, as an archive index records them)
+  that coded the role's tensors, with the number of tensors it coded.
 - `stored_bytes`: the sum of chunk payload lengths from one untimed encode pass. It excludes the archive index
   and magic, so it is smaller than the file `write_archive` would produce.
 
@@ -20,18 +23,21 @@ of one chunk nothing runs in parallel.
 
 from __future__ import annotations
 
+import json
 import os
 import platform
+import subprocess
+import sys
 import time
 import warnings
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from importlib.metadata import version
 from typing import Literal, NamedTuple
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, JsonValue, model_validator
 
 from jabara import __version__
 from jabara.assign import Assigner, CodecChoice, UniformAssigner
@@ -51,15 +57,29 @@ from jabara.errors import ChecksumError, MissingBaseError, MissingDependencyErro
 from jabara.types import TensorMeta, TensorRecord, as_memoryview
 
 WARMUP_PASSES = 1
+OPTIONAL_PACKAGES = ("torch", "zipnn")
 _PROBE = TensorMeta(name="probe", dtype="float32", shape=(1,))
 
 
+class CodecUse(BaseModel, frozen=True, extra="forbid"):
+    """A codec id and its full parameters, and how many tensors of a row it coded."""
+
+    codec_id: str
+    params: dict[str, JsonValue]
+    tensors: int
+
+
 class BenchEnvironment(BaseModel, frozen=True, extra="forbid"):
-    """Where and how the numbers were taken. `load_average_1m` is read once, before the first candidate runs."""
+    """Where and how the numbers were taken. `load_average_1m` is read once, before the first candidate runs.
+    `cpu_model` is the processor name the OS reports (`None` where it reports none). `optional_packages` holds the
+    versions of the optional packages a codec can load (`zipnn`, `torch`) that are loaded when the run ends.
+    """
 
     jabara: str
     python: str
     platform: str
+    machine: str
+    cpu_model: str | None
     cpu_count: int | None
     load_average_1m: float | None
     threads: int
@@ -68,29 +88,34 @@ class BenchEnvironment(BaseModel, frozen=True, extra="forbid"):
     chunk_size: int
     numpy: str
     zstandard: str
+    optional_packages: dict[str, str]
 
 
 class BenchRow(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="constants"):
     """One candidate on all tensors of one role.
 
-    `encode_seconds` is the best of `repeats` wall-clock runs (`time.perf_counter`) of `Codec.encode` over every
-    chunk of every tensor, on the container's thread pool, after `warmup_passes` untimed encode and decode passes.
-    `decode_seconds` is the same for `Codec.decode` plus the length and CRC-32 check the reader does. When any
-    decode pass fails that check, `decode_error` holds the reader's message and `decode_seconds` is `None`, so a
-    broken codec has no decode time to rank. Both
+    `encode_seconds_all` holds each of `repeats` wall-clock runs (`time.perf_counter`) of `Codec.encode` over every
+    chunk of every tensor, on the container's thread pool, after `warmup_passes` untimed passes, and
+    `encode_seconds` is the smallest. `decode_seconds_all` and `decode_seconds` are the same for `Codec.decode` plus the length and CRC-32 check the reader does. When any
+    decode pass fails that check, `decode_error` holds the reader's message and both decode fields are `None`, so
+    a broken codec has no decode time to rank. Both
     start from bytes in memory: neither includes file I/O, the CRC-32 of the input, the check decode that
     computes a lossy codec's error, reading the base from disk, or joining and comparing the output.
     Throughput is `raw_bytes / seconds`. `stored_bytes` is the sum of chunk payload lengths, without the
     index. `bit_exact` compares the decoded bytes with the input; it is false when decoding failed. `fallback_tensors` counts the tensors for which the candidate chose a delta
-    codec but the base had no reference, so they were coded with the choice's `fallback`.
+    codec but the base had no reference, so they were coded with the choice's `fallback`. `codecs` lists each
+    distinct codec id and full parameters that coded the tensors, with its tensor count.
     """
 
     candidate: str
     role: str
+    codecs: list[CodecUse]
     raw_bytes: int
     stored_bytes: int
     encode_seconds: float
+    encode_seconds_all: list[float]
     decode_seconds: float | None
+    decode_seconds_all: list[float] | None
     decode_error: str | None
     lossless: bool
     bit_exact: bool
@@ -98,9 +123,16 @@ class BenchRow(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="constan
     fallback_tensors: int
 
     @model_validator(mode="after")
-    def _failed_decode_has_no_time(self) -> BenchRow:
-        if (self.decode_error is None) != (self.decode_seconds is not None):
+    def _timings_agree(self) -> BenchRow:
+        failed = self.decode_error is not None
+        if failed != (self.decode_seconds is None) or failed != (self.decode_seconds_all is None):
             raise ValueError("a row has decode_seconds exactly when it has no decode_error")
+        if not self.encode_seconds_all or self.encode_seconds != min(self.encode_seconds_all):
+            raise ValueError("encode_seconds must be the smallest of encode_seconds_all")
+        if self.decode_seconds_all is not None and (
+            not self.decode_seconds_all or self.decode_seconds != min(self.decode_seconds_all)
+        ):
+            raise ValueError("decode_seconds must be the smallest of decode_seconds_all")
         if self.decode_error is not None and (self.bit_exact or self.max_abs_err is not None):
             raise ValueError("a row whose decode failed is not bit_exact and has no max_abs_err")
         return self
@@ -125,13 +157,13 @@ class _Job(NamedTuple):
     fell_back: bool
 
 
-def _best(repeats: int, fn: Callable[[], object]) -> float:
-    best = float("inf")
+def _times(repeats: int, fn: Callable[[], object]) -> list[float]:
+    times = []
     for _ in range(repeats):
         start = time.perf_counter()
         fn()
-        best = min(best, time.perf_counter() - start)
-    return best
+        times.append(time.perf_counter() - start)
+    return times
 
 
 def _jobs(records: list[TensorRecord], assigner: Assigner, base: Mapping[str, TensorRecord] | None) -> list[_Job]:
@@ -173,6 +205,28 @@ def _decode(
     ]
 
 
+def _params_json(codec: Codec) -> str:
+    return json.dumps(codec.params.model_dump(mode="json"), sort_keys=True)
+
+
+def _cpu_model() -> str | None:
+    system = platform.system()
+    try:
+        if system == "Darwin":
+            out = subprocess.run(
+                ["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True, check=True
+            )
+            return out.stdout.strip() or None
+        if system == "Linux":
+            with open("/proc/cpuinfo", encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("model name"):
+                        return line.split(":", 1)[1].strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return None
+
+
 def _row(name: str, role: str, jobs: list[_Job], pool: ThreadPoolExecutor | None, repeats: int) -> BenchRow:
     payloads = _encode(jobs, pool)
     crcs = [
@@ -181,7 +235,7 @@ def _row(name: str, role: str, jobs: list[_Job], pool: ThreadPoolExecutor | None
     ]
     for _ in range(WARMUP_PASSES):
         _encode(jobs, pool)
-    encode_seconds = _best(repeats, lambda: _encode(jobs, pool))
+    encode_times = _times(repeats, lambda: _encode(jobs, pool))
 
     decoded: list[list[bytes]] = []
 
@@ -189,12 +243,12 @@ def _row(name: str, role: str, jobs: list[_Job], pool: ThreadPoolExecutor | None
         nonlocal decoded
         decoded = _decode(jobs, payloads, crcs, pool)
 
-    decode_seconds: float | None = None
+    decode_times: list[float] | None = None
     decode_error: str | None = None
     try:
         for _ in range(WARMUP_PASSES):
             decode()
-        decode_seconds = _best(repeats, decode)
+        decode_times = _times(repeats, decode)
     except ChecksumError as e:
         decode_error = str(e)
 
@@ -204,13 +258,17 @@ def _row(name: str, role: str, jobs: list[_Job], pool: ThreadPoolExecutor | None
         outputs = [b"".join(parts) for parts in decoded]
         exact = all(out == j.data for out, j in zip(outputs, jobs))
         max_err = max((_max_abs_diff(j.data, out, j.record.meta.dtype) for out, j in zip(outputs, jobs)), default=0.0)
+    uses: Counter[tuple[str, str]] = Counter((j.codec.id, _params_json(j.codec)) for j in jobs)
     return BenchRow(
         candidate=name,
         role=role,
+        codecs=[CodecUse(codec_id=i, params=json.loads(p), tensors=n) for (i, p), n in sorted(uses.items())],
         raw_bytes=sum(len(j.data) for j in jobs),
         stored_bytes=sum(len(c) for p in payloads for c in p),
-        encode_seconds=encode_seconds,
-        decode_seconds=decode_seconds,
+        encode_seconds=min(encode_times),
+        encode_seconds_all=encode_times,
+        decode_seconds=min(decode_times) if decode_times is not None else None,
+        decode_seconds_all=decode_times,
         decode_error=decode_error,
         lossless=all(j.codec.lossless for j in jobs),
         bit_exact=exact,
@@ -261,7 +319,8 @@ def compare(
 
     Chunking, the thread pool, the delta reference slicing, and the decode checks are the container's own
     functions (`encode_chunks`, `seal_chunks`, `decode_chunks`), so a row measures what `write_archive` and
-    `Archive.read` ask of the codec, without the file. See `BenchRow` for what the seconds include and exclude, and `BenchEnvironment` for what is recorded about the run.
+    `Archive.read` ask of the codec, without the file. See `BenchRow` for what the seconds include and exclude,
+    and `BenchEnvironment` for what is recorded about the run.
     Before timing, each row does `WARMUP_PASSES` untimed passes. `bit_exact` and `max_abs_err` are
     recomputed from the decoded bytes, never taken from a codec's claim. Lossy candidates run without any
     opt-in; `base` holds the tensors that delta candidates refer to, and a delta tensor with no match in it
@@ -287,6 +346,8 @@ def compare(
         jabara=__version__,
         python=platform.python_version(),
         platform=platform.platform(),
+        machine=platform.machine(),
+        cpu_model=_cpu_model(),
         cpu_count=os.cpu_count(),
         load_average_1m=load,
         threads=n_threads,
@@ -295,5 +356,6 @@ def compare(
         chunk_size=CHUNK_SIZE,
         numpy=version("numpy"),
         zstandard=version("zstandard"),
+        optional_packages={p: version(p) for p in OPTIONAL_PACKAGES if sys.modules.get(p) is not None},
     )
     return BenchReport(bench=1, environment=env, rows=rows)
