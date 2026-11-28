@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import JsonValue
 
@@ -14,6 +14,9 @@ from jabara.errors import ArchiveFormatError, UnsupportedDtypeError, Unsupported
 from jabara.schemas import OptimizerSchema, StateSchema
 from jabara.skeleton import flatten, unflatten
 from jabara.types import DTYPE_ITEMSIZE, TensorMeta, TensorRecord
+
+if TYPE_CHECKING:
+    import torch
 
 SOURCE: JsonValue = {"kind": "torch"}
 
@@ -106,21 +109,39 @@ def save_state(
     )
 
 
+def check_map_location(map_location: object) -> torch.device:
+    """`map_location` as a `torch.device`: None means CPU. Raises `ValueError` for anything but None, a `str`, or a
+    `torch.device`, since `Tensor.to` would also take a dtype and cast; PyTorch's `RuntimeError` for a bad string.
+    """
+    import torch
+
+    if map_location is None:
+        return torch.device("cpu")
+    if not isinstance(map_location, (str, torch.device)):
+        raise ValueError(  # noqa: TRY004 - DESIGN.md: a bad argument value is a ValueError, as in `jabara.lightning`
+            f"map_location must be None, a str or a torch.device, not {type(map_location).__name__}: "
+            "a dtype, dict or callable is not a device, and tensors are restored bit for bit"
+        )
+    return torch.device(map_location)
+
+
 def load_state(
     path: str | os.PathLike[str],
     *,
-    map_location: Any = "cpu",
+    map_location: str | torch.device | None = "cpu",
     threads: int | None = None,
     base: Archive | None = None,
 ) -> object:
     """Read an archive that `save_state` wrote and return the same nested state, with every tensor on
-    `map_location`, `nn.Parameter` leaves as `nn.Parameter`, `requires_grad` as saved, and every `OrderedDict` with
-    the `_metadata` it had (a module `state_dict` loads with its module versions). A delta archive needs
-    `base`, the open archive it was written against. Raises `ArchiveFormatError` for an archive that
-    `save_state` did not write.
+    the device `map_location` names (None is CPU), `nn.Parameter` leaves as `nn.Parameter`, `requires_grad` as saved,
+    and every `OrderedDict` with the `_metadata` it had (a module `state_dict` loads with its module versions). A
+    delta archive needs `base`, the open archive it was written against. Raises `ValueError` for a `map_location`
+    that is not None, a `str`, or a `torch.device`, before the archive is opened, and `ArchiveFormatError` for an
+    archive that `save_state` did not write.
     """
     import torch
 
+    device = check_map_location(map_location)
     with Archive.open(path, base=base) as archive:
         if archive.index.source != SOURCE:
             raise ArchiveFormatError(f"{path}: not an archive written by save_state")
@@ -133,5 +154,5 @@ def load_state(
                 tensor = torch.frombuffer(raw, dtype=dtype).reshape(meta.shape)
             else:
                 tensor = torch.empty(meta.shape, dtype=dtype)
-            tensors[name] = tensor.to(map_location)
+            tensors[name] = tensor.to(device)
         return unflatten(archive.index.skeleton, tensors, _rebuild)

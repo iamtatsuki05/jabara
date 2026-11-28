@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 from typing import Any
 
-import torch
 from fsspec.core import split_protocol
 from lightning.pytorch.plugins.io import CheckpointIO
 
@@ -65,14 +64,9 @@ class JabaraCheckpointIO(CheckpointIO):
 
     def load_checkpoint(self, path: Any, map_location: Any | None = None, weights_only: bool | None = None) -> Any:
         """Return the checkpoint dict that was saved at `path`, with tensors on `map_location` (CPU if None).
-        `weights_only` is ignored. Raises `ValueError` if `map_location` is a dict or a callable.
+        `weights_only` is ignored. Raises `ValueError` if `map_location` is not None, a `str`, or a `torch.device`.
         """
-        if map_location is not None and not isinstance(map_location, (str, torch.device)):
-            raise ValueError(
-                f"map_location must be None, a str or a torch.device, not {type(map_location).__name__}; "
-                "JabaraCheckpointIO does not support dict or callable forms"
-            )
-        return load_state(_local(path), map_location=map_location or "cpu", threads=self.threads)
+        return load_state(_local(path), map_location=map_location, threads=self.threads)
 
     def remove_checkpoint(self, path: Any) -> None:
         """Delete the file at `path` if it exists."""
