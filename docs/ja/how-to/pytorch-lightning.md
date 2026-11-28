@@ -1,4 +1,4 @@
-% translated-from: blob ad6d01a8c79d
+% translated-from: blob 8ead319ce6f6
 # PyTorch Lightning で Jabara を使う
 
 このガイドでは、Lightning の `Trainer` のチェックポイントを Jabara のアーカイブとして保存する方法と、そこから再開する方法を説明する。前提は、Lightning のスクリプトがあること、Jabara を `lightning` extra 付きでインストールしてあることである（{doc}`../getting-started/installation` を参照）。
@@ -8,6 +8,8 @@
 ```{literalinclude} ../../_snippets/tiny_lightning.py
 :language: python
 ```
+
+公式の Lightning の `imagenet.py` のサンプルは、実際のスクリプトで同じプラグインを使っており、`--jabara` フラグを持つ。コマンドと、追加している行の正確な内容は、クローンの [`scripts/integrations/pytorch_lightning`](https://github.com/iamtatsuki05/jabara/blob/main/scripts/integrations/pytorch_lightning/README_JA.md) を参照すること。
 
 ## プラグインを Trainer に渡す
 

@@ -15,6 +15,14 @@
       "tag": null,
       "commit": "42068585f7da9a2f8656f793d21c30ee6806c6b9",
       "sha256": "f67ca2cd730bf91afe0504694abf07b88cbd03ac8c8a0426023620d29175c158"
+    },
+    {
+      "script": "pytorch_lightning/imagenet.py",
+      "repository": "Lightning-AI/pytorch-lightning",
+      "path": "examples/pytorch/domain_templates/imagenet.py",
+      "tag": "2.6.6",
+      "commit": "771017e4f39b314b49abd4a1d65905c74268d248",
+      "sha256": "a7892e5f7fbc0b21d1a6512a899639d69b82037bb0ecc6acfe4366e4700efcd7"
     }
   ]
 }

@@ -8,6 +8,8 @@ The examples fit a tiny model on CPU. Save this file as `tiny_lightning.py` (`do
 :language: python
 ```
 
+The official Lightning `imagenet.py` example shows the same plugin in a real script, with a `--jabara` flag. See [`scripts/integrations/pytorch_lightning`](https://github.com/iamtatsuki05/jabara/blob/main/scripts/integrations/pytorch_lightning/README.md) in the clone for its commands and the exact lines that it adds.
+
 ## Pass the plugin to the Trainer
 
 `JabaraCheckpointIO` is a Lightning `CheckpointIO`. Pass it in `plugins`. Every checkpoint file that Lightning writes, at the path that Lightning chooses, is then a Jabara archive. In this example `ModelCheckpoint` writes one per epoch:

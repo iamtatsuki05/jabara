@@ -37,6 +37,7 @@ TRANSLATED_FILES = {
     "scripts/README.md": "scripts/README_JA.md",
     "scripts/integrations/README.md": "scripts/integrations/README_JA.md",
     "scripts/integrations/pytorch_imagenet/README.md": "scripts/integrations/pytorch_imagenet/README_JA.md",
+    "scripts/integrations/pytorch_lightning/README.md": "scripts/integrations/pytorch_lightning/README_JA.md",
     "scripts/integrations/transformers/README.md": "scripts/integrations/transformers/README_JA.md",
     "scripts/llm/README.md": "scripts/llm/README_JA.md",
 }
