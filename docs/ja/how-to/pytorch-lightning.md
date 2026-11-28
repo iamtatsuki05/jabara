@@ -1,4 +1,4 @@
-% translated-from: 74f6a62b80bf
+% translated-from: 8a3157ca1f2b
 # PyTorch Lightning で Jabara を使う
 
 このガイドでは、Lightning の `Trainer` のチェックポイントを Jabara のアーカイブとして保存する方法と、そこから再開する方法を説明する。前提は、Lightning のスクリプトがあること、Jabara を `lightning` extra 付きでインストールしてあることである（{doc}`../getting-started/installation` を参照）。
@@ -53,7 +53,7 @@ with Archive.open("checkpoints/epoch=1-step=8.ckpt") as archive:
 
 `state_dict` の下のテンソルの役割は `weight` である。残りは `OptimizerSchema` に従う。AdamW の一次モーメントと二次モーメントは `adam_m` と `adam_v` で、名前が未知のテンソルは `other` である。ここでの `other` のテンソルは、`ModelCheckpoint` が保持している `kth_value` である。テンソルの dtype、形状、ビットは変わらない。
 
-テンソルでない値は、すべて単純な JSON の値か、それらの dict、list、tuple でなければならない。それ以外の値があると、保存は `UnsupportedStateError` を発生させ、チェックポイント内の場所を示す。Jabara は pickle を使わない。`storage_options` には対応しておらず、渡すと `save_checkpoint` が `TypeError` を発生させる。
+テンソルでない値は、すべて単純な JSON の値か、それらの dict、list、tuple でなければならない。それ以外の値があると、保存は `UnsupportedStateError` を発生させ、チェックポイント内の場所を示す。このプラグインは pickle を使わない。`storage_options` には対応しておらず、渡すと `save_checkpoint` が `TypeError` を発生させる。
 
 ## 再開
 
@@ -69,7 +69,7 @@ print(resumed.current_epoch, resumed.global_step)
 3 12
 ```
 
-`load_checkpoint` は、保存された辞書を、すべてのテンソルをビット単位で同一にして返す。`map_location` には、`None`、文字列、`torch.device` を指定できる。`TorchCheckpointIO` が受け付ける dict や callable を指定すると、`ValueError` が発生する。Jabara は unpickle を行わないので、`weights_only` は無視される。
+`load_checkpoint` は、保存された辞書を、すべてのテンソルをビット単位で同一にして返す。`map_location` には、`None`、文字列、`torch.device` を指定できる。`TorchCheckpointIO` が受け付ける dict や callable を指定すると、`ValueError` が発生する。このプラグインは unpickle を行わないので、`weights_only` は無視される。
 
 ## ローカルのパスのみ
 

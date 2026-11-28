@@ -6,7 +6,7 @@
 
 The `Trainer` first writes its usual files, including its own rotation of old checkpoints. Then Jabara turns every `*.safetensors` file and `optimizer.pt` of the new checkpoint directory into a `.jbr` archive and verifies each archive. It deletes the originals only after all archives are written. If one archive fails, the checkpoint stays uncompressed. An error such as `LossyNotAllowedError` propagates out of `Trainer.train`.
 
-An interrupted save leaves each file in one of three forms: the original alone, the original beside an archive, or the archive alone. A hard crash can also leave a `*.tmp` file. A resume with Jabara attached reads all of these (see {doc}`../how-to/hugging-face-trainer`).
+An interrupted save leaves each file in one of three forms: the original alone, the original beside an archive, or the archive alone. A resume with Jabara attached loads each file from any of these forms: the original where there is one, the archive otherwise. A hard crash can also leave a `*.tmp` file. A resume does not read it, and you can delete it (see {doc}`../how-to/hugging-face-trainer`).
 
 ## What `threads` sets
 
