@@ -25,7 +25,15 @@ uv run python scripts/vision/compare/run_vision_compare.py config/vision/compare
 
 ## train/run_vision_train.py
 
-`torchvision.models.resnet18(weights=None, num_classes=10)` を FP32 で学習する。オプティマイザは `torch.optim.SGD`（モーメンタムは `momentum`、全パラメータに L2 の `weight_decay`）、学習率は公式の ImageNet 例と同じ `StepLR` で、`lr_step_size` ステップごとに `lr_gamma` 倍する（1 回の実行は数百ステップなので、エポックの代わりにステップを使う）。損失はクロスエントロピーである。データ拡張、検証、勾配クリッピングはない。モデルへの変更は一つだけで、`AdaptiveAvgPool2d((1, 1))` を `AvgPool2d(1)` にしている。32×32 の入力では layer 4 の出力が 1×1 になるので、どちらも恒等写像であり、`state_dict` も出力も変わらない（テストが出力をビット単位で比べる）。PyTorch は決定的アルゴリズムを有効にすると、CUDA 上の `AdaptiveAvgPool2d` の逆伝播を拒否する。
+`torchvision.models.resnet18(weights=None, num_classes=10)` を FP32 で学習する。オプティマイザは `torch.optim.SGD`（モーメンタムは `momentum`、全パラメータに L2 の `weight_decay`）、学習率は一定の `lr` である。スケジュールはないので、チェックポイント間のすべての差分を同じ条件で測れる。言語モデルの実行も一定の学習率を使う。論文用の設定は `lr` 0.01、モーメンタム 0.9、バッチサイズ 128 である。この構成で通常の初期値とされる 0.1 は、ここには合わない。モデルは ImageNet 用の stem を持ち、実行にウォームアップがないためである。論文用の設定で CPU 上の確認（300 ステップ、seed 0、`--device=cpu`）を 3 つの学習率で行い、ステップ 91〜100、191〜200、281〜300 の平均損失は次のとおりだった（初期化時の損失は 2.30、すなわち ln 10）。
+
+| `lr` | ステップ 91-100 | ステップ 191-200 | ステップ 281-300 | 最大の損失 |
+|---|---|---|---|---|
+| 0.01 | 1.61 | 1.37 | 1.27 | 2.53 |
+| 0.05 | 1.89 | 1.97 | 1.58 | 3.30 |
+| 0.1 | 2.36 | 1.83 | 1.69 | 11.91 |
+
+0.01 では、設定したステップ数の間、損失はスパイクなく下がる。`train.json` は全ステップの学習率を `learning_rate` に記録する。損失はクロスエントロピーである。データ拡張、検証、勾配クリッピングはない。モデルへの変更は一つだけで、`AdaptiveAvgPool2d((1, 1))` を `AvgPool2d(1)` にしている。32×32 の入力では layer 4 の出力が 1×1 になるので、どちらも恒等写像であり、`state_dict` も出力も変わらない（テストが出力をビット単位で比べる）。PyTorch は決定的アルゴリズムを有効にすると、CUDA 上の `AdaptiveAvgPool2d` の逆伝播を拒否する。
 
 `saves` 個の等間隔のステップで `<out_dir>/step-NNNNNN/model.safetensors` と `<out_dir>/step-NNNNNN/optimizer.pt` を LLM 段階と同じコードで書き、最後に `<out_dir>/train.json` を書く。`jabara compress <out_dir>/step-NNNNNN` や `jabara bench` は、これを他のチェックポイントと同じように読む。
 

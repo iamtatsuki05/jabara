@@ -44,6 +44,7 @@ LOSSLESS = ["bytegroup-zstd/1", "raw/1", "zipnn/1", "zstd/1"]
 # head's weight and bias), and the BatchNorm buffers running_mean, running_var, and num_batches_tracked.
 PARAMETER_TENSORS = 62
 BN_LAYERS = 20
+PAPER_LR = 0.01
 STATE_TENSORS = PARAMETER_TENSORS + 3 * BN_LAYERS
 TENSORS = STATE_TENSORS + PARAMETER_TENSORS  # the model's state_dict and one momentum buffer per parameter
 
@@ -105,7 +106,7 @@ def test_the_paper_config_pins_cifar10_and_the_gpu_switches() -> None:
     assert cfg.data.url == "https://www.cs.toronto.edu/~kriz/cifar-10-python.tar.gz"
     assert cfg.data.sha256 == "6d958be074577803d12ecdefd02955f39262c83c16fe9348329d7fe0b5c001ce"
     assert (cfg.steps, cfg.saves, cfg.save_steps) == (300, 3, [100, 200, 300])
-    assert (cfg.momentum, cfg.lr_step_size) == (0.9, 100)
+    assert (cfg.momentum, cfg.lr) == (0.9, PAPER_LR)
 
 
 def test_the_config_refuses_a_run_that_cannot_save_evenly_or_draw_its_batch(tmp_path: Path) -> None:
@@ -119,7 +120,7 @@ def test_train_writes_a_complete_result(trained: VisionTrainResult) -> None:
     cfg = trained.config
     assert read_result(cfg.out_dir / "train.json", VisionTrainResult) == trained
     assert len(trained.loss) == 6 and all(math.isfinite(x) for x in trained.loss)
-    assert trained.learning_rate == pytest.approx([0.05] * 4 + [0.005] * 2)
+    assert trained.learning_rate == [trained.config.lr] * trained.config.steps == [0.05] * 6
     assert [c.step for c in trained.checkpoints] == [2, 4, 6]
     assert trained.environment.device == "cpu" and trained.expected_bit_reproducible
     assert trained.cudnn_conv_fp32_precision is None
@@ -179,9 +180,11 @@ def test_checkpoint_tensors_have_the_documented_roles(trained: VisionTrainResult
             assert all(r.meta.dtype == "float32" for r in momentum)
 
 
-def test_the_optimizer_file_holds_sgd_momentum_buffers_and_the_schedule_position(trained: VisionTrainResult) -> None:
+def test_the_optimizer_file_holds_sgd_momentum_buffers_and_the_constant_learning_rate(
+    trained: VisionTrainResult,
+) -> None:
     cfg = trained.config
-    for c, lr in zip(trained.checkpoints, [0.05, 0.005, 0.005]):
+    for c in trained.checkpoints:
         saved = torch.load(checkpoint_dir(cfg.out_dir, c.step) / OPTIMIZER_FILE, weights_only=True)
         assert list(saved) == ["sgd"]
         assert set(saved["sgd"]["state"]) == set(range(PARAMETER_TENSORS))
@@ -192,7 +195,7 @@ def test_the_optimizer_file_holds_sgd_momentum_buffers_and_the_schedule_position
             1e-4,
             list(range(PARAMETER_TENSORS)),
         )
-        assert group["lr"] == pytest.approx(lr)
+        assert group["lr"] == cfg.lr
 
 
 def test_checkpoints_reload_into_the_model_and_the_optimizer(trained: VisionTrainResult) -> None:

@@ -73,11 +73,9 @@ class VisionTrainConfig(Frozen):
     device: Device = Field(description="Device that runs the training.")
     seed: int = Field(description="Seed of the weight initialisation, of the synthetic images, and of the batches.")
     batch_size: PositiveInt = Field(description="Images per step, drawn without repeats from the data.")
-    lr: PositiveFloat = Field(description="Learning rate of the first lr_step_size steps.")
+    lr: PositiveFloat = Field(description="Learning rate of every step: there is no schedule.")
     momentum: NonNegativeFloat = Field(description="SGD momentum.")
     weight_decay: NonNegativeFloat = Field(description="L2 weight decay of every parameter, BatchNorm's included.")
-    lr_step_size: PositiveInt = Field(description="The learning rate is multiplied by lr_gamma every this many steps.")
-    lr_gamma: PositiveFloat = Field(description="Factor of the step learning-rate schedule.")
     out_dir: Path = Field(description="Directory of the checkpoints and train.json.")
 
     @model_validator(mode="after")
@@ -106,7 +104,7 @@ class DataRecord(Frozen):
 
 class VisionTrainResult(RunResult):
     """`loss[i]` is the mean cross-entropy of the batch of step `i + 1`, before that step's update, and
-    `learning_rate[i]` the learning rate that step used. `parameters` counts parameter elements.
+    `learning_rate[i]` the learning rate that step used (the config's `lr` at every step). `parameters` counts parameter elements.
     `cudnn_conv_fp32_precision` is the setting `torch.backends.cudnn.conv.fp32_precision` had during the run (`None`
     off CUDA, where it has no effect). `expected_bit_reproducible` is
     `jabara_experiments.llm.train.expected_bit_reproducible(environment)`."""
@@ -249,7 +247,6 @@ def run_vision_train(cfg: VisionTrainConfig) -> VisionTrainResult:
     if dtypes != {torch.float32}:
         raise RuntimeError(f"expected FP32 floating-point state, got {sorted(map(str, dtypes))}")
     opt = torch.optim.SGD(model.parameters(), lr=cfg.lr, momentum=cfg.momentum, weight_decay=cfg.weight_decay)
-    schedule = torch.optim.lr_scheduler.StepLR(opt, step_size=cfg.lr_step_size, gamma=cfg.lr_gamma)
     losses: list[float] = []
     rates: list[float] = []
     checkpoints: list[Checkpoint] = []
@@ -260,7 +257,6 @@ def run_vision_train(cfg: VisionTrainConfig) -> VisionTrainResult:
         rates.append(opt.param_groups[0]["lr"])
         opt.step()
         opt.zero_grad(set_to_none=True)
-        schedule.step()
         losses.append(float(loss.item()))
         if step == 1 or step % 10 == 0:
             logger.info("sgd step %d loss %.4f lr %g", step, losses[-1], rates[-1])

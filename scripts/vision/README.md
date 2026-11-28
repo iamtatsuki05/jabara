@@ -25,7 +25,15 @@ The compare stage needs the `zstd` command line tool on `PATH`, as described in 
 
 ## train/run_vision_train.py
 
-It trains `torchvision.models.resnet18(weights=None, num_classes=10)` in FP32 with `torch.optim.SGD` (momentum `momentum`, L2 `weight_decay` on every parameter) and `StepLR` as the official ImageNet example does: the learning rate is multiplied by `lr_gamma` every `lr_step_size` steps (steps stand in for epochs, since a run has a few hundred of them). The loss is cross-entropy. There is no augmentation, no validation, and no gradient clipping. One change to the model: `AdaptiveAvgPool2d((1, 1))` is `AvgPool2d(1)`. On 32 by 32 inputs, layer 4 outputs a 1 by 1 map, so both are the identity and the `state_dict` and every output are the same (a test compares the outputs bit for bit). PyTorch refuses the backward pass of `AdaptiveAvgPool2d` on CUDA once deterministic algorithms are on.
+It trains `torchvision.models.resnet18(weights=None, num_classes=10)` in FP32 with `torch.optim.SGD` (momentum `momentum`, L2 `weight_decay` on every parameter) at a constant learning rate `lr`. There is no schedule, so every delta between checkpoints is measured under the same conditions, as in the language-model runs, which also use a constant rate. The paper config uses `lr` 0.01, momentum 0.9, and batch size 128. 0.1, the usual first rate for this setup, is a poor fit here: the model has the ImageNet stem and the run has no warmup. A CPU check with the paper config (300 steps, seed 0, `--device=cpu`) at three rates gave these mean losses over steps 91 to 100, 191 to 200, and 281 to 300 (the loss at initialisation is 2.30, ln 10):
+
+| `lr` | steps 91-100 | steps 191-200 | steps 281-300 | largest loss |
+|---|---|---|---|---|
+| 0.01 | 1.61 | 1.37 | 1.27 | 2.53 |
+| 0.05 | 1.89 | 1.97 | 1.58 | 3.30 |
+| 0.1 | 2.36 | 1.83 | 1.69 | 11.91 |
+
+With 0.01 the loss falls over the configured steps without a spike. `train.json` records the rate of every step in `learning_rate`. The loss is cross-entropy. There is no augmentation, no validation, and no gradient clipping. One change to the model: `AdaptiveAvgPool2d((1, 1))` is `AvgPool2d(1)`. On 32 by 32 inputs, layer 4 outputs a 1 by 1 map, so both are the identity and the `state_dict` and every output are the same (a test compares the outputs bit for bit). PyTorch refuses the backward pass of `AdaptiveAvgPool2d` on CUDA once deterministic algorithms are on.
 
 At `saves` evenly spaced steps it writes `<out_dir>/step-NNNNNN/model.safetensors` and `<out_dir>/step-NNNNNN/optimizer.pt` with the code of the LLM stage, then `<out_dir>/train.json` at the end. `jabara compress <out_dir>/step-NNNNNN` and `jabara bench` read them like any other checkpoint.
 
