@@ -78,7 +78,7 @@ class ByteGroupLzma(Codec):
 weights = np.random.default_rng(0).standard_normal((64, 64)).astype("&lt;f4")
 record = TensorRecord(TensorMeta(name="w", dtype="float32", shape=weights.shape), weights)
 with tempfile.TemporaryDirectory() as tmp:
-    path = Path(tmp) / "checkpoint.jabara"
+    path = Path(tmp) / "checkpoint.jbr"
     write_archive(path, [record], assign=UniformAssigner(CodecChoice(codec_id=ByteGroupLzma.id)))
     with Archive.open(path) as archive:
         assert archive.read("w") == weights.tobytes()</code></pre>
@@ -111,7 +111,7 @@ arrays = {
 }
 records = [TensorRecord(TensorMeta(name=r, dtype="float32", shape=a.shape, role=r), a) for r, a in arrays.items()]
 with tempfile.TemporaryDirectory() as tmp:
-    path = Path(tmp) / "checkpoint.jabara"
+    path = Path(tmp) / "checkpoint.jbr"
     write_archive(path, records, assign=MomentsLossy(), allow_lossy=True)
     with Archive.open(path) as archive:
         assert archive.read("weight") == arrays["weight"].tobytes()
@@ -155,7 +155,7 @@ for name, leaf in leaves:
     meta = TensorMeta(name=name, dtype=str(array.dtype), shape=array.shape, role=schema.role(tuple(name.split("/"))))
     records.append(TensorRecord(meta, array))
 with tempfile.TemporaryDirectory() as tmp:
-    path = Path(tmp) / "checkpoint.jabara"
+    path = Path(tmp) / "checkpoint.jbr"
     write_archive(path, records, skeleton=skeleton)
     with Archive.open(path) as archive:
         roles = {name: archive.meta(name).role for name in archive.names()}

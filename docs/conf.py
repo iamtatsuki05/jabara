@@ -36,9 +36,11 @@ autodoc_default_options = {
 # Each page's {testcode} blocks run in a fresh temporary directory, so they can write files.
 doctest_global_setup = f"""
 import os
+import sys
 import tempfile
 
 SNIPPETS = {str(DOCS / "_snippets")!r}
+sys.path.insert(0, SNIPPETS)
 _docs_cwd = os.getcwd()
 _docs_tmp = tempfile.TemporaryDirectory(prefix="jabara-docs-")
 os.chdir(_docs_tmp.name)

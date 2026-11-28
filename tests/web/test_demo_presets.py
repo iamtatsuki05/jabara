@@ -37,7 +37,7 @@ def tensors(path: Path) -> dict[str, tuple[str, tuple[int, ...], str, np.ndarray
 def test_manifest_matches_the_files(manifest: dict[str, Any]) -> None:
     entries = manifest["presets"]
     assert len(entries) == 2
-    assert {p.name for p in PRESETS.glob("*.jabara")} == {e["file"] for e in entries}
+    assert {p.name for p in PRESETS.glob("*.jbr")} == {e["file"] for e in entries}
     for entry in entries:
         data = (PRESETS / entry["file"]).read_bytes()
         assert entry["bytes"] == len(data) <= MAX_PRESET_BYTES
