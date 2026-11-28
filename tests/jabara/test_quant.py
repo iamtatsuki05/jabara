@@ -258,10 +258,30 @@ def test_non_finite_input_raises(tmp_path: Path, codec_id: str, bad: float, dtyp
         get_codec(codec_id).encode(memoryview(float_bytes(dtype, [1.0, bad, 2.0])), meta)
 
 
+@pytest.mark.parametrize("codec_id", CODECS)
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("mirror", [1.0, -1.0])
+def test_error_is_finite_at_the_extremes(tmp_path: Path, codec_id: str, dtype: str, mirror: float) -> None:
+    # The writer refuses a tensor whose max_abs_err is not finite, so finite input must give a finite error. Both
+    # signs at the largest magnitude, except for float64 linear, where the far end is 2**969: max - 2**969 still
+    # rounds to the largest float64, and 2**970 would overflow (see test_linear_range_overflow_raises).
+    huge, tiny = HUGE[dtype], TINY[dtype]
+    far = 2.0**969 if (codec_id, dtype) == ("quant8-linear/1", "float64") else huge
+    values = [-far, -far / 3, -tiny, -0.0, 0.0, tiny, 1.0, huge / 3, huge]
+    raw = float_bytes(dtype, [mirror * v for v in values])
+    out, recorded = roundtrip(tmp_path, codec_id, dtype, raw)
+    x, x_hat = widen(raw, dtype), widen(out, dtype)
+    err = np.abs(x - x_hat)
+    assert recorded is not None and math.isfinite(recorded) and recorded == err.max()
+    assert (err <= bound(codec_id, dtype, x)).all()
+
+
 def test_linear_range_overflow_raises() -> None:
     meta = TensorMeta(name="t", dtype="float64", shape=(2,))
     with pytest.raises(NonFiniteError):
         get_codec("quant8-linear/1").encode(memoryview(float_bytes("float64", [-1.7e308, 1.7e308])), meta)
+    with pytest.raises(NonFiniteError):  # the largest float64 plus 2**970 rounds up past it
+        get_codec("quant8-linear/1").encode(memoryview(float_bytes("float64", [-(2.0**970), HUGE["float64"]])), meta)
 
 
 @pytest.mark.parametrize("codec_id", CODECS)
