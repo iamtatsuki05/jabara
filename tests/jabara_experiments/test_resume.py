@@ -85,6 +85,8 @@ def test_each_jabara_run_resumed_from_its_own_archives(resumed: tuple[ResumeResu
     ]
     lightning = {c.arm: c.path for c in result.lightning.checkpoints}
     assert restored == [*expected, lightning["jabara"]]
+    # Each run's own record of what it read agrees with the spy.
+    assert [p for fw in (result.hf, result.lightning) for r in fw.runs for p in r.read_archives] == restored
     assert lightning["original"].read_bytes()[:2] == b"PK"  # torch.save's zip file
     assert "weight" in {a.role for a in result.lightning.checkpoints[1].archives}
 
@@ -170,6 +172,30 @@ def test_failures_finds_a_wrong_batch_an_original_file_and_a_swapped_codec(
         "codecs ['quant8-log/1']" in b
         for b in failures(result.model_copy(update={"hf": hf.model_copy(update={"checkpoints": swapped})}))
     )
+
+
+def test_each_run_name_matches_what_its_resume_read(
+    train_config: TrainConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the `original_b` and `jabara` resumes swapped, each run's name no longer matches the files it read, and
+    the stage fails for both frameworks."""
+    plan = resume._resume_plan
+
+    def swapped(arms: list[str]) -> list[tuple[str, str]]:
+        named = {name: arm for name, arm in plan(arms)}
+        named["original_b"], named["jabara"] = named["jabara"], named["original_b"]
+        return list(named.items())
+
+    monkeypatch.setattr(resume, "_resume_plan", swapped)
+    with pytest.raises(RuntimeError, match="resume failed") as raised:
+        run_resume(resume_config(run_train(train_config), tmp_path, resume_steps=2))
+    message = str(raised.value)
+    for fw in ("hf", "lightning"):
+        assert f"{fw} original_b: resumed from checkpoint jabara" in message
+        assert f"{fw} jabara: resumed from checkpoint original" in message
+    failed = read_result(tmp_path / "resume.failed.json", ResumeResult)
+    assert failed.hf.run("jabara").read_archives == [] and failed.lightning.run("jabara").read_archives == []
+    assert [p.name for p in failed.hf.run("original_b").read_archives] == ["model.safetensors.jbr", "optimizer.pt.jbr"]
 
 
 def inject_losses(

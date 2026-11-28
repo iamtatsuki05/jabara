@@ -97,11 +97,14 @@ class ResumedRun(Frozen):
     SHA-256 of that step's `input_ids`. A NaN or infinite loss is kept, written as the JSON constants `NaN`,
     `Infinity`, or `-Infinity` (as Python's `json` writes them) and read back as the same value. `loaded_state_sha256` is `frameworks.state_sha256` of the model and
     optimizer when training began, after the checkpoint was loaded. `optimizer_max_abs_err` is, per role, the largest
-    absolute difference between the optimizer state this run loaded and the one `original_a` loaded."""
+    absolute difference between the optimizer state this run loaded and the one `original_a` loaded. `read_archives`
+    lists, in call order, every archive the Jabara loaders read during this run's resume (`frameworks.archive_reads`),
+    and is empty for a resume that read the original files."""
 
     name: str
     checkpoint: str
     jabara: bool
+    read_archives: list[Path]
     loaded_state_sha256: str
     optimizer_max_abs_err: dict[str, float]
     batch_sha256: list[str]
@@ -253,6 +256,14 @@ def _archives(path: Path) -> list[RoleArchive]:
     return out
 
 
+def _archive_paths(checkpoint: SavedCheckpoint) -> list[Path]:
+    """The archives of a Jabara checkpoint: the `.jbr` files of a `Trainer` checkpoint directory, or the Lightning
+    checkpoint file itself."""
+    if checkpoint.path.name in {f.name for f in checkpoint.files}:
+        return [checkpoint.path]
+    return sorted(checkpoint.path / f.name for f in checkpoint.files if f.name.endswith(SUFFIX))
+
+
 def _saved(arm: str, path: Path) -> SavedCheckpoint:
     archives = [] if arm == "original" else _archives(path)
     return SavedCheckpoint(arm=arm, path=path, files=_files(path), archives=archives)
@@ -277,7 +288,13 @@ def optimizer_errors(state: object, reference: object) -> dict[str, float]:
 
 
 def _resumed(
-    name: str, arm: str, loaded: Loaded, reference: Loaded | None, batches: list[str], loss: list[float]
+    name: str,
+    arm: str,
+    read: list[Path],
+    loaded: Loaded,
+    reference: Loaded | None,
+    batches: list[str],
+    loss: list[float],
 ) -> ResumedRun:
     if loaded.sha256 is None:
         raise RuntimeError(f"{name}: training never began")
@@ -285,6 +302,7 @@ def _resumed(
         name=name,
         checkpoint=arm,
         jabara=arm != "original",
+        read_archives=read,
         loaded_state_sha256=loaded.sha256,
         optimizer_max_abs_err=optimizer_errors(loaded.optimizer, (reference or loaded).optimizer),
         batch_sha256=batches,
@@ -297,12 +315,17 @@ def _resume_plan(arms: list[str]) -> list[tuple[str, str]]:
     return [("original_a", "original"), ("original_b", "original")] + [(a, a) for a in arms if a != "original"]
 
 
+def checkpoint_of(run: str) -> str:
+    """The checkpoint arm a run's name says it resumes from."""
+    return "original" if run in ("original_a", "original_b") else run
+
+
 def run_hf(cfg: ResumeConfig, train: TrainResult, tokens: torch.Tensor) -> FrameworkResume:
     import transformers
 
     from jabara.assign import CodecChoice, RoleAssigner
     from jabara.hf import attach, detach
-    from jabara_experiments.llm.frameworks import HFRun, free_memory
+    from jabara_experiments.llm.frameworks import HFRun, archive_reads, free_memory
 
     t, root = train.config, cfg.out_dir / "hf"
     end = cfg.from_step + cfg.resume_steps
@@ -339,8 +362,10 @@ def run_hf(cfg: ResumeConfig, train: TrainResult, tokens: torch.Tensor) -> Frame
         run = HFRun(t, tokens, end, root / "runs" / name.replace("/", "_"))
         if arm != "original":
             attach(run.trainer, threads=cfg.threads)
-        run.trainer.train(resume_from_checkpoint=str(paths[arm]))
-        runs.append(_resumed(name, arm, run.loaded, reference, run.batches.sha256, run.loss(after=cfg.from_step)))
+        with archive_reads() as read:
+            run.trainer.train(resume_from_checkpoint=str(paths[arm]))
+        loss = run.loss(after=cfg.from_step)
+        runs.append(_resumed(name, arm, read, run.loaded, reference, run.batches.sha256, loss))
         reference = reference or run.loaded
         logger.info("hf: resumed %s", name)
         del run
@@ -361,7 +386,13 @@ def run_lightning(cfg: ResumeConfig, train: TrainResult, tokens: torch.Tensor) -
     import lightning as L
 
     from jabara.lightning import JabaraCheckpointIO
-    from jabara_experiments.llm.frameworks import LightningRun, free_memory, lightning_batches, lightning_trainer
+    from jabara_experiments.llm.frameworks import (
+        LightningRun,
+        archive_reads,
+        free_memory,
+        lightning_batches,
+        lightning_trainer,
+    )
 
     t, root = train.config, cfg.out_dir / "lightning"
     end = cfg.from_step + cfg.resume_steps
@@ -384,8 +415,9 @@ def run_lightning(cfg: ResumeConfig, train: TrainResult, tokens: torch.Tensor) -
         free_memory()
         module = LightningRun(t, tokens)
         plugins = [JabaraCheckpointIO(threads=cfg.threads)] if arm != "original" else None
-        lightning_trainer(t, end, plugins).fit(module, lightning_batches(end), ckpt_path=str(paths[arm]))
-        runs.append(_resumed(name, arm, module.loaded, reference, module.batches.sha256, module.loss))
+        with archive_reads() as read:
+            lightning_trainer(t, end, plugins).fit(module, lightning_batches(end), ckpt_path=str(paths[arm]))
+        runs.append(_resumed(name, arm, read, module.loaded, reference, module.batches.sha256, module.loss))
         reference = reference or module.loaded
         logger.info("lightning: resumed %s", name)
         del module
@@ -408,13 +440,16 @@ def failures(result: ResumeResult) -> list[str]:
     stage's batch of that step, a run with the wrong number of steps, a lossless run that loaded a state other than
     the one saved, a lossy run that loaded exactly the saved state, a Jabara checkpoint that holds an original file or
     a codec other than the one configured, a configured role with no tensor, or a checkpoint file that changed after
-    it was saved. A lossy run may diverge: its `diffs` entry records where."""
+    it was saved, or a run whose name names another checkpoint than the one it resumed from or whose loaders read
+    other archives than that checkpoint's (none for `original`). A lossy run may diverge: its `diffs` entry records
+    where."""
     cfg = result.config
     end = cfg.from_step + cfg.resume_steps
     pinned = result.pinned_batch_sha256
     bad = _not_finite("train_stage", result.train.loss[:end], 1)
     for fw in (result.hf, result.lightning):
         name = fw.framework
+        checkpoints = {c.arm: c for c in fw.checkpoints}
         bad += _not_finite(f"{name} before the checkpoint", fw.loss_before, 1)
         if fw.batch_sha256_before != pinned[: cfg.from_step]:
             bad.append(f"{name}: the steps before the checkpoint trained on other batches")
@@ -424,6 +459,13 @@ def failures(result: ResumeResult) -> list[str]:
             exact = run.name in EXACT
             if exact:
                 bad += _not_finite(f"{name} {run.name}", run.loss, cfg.from_step + 1)
+            arm = checkpoint_of(run.name)
+            archives = _archive_paths(checkpoints[arm]) if arm in checkpoints and arm != "original" else []
+            if (run.checkpoint, run.jabara, sorted(run.read_archives)) != (arm, arm != "original", archives):
+                bad.append(
+                    f"{name} {run.name}: resumed from checkpoint {run.checkpoint} and read the archives "
+                    f"{[str(p) for p in run.read_archives]}; its name says checkpoint {arm}, archives {archives}"
+                )
             if exact != (run.loaded_state_sha256 == fw.saved_state_sha256):
                 bad.append(f"{name} {run.name}: loaded state {'differs from' if exact else 'equals'} the saved one")
         for ckpt in fw.checkpoints:

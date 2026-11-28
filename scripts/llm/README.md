@@ -211,7 +211,9 @@ files, so their difference is the device's run-to-run floor. `resume.json` holds
   sizes, and the largest error the archive recorded.
 - `runs`: per resumed run, `loss` (the loss each resumed step logged, steps `from_step + 1` onwards, as `train.json`
   defines it; a NaN or infinite loss is kept and written as the JSON constant `NaN`, `Infinity`, or `-Infinity`,
-  which Python's `json` reads back), `batch_sha256`, `loaded_state_sha256` (the state when training began, after the load), and
+  which Python's `json` reads back), `batch_sha256`, `read_archives` (every archive the Jabara loaders read during the
+  resume, recorded by the stage; empty for a resume from the original files), `loaded_state_sha256` (the state when
+  training began, after the load), and
   `optimizer_max_abs_err` (per role, the largest absolute difference between the optimizer state it loaded and the
   one `original_a` loaded).
 - `diffs`: every run against `original_a` (`max_abs`, the largest absolute loss difference over the resumed steps;
@@ -233,7 +235,9 @@ The stage fails, writing `resume.failed.json` instead of `resume.json`, when a l
 its `diffs` entry says where), when a step trained on another batch, a run
 has the wrong number of steps, a lossless run loaded a state other than the one saved, a lossy run loaded exactly
 the saved state, a Jabara checkpoint holds an original `model.safetensors` or `optimizer.pt` or another codec than
-its arm says, a role in `lossy_roles` has no tensor, or a checkpoint file changed after its save. The checkpoints
+its arm says, a role in `lossy_roles` has no tensor, a checkpoint file changed after its save, or a run's name does not match what
+it read (`original_a` and `original_b` must read no archive, every other run exactly the archives of the checkpoint
+of its name). The checkpoints
 stay under `<out_dir>/hf/checkpoints` and `<out_dir>/lightning/checkpoints`. The run is skipped when `resume.json`
 records the same `run_key` (config, environment, and the SHA-256 of `train.json`); otherwise `resume.json`,
 `resume.failed.json`, and both directories are deleted first. On the CPU every lossless difference is 0.0, and the

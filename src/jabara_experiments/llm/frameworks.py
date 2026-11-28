@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import gc
 import hashlib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -86,6 +87,31 @@ class BatchLog:
     def _record(self, module: torch.nn.Module, args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
         if module.training:
             self.sha256.append(batch_sha256(kwargs["input_ids"]))
+
+
+@contextmanager
+def archive_reads() -> Iterator[list[Path]]:
+    """Every archive the Jabara loaders read while the block runs, in call order: each archive `jabara.hf` restores
+    for a `Trainer` and each checkpoint `JabaraCheckpointIO` loads. A load of the original files adds nothing."""
+    import jabara.hf
+    import jabara.lightning
+
+    paths: list[Path] = []
+    hf_restore, lightning_load = jabara.hf.decompress_file, jabara.lightning.load_state
+
+    def restore(path: Any, **kwargs: Any) -> Any:
+        paths.append(Path(path))
+        return hf_restore(path, **kwargs)
+
+    def load(path: Any, **kwargs: Any) -> Any:
+        paths.append(Path(path))
+        return lightning_load(path, **kwargs)
+
+    jabara.hf.decompress_file, jabara.lightning.load_state = restore, load
+    try:
+        yield paths
+    finally:
+        jabara.hf.decompress_file, jabara.lightning.load_state = hf_restore, lightning_load
 
 
 def free_memory() -> None:

@@ -200,7 +200,8 @@ uv run python scripts/llm/resume/run_resume.py config/llm/resume/run_resume/smol
   アーカイブが記録した最大誤差。
 - `runs`: 再開した実行ごとの `loss`（ステップ `from_step + 1` 以降に記録した損失。定義は `train.json` と同じ。NaN や
   無限大の損失もそのまま残し、JSON の定数 `NaN`、`Infinity`、`-Infinity` として書く。Python の `json` はこれを読み戻せる）、
-  `batch_sha256`、`loaded_state_sha256`（読み込み後、学習開始時の状態）、`optimizer_max_abs_err`（読み込んだオプティマイザの
+  `batch_sha256`、`read_archives`（再開中に Jabara の読み込み処理が読んだすべてのアーカイブを段階自身が記録したもの。元の
+  ファイルからの再開では空）、`loaded_state_sha256`（読み込み後、学習開始時の状態）、`optimizer_max_abs_err`（読み込んだオプティマイザの
   状態と `original_a` が読み込んだ状態との、ロールごとの最大絶対差）。
 - `diffs`: 各実行と `original_a` の比較（`max_abs` は再開後の各ステップの損失の差の絶対値の最大、`final_abs` は最後の
   ステップでの差、`identical_steps` は損失が一致したステップ数）。最後に、`loss_before` と `original_a` の損失をつないだものと
@@ -219,7 +220,8 @@ uv run python scripts/llm/resume/run_resume.py config/llm/resume/run_resume/smol
 `diffs` が記録する）、あるステップが別のバッチで学習した、
 実行のステップ数が違う、可逆の実行が保存した状態と異なる状態を読み込んだ、非可逆の実行が保存した状態をそのまま読み込んだ、
 Jabara のチェックポイントに元の `model.safetensors` や `optimizer.pt` が残っているかアームと異なるコーデックが入っている、
-`lossy_roles` のロールにテンソルがない、保存後にチェックポイントのファイルが変わった。チェックポイントは
+`lossy_roles` のロールにテンソルがない、保存後にチェックポイントのファイルが変わった、実行の名前が読んだものと合わない
+（`original_a` と `original_b` はアーカイブを読まず、他の実行は自分の名前のチェックポイントのアーカイブだけを読む）。チェックポイントは
 `<out_dir>/hf/checkpoints` と `<out_dir>/lightning/checkpoints` に残る。`resume.json` が同じ `run_key`（設定、環境、
 `train.json` の SHA-256）を記録していれば実行を省略し、そうでなければ先に `resume.json`、`resume.failed.json`、
 両ディレクトリを削除する。CPU では可逆の差はすべて 0.0 になり、テストがそれを確かめる。
