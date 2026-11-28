@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import time
 import tracemalloc
 from pathlib import Path
@@ -11,7 +12,7 @@ import pytest
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, RoleAssigner, UniformAssigner
 from jabara.bench import BenchReport, candidates_for, compare
 from jabara.codecs import Codec, get_codec, register_codec
-from jabara.errors import MissingBaseError
+from jabara.errors import MissingBaseError, MissingDependencyError
 from jabara.types import TensorMeta, TensorRecord, as_memoryview
 from tests.jabara.conftest import make_record
 
@@ -242,3 +243,13 @@ def test_data_length_must_match_the_metadata() -> None:
     meta = TensorMeta(name="b", dtype="float32", shape=(1000,), role="weight")
     with pytest.raises(ValueError, match="tensor 'b': got 40 bytes, expected 4000"):
         compare([TensorRecord(meta, bytes(40))], {"raw": uniform("raw/1")})
+
+
+def test_default_candidates_skip_a_codec_whose_package_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "zipnn", None)  # makes `import zipnn` raise ImportError
+    with pytest.warns(UserWarning, match=r"skipped zipnn/1: .*jabara\[zipnn\]"):
+        cands = candidates_for()
+    assert "zipnn/1" not in cands and {"raw/1", "zstd/1", "bytegroup-zstd/1"} <= set(cands)
+    compare(one_chunk(), {i: cands[i] for i in ("raw/1", "zstd/1")})
+    with pytest.raises(MissingDependencyError, match="zipnn"):
+        compare(one_chunk(), candidates_for(["zipnn/1"]))

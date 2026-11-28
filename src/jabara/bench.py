@@ -23,6 +23,7 @@ from __future__ import annotations
 import os
 import platform
 import time
+import warnings
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -46,10 +47,11 @@ from jabara.container import (
     is_reference,
     seal_chunks,
 )
-from jabara.errors import ChecksumError, MissingBaseError
-from jabara.types import TensorRecord, as_memoryview
+from jabara.errors import ChecksumError, MissingBaseError, MissingDependencyError
+from jabara.types import TensorMeta, TensorRecord, as_memoryview
 
 WARMUP_PASSES = 1
+_PROBE = TensorMeta(name="probe", dtype="float32", shape=(1,))
 
 
 class BenchEnvironment(BaseModel, frozen=True, extra="forbid"):
@@ -206,15 +208,26 @@ def _row(name: str, role: str, jobs: list[_Job], pool: ThreadPoolExecutor | None
 def candidates_for(names: Sequence[str] | None = None, *, with_base: bool = False) -> dict[str, Assigner]:
     """Candidates keyed by codec id, each applied to float tensors with `UniformAssigner`.
 
-    Without `names`, every registered lossless codec that needs no ref, plus the delta codecs if `with_base`.
-    Named codecs are used as given, lossy ones included. A delta codec stores a tensor the base lacks with
-    `bytegroup-zstd/1`.
+    Without `names`, every registered lossless codec that needs no ref, plus the delta codecs if `with_base`,
+    except a codec whose optional package is missing (its encode of one float32 value raises
+    `MissingDependencyError`): that one is skipped with a `UserWarning` naming it. Named codecs are used as given,
+    lossy ones included, and a missing package raises when `compare` runs them. A delta codec stores a tensor the
+    base lacks with `bytegroup-zstd/1`.
     """
-    chosen = (
-        names
-        if names is not None
-        else [i for i in codec_ids() if get_codec(i).lossless and (with_base or not get_codec(i).needs_ref)]
-    )
+    if names is not None:
+        chosen = list(names)
+    else:
+        chosen = []
+        for i in codec_ids():
+            codec = get_codec(i)
+            if not codec.lossless or (codec.needs_ref and not with_base):
+                continue
+            try:
+                codec.encode(memoryview(bytes(4)), _PROBE, memoryview(bytes(4)))
+            except MissingDependencyError as e:
+                warnings.warn(f"candidates_for skipped {i}: {e}", stacklevel=2)
+                continue
+            chosen.append(i)
     fallback = CodecChoice(codec_id="bytegroup-zstd/1")
     return {
         i: UniformAssigner(CodecChoice(codec_id=i, fallback=fallback if get_codec(i).needs_ref else None))
