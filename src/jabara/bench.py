@@ -1,18 +1,8 @@
 """Comparing codec assignments on the same tensors. See DESIGN.md, "Comparison".
 
-What a `BenchRow` number is, exactly (all runs are in memory; no file is read or written):
-
-- `encode_seconds_all`: every one of `repeats` wall-clock runs (`time.perf_counter`) of `Codec.encode` over every
-  chunk of every tensor of the role, in run order. It includes slicing the chunks and the base reference, and
-  dispatching chunks to the thread pool. It excludes the CRC-32 of the input, the check decode that measures a
-  lossy codec's error, file I/O, creating the pool, and building codecs. Garbage collection stays on.
-  `encode_seconds` is the smallest of them.
-- `decode_seconds_all` and `decode_seconds`: the same for `Codec.decode` plus the length and CRC-32 check that
-  `Archive.read` performs. They exclude joining the chunks and comparing them with the input.
-- `codecs`: each distinct codec id and full parameters (defaults filled in, as an archive index records them)
-  that coded the role's tensors, with the number of tensors it coded.
-- `stored_bytes`: the sum of chunk payload lengths from one untimed encode pass. It excludes the archive index
-  and magic, so it is smaller than the file `write_archive` would produce.
+Every run is in memory: no file is read or written. A row's seconds are the codec's own encode and decode over the
+chunks, not the cost of a real save or load; `BenchRow` says exactly what they cover and what a real save or load
+adds. End-to-end save and load times belong to the experiment harness, which measures them on real files.
 
 No memory number is reported: a `tracemalloc` peak counts mostly the payloads held, misses the memory native code
 allocates, and grows with `threads`, so it does not compare codecs.
@@ -94,17 +84,26 @@ class BenchEnvironment(BaseModel, frozen=True, extra="forbid"):
 class BenchRow(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="constants"):
     """One candidate on all tensors of one role.
 
-    `encode_seconds_all` holds each of `repeats` wall-clock runs (`time.perf_counter`) of `Codec.encode` over every
-    chunk of every tensor, on the container's thread pool, after `warmup_passes` untimed passes, and
-    `encode_seconds` is the smallest. `decode_seconds_all` and `decode_seconds` are the same for `Codec.decode` plus the length and CRC-32 check the reader does. When any
-    decode pass fails that check, `decode_error` holds the reader's message and both decode fields are `None`, so
-    a broken codec has no decode time to rank. Both
-    start from bytes in memory: neither includes file I/O, the CRC-32 of the input, the check decode that
-    computes a lossy codec's error, reading the base from disk, or joining and comparing the output.
-    Throughput is `raw_bytes / seconds`. `stored_bytes` is the sum of chunk payload lengths, without the
-    index. `bit_exact` compares the decoded bytes with the input; it is false when decoding failed. `fallback_tensors` counts the tensors for which the candidate chose a delta
-    codec but the base had no reference, so they were coded with the choice's `fallback`. `codecs` lists each
-    distinct codec id and full parameters that coded the tensors, with its tensor count.
+    `encode_seconds_all` holds each of `repeats` wall-clock runs (`time.perf_counter`), in run order, of
+    `Codec.encode` over every chunk of every tensor of the role on the container's thread pool, after
+    `warmup_passes` untimed passes; `encode_seconds` is the smallest. A run includes slicing the chunks and the
+    base reference and dispatching them to the pool, and nothing else. `decode_seconds_all` and `decode_seconds`
+    are the same for `Codec.decode` plus the length and CRC-32 check of each decoded chunk that `Archive.read`
+    also does. When any decode pass fails that check, `decode_error` holds the reader's message and both decode
+    fields are `None`, so a broken codec has no decode time to rank. Throughput is `raw_bytes / seconds`.
+
+    These seconds are the codec's share of a save or load, not its cost. A real save (`write_archive`) also
+    computes the CRC-32 of the input, decodes the whole base tensor first when `needs_base`, decodes every chunk
+    once more to check it when `check_decode`, and writes the file. A real load (`Archive.read`) also decodes the
+    whole base tensor first when `needs_base`, and reads the file. `needs_base` is true when a tensor of the row is
+    coded with a delta codec; `check_decode` is true when one is coded with a lossy codec, so it is `not lossless`.
+
+    `codecs` lists each distinct codec id and full parameters (defaults filled in, as an archive index records
+    them) that coded the role's tensors, with the number of tensors each coded. `stored_bytes` is the sum of chunk
+    payload lengths from one untimed encode pass, without the archive index and magic. `lossless` is the codecs'
+    own claim; `bit_exact` compares the decoded bytes with the input and is false when decoding failed.
+    `fallback_tensors` counts the tensors for which the candidate chose a delta codec but the base had no
+    reference, so they were coded with the choice's `fallback`.
     """
 
     candidate: str
@@ -118,6 +117,8 @@ class BenchRow(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="constan
     decode_seconds_all: list[float] | None
     decode_error: str | None
     lossless: bool
+    needs_base: bool
+    check_decode: bool
     bit_exact: bool
     max_abs_err: float | None
     fallback_tensors: int
@@ -135,6 +136,8 @@ class BenchRow(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="constan
             raise ValueError("decode_seconds must be the smallest of decode_seconds_all")
         if self.decode_error is not None and (self.bit_exact or self.max_abs_err is not None):
             raise ValueError("a row whose decode failed is not bit_exact and has no max_abs_err")
+        if self.check_decode == self.lossless:
+            raise ValueError("the writer runs a check decode exactly when a codec of the row is lossy")
         return self
 
 
@@ -271,6 +274,8 @@ def _row(name: str, role: str, jobs: list[_Job], pool: ThreadPoolExecutor | None
         decode_seconds_all=decode_times,
         decode_error=decode_error,
         lossless=all(j.codec.lossless for j in jobs),
+        needs_base=any(j.codec.needs_ref for j in jobs),
+        check_decode=not all(j.codec.lossless for j in jobs),
         bit_exact=exact,
         max_abs_err=max_err,
         fallback_tensors=sum(j.fell_back for j in jobs),

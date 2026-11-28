@@ -291,3 +291,21 @@ def test_rows_and_environment_record_what_reproduces_them() -> None:
     assert env.machine == platform.machine() and env.cpu_model
     assert set(env.optional_packages) >= {"zipnn", "torch"}
     assert env.optional_packages["zipnn"] == version("zipnn")
+
+
+def test_rows_say_what_a_real_save_or_load_adds() -> None:
+    # The seconds are the codec's alone. A reader of a delta row must know the load first decodes the base tensor,
+    # and a reader of a lossy row that the save decodes every chunk once more to check it.
+    old = tensors()
+    xor = UniformAssigner(CodecChoice(codec_id="xor-delta/1", fallback=CodecChoice(codec_id="zstd/1")))
+    cands = {"xor": xor, "quant": uniform("quant8-linear/1"), "plain": DefaultAssigner()}
+    report = compare(old, cands, base=[old[0]])  # only w1 has a reference
+    by = {(r.candidate, r.role): (r.needs_base, r.check_decode) for r in report.rows}
+    assert by == {
+        ("xor", "weight"): (True, False),
+        ("xor", "adam_m"): (False, False),  # m fell back to zstd/1
+        ("quant", "weight"): (False, True),
+        ("quant", "adam_m"): (False, True),
+        ("plain", "weight"): (False, False),
+        ("plain", "adam_m"): (False, False),
+    }
