@@ -2,7 +2,8 @@ import type { BenchReport, BenchRow } from './report.generated'
 
 export type { BenchReport, BenchRow }
 
-export const MIB = 2 ** 20
+/** The unit of a rate, as in the paper and `jabara bench`: 1 MB is 10^6 bytes. */
+export const MB = 1e6
 /** Below this many raw bytes a run is too short to time: the throughput would measure the clock. */
 export const MIN_TIMED_BYTES = 64 * 1024
 /** A role with fewer raw bytes is not charted: a percentage of 8 bytes says nothing about a codec. */
@@ -88,9 +89,30 @@ export function ratio(row: BenchRow): number | null {
   return row.raw_bytes > 0 ? row.stored_bytes / row.raw_bytes : null
 }
 
-/** Raw MiB per second. Null when the time is not positive. */
+/** Raw MB per second, MB being 10^6 bytes. Null when the time is not positive. */
 export function throughput(rawBytes: number, seconds: number): number | null {
-  return seconds > 0 ? rawBytes / MIB / seconds : null
+  return seconds > 0 ? rawBytes / seconds / MB : null
+}
+
+/** `format(v, '.0f')` of Python: a tie goes to the even integer, where `toFixed` rounds it up. */
+function wholeNumber(v: number): string {
+  return v % 1 === 0.5 && Math.floor(v) % 2 === 0 ? String(Math.floor(v)) : v.toFixed(0)
+}
+
+/** `format(v, '.2g')` of Python, for 0 < v < 10: two significant digits, trailing zeros dropped, exponent form below 1e-4. */
+function twoSignificant(v: number): string {
+  const [m, e] = v.toExponential(99).split('e')
+  const digits = m.replace('.', '')
+  const tieDown = digits[2] === '5' && /^0*$/.test(digits.slice(3)) && Number(digits[1]) % 2 === 0
+  const [mantissa, exp] = (tieDown ? `${digits[0]}.${digits[1]}e${e}` : v.toExponential(1)).split('e')
+  const exponent = Number(exp)
+  if (exponent < -4) return `${mantissa.replace(/\.?0+$/, '')}e-${String(-exponent).padStart(2, '0')}`
+  return String(Number(`${mantissa}e${exponent}`))
+}
+
+/** A rate in MB/s, number only, by the rule of `jabara bench`: whole numbers from 10 up, two significant digits below. */
+export function fmtRate(mbPerS: number): string {
+  return mbPerS >= 10 ? wholeNumber(mbPerS) : twoSignificant(mbPerS)
 }
 
 /** Throughput over the repeats of one row: `best` is from the fastest run, `slowest` from the slowest. */

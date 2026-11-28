@@ -247,7 +247,18 @@ select {
 
 .cand {
   font-weight: 600;
+}
+
+/* A codec id is not split at its hyphens: it moves to the next line whole. Only an id wider than the cell breaks. */
+.id {
+  display: inline-block;
+  max-width: 100%;
   overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+.count {
+  white-space: nowrap;
 }
 
 .codecs {
@@ -368,7 +379,8 @@ select {
     padding: 2px 0;
   }
 
-  .results .cand {
+  /* The same specificity as the 22% rule above, so that the candidate cell takes the full width of its block. */
+  .results th:nth-child(1) {
     width: auto;
   }
 

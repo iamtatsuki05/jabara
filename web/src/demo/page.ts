@@ -271,7 +271,7 @@ export async function init(): Promise<void> {
       $('outcome').dataset.report = JSON.stringify(outcome.report.rows)
       const e = outcome.report.environment
       $('throughput-note').textContent =
-        `Throughput is in MiB per second of raw data, with the best time beside it. Each value is the best of ${e.repeats} repeat(s); the line under it runs from the slowest repeat to the best. Each chart is scaled to the codecs of its role. ` +
+        `Throughput is in MB/s of raw data, 1 MB being 10^6 bytes, the unit of the paper and of jabara bench; sizes are in KiB and MiB, powers of 1024 bytes. The best time is beside it. Each value is the best of ${e.repeats} repeat(s); the line under it runs from the slowest repeat to the best. Each chart is scaled to the codecs of its role. ` +
         `The clock of this browser ticks every ${fmtTick(tick)}, so a time read off it can be off by one tick. ` +
         `A cell whose best time is under ${TIMED_TICKS} ticks (${fmtSeconds(TIMED_TICKS * tick, tick)}) says "below timer resolution" instead of a time and a throughput. Sizes and the round-trip column do not depend on the clock.`
       $('env-note').textContent =
