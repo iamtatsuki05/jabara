@@ -15,7 +15,12 @@ The `jabara` command compresses, restores, lists, verifies, and compares checkpo
 - On a directory, `compress` and `decompress` are all or nothing. They write and verify every output first, then delete the inputs unless you pass `--keep`. If one file fails, they delete the outputs they wrote, and every input is still in place.
 - `ls` and `verify` take an archive or a directory. On a directory they read its `*.jbr` files, and a directory with no archive is an error.
 - For `compress`, `decompress`, and `verify`, `--base` names the archive of an earlier checkpoint. It works on a single file only. With a directory it is an error. An archive written with `compress --base` needs the same `--base` for `decompress` and `verify`. For `bench`, `--base` is a path of any kind that `bench` reads.
-- `export-weights` writes a safetensors file. For an archive of a safetensors file, the output is the original file, byte for byte. For any other archive, it holds the tensors with the role `weight`. `OUT` must not exist. `export-weights` takes no base, so it cannot read a delta archive.
+- `export-weights` writes a safetensors file and takes tensors with the role `weight`.
+  - For an archive of a safetensors file, every tensor has that role, and the output is the original file, byte for byte.
+  - For any other archive, the output holds the tensors with the role `weight` and leaves the rest out. An archive made with `save_state` and `WeightsSchema` has only such tensors.
+  - `compress` stores a `.pt` or `.pth` file through `save_state` with the optimizer roles, so the tensors of a model `state_dict` get the role `other`. `export-weights` refuses that archive. It prints `jabara: model.pt.jbr: no tensors with role 'weight'` and exits with status 1. The same holds for an archive of `optimizer.pt`.
+  - `OUT` must not exist.
+  - `export-weights` takes no base, so it cannot read a delta archive.
 - `bench` reads an archive, a safetensors file, a torch file, or a directory. In a directory it reads the files that `compress` takes and the `*.jbr` files, and prefixes each tensor name with the file name and `/`. An archive counts under the name of the file it restores, so a compressed and an uncompressed directory give the same tensor names. A directory that holds a file and its archive is an error. `bench` cannot read a delta archive.
 
 ## Output
