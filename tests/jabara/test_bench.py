@@ -329,3 +329,98 @@ def test_every_codec_is_warmed_up_before_the_first_candidate_runs() -> None:
     assert {codec for codec, _ in warm} == {"test-records-a/1", "test-records-b/1"}
     assert all(0 < n < record.meta.nbytes for _, n in warm)
     assert sum(codec == "test-records-b/1" for codec, _ in warm) >= 2  # spread over both pool threads
+
+
+EVENTS: list[tuple[str, str]] = []
+
+
+@register_codec
+class LogsEvery(Codec):
+    """Lossless identity that logs (codec id, "encode" or "decode") for each call on a whole test tensor."""
+
+    id = "test-logs-a/1"
+    lossless = True
+    full = 0  # byte length of the test tensor; the warm-up calls on smaller slices are not logged
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        if len(data) == LogsEvery.full:
+            EVENTS.append((self.id, "encode"))
+        return bytes(data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        if len(payload) == LogsEvery.full:
+            EVENTS.append((self.id, "decode"))
+        return bytes(payload)
+
+
+@register_codec
+class LogsEveryB(LogsEvery):
+    id = "test-logs-b/1"
+
+
+def test_repeats_run_round_robin_across_candidates() -> None:
+    EVENTS.clear()
+    record = make_record("w", "float32", (1 << 15,), seed=1, role="weight")
+    LogsEvery.full = record.meta.nbytes
+    a, b = "test-logs-a/1", "test-logs-b/1"
+    compare([record], {"a": uniform(a), "b": uniform(b)}, threads=1, repeats=3)
+    first_decode = EVENTS.index((a, "decode")) - 1  # the encode that feeds the first decode
+    # coding pass, warm-up pass, then 3 timed passes: each round visits every candidate once
+    assert [c for c, _ in EVENTS[:first_decode]] == [a, b] * 5
+    assert [c for c, op in EVENTS if op == "decode"] == [a, b] * 4  # 1 warm-up round, 3 timed rounds
+    for i in range(first_decode, len(EVENTS), 2):
+        assert [op for _, op in EVENTS[i : i + 2]] == ["encode", "decode"]
+        assert EVENTS[i][0] == EVENTS[i + 1][0]
+
+
+def test_rounds_stay_within_each_role() -> None:
+    EVENTS.clear()
+    weights = make_record("w", "float32", (1 << 15,), seed=1, role="weight")
+    LogsEvery.full = weights.meta.nbytes
+    cands = {"a": uniform("test-logs-a/1"), "b": uniform("test-logs-b/1")}
+    report = compare([weights, make_record("m", "float32", (64,), seed=2, role="adam_m")], cands, repeats=2)
+    assert [(r.candidate, r.role) for r in report.rows] == [
+        ("a", "weight"),
+        ("a", "adam_m"),
+        ("b", "weight"),
+        ("b", "adam_m"),
+    ]
+
+
+TIMINGS = {"encode_seconds", "encode_seconds_all", "decode_seconds", "decode_seconds_all"}
+
+
+def test_non_timing_fields_do_not_depend_on_what_else_runs() -> None:
+    old = tensors()
+    new = []
+    for r in old:
+        raw = bytearray(bytes(r.data))
+        raw[::97] = bytes(len(raw[::97]))
+        new.append(TensorRecord(r.meta, bytes(raw)))
+    fallback = CodecChoice(codec_id="zstd/1")
+    cands: dict[str, Assigner] = {
+        "lossless": DefaultAssigner(),
+        "lossy": uniform("test-lowbit/1"),
+        "delta": UniformAssigner(CodecChoice(codec_id="xor-delta/1", fallback=fallback)),
+        "failing": uniform("test-flip/1"),
+    }
+    base = old[:1]  # only w1 has a reference; the delta candidates code w2 and m with the fallback
+    together = compare(new, cands, base=base, threads=2, repeats=3)
+    assert len(together.rows) == len(cands) * 2
+    for row in together.rows:
+        alone = compare(new, {row.candidate: cands[row.candidate]}, base=base, threads=2, repeats=3)
+        (match,) = [r for r in alone.rows if r.role == row.role]
+        assert row.model_dump(exclude=TIMINGS) == match.model_dump(exclude=TIMINGS)
+        assert len(row.encode_seconds_all) == 3
+        assert (row.decode_seconds_all is None) == (row.decode_error is not None)
+    by = {(r.candidate, r.role): r for r in together.rows}
+    assert by["lossy", "weight"].check_decode and by["lossy", "weight"].max_abs_err
+    assert by["failing", "weight"].decode_error is not None and not by["failing", "weight"].bit_exact
+    assert by["delta", "adam_m"].fallback_tensors == 1 and by["lossless", "weight"].bit_exact
+
+
+def test_one_failing_candidate_leaves_the_others_timed() -> None:
+    row_good, row_bad = compare(one_chunk(), {"good": uniform("raw/1"), "bad": uniform("test-flip/1")}, repeats=3).rows
+    assert row_bad.decode_error is not None and row_bad.decode_seconds_all is None
+    assert row_good.decode_error is None and row_good.decode_seconds_all is not None
+    assert len(row_good.decode_seconds_all) == len(row_good.encode_seconds_all) == 3
