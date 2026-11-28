@@ -81,7 +81,7 @@ Before the first row, each distinct codec with its parameters codes a slice of a
 - **`decode_error`.** When any decode pass raises `ChecksumError`, the row keeps the reader's message, `decode_seconds` is `None`, `bit_exact` is false, and `max_abs_err` is `None`. The command prints `decode failed (<message>)` in place of the decode throughput. A broken codec gets no time, so it cannot rank as fast.
 - **`bit_exact` and `lossless`.** `lossless` is the codec's own flag, and `bit_exact` is recomputed from the decoded bytes. A row that is `NOT EXACT` still exits with status 0, so read the lines.
 - **`stored_bytes`.** The sum of the chunk payload lengths. It leaves out the index and the magic bytes of an archive, so it is not a file size.
-- **`threads`.** A codec that holds the GIL gains nothing from `threads > 1`. `zipnn/1` is one, so its rows at `threads > 1` measure the wrapper, not zipnn with its own threads.
+- **`threads`.** `threads` sets the size of the thread pool that codes the chunks. A row's scaling with it is the codec's own behaviour, so compare rows only from reports made with the same `threads`.
 
 The report has no memory number.
 

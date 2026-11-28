@@ -8,4 +8,4 @@
 - **The Trainer's own rules keep working.** The `Trainer` rotates checkpoints by directory modification time. Jabara restores that time after it changes the directory, so no checkpoint looks newer than it is.
 - **Hub uploads would race.** With `hub_strategy` set to `checkpoint` or `all_checkpoints`, the `Trainer` uploads the checkpoint folder in the background, which would race with compression. `check_arguments` refuses those strategies.
 
-The cost is that a save takes as long as the compression, and training waits. `threads` shortens it by coding the chunks of one tensor in parallel, and tensors and files are coded one after another. The comparison report times the codec's share of that wait, not the whole save (see {doc}`../how-to/compare-codecs`).
+The cost is that a save takes as long as the compression, and training waits. `threads` sets the size of the pool that codes the chunks of one tensor in parallel. Tensors and files are coded one after another. The comparison report times the codec's share of that wait, not the whole save (see {doc}`../how-to/compare-codecs`).
