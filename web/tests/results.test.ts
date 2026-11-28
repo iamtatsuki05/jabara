@@ -1,0 +1,148 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { environment } from './fixtures'
+import page from '../results/index.html?raw'
+import type { BenchReport, BenchRow } from '../src/bench'
+import { init, show } from '../src/results'
+import shipped from '../public/data/bench-synthetic.json'
+
+const text = (id: string) => document.getElementById(id)!.textContent
+const hidden = (id: string) => document.getElementById(id)!.hidden
+const rows = () => document.querySelectorAll('#roles tbody tr').length
+
+function row(over: Partial<BenchRow> = {}): BenchRow {
+  return {
+    candidate: 'zstd/1',
+    role: 'weight',
+    codecs: [{ codec_id: 'zstd/1', params: {}, tensors: 1 }],
+    raw_bytes: 2 ** 20,
+    stored_bytes: 2 ** 19,
+    encode_seconds: 1,
+    encode_seconds_all: [1, 2],
+    decode_seconds: 1,
+    decode_seconds_all: [1, 2],
+    decode_error: null,
+    lossless: true,
+    needs_base: false,
+    check_decode: false,
+    bit_exact: true,
+    max_abs_err: 0,
+    fallback_tensors: 0,
+    ...over,
+  }
+}
+
+const good = (env: Partial<BenchReport['environment']> = {}) => ({ bench: 1, environment: { ...environment, ...env }, rows: [row()] })
+
+/** Serve `files` by name; a value that is a string is returned as the raw body, anything else as JSON. */
+function serve(files: Record<string, unknown>): void {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      const name = String(url).replace('../data/', '')
+      if (!(name in files)) return { ok: false, status: 404 }
+      const body = files[name]
+      return { ok: true, status: 200, json: async () => (typeof body === 'string' ? JSON.parse(body) : body) }
+    }),
+  )
+}
+
+const entry = (file: string, synthetic = true) => ({ file, title: file, synthetic, note: 'a note' })
+
+beforeEach(() => {
+  document.body.innerHTML = page.slice(page.indexOf('<body>') + 6, page.indexOf('</body>')).replace(/<script[\s\S]*?<\/script>/g, '')
+})
+
+describe('results viewer', () => {
+  it('clears the previous report, its environment and its banner when the next one fails to load', async () => {
+    serve({ 'ok.json': good(), 'bad.json': '{"bench": ', 'blank.json': 'nope' })
+    await show(entry('ok.json'))
+    expect(rows()).toBeGreaterThan(0)
+    expect(hidden('banner')).toBe(false)
+    expect(document.querySelectorAll('#env dt').length).toBeGreaterThan(0)
+
+    await show(entry('missing.json'))
+    expect(text('error')).toBe('missing.json: HTTP 404')
+    expect([rows(), document.querySelectorAll('#env dt').length, hidden('banner'), hidden('environment')]).toEqual([0, 0, true, true])
+
+    await show(entry('ok.json'))
+    expect(text('error')).toBe('')
+    expect(rows()).toBeGreaterThan(0)
+
+    await show(entry('bad.json'))
+    expect(text('error')).toMatch(/^bad\.json: /) // names the file
+    expect([rows(), hidden('banner'), hidden('caution')]).toEqual([0, true, true])
+  })
+
+  it('lists every report of the manifest and shows the picked one', async () => {
+    const manifest = { reports: [entry('a.json'), { ...entry('b.json', false), title: 'Real run' }] }
+    serve({ 'manifest.json': manifest, 'a.json': good(), 'b.json': good({ jabara: '9.9.9' }) })
+    await init()
+    const select = document.getElementById('report') as HTMLSelectElement
+    expect([...select.options].map((o) => o.text)).toEqual(['a.json', 'Real run'])
+    expect(hidden('picker')).toBe(false)
+    expect(hidden('banner')).toBe(false)
+    select.value = '1'
+    select.onchange!(new Event('change'))
+    await vi.waitFor(() => expect(text('env')).toContain('9.9.9'))
+    expect(hidden('banner')).toBe(true) // a real report carries no synthetic banner
+  })
+
+  it('shows the error and nothing else when the manifest is missing', async () => {
+    serve({})
+    await init()
+    expect(text('error')).toBe('manifest.json: HTTP 404')
+    expect([rows(), hidden('environment')]).toEqual([0, true])
+  })
+
+  it('does not let a slow earlier load replace a later one', async () => {
+    let release!: () => void
+    const slow = new Promise<void>((r) => (release = r))
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (String(url).endsWith('slow.json')) await slow
+      return { ok: true, status: 200, json: async () => (String(url).endsWith('slow.json') ? good({ jabara: 'slow' }) : good({ jabara: 'fast' })) }
+    })
+    const first = show(entry('slow.json'))
+    await show(entry('fast.json'))
+    release()
+    await first
+    expect(text('env')).toContain('fast')
+    expect(text('env')).not.toContain('slow')
+  })
+
+  it('shows a visible caution only when the load average exceeded the CPU count, and explains the environment', async () => {
+    serve({ busy: good({ load_average_1m: 22, cpu_count: 10 }), idle: good({ load_average_1m: 2, cpu_count: 10 }) })
+    await show(entry('busy'))
+    expect(hidden('caution')).toBe(false)
+    expect(text('caution-text')).toMatch(/22\.00.*above the CPU count, 10/)
+    expect(text('env-note')).toMatch(/load average before the run was 22\.00 on 10 CPUs.*running or waiting to run/)
+    await show(entry('idle'))
+    expect(hidden('caution')).toBe(true)
+    expect(text('env-note')).toMatch(/was 2\.00 on 10 CPUs/)
+  })
+
+  it('draws no chart for raw/1, labels it a reference, and states the unit and the repeats', async () => {
+    const raw = row({ candidate: 'raw/1', codecs: [{ codec_id: 'raw/1', params: {}, tensors: 1 }], stored_bytes: 2 ** 20, encode_seconds_all: [0.0001] })
+    serve({ r: { ...good(), rows: [raw, row()] } })
+    await show(entry('r'))
+    const [rawRow, zstdRow] = document.querySelectorAll('#roles tbody tr')
+    expect(rawRow.querySelectorAll('td[data-label="Encode"] svg')).toHaveLength(0)
+    expect(rawRow.querySelector('td[data-label="Encode"]')!.textContent).toContain('reference')
+    expect(zstdRow.querySelectorAll('td[data-label="Encode"] svg')).toHaveLength(1)
+    expect(text('throughput-note')).toMatch(/MiB per second.*best of 5 repeats/)
+  })
+
+  it('lists a role under 1 KiB in a note with its raw size and draws no table for it', async () => {
+    serve({ r: { ...good(), rows: [row(), row({ role: 'step', raw_bytes: 8, stored_bytes: 17 })] } })
+    await show(entry('r'))
+    expect(document.querySelectorAll('#roles h2')).toHaveLength(1)
+    expect(text('roles')).toContain('step (8 B)')
+  })
+
+  it('renders the shipped report: lossy candidates apart, the 8-byte step role not charted', async () => {
+    serve({ s: shipped })
+    await show(entry('s'))
+    expect([...document.querySelectorAll('#roles h2')].map((h) => h.textContent)).toEqual(['Role: weight', 'Role: adam_m', 'Role: adam_v'])
+    expect(text('roles')).toContain('step (8 B)')
+    expect(text('error')).toBe('')
+  })
+})
