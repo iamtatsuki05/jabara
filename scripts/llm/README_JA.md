@@ -162,8 +162,8 @@ uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/
 `<out_dir>/compare.json` を書く。`zstd` コマンドが `PATH` 上にある（または設定の `zstd` で指定されている）必要がある。
 システムに zstd がなければ `nix shell nixpkgs#zstd --command uv run python scripts/llm/compare/run_compare.py ...` で実行できる。
 
-チェックポイントごとに次のセクションを実行する。各セクションは `jabara.bench.compare` の呼び出し一回で、
-その `BenchReport` をそのまま埋め込む。
+チェックポイントごとに次のセクションを実行する。各セクションは、候補を `jabara.bench.compare` で測る。
+新しいプロセス一つにつき候補を一つ、計測するパスを一回とし、各プロセスのレポートを一つの `BenchReport` にまとめて埋め込む。
 
 | セクション | テンソル | 候補 |
 |---|---|---|
@@ -173,6 +173,22 @@ uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/
 | `delta_first` | 両ファイルの全テンソル | 最初のチェックポイントに対する `xor-delta/1`、`sub-delta/1` |
 
 最初のチェックポイントには差分のセクションがない。二つ目は直前のチェックポイントが最初のものと同じなので、`delta_prev` だけを持つ。
+
+候補ごとにプロセスを分ける理由: 一つの `compare` の呼び出しに入った候補どうしは、メモリアロケータを通じて互いの時間を変える。
+プロセスは自分のアロケータを元に戻せない（`DESIGN.md` の "Comparison"）。
+このステージは、チェックポイントのテンソルを（差分のセクションではベースのチェックポイントのテンソルも）`out_dir` の下の一時ディレクトリのファイルに書き、
+`python -m jabara_experiments.llm.compare` のプロセスを `repeats` ラウンド実行する。
+一つのラウンドでは各候補を一回ずつ、偶数番目のラウンドではセクションの順に、奇数番目のラウンドでは逆順に実行する。
+`compare` 自身のラウンドと同じ順序なので、マシンの速度の変化は候補に分散する。
+各プロセスはテンソルを自分のメモリに読み込み、候補を一つ、`repeats=1` として `compare` を実行する。
+プロセスのアロケータは glibc の既定の設定のままにする。ユーザーの保存と読み込みは既定の設定で動くので、
+このステージはプロセスの環境から `MALLOC_*` と `GLIBC_TUNABLES` の変数をすべて取り除く。
+`compare.json` は、これを `isolation` に記録する。`candidates_per_process`（1）と `libc`（`platform.libc_ver()`、たとえば `glibc 2.39`）である。
+サイズ、`bit_exact`、`max_abs_err`、`decode_error`、`fallback_tensors` は、すべての候補を一回の呼び出しで測ったときと同じである。
+まとめる処理は、これらが一致しないプロセスを拒否する。
+計測するパス一回ごとに、プロセスの起動、テンソルの読み込み、計測しない符号化一回、計測しないラウンド一回の時間がかかる。
+プロセスは実行中、チェックポイント（とベース）の二つ目のコピーをメモリに持つ。
+
 セクションとは別に、各チェックポイントは次のものも持つ。
 
 - `archive_checks`: 可逆な各候補で、また直前のチェックポイントに対する差分の各候補で、チェックポイントを `write_archive` で書き、
@@ -203,14 +219,17 @@ uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/
 - `raw_bytes`、`stored_bytes`: 単位はバイト。stored/raw は `stored_bytes / raw_bytes` で、元のサイズに対して残る割合を表す（小さいほど縮んでいる）。
   `stored_bytes` はチャンクのペイロードの合計で、アーカイブのインデックスは含まない。
   `step` のテンソルは 4 バイトしかなく、コーデックのフレームより小さい。そのため `step` ロールの比は `raw/1` 以外のどのコーデックでも 1 を超える。
-- `encode_seconds_all`、`decode_seconds_all`: 単位は秒。計測したパス（`repeats` 回）ごとに一つで、
+- `encode_seconds_all`、`decode_seconds_all`: 単位は秒。計測したパス（`repeats` 回、それぞれ別のプロセス、実行順）ごとに一つで、
   それぞれ `threads` スレッドのプール上で、ロールの全テンソルの全チャンクをコーデックが処理した経過時間である。
+  計測は、それらのスレッドが `environment.spin_seconds` だけ空回りした直後に始まる。
   チャンクは 16 MiB なので、それより小さいテンソルは一つのスレッドで処理される。
   `encode_seconds` と `decode_seconds` はその最小値。この秒数に含まれないものは `DESIGN.md` の "Comparison" にある。
 - `bit_exact`: デコード結果が入力とバイト単位で一致したか。`max_abs_err`: 非可逆な行の最大絶対誤差で、単位はテンソル自身の値と同じ（デコードが失敗した行では `null`）。
 - `fallback_tensors`: 差分の候補がベースなしで符号化したテンソルの数。書き出された `compare.json` では常に 0 である。
 
 デコードの秒数はコーデックだけでなくアロケータの状態にも左右される。エンコード直後の最初の計測デコードは、後の回よりかなり遅くなることがある。
+セクションの `report.environment` はプロセスのものである。`repeats` は候補一つあたりのプロセスの数、`load_average_1m` は最初のプロセスのもの、
+`optional_packages` はいずれかのプロセスで読み込まれたパッケージすべてである。
 デコードのスループットを示すときは、実行の `repeats`（各レポートの `environment.repeats`）と、
 実行したコード（`environment.git_commit`、`git_dirty`、`code_sha256`）を添える。
 
@@ -495,6 +514,9 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/pape
 | `setup-threads` | `numbers.tex` | global | threads | `count` | Thread count of every jabara bench comparison (BenchReport.environment.threads of every section of every compare.json) and of attach in the save and load measurement (OverheadConfig.threads). The report refuses when they differ. |
 | `setup-repeats` | `numbers.tex` | global | count | `count` | Timed passes per row of every jabara bench comparison (BenchReport.environment.repeats of every section). The report refuses when they differ. |
 | `setup-cpu` | `numbers.tex` | global, comparison machine | text | `text` | CPU model and logical CPU count of the machine that ran the comparisons (RunEnvironment.cpu_model and cpu_count of every compare.json, and BenchEnvironment.cpu_model and cpu_count of every section). The report refuses when they differ or the model is unknown. Amended: os.cpu_count() counts logical CPUs, so the value says logical CPUs, not cores. |
+| `setup-spin-ms` | `numbers-extra.tex` | global | ms | `integer` | Added: how long the threads that code each timed pass of every jabara bench comparison were kept busy, untimed, right before it (BenchReport.environment.spin_seconds of every section, * 1000). The report refuses when they differ. |
+| `setup-candidates-per-process` | `numbers-extra.tex` | global | candidates | `count` | Added: candidates per process of every jabara bench comparison (CompareResult.isolation.candidates_per_process): each timed pass of a section ran in a fresh process of its own with one candidate, in rounds that reverse the candidate order every other round. The report refuses when they differ. |
+| `setup-allocator` | `numbers-extra.tex` | global | text | `text` | Added: the C library of the comparison processes (CompareResult.isolation.libc), whose memory allocator ran with its default settings, no MALLOC_* or GLIBC_TUNABLES variable set. The report refuses when they differ. |
 | `setup-commit` | `numbers-extra.tex` | global | text | `text` | Git commit of the code that produced every result the report reads (RunEnvironment.git_commit of every stage that every run lists, each from a clean tree: train.json, compare.json, resume.json and overhead.json, and a run that lists train and compare only contributes those two). The report refuses when they disagree or the repository lacks the commit. |
 | `overhead-cpu` | `numbers-extra.tex` | global, overhead machine | text | `text` | CPU model and logical CPU count of the machine that ran the save and load measurement (RunEnvironment.cpu_model and cpu_count of every overhead.json). The report refuses when the overhead results differ or the model is unknown. It need not equal setup-cpu: the overhead stage runs on the machine of the training device. |
 | `overhead-device` | `numbers-extra.tex` | global, overhead machine | text | `text` | Device the overhead stage trained and restored on, with the GPU name for cuda (RunEnvironment.device and device_name of every overhead.json). The report refuses when the overhead results differ. |

@@ -85,6 +85,30 @@
       "machine": "comparison"
     },
     {
+      "key": "setup-spin-ms",
+      "scope": "global",
+      "in_paper": false,
+      "unit": "ms",
+      "format": "integer",
+      "definition": "Added: how long the threads that code each timed pass of every jabara bench comparison were kept busy, untimed, right before it (BenchReport.environment.spin_seconds of every section, * 1000). The report refuses when they differ."
+    },
+    {
+      "key": "setup-candidates-per-process",
+      "scope": "global",
+      "in_paper": false,
+      "unit": "candidates",
+      "format": "count",
+      "definition": "Added: candidates per process of every jabara bench comparison (CompareResult.isolation.candidates_per_process): each timed pass of a section ran in a fresh process of its own with one candidate, in rounds that reverse the candidate order every other round. The report refuses when they differ."
+    },
+    {
+      "key": "setup-allocator",
+      "scope": "global",
+      "in_paper": false,
+      "unit": "text",
+      "format": "text",
+      "definition": "Added: the C library of the comparison processes (CompareResult.isolation.libc), whose memory allocator ran with its default settings, no MALLOC_* or GLIBC_TUNABLES variable set. The report refuses when they differ."
+    },
+    {
       "key": "setup-commit",
       "scope": "global",
       "in_paper": false,

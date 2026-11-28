@@ -1127,6 +1127,26 @@ def _repeats(ctx: Context) -> Value:
     return Value(one(values, "repeats"), "the one value of every repeats", fields)
 
 
+def _spin(ctx: Context) -> Value:
+    values = [(env.spin_seconds, where) for env, where in _sections(ctx)]
+    fields = tuple(
+        f"{r.shown['compare']}: checkpoints[*].sections[*].report.environment.spin_seconds" for r in ctx.runs
+    )
+    return Value(Fraction(one(values, "spin lengths")) * 1000, "spin_seconds * 1000", fields)
+
+
+def _isolation(ctx: Context) -> Value:
+    values = [(r.compare.isolation.candidates_per_process, str(r.paths["compare"])) for r in ctx.runs]
+    fields = tuple(f"{r.shown['compare']}: isolation.candidates_per_process" for r in ctx.runs)
+    return Value(one(values, "candidates per process"), "the one value of every candidates_per_process", fields)
+
+
+def _allocator(ctx: Context) -> Value:
+    values = [(r.compare.isolation.libc, str(r.paths["compare"])) for r in ctx.runs]
+    fields = tuple(f"{r.shown['compare']}: isolation.libc" for r in ctx.runs)
+    return Value(f"{one(values, 'C libraries')}, default allocator settings", "libc", fields)
+
+
 def _cpu(ctx: Context, words: Words = ENGLISH) -> Value:
     values = [((env.cpu_model, env.cpu_count), where) for env, where in _sections(ctx)]
     values += [
@@ -1204,6 +1224,9 @@ GLOBAL: dict[str, Callable[[Context], Value]] = {
     "setup-threads": _threads,
     "setup-repeats": _repeats,
     "setup-cpu": _cpu,
+    "setup-spin-ms": _spin,
+    "setup-candidates-per-process": _isolation,
+    "setup-allocator": _allocator,
     "setup-commit": _commit,
     "overhead-cpu": _overhead_cpu,
     "overhead-device": _overhead_device,

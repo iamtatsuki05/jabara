@@ -166,8 +166,8 @@ It reads the `train.json` named by `train_result`, checks every checkpoint file 
 there, and writes `<out_dir>/compare.json`. The `zstd` command line tool must be on `PATH` (or named by `zstd`).
 Without a system zstd: `nix shell nixpkgs#zstd --command uv run python scripts/llm/compare/run_compare.py ...`.
 
-For every checkpoint it runs these sections, each one `jabara.bench.compare` call whose `BenchReport` is embedded
-unchanged:
+For every checkpoint it runs these sections. Each section measures its candidates with `jabara.bench.compare`, one
+candidate and one timed pass per fresh process, and embeds the processes' reports merged into one `BenchReport`:
 
 | section | tensors | candidates |
 |---|---|---|
@@ -177,7 +177,23 @@ unchanged:
 | `delta_first` | every tensor of both files | `xor-delta/1`, `sub-delta/1` against the first checkpoint |
 
 The first checkpoint has no delta section. The second has only `delta_prev`, because its previous checkpoint is the
-first. Apart from the sections, each checkpoint also gets:
+first.
+
+Why one candidate per process: candidates that share a `compare` call change each other's times through the memory
+allocator, which no process can reset (`DESIGN.md`, "Comparison"). The stage writes the checkpoint's tensors (and
+the base checkpoint's, for a delta section) to a file in a temporary directory under `out_dir`, then runs `repeats`
+rounds of processes, `python -m jabara_experiments.llm.compare`. A round runs each candidate once, in the section's
+order in even rounds and reversed in odd rounds, as `compare` orders its own rounds, so a drift in the machine's
+speed spreads over the candidates. Each process reads the tensors into memory of its own and runs `compare` with
+one candidate and `repeats=1`. The processes' allocator keeps glibc's defaults: the stage removes every `MALLOC_*`
+and `GLIBC_TUNABLES` variable from their environment, because a user's save and load run with the defaults.
+`compare.json` records this in `isolation`: `candidates_per_process` (1) and `libc` (`platform.libc_ver()`, such as
+`glibc 2.39`). Sizes, `bit_exact`, `max_abs_err`, `decode_error`, and `fallback_tensors` are the same as with one
+call for all candidates; the merge refuses processes that disagree on them. The cost is one process start, one read
+of the tensors, one untimed encode, and one untimed round per timed pass. A process holds a second copy of the
+checkpoint (and of the base) in memory while it runs.
+
+Apart from the sections, each checkpoint also gets:
 
 - `archive_checks`: the checkpoint written through `write_archive` with each lossless candidate, and with each delta
   candidate against the previous checkpoint, then every tensor read back with `Archive.read`. `tensors` and
@@ -210,8 +226,9 @@ one 4-byte tensor per parameter).
 - `raw_bytes`, `stored_bytes`: bytes. stored/raw is `stored_bytes / raw_bytes`, the share of the original size that
   remains (lower is smaller). `stored_bytes` is the sum of chunk payloads, without an archive index. A `step` tensor
   holds 4 bytes, less than a codec's framing, so the `step` role's ratio is above 1 for every codec but `raw/1`.
-- `encode_seconds_all`, `decode_seconds_all`: seconds, one entry per timed pass (`repeats` of them), each the wall
-  time of the codec over every chunk of every tensor of the role on a pool of `threads` threads. Chunks are 16 MiB,
+- `encode_seconds_all`, `decode_seconds_all`: seconds, one entry per timed pass (`repeats` of them, each from its own
+  process, in run order), each the wall time of the codec over every chunk of every tensor of the role on a pool of
+  `threads` threads, started right after those threads spun for `environment.spin_seconds`. Chunks are 16 MiB,
   so a tensor smaller than that runs on one thread. `encode_seconds` and `decode_seconds` are the smallest entry.
   `DESIGN.md`, "Comparison", says what these seconds leave out.
 - `bit_exact`: the decoded bytes equal the input. `max_abs_err`: the largest absolute error, in the tensor's own
@@ -219,7 +236,9 @@ one 4-byte tensor per parameter).
 - `fallback_tensors`: tensors a delta candidate coded without a base. It is 0 in every written `compare.json`.
 
 Decode seconds depend on the allocator's state as well as on the codec: the first timed decode after an encode can
-be markedly slower than a later one. Quote a decode throughput with the run's `repeats` (each report's
+be markedly slower than a later one. The section's `report.environment` is that of the processes: `repeats` is the
+number of processes per candidate, `load_average_1m` is that of the first process, and `optional_packages` lists
+every package loaded in any of them. Quote a decode throughput with the run's `repeats` (each report's
 `environment.repeats`) and the code it ran (`environment.git_commit`, `git_dirty`, and `code_sha256`).
 
 `totals` has one entry per candidate, over the section's roles:
@@ -523,6 +542,9 @@ The table below is generated from the spec; a test fails when they differ.
 | `setup-threads` | `numbers.tex` | global | threads | `count` | Thread count of every jabara bench comparison (BenchReport.environment.threads of every section of every compare.json) and of attach in the save and load measurement (OverheadConfig.threads). The report refuses when they differ. |
 | `setup-repeats` | `numbers.tex` | global | count | `count` | Timed passes per row of every jabara bench comparison (BenchReport.environment.repeats of every section). The report refuses when they differ. |
 | `setup-cpu` | `numbers.tex` | global, comparison machine | text | `text` | CPU model and logical CPU count of the machine that ran the comparisons (RunEnvironment.cpu_model and cpu_count of every compare.json, and BenchEnvironment.cpu_model and cpu_count of every section). The report refuses when they differ or the model is unknown. Amended: os.cpu_count() counts logical CPUs, so the value says logical CPUs, not cores. |
+| `setup-spin-ms` | `numbers-extra.tex` | global | ms | `integer` | Added: how long the threads that code each timed pass of every jabara bench comparison were kept busy, untimed, right before it (BenchReport.environment.spin_seconds of every section, * 1000). The report refuses when they differ. |
+| `setup-candidates-per-process` | `numbers-extra.tex` | global | candidates | `count` | Added: candidates per process of every jabara bench comparison (CompareResult.isolation.candidates_per_process): each timed pass of a section ran in a fresh process of its own with one candidate, in rounds that reverse the candidate order every other round. The report refuses when they differ. |
+| `setup-allocator` | `numbers-extra.tex` | global | text | `text` | Added: the C library of the comparison processes (CompareResult.isolation.libc), whose memory allocator ran with its default settings, no MALLOC_* or GLIBC_TUNABLES variable set. The report refuses when they differ. |
 | `setup-commit` | `numbers-extra.tex` | global | text | `text` | Git commit of the code that produced every result the report reads (RunEnvironment.git_commit of every stage that every run lists, each from a clean tree: train.json, compare.json, resume.json and overhead.json, and a run that lists train and compare only contributes those two). The report refuses when they disagree or the repository lacks the commit. |
 | `overhead-cpu` | `numbers-extra.tex` | global, overhead machine | text | `text` | CPU model and logical CPU count of the machine that ran the save and load measurement (RunEnvironment.cpu_model and cpu_count of every overhead.json). The report refuses when the overhead results differ or the model is unknown. It need not equal setup-cpu: the overhead stage runs on the machine of the training device. |
 | `overhead-device` | `numbers-extra.tex` | global, overhead machine | text | `text` | Device the overhead stage trained and restored on, with the GPU name for cuda (RunEnvironment.device and device_name of every overhead.json). The report refuses when the overhead results differ. |

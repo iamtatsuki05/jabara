@@ -1,6 +1,7 @@
 """Compare every registered codec on every checkpoint of a training run, plus `tar | zstd` on the files as saved.
 
-Each section of a checkpoint is one `jabara.bench.compare` call on the same in-memory tensors, embedded unchanged:
+Each section of a checkpoint measures its candidates on the same tensors with `jabara.bench.compare`, one candidate per
+fresh process and one timed pass per process (see `Isolation`), and embeds the processes' reports merged into one:
 
 - `lossless`: every registered lossless codec that needs no reference, on every float tensor.
 - `quant8`: `quant8-linear/1` and `quant8-log/1` on every float tensor, weights and optimizer state.
@@ -11,7 +12,8 @@ Each section of a checkpoint is one `jabara.bench.compare` call on the same in-m
 `archive_checks` writes the checkpoint with each lossless codec through `write_archive` and reads every tensor back
 with `Archive.read`, the file path a real save and load take. Apart from the sections, `bf16_cast` is a lossy
 transformation: the weights cast to bfloat16, then coded by each lossless codec. Its rows carry the cast's error, say
-`lossless: false`, and hold no `BenchReport`, so no lossless row describes them.
+`lossless: false`, and hold no `BenchReport`, so no lossless row describes them. The bfloat16 cast and the errors over
+the trained parameters keep sizes and errors only, and run in this process.
 """
 
 from __future__ import annotations
@@ -19,8 +21,11 @@ from __future__ import annotations
 import filecmp
 import logging
 import math
+import os
+import platform
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -135,6 +140,13 @@ class Totals(Frozen):
 
 
 class Section(Frozen):
+    """`report` merges the reports of the section's processes (see `Isolation`): one row per candidate and role, whose
+    `encode_seconds_all` and `decode_seconds_all` hold the timed pass of each process of that candidate in run order,
+    and whose other fields every process reported alike (the merge refuses otherwise). Its `environment` is that of the
+    processes, which agree on every field but three: `repeats` is the number of processes per candidate, the timed
+    passes of each row; `load_average_1m` is that of the first process, read before any candidate ran; and
+    `optional_packages` holds every package loaded in any of them."""
+
     name: SectionName
     base_step: int | None
     report: BenchReport
@@ -231,6 +243,21 @@ class CheckpointComparison(Frozen):
         return out
 
 
+class Isolation(Frozen):
+    """How the seconds of the sections were taken. Each timed pass ran in a fresh process of its own, started with the
+    interpreter that runs the stage: one `jabara.bench.compare` call with one candidate (`candidates_per_process`) and
+    `repeats=1`, on the checkpoint's tensors that the process reads into memory of its own from a file the stage
+    writes. No candidate shares a process, a heap, or a thread pool with another. A section's processes run one at a
+    time in `repeats` rounds; a round runs every candidate once, in the section's order in even rounds and reversed in
+    odd rounds, as `jabara.bench.compare` orders its timed rounds, so a drift in the machine's speed spreads over the
+    candidates. The memory allocator of the processes runs with its default settings: the stage removes every
+    `MALLOC_*` and `GLIBC_TUNABLES` variable from their environment. `libc` is the C library and version that
+    `platform.libc_ver()` reports, such as `glibc 2.39`, or `unknown` where it reports none."""
+
+    candidates_per_process: Literal[1]
+    libc: str
+
+
 class CompareResult(RunResult):
     """`train` is the `train.json` it compared (a language-model or a vision run), whose bytes had the SHA-256 `train_sha256`. `zstd_version` is what
     `zstd --version` printed and `zstd_sha256` the SHA-256 of the executable it ran."""
@@ -240,6 +267,7 @@ class CompareResult(RunResult):
     train_sha256: str
     zstd_version: str
     zstd_sha256: str
+    isolation: Isolation
     checkpoints: list[CheckpointComparison]
 
     def covered_files(self) -> dict[Path, str]:
@@ -439,6 +467,116 @@ def _error(row: BenchRow) -> float:
     return row.max_abs_err
 
 
+TIMINGS = {"encode_seconds", "encode_seconds_all", "decode_seconds", "decode_seconds_all"}
+METAS: TypeAdapter[list[TensorMeta]] = TypeAdapter(list[TensorMeta])
+
+
+class _Measurement(Frozen):
+    """What one isolated process measures: `candidate` alone on the tensors in `records`, against those in `base`."""
+
+    records: Path
+    base: Path | None
+    candidate: str
+    threads: int
+
+
+def write_records(path: Path, records: list[TensorRecord]) -> Path:
+    """The bytes of `records` one after another in `path`, and their metadata in `path` with the suffix `.json`."""
+    path.with_suffix(".json").write_text(METAS.dump_json([r.meta for r in records]).decode())
+    with path.open("wb") as f:
+        for r in records:
+            f.write(as_memoryview(r.data))
+    return path
+
+
+def read_records(path: Path) -> list[TensorRecord]:
+    """The records `write_records` wrote, each read into a new array of this process."""
+    out = []
+    with path.open("rb") as f:
+        for meta in METAS.validate_json(path.with_suffix(".json").read_bytes()):
+            data = np.empty(meta.nbytes, dtype=np.uint8)
+            if f.readinto(data.data) != meta.nbytes:
+                raise ValueError(f"{path}: {meta.name} is truncated")
+            out.append(TensorRecord(meta, data))
+    return out
+
+
+def _measure_alone() -> None:
+    """The body of an isolated process: read a `_Measurement` on stdin, print the `BenchReport` on stdout."""
+    job = _Measurement.model_validate_json(sys.stdin.read())
+    base = None if job.base is None else read_records(job.base)
+    candidates = candidates_for([job.candidate])
+    report = compare(read_records(job.records), candidates, base=base, threads=job.threads, repeats=1)
+    sys.stdout.write(report.model_dump_json())
+
+
+def _allocator_defaults() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if not k.startswith("MALLOC_") and k != "GLIBC_TUNABLES"}
+
+
+def isolation() -> Isolation:
+    lib, version = platform.libc_ver()
+    return Isolation(candidates_per_process=1, libc=f"{lib} {version}" if lib else "unknown")
+
+
+def compare_isolated(
+    records: Path, base: Path | None, candidates: list[str], threads: int, repeats: int
+) -> BenchReport:
+    """`candidates` on the records in the file `records` (written by `write_records`), each timed pass in a fresh
+    process of its own, in the rounds `Isolation` describes, merged into one report."""
+    reports = []
+    for k in range(repeats):
+        for candidate in candidates[::-1] if k % 2 else candidates:
+            job = _Measurement(records=records, base=base, candidate=candidate, threads=threads)
+            done = subprocess.run(
+                [sys.executable, "-m", __name__],
+                input=job.model_dump_json(),
+                capture_output=True,
+                text=True,
+                env=_allocator_defaults(),
+                check=False,
+            )
+            if done.returncode:
+                raise RuntimeError(f"{candidate}: the isolated process exited with {done.returncode}:\n{done.stderr}")
+            reports.append(BenchReport.model_validate_json(done.stdout))
+    return merge(reports, candidates)
+
+
+def merge(reports: list[BenchReport], candidates: list[str]) -> BenchReport:
+    """One report from the one-candidate, one-repeat `reports` of the processes, in run order, as `Section` says."""
+    first = reports[0].environment
+    varying = {"load_average_1m", "optional_packages"}
+    for r in reports:
+        if r.environment.repeats != 1 or r.environment.model_dump(exclude=varying) != first.model_dump(
+            exclude=varying
+        ):
+            raise RuntimeError(f"the isolated processes ran in different environments: {first} and {r.environment}")
+    runs: dict[tuple[str, str], list[BenchRow]] = {}
+    for r in reports:
+        for row in r.rows:
+            runs.setdefault((row.candidate, row.role), []).append(row)
+    roles = list(dict.fromkeys(row.role for row in reports[0].rows))
+    rows = []
+    for key in ((c, role) for c in candidates for role in roles):
+        same = runs[key][0]
+        if any(row.model_dump(exclude=TIMINGS) != same.model_dump(exclude=TIMINGS) for row in runs[key]):
+            raise RuntimeError(f"{key}: the isolated processes disagree on more than the timings")
+        encode = [row.encode_seconds for row in runs[key]]
+        decode = None if same.decode_seconds is None else [row.decode_seconds for row in runs[key]]
+        timings = {
+            "encode_seconds": min(encode),
+            "encode_seconds_all": encode,
+            "decode_seconds": None if decode is None else min(d for d in decode if d is not None),
+            "decode_seconds_all": decode,
+        }
+        rows.append(BenchRow.model_validate({**same.model_dump(), **timings}))
+    packages = {k: v for r in reports for k, v in r.environment.optional_packages.items()}
+    environment = first.model_copy(
+        update={"repeats": len(runs[rows[0].candidate, roles[0]]), "optional_packages": packages}
+    )
+    return BenchReport.model_validate({"bench": 1, "environment": environment.model_dump(), "rows": rows})
+
+
 def compare_checkpoint(train: TrainRun, index: int, cfg: CompareConfig) -> CheckpointComparison:
     """All sections, archive checks, the bfloat16 cast, and the tar | zstd baseline for checkpoint `index` of `train`.
     At most the checkpoint's tensors and one base checkpoint's tensors are in memory at once."""
@@ -462,10 +600,12 @@ def compare_checkpoint(train: TrainRun, index: int, cfg: CompareConfig) -> Check
     sections, checks = [], []
     cfg.out_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=cfg.out_dir, prefix=".archives-") as tmp:
+        records_file = write_records(Path(tmp) / "records", records)
         for name, candidates, base_index in plan:
             base_step = None if base_index is None else steps[base_index]
             base = None if base_step is None else checkpoint_records(checkpoint_dir(out_dir, base_step), optimizer)
-            report = compare(records, candidates, base=base, threads=cfg.threads, repeats=cfg.repeats)
+            base_file = None if base is None else write_records(Path(tmp) / "base", base)
+            report = compare_isolated(records_file, base_file, list(candidates), cfg.threads, cfg.repeats)
             sections.append(_section(name, base_step, report))
             if name in ("lossless", "delta_prev"):
                 checks += archive_checks(records, base, base_step, candidates, Path(tmp), cfg.threads)
@@ -547,6 +687,7 @@ def run_compare(cfg: CompareConfig) -> CompareResult:
         train_sha256=train_sha256,
         zstd_version=zstd_version,
         zstd_sha256=zstd_sha256,
+        isolation=isolation(),
         checkpoints=checkpoints,
     )
     if stale := result.stale_files():
@@ -557,3 +698,7 @@ def run_compare(cfg: CompareConfig) -> CompareResult:
         raise RuntimeError("compare failed:\n" + "\n".join(bad))
     write_result(path, result)
     return result
+
+
+if __name__ == "__main__":
+    _measure_alone()

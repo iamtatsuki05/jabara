@@ -470,6 +470,12 @@ def expected_setup_keys(compares: list[Any], dirs: dict[str, dict[str, Path]]) -
     (threads,) = {s["report"]["environment"]["threads"] for s in sections}
     (repeats,) = {s["report"]["environment"]["repeats"] for s in sections}
     out["setup-threads"], out["setup-repeats"] = (threads, str(threads)), (repeats, str(repeats))
+    (spin,) = {s["report"]["environment"]["spin_seconds"] for s in sections}
+    out["setup-spin-ms"] = (round(spin * 1000), str(round(spin * 1000)))
+    (per_process,) = {c["isolation"]["candidates_per_process"] for c in compares}
+    out["setup-candidates-per-process"] = (per_process, str(per_process))
+    (libc,) = {c["isolation"]["libc"] for c in compares}
+    out["setup-allocator"] = (None, f"{libc}, default allocator settings")
     (cpu,) = {(c["environment"]["cpu_model"], c["environment"]["cpu_count"]) for c in compares}
     out["setup-cpu"] = (None, f"{cpu[0]} ({cpu[1]} logical CPUs)")
     (overhead_cpu,) = {(m["environment"]["cpu_model"], m["environment"]["cpu_count"]) for m in measured}
@@ -859,6 +865,23 @@ def test_a_missing_result_is_refused(smoke: Smoke, copied: dict[str, dict[str, P
     path = copied["smoke_cpu_muon"]["compare"] / "compare.json"
     path.unlink()
     refused(config_for(smoke, copied, tmp_path), rf"{re.escape(str(path))}: missing")
+
+
+def test_a_comparison_without_isolated_candidates_is_refused(
+    smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path
+) -> None:
+    """A compare.json from before every timed pass had a process of its own cannot join a report."""
+    path = copied["smoke_cpu"]["compare"] / "compare.json"
+    edit(path, lambda d: d.pop("isolation"))
+    refused(config_for(smoke, copied, tmp_path), rf"{re.escape(str(path))}: does not validate as CompareResult")
+
+
+def test_comparisons_with_different_allocators_are_refused(
+    smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path
+) -> None:
+    path = copied["smoke_cpu"]["compare"] / "compare.json"
+    edit(path, lambda d: d["isolation"].update(libc="glibc 1.0"))
+    refused(config_for(smoke, copied, tmp_path), r"C libraries", re.escape(str(path)))
 
 
 def test_a_failed_stage_is_refused(smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path) -> None:

@@ -22,12 +22,17 @@ from jabara_experiments.common.results import StaleResultError, read_result, sha
 from jabara_experiments.llm import compare
 from jabara_experiments.llm.compare import (
     QUANTIZERS,
+    TIMINGS,
     CompareConfig,
     CompareResult,
     Section,
+    checkpoint_records,
+    compare_isolated,
     failures,
+    merge,
     run_compare,
     tar_zstd,
+    write_records,
 )
 from jabara_experiments.llm.train import (
     MODEL_FILE,
@@ -138,6 +143,7 @@ def test_compare_rows_are_exact_and_totals_add_up(
 ) -> None:
     result = run_compare(compare_config(trained, tmp_path, zstd_cli))
     assert read_result(tmp_path / "compare.json", CompareResult) == result
+    assert result.isolation.candidates_per_process == 1 and result.isolation.libc
     # The parameter-only errors exist for vision runs: a language-model comparison has no such key in its JSON.
     assert all(
         "weight_parameters" not in c for c in json.loads((tmp_path / "compare.json").read_text())["checkpoints"]
@@ -594,3 +600,61 @@ def test_the_checkout_and_a_git_worktree_of_it_start(tmp_path: Path) -> None:
         _git_in(REPO, "worktree", "remove", "--force", str(worktree))
     assert done.returncode == 0, done.stderr
     assert done.stdout.split()[0] == str(worktree.resolve())
+
+
+class Spawned:
+    """The candidate and environment of every process `compare_isolated` starts, in order."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.calls: list[tuple[str, dict[str, str]]] = []
+        real = subprocess.run
+
+        def run(*args: object, **kwargs: object) -> object:
+            if args and args[0] == [
+                sys.executable,
+                "-m",
+                compare.__name__,
+            ]:  # subprocess.run is shared by every caller
+                self.calls.append((json.loads(str(kwargs["input"]))["candidate"], dict(kwargs["env"])))  # type: ignore[call-overload]
+            return real(*args, **kwargs)  # type: ignore[call-overload]
+
+        monkeypatch.setattr(compare.subprocess, "run", run)
+
+
+@pytest.mark.parametrize("section", ["lossless", "quant8", "delta_prev"])
+def test_isolated_sections_equal_one_call_for_everything_but_the_timings(
+    trained: TrainResult, builtin_codecs: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, section: str
+) -> None:
+    out_dir, optimizer = trained.config.out_dir, trained.config.optimizer
+    steps = [c.step for c in trained.checkpoints]
+    records = checkpoint_records(checkpoint_dir(out_dir, steps[1]), optimizer)
+    names = {"lossless": list(candidates_for()), "quant8": list(QUANTIZERS), "delta_prev": DELTAS}[section]
+    base = checkpoint_records(checkpoint_dir(out_dir, steps[0]), optimizer) if section == "delta_prev" else None
+    base_file = None if base is None else write_records(tmp_path / "base", base)
+    monkeypatch.setenv("MALLOC_ARENA_MAX", "1")
+    monkeypatch.setenv("GLIBC_TUNABLES", "glibc.malloc.trim_threshold=1")
+    spawned = Spawned(monkeypatch)
+    isolated = compare_isolated(write_records(tmp_path / "records", records), base_file, names, threads=2, repeats=3)
+    together = bench_compare(records, candidates_for(names), base=base, threads=2, repeats=3)
+
+    assert [r.model_dump(exclude=TIMINGS) for r in isolated.rows] == [
+        r.model_dump(exclude=TIMINGS) for r in together.rows
+    ]
+    assert all(len(r.encode_seconds_all) == 3 and r.encode_seconds == min(r.encode_seconds_all) for r in isolated.rows)
+    varying = {"load_average_1m", "optional_packages"}
+    assert isolated.environment.model_dump(exclude=varying) == together.environment.model_dump(exclude=varying)
+    # one process per candidate and timed pass, in compare's round order, with the allocator at its defaults
+    assert [c for c, _ in spawned.calls] == names + names[::-1] + names
+    assert all(not any(k.startswith("MALLOC_") or k == "GLIBC_TUNABLES" for k in env) for _, env in spawned.calls)
+
+
+def test_merge_refuses_processes_that_disagree_on_more_than_timings(tmp_path: Path) -> None:
+    records = [TensorRecord(TensorMeta(name="w", dtype="float32", shape=(64,), role="weight"), np.ones(64, "<f4"))]
+    one = bench_compare(records, candidates_for(["zstd/1"]), threads=1)
+    assert merge([one, one], ["zstd/1"]).rows[0].encode_seconds_all == one.rows[0].encode_seconds_all * 2
+    other = one.model_copy(update={"rows": [one.rows[0].model_copy(update={"stored_bytes": 1})]})
+    with pytest.raises(RuntimeError, match="disagree on more than the timings"):
+        merge([one, other], ["zstd/1"])
+    threads = one.model_copy(update={"environment": one.environment.model_copy(update={"threads": 3})})
+    with pytest.raises(RuntimeError, match="different environments"):
+        merge([one, threads], ["zstd/1"])
