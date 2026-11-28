@@ -1,0 +1,248 @@
+from __future__ import annotations
+
+import copy
+import subprocess
+import sys
+from collections import OrderedDict
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+import torch
+from pydantic import JsonValue
+
+from jabara.assign import CodecChoice, UniformAssigner
+from jabara.container import Archive, write_archive
+from jabara.errors import (
+    ArchiveFormatError,
+    BaseMismatchError,
+    MissingBaseError,
+    UnsupportedDtypeError,
+    UnsupportedStateError,
+)
+from jabara.schemas import MuonSchema, OptimizerSchema, WeightsSchema
+from jabara.torch import load_state, save_state
+from tests.jabara.statecmp import assert_same_state
+from tests.jabara.test_container import ToyXorDelta  # noqa: F401  (registers toy-xor/1)
+
+HAS_MUON = hasattr(torch.optim, "Muon")
+
+OPTIMIZERS: dict[str, Callable[[list[Any]], torch.optim.Optimizer]] = {
+    "adamw": lambda p: torch.optim.AdamW(p, lr=1e-2),
+    "sgd": lambda p: torch.optim.SGD(p, lr=1e-2, momentum=0.9),
+}
+if HAS_MUON:
+    OPTIMIZERS["muon"] = lambda p: torch.optim.Muon(p, lr=0.02)
+
+KINDS = [pytest.param(k, id=k) for k in OPTIMIZERS]
+
+
+def make_params(kind: str) -> list[torch.Tensor]:
+    g = torch.Generator().manual_seed(0)
+    shapes: list[tuple[tuple[int, ...], torch.dtype]] = [((4, 3), torch.float32), ((5, 4), torch.bfloat16)]
+    if kind != "muon":
+        shapes += [((3,), torch.float16), ((), torch.float32), ((0, 2), torch.float32)]
+    return [torch.randn(s, generator=g).to(d).requires_grad_() for s, d in shapes]
+
+
+def stepped(kind: str) -> torch.optim.Optimizer:
+    params = make_params(kind)
+    opt = OPTIMIZERS[kind](params)
+    g = torch.Generator().manual_seed(1)
+    for _ in range(2):
+        for p in params:
+            p.grad = torch.randn(p.shape, generator=g).to(p.dtype)
+        opt.step()
+    return opt
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_optimizer_state_round_trips_bit_for_bit(tmp_path: Path, kind: str) -> None:
+    opt = stepped(kind)
+    for state in opt.state.values():
+        for v in state.values():
+            if v.dim() >= 1 and v.numel() >= 2 and v.is_floating_point():
+                v.view(-1)[0] = float("nan")
+                v.view(-1)[1] = -0.0
+    sd = opt.state_dict()
+    sd["param_groups"][0]["extra"] = (float("inf"), float("-inf"), float("nan"), (1, 2.5))
+    sd["param_groups"][0]["flag"] = None
+    schema = MuonSchema() if kind == "muon" else OptimizerSchema()
+    save_state(sd, tmp_path / "opt.jbr", schema=schema)
+    assert_same_state(load_state(tmp_path / "opt.jbr"), sd)
+
+
+def test_state_dtypes_cover_bfloat16_and_float16(tmp_path: Path) -> None:
+    sd = stepped("adamw").state_dict()
+    dtypes = {v.dtype for s in sd["state"].values() for v in s.values()}
+    assert {torch.bfloat16, torch.float16} <= dtypes
+    save_state(sd, tmp_path / "a.jbr")
+    assert_same_state(load_state(tmp_path / "a.jbr"), sd)
+
+
+def test_default_schema_names_optimizer_roles(tmp_path: Path) -> None:
+    save_state(stepped("adamw").state_dict(), tmp_path / "a.jbr")
+    save_state(stepped("sgd").state_dict(), tmp_path / "s.jbr")
+    with Archive.open(tmp_path / "a.jbr") as a, Archive.open(tmp_path / "s.jbr") as s:
+        assert {"adam_m", "adam_v", "step"} <= {t.meta.role for t in a.stats()}
+        assert "momentum" in {t.meta.role for t in s.stats()}
+
+
+def test_weights_schema_and_nested_leaves(tmp_path: Path) -> None:
+    obj = {"b": (1, [2.0, None, "x"]), "a": {3: torch.arange(4), "k": True}}
+    save_state(obj, tmp_path / "w.jbr", schema=WeightsSchema())
+    assert_same_state(load_state(tmp_path / "w.jbr"), obj)
+    with Archive.open(tmp_path / "w.jbr") as ar:
+        assert {t.meta.role for t in ar.stats()} == {"weight"}
+
+
+def test_parameters_and_requires_grad_survive(tmp_path: Path) -> None:
+    state = {
+        "param": torch.nn.Parameter(torch.ones(3)),
+        "frozen": torch.nn.Parameter(torch.ones(2), requires_grad=False),
+        "grad": torch.ones(2).requires_grad_(),
+        "plain": torch.arange(4),
+        "nested": [torch.nn.Parameter(torch.zeros(2, 2, dtype=torch.bfloat16))],
+    }
+    save_state(state, tmp_path / "p.jbr")
+    back = load_state(tmp_path / "p.jbr")
+    assert_same_state(back, state)
+    assert isinstance(back, dict) and type(back["param"]) is torch.nn.Parameter and back["param"].requires_grad
+
+
+def test_unsupported_dtype_names_the_path(tmp_path: Path) -> None:
+    with pytest.raises(UnsupportedDtypeError, match="x/y"):
+        save_state({"x": {"y": torch.zeros(2, dtype=torch.float8_e4m3fn)}}, tmp_path / "f.jbr")
+    assert not list(tmp_path.iterdir())
+
+
+def test_unsupported_leaf_names_the_path(tmp_path: Path) -> None:
+    with pytest.raises(UnsupportedStateError, match="a/b"):
+        save_state({"a": {"b": object()}}, tmp_path / "f.jbr")
+
+
+def test_importing_jabara_does_not_import_torch() -> None:
+    code = "import sys, jabara; assert 'torch' not in sys.modules"
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_torch_module_imports_without_torch_installed() -> None:
+    code = "import sys; sys.modules['torch'] = None; import jabara, jabara.container, jabara.torch, jabara.files"
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def make_trainer(kind: str, seed: int) -> tuple[torch.nn.Module, torch.optim.Optimizer]:
+    torch.manual_seed(seed)
+    model = torch.nn.Sequential(torch.nn.Linear(4, 8, bias=False), torch.nn.Tanh(), torch.nn.Linear(8, 2, bias=False))
+    return model, OPTIMIZERS[kind](list(model.parameters()))
+
+
+def train(model: torch.nn.Module, opt: torch.optim.Optimizer, steps: int) -> None:
+    g = torch.Generator().manual_seed(7)
+    x, y = torch.randn(16, 4, generator=g), torch.randn(16, 2, generator=g)
+    for _ in range(steps):
+        opt.zero_grad()
+        torch.nn.functional.mse_loss(model(x), y).backward()
+        opt.step()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_resume_is_bit_identical_to_uninterrupted_run(tmp_path: Path, kind: str) -> None:
+    n, m = 5, 7
+    ref_model, ref_opt = make_trainer(kind, seed=0)
+    train(ref_model, ref_opt, n + m)
+
+    model, opt = make_trainer(kind, seed=0)
+    train(model, opt, n)
+    save_state({"model": model.state_dict(), "optimizer": opt.state_dict()}, tmp_path / "ckpt.jbr")
+
+    model, opt = make_trainer(kind, seed=99)
+    restored: Any = load_state(tmp_path / "ckpt.jbr")
+    model.load_state_dict(restored["model"])
+    opt.load_state_dict(restored["optimizer"])
+    train(model, opt, m)
+
+    assert_same_state(dict(model.state_dict()), dict(ref_model.state_dict()))
+    assert_same_state(opt.state_dict(), ref_opt.state_dict())
+
+
+def test_model_state_dict_saves_without_a_cast(tmp_path: Path) -> None:
+    model, _ = make_trainer("adamw", seed=3)
+    state = {"model": model.state_dict()}
+    save_state(state, tmp_path / "m.jbr")
+    out: Any = load_state(tmp_path / "m.jbr")
+    assert type(out["model"]) is OrderedDict
+    assert_same_state(out, state)
+
+
+# The delta codecs are in a later pull request; the archive layer is exercised with the test-only xor codec.
+DELTA = UniformAssigner(CodecChoice(codec_id="toy-xor/1", fallback=CodecChoice(codec_id="zstd/1")))
+
+
+def adamw_pair() -> tuple[dict[str, Any], dict[str, Any]]:
+    model, opt = make_trainer("adamw", seed=0)
+    train(model, opt, 3)
+    old = {"model": model.state_dict(), "optimizer": copy.deepcopy(opt.state_dict())}
+    train(model, opt, 1)
+    return old, {"model": model.state_dict(), "optimizer": opt.state_dict()}
+
+
+def test_delta_state_round_trips_through_base(tmp_path: Path) -> None:
+    old, new = adamw_pair()
+    save_state(old, tmp_path / "old.jbr")
+    with Archive.open(tmp_path / "old.jbr") as base:
+        save_state(new, tmp_path / "new.jbr", assign=DELTA, base=base)
+        assert_same_state(load_state(tmp_path / "new.jbr", base=base), new)
+    with Archive.open(tmp_path / "new.jbr") as ar:
+        codecs = {t.meta.name: t.codec for t in ar.stats()}
+        assert ar.index.base is not None and ar.index.base.name == "old.jbr"
+    assert set(codecs.values()) == {"toy-xor/1"}
+
+
+def test_delta_state_needs_the_right_base(tmp_path: Path) -> None:
+    old, new = adamw_pair()
+    save_state(old, tmp_path / "old.jbr")
+    save_state(new, tmp_path / "other.jbr")
+    with Archive.open(tmp_path / "old.jbr") as base:
+        save_state(new, tmp_path / "new.jbr", assign=DELTA, base=base)
+    with pytest.raises(MissingBaseError):
+        load_state(tmp_path / "new.jbr")
+    with Archive.open(tmp_path / "other.jbr") as other, pytest.raises(BaseMismatchError):
+        load_state(tmp_path / "new.jbr", base=other)
+
+
+def test_load_state_refuses_an_archive_that_save_state_did_not_write(tmp_path: Path) -> None:
+    write_archive(tmp_path / "a.jbr", [], source={"kind": "safetensors", "header": "{}"})
+    with pytest.raises(ArchiveFormatError, match="not an archive written by save_state"):
+        load_state(tmp_path / "a.jbr")
+
+
+@pytest.mark.parametrize(
+    "attrs",
+    [{"parameter": 1}, {"requires_grad": "yes"}, {"surprise": True}, {"parameter": True, "requires_grad": False}],
+)
+def test_crafted_tensor_attributes_raise_archive_format_error(tmp_path: Path, attrs: dict[str, Any]) -> None:
+    from jabara.types import TensorMeta, TensorRecord
+
+    meta = TensorMeta(name="w", dtype="float32", shape=(2,))
+    skeleton: JsonValue = {"$t": ["w", attrs]}
+    write_archive(tmp_path / "a.jbr", [TensorRecord(meta, bytes(8))], skeleton=skeleton, source={"kind": "torch"})
+    with pytest.raises(ArchiveFormatError):
+        load_state(tmp_path / "a.jbr")
+
+
+def test_requires_grad_on_an_integer_tensor_raises_archive_format_error(tmp_path: Path) -> None:
+    from jabara.types import TensorMeta, TensorRecord
+
+    meta = TensorMeta(name="w", dtype="int64", shape=(2,))
+    skeleton: JsonValue = {"$t": ["w", {"requires_grad": True}]}
+    write_archive(tmp_path / "a.jbr", [TensorRecord(meta, bytes(16))], skeleton=skeleton, source={"kind": "torch"})
+    with pytest.raises(ArchiveFormatError):
+        load_state(tmp_path / "a.jbr")
+
+
+def test_skeleton_naming_a_missing_tensor_raises_archive_format_error(tmp_path: Path) -> None:
+    write_archive(tmp_path / "a.jbr", [], skeleton={"$t": "ghost"}, source={"kind": "torch"})
+    with pytest.raises(ArchiveFormatError, match="ghost"):
+        load_state(tmp_path / "a.jbr")

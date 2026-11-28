@@ -1,0 +1,263 @@
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+
+import pytest
+import torch
+from safetensors.torch import load_file, save_file
+
+from jabara.container import write_archive
+from jabara.errors import ArchiveFormatError, JabaraError
+from jabara.files import compress_dir, compress_file, decompress_dir, decompress_file, export_weights, load_records
+from jabara.schemas import WeightsSchema
+from jabara.torch import save_state
+from jabara.types import TensorMeta, TensorRecord
+from tests.jabara.statecmp import assert_same_state
+from tests.jabara.test_torch import stepped
+
+
+def sha(p: Path) -> str:
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def write_safetensors_file(path: Path) -> None:
+    g = torch.Generator().manual_seed(0)
+    save_file(
+        {
+            "w": torch.randn(64, 32, generator=g),
+            "b": torch.randn(64, generator=g).to(torch.bfloat16),
+            "e": torch.zeros(0, 3),
+            "s": torch.tensor(1.5),
+        },
+        str(path),
+        metadata={"format": "pt"},
+    )
+
+
+def test_safetensors_restores_identical_bytes(tmp_path: Path) -> None:
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    digest = sha(src)
+    info = compress_file(src)
+    archive = tmp_path / "model.safetensors.jbr"
+    assert archive.exists() and not src.exists() and info.raw_bytes > 0
+    assert decompress_file(archive) == src
+    assert sha(src) == digest and not archive.exists()
+
+
+def test_keep_leaves_the_source_in_place(tmp_path: Path) -> None:
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    compress_file(src, keep=True)
+    archive = tmp_path / "model.safetensors.jbr"
+    assert src.exists() and archive.exists()
+    src.unlink()
+    decompress_file(archive, keep=True)
+    assert src.exists() and archive.exists()
+
+
+def test_optimizer_file_restores_an_equal_state(tmp_path: Path) -> None:
+    src = tmp_path / "optimizer.pt"
+    state = stepped("adamw").state_dict()
+    torch.save(state, src)
+    compress_file(src)
+    assert not src.exists()
+    decompress_file(tmp_path / "optimizer.pt.jbr")
+    assert_same_state(torch.load(src, weights_only=True), state)
+
+
+def test_directory_handles_known_files_and_leaves_the_rest(tmp_path: Path) -> None:
+    write_safetensors_file(tmp_path / "model.safetensors")
+    torch.save(stepped("sgd").state_dict(), tmp_path / "optimizer.pt")
+    (tmp_path / "trainer_state.json").write_text('{"step": 3}')
+    (tmp_path / "training_args.bin").write_bytes(b"\x00opaque")
+    before = {n: sha(tmp_path / n) for n in ("model.safetensors", "trainer_state.json", "training_args.bin")}
+
+    infos = compress_dir(tmp_path)
+    assert len(infos) == 2
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "model.safetensors.jbr",
+        "optimizer.pt.jbr",
+        "trainer_state.json",
+        "training_args.bin",
+    ]
+    assert len(decompress_dir(tmp_path)) == 2
+    assert {n: sha(tmp_path / n) for n in before} == before
+    assert (tmp_path / "optimizer.pt").exists()
+
+
+def test_directory_is_left_as_it_was_when_one_file_fails(tmp_path: Path) -> None:
+    # A checkpoint directory must stay loadable by the plain Trainer when compression fails part way.
+    write_safetensors_file(tmp_path / "model-00001-of-00002.safetensors")
+    (tmp_path / "model-00002-of-00002.safetensors").write_bytes(b"\x08" + bytes(7))  # truncated: fails to parse
+    (tmp_path / "trainer_state.json").write_text('{"step": 3}')
+    before = {p.name: sha(p) for p in tmp_path.iterdir()}
+    with pytest.raises(JabaraError, match="model-00002-of-00002"):
+        compress_dir(tmp_path)
+    assert {p.name: sha(p) for p in tmp_path.iterdir()} == before
+
+
+def test_unrecognised_file_is_refused_and_untouched(tmp_path: Path) -> None:
+    f = tmp_path / "notes.txt"
+    f.write_text("hello")
+    with pytest.raises(ValueError, match="notes.txt"):
+        compress_file(f)
+    assert f.read_text() == "hello" and list(tmp_path.iterdir()) == [f]
+
+
+def test_corrupted_archive_is_rejected_and_kept(tmp_path: Path) -> None:
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    compress_file(src)
+    archive = tmp_path / "model.safetensors.jbr"
+    blob = bytearray(archive.read_bytes())
+    blob[20] ^= 0xFF
+    archive.write_bytes(blob)
+    with pytest.raises(JabaraError):
+        decompress_file(archive)
+    assert archive.read_bytes() == bytes(blob)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["model.safetensors.jbr"]
+
+
+def test_decompress_does_not_overwrite_an_existing_file(tmp_path: Path) -> None:
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    compress_file(src, keep=True)
+    with pytest.raises(FileExistsError):
+        decompress_file(tmp_path / "model.safetensors.jbr")
+
+
+def test_export_weights_from_a_torch_archive(tmp_path: Path) -> None:
+    weights = {"layer": {"w": torch.randn(3, 4), "b": torch.randn(3).to(torch.bfloat16)}}
+    save_state(weights, tmp_path / "w.jbr", schema=WeightsSchema())
+    export_weights(tmp_path / "w.jbr", tmp_path / "w.safetensors")
+    loaded = load_file(str(tmp_path / "w.safetensors"))
+    assert set(loaded) == {"layer/w", "layer/b"}
+    assert torch.equal(loaded["layer/w"], weights["layer"]["w"])
+    assert loaded["layer/b"].dtype == torch.bfloat16
+
+
+def test_load_records_names_an_archive_after_the_file_it_restores(tmp_path: Path) -> None:
+    plain, packed = tmp_path / "plain", tmp_path / "packed"
+    for folder in (plain, packed):
+        folder.mkdir()
+        write_safetensors_file(folder / "model.safetensors")
+    compress_file(packed / "model.safetensors")
+    names = [r.meta.name for r in load_records(packed)]
+    assert names == [r.meta.name for r in load_records(plain)]
+    assert names[0].startswith("model.safetensors/")
+
+
+def test_load_records_refuses_a_file_next_to_its_archive(tmp_path: Path) -> None:
+    write_safetensors_file(tmp_path / "model.safetensors")
+    compress_file(tmp_path / "model.safetensors", keep=True)
+    with pytest.raises(ValueError, match="model.safetensors"):
+        load_records(tmp_path)
+
+
+class Opaque:
+    pass
+
+
+@pytest.fixture(params=["garbage", "truncated", "pickled-object"])
+def bad_torch_file(request: pytest.FixtureRequest, tmp_path: Path) -> Path:
+    path = tmp_path / "optimizer.pt"
+    if request.param == "garbage":
+        path.write_bytes(b"this is not a torch file" * 8)
+    elif request.param == "truncated":
+        torch.save({"w": torch.ones(64)}, path)
+        path.write_bytes(path.read_bytes()[:100])
+    else:
+        torch.save({"w": Opaque()}, path)  # needs pickle; weights_only=True refuses it
+    return path
+
+
+def test_malformed_torch_file_raises_archive_format_error_and_stays(bad_torch_file: Path) -> None:
+    before = bad_torch_file.read_bytes()
+    with pytest.raises(ArchiveFormatError, match="optimizer.pt"):
+        compress_file(bad_torch_file)
+    assert bad_torch_file.read_bytes() == before
+    assert [p.name for p in bad_torch_file.parent.iterdir()] == ["optimizer.pt"]
+
+
+def test_malformed_torch_file_fails_load_records_the_same_way(bad_torch_file: Path) -> None:
+    with pytest.raises(ArchiveFormatError):
+        load_records(bad_torch_file)
+    with pytest.raises(ArchiveFormatError):
+        load_records(bad_torch_file.parent)
+
+
+def test_directory_with_a_malformed_torch_file_is_left_as_it_was(tmp_path: Path) -> None:
+    write_safetensors_file(tmp_path / "model.safetensors")
+    (tmp_path / "optimizer.pt").write_bytes(b"junk")
+    before = {p.name: sha(p) for p in tmp_path.iterdir()}
+    with pytest.raises(ArchiveFormatError):
+        compress_dir(tmp_path)
+    assert {p.name: sha(p) for p in tmp_path.iterdir()} == before
+
+
+def archive_with_source(path: Path, source: object, records: list[TensorRecord] | None = None) -> None:
+    write_archive(path, records or [], source=source)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        {"kind": "safetensors"},
+        {"kind": "safetensors", "header": 5},
+        {"kind": "safetensors", "header": "not json"},
+        {"kind": "safetensors", "header": "[]"},
+        {"kind": "safetensors", "header": '{"w":5}'},
+        {"kind": "safetensors", "header": '{"w":{"data_offsets":[0,8]}}'},
+        {"kind": "tensors"},
+        {"kind": "unknown"},
+        None,
+        "text",
+    ],
+)
+def test_crafted_source_raises_archive_format_error_and_keeps_the_archive(tmp_path: Path, source: object) -> None:
+    archive = tmp_path / "model.safetensors.jbr"
+    archive_with_source(archive, source)
+    with pytest.raises(ArchiveFormatError):
+        decompress_file(archive)
+    assert archive.exists() and [p.name for p in tmp_path.iterdir()] == ["model.safetensors.jbr"]
+
+
+def test_garbage_archive_raises_archive_format_error(tmp_path: Path) -> None:
+    archive = tmp_path / "x.pt.jbr"
+    archive.write_bytes(b"not an archive at all, but longer than a header" * 4)
+    with pytest.raises(ArchiveFormatError):
+        decompress_file(archive)
+    with pytest.raises(ArchiveFormatError):
+        load_records(archive)
+    with pytest.raises(ArchiveFormatError):
+        export_weights(archive, tmp_path / "w.safetensors")
+    assert not (tmp_path / "w.safetensors").exists()
+
+
+def test_crafted_torch_skeleton_raises_archive_format_error(tmp_path: Path) -> None:
+    archive = tmp_path / "optimizer.pt.jbr"
+    meta = TensorMeta(name="w", dtype="int64", shape=(1,))
+    write_archive(
+        archive,
+        [TensorRecord(meta, bytes(8))],
+        skeleton={"$t": ["w", {"requires_grad": True}]},
+        source={"kind": "torch"},
+    )
+    with pytest.raises(ArchiveFormatError):
+        decompress_file(archive)
+    assert [p.name for p in tmp_path.iterdir()] == ["optimizer.pt.jbr"]
+
+
+def test_decompress_dir_skips_a_directory_named_like_an_archive(tmp_path: Path) -> None:
+    write_safetensors_file(tmp_path / "model.safetensors")
+    compress_file(tmp_path / "model.safetensors")
+    (tmp_path / "stale.jbr").mkdir()
+    assert [p.name for p in decompress_dir(tmp_path)] == ["model.safetensors"]
+
+
+def test_export_weights_of_an_archive_without_weights_is_refused(tmp_path: Path) -> None:
+    save_state({"w": torch.ones(2)}, tmp_path / "o.jbr")  # optimizer roles: nothing is a weight
+    with pytest.raises(ArchiveFormatError, match="weight"):
+        export_weights(tmp_path / "o.jbr", tmp_path / "w.safetensors")
