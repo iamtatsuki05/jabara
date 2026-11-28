@@ -72,7 +72,8 @@ def roundtrip(tmp_path: Path, codec_id: str, dtype: str, raw: bytes) -> tuple[by
         name="t", dtype=dtype, shape=(len(raw) // TensorMeta(name="x", dtype=dtype, shape=(1,)).itemsize,)
     )
     path = tmp_path / "q.jbr"
-    write_archive(path, [TensorRecord(meta, raw)], assign=Fixed(codec_id), allow_lossy=True)
+    # 256-byte chunks split the larger samples, so `recorded == err.max()` checks how chunk errors combine.
+    write_archive(path, [TensorRecord(meta, raw)], assign=Fixed(codec_id), allow_lossy=True, chunk_size=256)
     with Archive.open(path) as ar:
         return ar.read("t"), ar.index.tensors[0].max_abs_err
 
@@ -168,6 +169,25 @@ def test_linear_sign_of_zeros(tmp_path: Path, dtype: str, values: list[float], z
         assert (x_hat[x == 0] == 0).all() and not negative_zero.any()
     else:
         assert not negative_zero.any()
+
+
+@pytest.mark.parametrize("codec_id", CODECS)
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_max_abs_err_is_the_largest_over_chunks(tmp_path: Path, codec_id: str, dtype: str) -> None:
+    # Four chunks of different ranges: the largest error is in the second one, so keeping the first or the last
+    # chunk's error, the smallest, or the sum gives a different number.
+    per = 256 // TensorMeta(name="x", dtype=dtype, shape=(1,)).itemsize
+    rng = np.random.default_rng(5)
+    raw = float_bytes(dtype, np.concatenate([rng.standard_normal(per) * s for s in (1e-3, 10, 1, 1e-2)]).tolist())
+    meta = TensorMeta(name="t", dtype=dtype, shape=(4 * per,))
+    path = tmp_path / "q.jbr"
+    write_archive(path, [TensorRecord(meta, raw)], assign=Fixed(codec_id), allow_lossy=True, chunk_size=256)
+    with Archive.open(path) as ar:
+        out, entry = ar.read("t"), ar.index.tensors[0]
+    assert len(entry.chunks) == 4
+    per_chunk = np.abs(widen(raw, dtype) - widen(out, dtype)).reshape(4, per).max(axis=1)
+    assert per_chunk.argmax() == 1 and (per_chunk[[0, 2, 3]] > 0).all()
+    assert entry.max_abs_err == per_chunk.max()
 
 
 def test_log_keeps_signs_and_signed_zeros(tmp_path: Path) -> None:
