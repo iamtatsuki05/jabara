@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="Compare Jabara codecs on the same tensors: stored size over raw size, encode and decode throughput, bit-exactness." />
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="../src/style.css" />
+    <title>Jabara results</title>
+  </head>
+  <body>
+    <div class="page wide">
+      <nav class="top" aria-label="Site">
+        <a class="name" href="../">Jabara</a>
+        <a href="./" aria-current="page">Results</a>
+        <a href="https://github.com/iamtatsuki05/jabara/blob/main/DESIGN.md">Design</a>
+        <a href="https://github.com/iamtatsuki05/jabara">Repository</a>
+      </nav>
+
+      <main>
+        <h1>Results</h1>
+        <p class="lede">
+          Each report comes from <code>jabara.bench.compare</code>. For every tensor role it lists each codec with its
+          stored size as a percentage of the original, and its encode and decode throughput. Lossless and lossy codecs
+          are listed apart.
+        </p>
+
+        <div class="controls" id="picker" hidden>
+          <label>Report <select id="report"></select></label>
+        </div>
+        <div id="banner" class="banner" hidden><p id="banner-text"></p></div>
+        <p id="error" class="error" role="alert"></p>
+
+        <h2>Environment</h2>
+        <dl id="env" class="env"></dl>
+
+        <div id="roles"></div>
+
+        <div class="notes">
+          <p>Stored is the sum of the chunk payloads over the raw tensor bytes; smaller is better, and 100% means no saving.</p>
+          <p>Throughput is raw bytes over the codec's own encode or decode time, in memory, without reading or writing a file. The number is the fastest of the repeats and the line spans the slowest to the fastest. A role under 64 KiB is too short to time. A row marked <em>needs base</em> also decodes the whole base tensor in a real save and load; a row marked <em>check decode</em> also decodes every chunk once more in a real save. Those costs are not in these numbers.</p>
+        </div>
+      </main>
+    </div>
+    <script type="module" src="../src/results.ts"></script>
+  </body>
+</html>

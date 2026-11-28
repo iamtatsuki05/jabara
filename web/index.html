@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="Jabara compresses the weights and optimizer state of LLM training checkpoints behind one codec interface." />
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./src/style.css" />
+    <title>Jabara</title>
+  </head>
+  <body>
+    <div class="page">
+      <nav class="top" aria-label="Site">
+        <a class="name" href="./">Jabara</a>
+        <a href="./results/">Results</a>
+        <a href="https://github.com/iamtatsuki05/jabara/blob/main/DESIGN.md">Design</a>
+        <a href="https://github.com/iamtatsuki05/jabara">Repository</a>
+      </nav>
+
+      <main>
+        <h1>Compress training checkpoints behind one codec interface</h1>
+        <p class="lede">
+          Jabara compresses the model weights and the optimizer state of a training run, and restores them bit for bit
+          by default. Lossless coders, differences against an earlier checkpoint, and quantization all sit behind one
+          codec interface, so you can use them, compare them, and add your own in the same way.
+        </p>
+
+        <h2>Install</h2>
+        <pre tabindex="0"><code id="install"></code></pre>
+        <p>Python 3.10 or newer.</p>
+
+        <h2>Three extension points</h2>
+        <p>Each one is an abstract base class. You extend Jabara by subclassing one of them. The samples below are classes from the test suite, unchanged.</p>
+
+        <h3>Codec</h3>
+        <p>Turns one chunk of one tensor into bytes and back. A codec sets <code>id</code> and <code>lossless</code>, sets <code>needs_ref</code> when it reads the same chunk of a base checkpoint, and is registered with <code>register_codec</code>.</p>
+        <pre tabindex="0"><code id="sample-codec"></code></pre>
+        <p class="source">From <code>tests/jabara/test_container.py</code></p>
+
+        <h3>Assigner</h3>
+        <p>Chooses the codec for each tensor. It returns a <code>CodecChoice</code>: a codec id, its parameters, and an optional fallback for a delta codec whose base has no matching tensor. The library ships <code>DefaultAssigner</code>, <code>UniformAssigner</code>, and <code>RoleAssigner</code>.</p>
+        <pre tabindex="0"><code id="sample-assigner"></code></pre>
+        <p class="source">From <code>tests/jabara/test_delta_archive.py</code></p>
+
+        <h3>State schema</h3>
+        <p>Names the role of each tensor from its path in the nested state, so that an assigner can treat weights, first moments, and second moments differently. The library ships <code>OptimizerSchema</code>, <code>MuonSchema</code>, and <code>WeightsSchema</code>.</p>
+        <pre tabindex="0"><code id="sample-schema"></code></pre>
+        <p class="source">From <code>tests/jabara/test_schemas.py</code></p>
+
+        <h2>Built-in codecs</h2>
+        <p>The table is generated from the codec registry. A lossy codec runs only when the caller passes <code>allow_lossy=True</code>. A codec that needs a base codes a tensor as its difference from the same tensor of an earlier checkpoint.</p>
+        <div class="table-wrap">
+          <table id="codecs">
+            <caption class="sr-only">Built-in codecs</caption>
+            <thead>
+              <tr><th scope="col">Codec</th><th scope="col">Kind</th><th scope="col">Needs a base</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+
+        <h2>Links</h2>
+        <ul class="links">
+          <li><a href="./results/">Results viewer</a>: compare codecs on the same tensors</li>
+          <li><a href="https://github.com/iamtatsuki05/jabara/blob/main/DESIGN.md">Design document</a>: data shapes and module boundaries</li>
+          <li><a href="https://github.com/iamtatsuki05/jabara">Repository</a></li>
+        </ul>
+      </main>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
