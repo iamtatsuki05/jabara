@@ -174,6 +174,7 @@ def module_metadata() -> OrderedDict[str, dict[str, int]]:
     [
         with_metadata(OrderedDict(w=1), module_metadata()),
         with_metadata(OrderedDict(), OrderedDict()),
+        with_metadata(OrderedDict(child=OrderedDict(x=1)), module_metadata()),
         with_metadata(OrderedDict(w=1), None),
         with_metadata(OrderedDict(w=1), {"": {"version": 1, "extra": (1.5, math.nan)}, 3: [None]}),
         with_metadata(OrderedDict(w=1), with_metadata(OrderedDict(a={"$t": 1}), OrderedDict(b=2))),
