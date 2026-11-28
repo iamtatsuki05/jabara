@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
+import tests.jabara.test_container  # noqa: F401  registers toy-nibble/1, a lossy codec
 from jabara.codecs import get_codec
 from jabara.errors import MissingBaseError, UnknownCodecError, UnsupportedDtypeError
 from jabara.types import DTYPE_ITEMSIZE, TensorMeta
@@ -78,7 +79,7 @@ def test_delta_needs_a_ref(codec_id: str) -> None:
         codec.decode(memoryview(b""), meta, 4)
 
 
-@pytest.mark.parametrize("inner", ["xor-delta/1", "nope/1"])
+@pytest.mark.parametrize("inner", ["xor-delta/1", "toy-nibble/1", "nope/1"])
 def test_inner_must_be_lossless_and_ref_free(inner: str) -> None:
     with pytest.raises((ValueError, UnknownCodecError)):
         get_codec("xor-delta/1", {"inner": inner})
