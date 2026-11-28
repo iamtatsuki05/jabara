@@ -20,6 +20,7 @@ import os
 import platform
 import subprocess
 import sys
+import threading
 import time
 import warnings
 import zlib
@@ -53,7 +54,15 @@ from jabara.types import TensorMeta, TensorRecord, as_memoryview
 WARMUP_PASSES = 1
 #: The largest slice of a tensor, in bytes, that the warm-up before the first row codes with each codec.
 WARMUP_BYTES = 1 << 16
+#: Seconds that every thread about to code a timed pass spends busy, untimed, right before the pass. See DESIGN.md,
+#: "Comparison": on one machine a 100 ms load of all cores before each pass removed the effect of the other candidates
+#: of a call on the time of two codecs, and 30 ms did not. This spin reduces that effect; it does not remove it.
+SPIN_SECONDS = 0.1
 OPTIONAL_PACKAGES = ("torch", "zipnn")
+# What a spinning thread checksums: the buffer of the measurement behind SPIN_SECONDS. zlib.crc32 releases the GIL;
+# it is bound here so that a spin never counts as one of the checksums the coding computes.
+_SPIN_BUFFER = bytes(8 << 20)
+_spin_crc32 = zlib.crc32
 _PROBE = TensorMeta(name="probe", dtype="float32", shape=(1,))
 
 
@@ -94,6 +103,8 @@ class BenchEnvironment(BaseModel, frozen=True, extra="forbid"):
     repeats: int
     #: How many untimed passes ran before the timed runs.
     warmup_passes: int
+    #: How long, in seconds, the threads about to code each timed pass were kept busy, untimed, right before it.
+    spin_seconds: float
     #: The chunk size in bytes.
     chunk_size: int
     #: The version of NumPy.
@@ -115,7 +126,9 @@ class BenchRow(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="constan
     `decode_seconds` are the same for `Codec.decode` plus the length and CRC-32 check of each decoded chunk that
     `Archive.read` also does. When any decode pass fails that check, `decode_error` holds the reader's message and
     both decode fields are `None`, so a broken codec has no decode time to rank. Throughput is
-    `raw_bytes / seconds`.
+    `raw_bytes / seconds`. Each timed run starts right after the threads that code it have spun for
+    `BenchEnvironment.spin_seconds`, so the seconds describe the codec on processors that are already working, as in
+    the middle of a save or load of many chunks, not on the first chunks of an idle process.
 
     These seconds are the codec's share of a save or load, not its cost. A real save (`write_archive`) also
     computes the CRC-32 of the input, decodes the whole base tensor first when `needs_base`, decodes every chunk
@@ -273,6 +286,40 @@ def _warm_up(jobs: list[_Job], pool: ThreadPoolExecutor | None, n_threads: int) 
             _decode([small], payloads, crcs, pool)
 
 
+def _spin(seconds: float) -> None:
+    end = time.perf_counter() + seconds
+    while time.perf_counter() < end:
+        _spin_crc32(_SPIN_BUFFER)
+
+
+def _load_threads(pool: ThreadPoolExecutor | None) -> None:
+    """Keep every thread that can code the next pass busy for `SPIN_SECONDS`, all at once: each pool thread and the
+    calling thread, which codes a tensor of one chunk and runs a codec that has threads of its own. Without a pool
+    only the calling thread spins, so no thread is started where none can start (Pyodide).
+    """
+    if pool is None:
+        _spin(SPIN_SECONDS)
+        return
+    # The barrier holds each task on its own pool thread until every pool thread and the caller has one. It needs
+    # every pool thread to exist: `compare` calls this first on its new, empty pool, where each submission starts a
+    # thread, and a ThreadPoolExecutor never stops one.
+    start = threading.Barrier(pool._max_workers + 1)
+
+    def spin(_: int) -> None:
+        start.wait()
+        _spin(SPIN_SECONDS)
+
+    spinning = [pool.submit(spin, i) for i in range(pool._max_workers)]
+    try:
+        start.wait()
+    except BaseException:
+        start.abort()  # after a KeyboardInterrupt, frees the pool threads still waiting
+        raise
+    _spin(SPIN_SECONDS)
+    for f in spinning:
+        f.result()
+
+
 def _params_json(codec: Codec) -> str:
     return json.dumps(codec.params.model_dump(mode="json"), sort_keys=True)
 
@@ -314,8 +361,11 @@ class _Run:
 
     def take_pass(self, pool: ThreadPoolExecutor | None, *, timed: bool, judge: bool) -> None:
         """Encode, then decode the payloads that encode produced, and drop them, so that no candidate's payloads are
-        held while the others run. Only the encode and the decode are timed, and only when `timed`.
+        held while the others run. Only the encode and the decode are timed, and only when `timed`; each of them then
+        starts on threads that `_load_threads` has just kept busy.
         """
+        if timed:
+            _load_threads(pool)
         start = time.perf_counter()
         payloads = _encode(self.jobs, pool)
         encode_time = time.perf_counter() - start
@@ -327,6 +377,8 @@ class _Run:
         if fingerprint != self.fingerprint:  # a random encode: the checksums must come from these payloads
             self.crcs = _seal(self.jobs, payloads, pool)
             self.fingerprint = fingerprint
+        if timed:
+            _load_threads(pool)
         try:
             start = time.perf_counter()
             decoded = _decode(self.jobs, payloads, self.crcs, pool)
@@ -427,7 +479,8 @@ def compare(
     `Archive.read` ask of the codec, without the file. See `BenchRow` for what the seconds include and exclude,
     and `BenchEnvironment` for what is recorded about the run.
     Before timing, each row does `WARMUP_PASSES` untimed passes, and the timed passes run round-robin across the
-    candidates of a role. `bit_exact` and `max_abs_err` are
+    candidates of a role. Right before each timed encode and decode, the threads that code it spin for
+    `SPIN_SECONDS`, untimed. `bit_exact` and `max_abs_err` are
     recomputed from the decoded bytes, never taken from a codec's claim. Lossy candidates run without any
     opt-in; `base` holds the tensors that delta candidates refer to, and a delta tensor with no match in it
     uses the choice's `fallback` or raises `MissingBaseError`. A candidate that chose a delta codec for some
@@ -449,6 +502,8 @@ def compare(
     for name, by_candidate_role in jobs.items():
         _check_reference(name, [j for role_jobs in by_candidate_role.values() for j in role_jobs])
     with ThreadPoolExecutor(n_threads) if n_threads > 1 else nullcontext() as pool:
+        if pool is not None:
+            _load_threads(pool)  # starts every pool thread
         _warm_up([j for c in jobs.values() for role_jobs in c.values() for j in role_jobs], pool, n_threads)
         runs = {}
         for role in by_role:
@@ -467,6 +522,7 @@ def compare(
         threads=n_threads,
         repeats=repeats,
         warmup_passes=WARMUP_PASSES,
+        spin_seconds=SPIN_SECONDS,
         chunk_size=CHUNK_SIZE,
         numpy=version("numpy"),
         zstandard=version("zstandard"),

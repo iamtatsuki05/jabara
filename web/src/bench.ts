@@ -43,7 +43,7 @@ const nullable = (v: unknown, type: string) => v === null || typeof v === type
 const numberList = (v: unknown) => Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'number')
 
 const ENV_STRINGS = ['jabara', 'python', 'platform', 'machine', 'numpy', 'zstandard'] as const
-const ENV_NUMBERS = ['threads', 'repeats', 'warmup_passes', 'chunk_size'] as const
+const ENV_NUMBERS = ['threads', 'repeats', 'warmup_passes', 'spin_seconds', 'chunk_size'] as const
 const ENV_NULLABLE = ['cpu_model', 'cpu_count', 'load_average_1m'] as const
 
 function rowProblem(row: unknown): string | null {

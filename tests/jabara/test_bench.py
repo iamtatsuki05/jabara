@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import json
 import platform
 import threading
@@ -13,6 +14,7 @@ import numpy as np
 import pytest
 from pydantic import BaseModel, ValidationError
 
+from jabara import bench
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, RoleAssigner, UniformAssigner
 from jabara.bench import WARMUP_PASSES, BenchReport, BenchRow, candidates_for, compare
 from jabara.codecs import Codec, register_codec
@@ -260,6 +262,90 @@ def test_report_has_no_memory_number_and_leaves_the_callers_tracing_alone() -> N
 def test_environment_records_the_run() -> None:
     env = compare(tensors(), {"d": DefaultAssigner()}, threads=3, repeats=2).environment
     assert (env.threads, env.repeats, env.warmup_passes, env.chunk_size) == (3, 2, 1, 16 << 20)
+    assert env.spin_seconds == bench.SPIN_SECONDS == 0.1
+
+
+LOG: list[tuple[str, int | float]] = []
+
+
+@register_codec
+class LogsItsThread(Codec):
+    """Lossless identity that logs ("code", thread ident) for each encode and decode call."""
+
+    id = "test-logs-thread/1"
+    lossless = True
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        LOG.append(("code", threading.get_ident()))
+        return bytes(data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        LOG.append(("code", threading.get_ident()))
+        return bytes(payload)
+
+
+@register_codec
+class LogsItsThreadInside(LogsItsThread):
+    """The same with threads of its own, so the pool's caller codes every chunk."""
+
+    id = "test-logs-thread-inside/1"
+
+    def with_threads(self, threads: int) -> Codec:
+        return LogsItsThreadInside(self.params)
+
+
+@pytest.mark.parametrize(
+    ("codec_id", "threads", "chunks"),
+    [
+        ("test-logs-thread/1", 1, 3),
+        ("test-logs-thread/1", 4, 8),
+        ("test-logs-thread/1", 4, 1),
+        ("test-logs-thread-inside/1", 4, 8),
+    ],
+    ids=["one-thread", "pool", "one-chunk", "threads-inside"],
+)
+def test_threads_that_code_a_timed_pass_spin_right_before_it_and_outside_its_clock(
+    codec_id: str, threads: int, chunks: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The clock and the spin are replaced by loggers, so the log holds, in order, every clock reading, every spin
+    # with its thread, and every codec call with its thread.
+    LOG.clear()
+    ticks = itertools.count()
+    spun: list[float] = []
+
+    def spin(seconds: float) -> None:
+        spun.append(seconds)
+        LOG.append(("spin", threading.get_ident()))
+
+    def clock() -> float:
+        LOG.append(("clock", 0))
+        return float(next(ticks))
+
+    monkeypatch.setattr(bench, "CHUNK_SIZE", 1024)
+    monkeypatch.setattr(bench, "SPIN_SECONDS", 0.25)
+    monkeypatch.setattr(bench, "_spin", spin)
+    monkeypatch.setattr(bench.time, "perf_counter", clock)
+    record = make_record("w", "float32", (256 * chunks,), seed=1, role="weight")
+    report = compare([record], {"a": uniform(codec_id), "b": uniform(codec_id)}, threads=threads, repeats=2)
+
+    clocks = [i for i, (kind, _) in enumerate(LOG) if kind == "clock"]
+    passes = list(zip(clocks[::2], clocks[1::2]))  # (start, stop) of every encode and decode pass, in order
+    timed = 2 * 2 * 2  # candidates x repeats x (encode, decode), after one untimed round
+    assert len(clocks) == 2 * len(passes) and len(passes) == 2 * 2 * WARMUP_PASSES + timed
+    previous_stop = clocks[0] - 1
+    for k, (start, stop) in enumerate(passes):
+        inside = LOG[start + 1 : stop]
+        before = LOG[previous_stop + 1 : start]
+        previous_stop = stop
+        assert inside and all(kind == "code" for kind, _ in inside)  # the clock times the codec and no spin
+        spinners = [who for kind, who in before if kind == "spin"]
+        if k < len(passes) - timed:
+            assert spinners == []  # the untimed round does not spin
+            continue
+        assert len(spinners) == len(set(spinners)) == (1 if threads == 1 else threads + 1)
+        assert {who for _, who in inside} <= set(spinners)  # every thread that codes the pass has just spun
+    assert set(spun) == {0.25} and report.environment.spin_seconds == 0.25
+    assert all(t == 1.0 for r in report.rows for t in r.encode_seconds_all + (r.decode_seconds_all or []))
 
 
 def test_rows_count_the_tensors_that_fell_back() -> None:

@@ -108,6 +108,11 @@ export function fmtSeconds(s: number, resolution: number): string {
   return s >= 1 ? `${s.toFixed(2)} s` : `${(s * 1000).toFixed(resolution < 1e-3 ? 1 : 0)} ms`
 }
 
+/** The busy spin before each timed pass, `BenchEnvironment.spin_seconds`, in whole milliseconds. */
+export function fmtSpin(s: number): string {
+  return `${Math.round(s * 1000)} ms`
+}
+
 function speedCell(label: string, speed: Speed, kind: Kind, max: number, identity: boolean, seconds: number | null, timing?: Timing): HTMLElement {
   const td = el('td')
   td.dataset.label = label
@@ -235,7 +240,10 @@ function environmentNote(e: BenchReport['environment']): string {
         'The load average is the number of processes that were running or waiting to run, averaged over the last ' +
         'minute. Below the CPU count, every process had a core. Above it, some waited, so timings come out slower ' +
         'and less steady than on an idle machine.'
-  return `${load} Each timing is the best of ${e.repeats} repeats after ${e.warmup_passes} warm-up pass(es), on ${e.threads} thread(s).`
+  return (
+    `${load} Each timing is the best of ${e.repeats} repeats after ${e.warmup_passes} warm-up pass(es), on ${e.threads} thread(s). ` +
+    `Before each timed pass, its threads were kept busy for ${fmtSpin(e.spin_seconds)}, untimed, so a timing describes processors that are already working.`
+  )
 }
 
 function cautionText(e: BenchReport['environment']): string {
@@ -262,6 +270,7 @@ export function renderReport(report: BenchReport, opts: RenderOptions = {}): voi
     ['Threads', String(e.threads)],
     ['Repeats', String(e.repeats)],
     ['Warm-up passes', String(e.warmup_passes)],
+    ['Busy spin before each timed pass', fmtSpin(e.spin_seconds)],
     ['Chunk size', fmtBytes(e.chunk_size)],
     ['numpy', e.numpy],
     ['zstandard', e.zstandard],

@@ -11,6 +11,7 @@ export const environment: BenchReport['environment'] = {
   threads: 1,
   repeats: 5,
   warmup_passes: 1,
+  spin_seconds: 0.1,
   chunk_size: 2 ** 24,
   numpy: '2',
   zstandard: '0.25',

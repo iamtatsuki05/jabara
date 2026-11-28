@@ -1,5 +1,5 @@
 import { parseBench, type BenchReport } from '../bench'
-import { fmtSeconds, renderReport } from '../results'
+import { fmtSeconds, fmtSpin, renderReport } from '../results'
 import { CANDIDATES, DOWNLOAD_MB, MAX_FILE_BYTES, MAX_TENSOR_VALUES, MIB, PYODIDE_HOST, PYODIDE_PACKAGES, PYODIDE_VERSION, TIMED_TICKS, UNAVAILABLE, type Group } from './config'
 import { messageFor, type DemoError } from './errors'
 import { Runtime } from './client'
@@ -64,6 +64,7 @@ export function environmentRows(
     ['Threads', String(e.threads)],
     ['Repeats', String(e.repeats)],
     ['Warm-up passes', String(e.warmup_passes)],
+    ['Busy spin before each timed pass', fmtSpin(e.spin_seconds)],
     ['Chunk size', mib(e.chunk_size)],
     ['Clock tick, measured before the run', fmtTick(timerResolution)],
   ]
@@ -275,7 +276,7 @@ export async function init(): Promise<void> {
         `The clock of this browser ticks every ${fmtTick(tick)}, so a time read off it can be off by one tick. ` +
         `A cell whose best time is under ${TIMED_TICKS} ticks (${fmtSeconds(TIMED_TICKS * tick, tick)}) says "below timer resolution" instead of a time and a throughput. Sizes and the round-trip column do not depend on the clock.`
       $('env-note').textContent =
-        `Each timing is the best of ${e.repeats} repeat(s) after ${e.warmup_passes} warm-up pass, on ${e.threads} thread. ` +
+        `Each timing is the best of ${e.repeats} repeat(s) after ${e.warmup_passes} warm-up pass, on ${e.threads} thread, which was kept busy for ${fmtSpin(e.spin_seconds)}, untimed, before each timed pass. ` +
         'The browser reports no load average, no processor name, and no processor count that Python can see, so the table leaves them out. ' +
         'The processor count shown is the one the browser gives to pages, which can be lower than the device has.'
     }

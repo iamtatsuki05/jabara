@@ -1,4 +1,4 @@
-% translated-from: blob 5a2b0eb973e0
+% translated-from: blob c813a9551a3e
 # 自分のチェックポイントでコーデックを比較する
 
 このガイドでは、`jabara bench` と `jabara.bench.compare` で、自分のテンソルに対してコーデックを実行する方法と、レポートの読み方を説明する。例では、スクリプトが書く小さなチェックポイントを使う。
@@ -77,6 +77,8 @@ True
 
 最初の行の前に、パラメータまで含めて異なるコーデックごとに、そのコーデックが最初に符号化するテンソルの先頭から最大 64 KiB を、一度符号化して復号する。これは、スレッドプールのスレッドの起動やコーデックの遅延インポートにかかる時間を、どの行にも含めないためである。次に、役割ごとに、計測しないラウンドを `warmup_passes` 回（1 回）、計測するラウンドを `repeats` 回実行する。一つのラウンドでは、各候補が順に符号化を行い、続けて、符号化したばかりのペイロードを復号する。計測するラウンドでは、候補の順序を一回おきに逆にする。マシンの速度が一定の向きに変化し続けても、すべてのラウンドで特定の候補が有利にならないようにするためである。
 
+計測する符号化と復号の直前には、それを処理するスレッドが、計測せずに 0.1 秒間空回りする。レポートは、この長さを `spin_seconds` に記録する。そのため、秒数は、すでに動いているプロセッサでのコーデックを表す。長い保存や読み込みの途中と同じ状態である。待機していたプロセスの最初のチャンクは表さないので、新しいプロセスでの最初の保存は、行から予想するより遅くなることがある。
+
 `encode_seconds` と `decode_seconds` は、計測した実行のうち最小のものである。`encode_seconds_all` と `decode_seconds_all` には、すべての実行が順に入っている。使い方は次のとおりである。
 
 - `repeats=1` では、計測するラウンドが一つで、指定した順序で実行されるので、候補の位置が時間に影響する。`repeats` が奇数のときは、順方向のラウンドが、逆方向より一回多い。
@@ -94,6 +96,21 @@ True
 
 レポートにはメモリの数値がない。
 
+## 公開する数値は、候補ごとに別のプロセスで測る
+
+一つの呼び出しに入った候補どうしは、互いの時間を変えることがある。空回りは、プロセッサの状態から来る部分を小さくする。メモリアロケータから来る部分は変えない。ある候補が解放したメモリによって、次の候補が新しく割り当てるページの数が決まるからである。8 スレッドで、各パスの前に全コアに負荷をかけて測ったある Linux マシンでは、`zipnn/1` の符号化は、同じ呼び出しに `zstd/1` がいると、単独のときより約 15% 速かった。プロセスは自分のアロケータを元に戻せない。公開する数値は、候補ごとに別のプロセスで測ること。`jabara bench` のコマンドは一回が一つのプロセスなので、コマンドごとに候補を一つだけ指定する。
+
+```console
+$ jabara bench checkpoint-1000/model.safetensors --candidates zstd/1 --repeats 3
+... threads, best of 3, 1 warm-up, chunk ... bytes
+zstd/1 weight: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, exact
+$ jabara bench checkpoint-1000/model.safetensors --candidates bytegroup-zstd/1 --repeats 3
+... threads, best of 3, 1 warm-up, chunk ... bytes
+bytegroup-zstd/1 weight: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, exact
+```
+
+レポートを残すには `--json` を付ける。サイズ、`bit_exact`、`decode_error` は、すべての候補を一つの呼び出しで実行したときと同じである。時間はプロセスごとにばらつくので、各コマンドを複数回実行し、二つの候補に順位を付ける前にばらつきを比べること。
+
 ## 時間は、マシンや設定が違うと比べられない
 
-時間は、プロセッサ、マシンの負荷、`threads`、`repeats`、チャンクサイズ、ライブラリのバージョンに依存する。レポートの `environment` は、これらを記録している。`cpu_model`、`cpu_count`、`load_average_1m`、`threads`、`repeats`、`warmup_passes`、`chunk_size`、そして Python、numpy、zstandard、オプションのパッケージのバージョンである。二つのレポートを比べてよいのは、これらのフィールドで `environment` が一致するときだけである。比べたい候補は、二つのレポートに分けず、一つのレポートで実行すること。サイズは、マシンの速度や負荷に依存しない。別のバージョンの `zstandard` では変わることがあり、これも `environment` に記録される。
+時間は、プロセッサ、マシンの負荷、`threads`、`repeats`、チャンクサイズ、ライブラリのバージョンに依存する。レポートの `environment` は、これらを記録している。`cpu_model`、`cpu_count`、`load_average_1m`、`threads`、`repeats`、`warmup_passes`、`spin_seconds`、`chunk_size`、そして Python、numpy、zstandard、オプションのパッケージのバージョンである。二つのレポートを比べてよいのは、これらのフィールドで `environment` が一致するときだけである。サイズは、マシンの速度や負荷に依存しない。別のバージョンの `zstandard` では変わることがあり、これも `environment` に記録される。
