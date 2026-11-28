@@ -99,7 +99,7 @@ def write(directory: Path) -> dict[str, Any]:
     entries = []
     for step, state in train().items():
         loss = state.pop("loss")
-        name = f"tiny-gpt-step-{step:03d}.jabara"
+        name = f"tiny-gpt-step-{step:03d}.jbr"
         save_state(state, directory / name, schema=_Schema(), threads=1)
         data = (directory / name).read_bytes()
         with Archive.open(directory / name) as archive:

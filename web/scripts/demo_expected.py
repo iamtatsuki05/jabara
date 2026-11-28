@@ -26,7 +26,7 @@ def records(name: str) -> list[TensorRecord]:
 
 
 def main() -> None:
-    late, early = records("tiny-gpt-step-100.jabara"), records("tiny-gpt-step-050.jabara")
+    late, early = records("tiny-gpt-step-100.jbr"), records("tiny-gpt-step-050.jbr")
     rows = []
     for codecs in (LOSSLESS + LOSSY, DELTA):
         base = early if codecs is DELTA else None

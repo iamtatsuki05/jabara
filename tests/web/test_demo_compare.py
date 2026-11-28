@@ -37,7 +37,7 @@ def write_safetensors(path: Path, tensors: dict[str, np.ndarray[Any, Any]]) -> N
 
 
 def test_a_preset_round_trips_every_lossless_candidate_bit_exact(demo: Any) -> None:
-    records = demo.load_archive(PRESETS / "tiny-gpt-step-100.jabara")
+    records = demo.load_archive(PRESETS / "tiny-gpt-step-100.jbr")
     report = json.loads(demo.run(records, ["raw/1", "zstd/1", "bytegroup-zstd/1"]))
     assert {r["role"] for r in report["rows"]} == {"weight", "adam_m", "adam_v", "step"}
     assert all(r["lossless"] and r["bit_exact"] for r in report["rows"])
@@ -46,7 +46,7 @@ def test_a_preset_round_trips_every_lossless_candidate_bit_exact(demo: Any) -> N
 
 def test_the_report_leaves_out_what_the_browser_build_cannot_measure(demo: Any) -> None:
     """Under Pyodide, the load average and the CPU count are constants of Emscripten, not facts about the device."""
-    records = demo.load_archive(PRESETS / "tiny-gpt-step-100.jabara")
+    records = demo.load_archive(PRESETS / "tiny-gpt-step-100.jbr")
     environment = json.loads(demo.run(records, ["raw/1"]))["environment"]
     assert (environment["load_average_1m"], environment["cpu_count"], environment["cpu_model"]) == (None, None, None)
 
@@ -62,8 +62,8 @@ def test_the_timer_resolution_is_the_tick_of_the_clock_compare_uses(
 
 
 def test_delta_candidates_use_the_earlier_checkpoint_as_the_base(demo: Any) -> None:
-    late = demo.load_archive(PRESETS / "tiny-gpt-step-100.jabara")
-    early = demo.load_archive(PRESETS / "tiny-gpt-step-050.jabara")
+    late = demo.load_archive(PRESETS / "tiny-gpt-step-100.jbr")
+    early = demo.load_archive(PRESETS / "tiny-gpt-step-050.jbr")
     report = json.loads(demo.run(late, ["sub-delta/1", "xor-delta/1"], base=early))
     rows = [r for r in report["rows"] if r["role"] == "weight"]
     assert [r["candidate"] for r in rows] == ["sub-delta/1", "xor-delta/1"]
@@ -71,7 +71,7 @@ def test_delta_candidates_use_the_earlier_checkpoint_as_the_base(demo: Any) -> N
 
 
 def test_lossy_candidates_report_their_error(demo: Any) -> None:
-    records = demo.load_archive(PRESETS / "tiny-gpt-step-100.jabara")
+    records = demo.load_archive(PRESETS / "tiny-gpt-step-100.jbr")
     report = json.loads(demo.run(records, ["quant8-linear/1"]))
     weights = next(r for r in report["rows"] if r["role"] == "weight")
     assert not weights["lossless"] and weights["max_abs_err"] > 0
