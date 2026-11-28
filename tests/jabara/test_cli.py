@@ -373,6 +373,19 @@ def test_bench_refuses_a_directory_holding_a_file_and_its_archive(model: Path, c
     assert "holds both" in fails_in_one_line(capsys, "bench", str(model.parent))
 
 
+def test_decompress_refuses_a_directory_with_a_delta_archive_before_restoring_any(
+    pair: tuple[Path, Path], capsys: Capture
+) -> None:
+    new, base = pair
+    write_safetensors_file(new.parent / "a.safetensors")
+    run("compress", str(new.parent / "a.safetensors"))
+    run("compress", str(new), "--base", str(base))
+    before = tree(new.parent)
+    err = fails_in_one_line(capsys, "decompress", str(new.parent))
+    assert tree(new.parent) == before
+    assert "--base" in err
+
+
 @pytest.mark.parametrize("command", ["compress", "decompress"])
 def test_a_directory_with_nothing_to_do_is_an_error(tmp_path: Path, capsys: Capture, command: str) -> None:
     (tmp_path / "config.json").write_text("{}")
