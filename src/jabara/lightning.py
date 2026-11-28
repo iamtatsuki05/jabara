@@ -23,6 +23,29 @@ class _CheckpointSchema(OptimizerSchema):
         return super().role(path)
 
 
+def _collect_metadata(node: Any, path: tuple[Any, ...], found: list[dict[str, Any]]) -> None:
+    """Record the `_metadata` of every `OrderedDict` under `node` that has one, with its key path."""
+    if isinstance(node, dict):
+        metadata = getattr(node, "_metadata", None)
+        if type(node) is OrderedDict and metadata is not None:
+            found.append({"path": list(path), "metadata": {k: dict(v) for k, v in metadata.items()}})
+        children: Any = node.items()
+    elif isinstance(node, (list, tuple)):
+        children = enumerate(node)
+    else:
+        return
+    for key, child in children:
+        _collect_metadata(child, (*path, key), found)
+
+
+def _restore_metadata(checkpoint: dict[str, Any], found: list[dict[str, Any]]) -> None:
+    for entry in found:
+        node: Any = checkpoint
+        for key in entry["path"]:
+            node = node[key]
+        node._metadata = OrderedDict(entry["metadata"])
+
+
 def _local(path: Any) -> Any:
     """Refuse anything fsspec reads as a URL (`s3://`, `memory://`, `file://`), which Lightning would route to a
     remote filesystem but `save_state` would treat as a relative local path.
@@ -35,7 +58,8 @@ def _local(path: Any) -> Any:
 class JabaraCheckpointIO(CheckpointIO):
     """Lossless: `load_checkpoint` returns the dict `save_checkpoint` received, tensors bit for bit.
 
-    The module `state_dict` comes back as an `OrderedDict` with its `_metadata`; other values must be tensors,
+    Every `OrderedDict` that carries `_metadata`, wherever it sits in the checkpoint (the module `state_dict`,
+    the averaged model of `StochasticWeightAveraging`), comes back with it; other values must be tensors,
     plain JSON values, or dicts, lists and tuples of them, or saving raises `UnsupportedStateError`.
     """
 
@@ -51,11 +75,8 @@ class JabaraCheckpointIO(CheckpointIO):
         if storage_options is not None:
             raise TypeError("JabaraCheckpointIO.save_checkpoint does not take storage_options")
         path = _local(path)
-        state_dict = checkpoint.get("state_dict")
-        metadata = None
-        if type(state_dict) is OrderedDict:
-            checkpoint = {**checkpoint, "state_dict": dict(state_dict)}
-            metadata = {k: dict(v) for k, v in getattr(state_dict, "_metadata", {}).items()}
+        metadata: list[dict[str, Any]] = []
+        _collect_metadata(checkpoint, (), metadata)
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         save_state(
             {"checkpoint": checkpoint, "state_dict_metadata": metadata},
@@ -72,11 +93,7 @@ class JabaraCheckpointIO(CheckpointIO):
         stored = load_state(_local(path), map_location=map_location or "cpu", threads=self.threads)
         assert isinstance(stored, dict)
         checkpoint = stored["checkpoint"]
-        metadata = stored["state_dict_metadata"]
-        if metadata is not None:
-            state_dict = OrderedDict(checkpoint["state_dict"])
-            state_dict._metadata = OrderedDict(metadata)  # type: ignore[attr-defined]
-            checkpoint["state_dict"] = state_dict
+        _restore_metadata(checkpoint, stored["state_dict_metadata"])
         return checkpoint
 
     def remove_checkpoint(self, path: Any) -> None:

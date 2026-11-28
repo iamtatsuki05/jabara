@@ -8,7 +8,7 @@ import lightning as L
 import numpy as np
 import pytest
 import torch
-from lightning.pytorch.callbacks import ModelCheckpoint
+from lightning.pytorch.callbacks import ModelCheckpoint, StochasticWeightAveraging, WeightAveraging
 from lightning.pytorch.plugins.io import TorchCheckpointIO
 from torch.utils.data import DataLoader, TensorDataset
 
@@ -101,6 +101,17 @@ def test_load_returns_what_torch_checkpoint_io_stores(plain: tuple[L.Trainer, Re
     assert got["state_dict"]._metadata == want["state_dict"]._metadata
 
 
+def assert_same_metadata(a: Any, b: Any, path: str = "") -> None:
+    """`assert_same_state` ignores `_metadata`, so compare it on every dict that carries it."""
+    if isinstance(a, dict):
+        assert getattr(a, "_metadata", None) == getattr(b, "_metadata", None), f"{path}: _metadata differs"
+        for k in a:
+            assert_same_metadata(a[k], b[k], f"{path}/{k}")
+    elif isinstance(a, (list, tuple)):
+        for i, (x, y) in enumerate(zip(a, b)):
+            assert_same_metadata(x, y, f"{path}/{i}")
+
+
 class TeeCheckpointIO(JabaraCheckpointIO):
     """Writes each checkpoint twice, as a Jabara archive and, beside it, as `TorchCheckpointIO` would."""
 
@@ -117,19 +128,27 @@ class Logged(Regressor):
 
 
 @pytest.mark.parametrize(
-    ("top_k", "hparams", "precision"),
+    ("top_k", "hparams", "precision", "swa"),
     [
-        pytest.param(None, False, "32-true", id="plain"),
-        pytest.param(2, False, "32-true", id="save_top_k"),
-        pytest.param(None, True, "32-true", id="hyper_parameters"),
-        pytest.param(None, False, "bf16-mixed", id="bf16-mixed"),
+        pytest.param(None, False, "32-true", False, id="plain"),
+        pytest.param(2, False, "32-true", False, id="save_top_k"),
+        pytest.param(None, True, "32-true", False, id="hyper_parameters"),
+        pytest.param(None, False, "bf16-mixed", False, id="bf16-mixed"),
+        pytest.param(None, False, "32-true", True, id="swa"),
+        pytest.param(None, False, "32-true", "wa", id="weight_averaging"),
     ],
 )
-def test_real_checkpoint_dict_round_trips(tmp_path: Path, top_k: int | None, hparams: bool, precision: str) -> None:
+def test_real_checkpoint_dict_round_trips(
+    tmp_path: Path, top_k: int | None, hparams: bool, precision: str, swa: bool | str
+) -> None:
     model = Logged()
     if hparams:
         model.save_hyperparameters({"lr": 1e-2, "sizes": (8, 16), "name": "run"})
-    callbacks = [ModelCheckpoint(dirpath=tmp_path, save_top_k=top_k, monitor="loss")] if top_k else []
+    callbacks: list[Any] = [ModelCheckpoint(dirpath=tmp_path, save_top_k=top_k, monitor="loss")] if top_k else []
+    if swa == "wa":
+        callbacks.append(WeightAveraging())
+    elif swa:
+        callbacks.append(StochasticWeightAveraging(swa_lrs=1e-2, swa_epoch_start=1))
     trainer = L.Trainer(
         max_epochs=2,
         accelerator="cpu",
@@ -149,9 +168,13 @@ def test_real_checkpoint_dict_round_trips(tmp_path: Path, top_k: int | None, hpa
         want = TorchCheckpointIO().load_checkpoint(f"{path}.torch", weights_only=False)
         got = JabaraCheckpointIO().load_checkpoint(path)
         assert_same_state(got, want)
-        assert got["state_dict"]._metadata == want["state_dict"]._metadata
+        assert_same_metadata(got, want)
     assert ("hyper_parameters" in got) is hparams
-    assert len(got["callbacks"]) == 1
+    assert len(got["callbacks"]) == (2 if swa else 1)
+    if swa == "wa":
+        assert got["current_model_state"]._metadata
+    elif swa:
+        assert got["callbacks"]["StochasticWeightAveraging"]["average_model_state"]._metadata
     assert got["lr_schedulers"]
 
 
