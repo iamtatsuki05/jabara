@@ -1,20 +1,26 @@
 from __future__ import annotations
 
+import io
 import json
 import math
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 import pytest
 import torch
 
+from jabara.bench import BenchReport, candidates_for
+from jabara.bench import compare as bench_compare
+from jabara.files import load_records
 from jabara_experiments.common.results import read_result
 from jabara_experiments.llm import compare
 from jabara_experiments.llm.compare import (
     QUANTIZERS,
     CompareConfig,
     CompareResult,
+    Section,
     failures,
     run_compare,
 )
@@ -167,6 +173,49 @@ def test_compare_rows_are_exact_and_totals_add_up(
             (19, 1, True),
         ]
         assert all(0 < t.stored_bytes < t.tar_bytes for t in ckpt.tar_zstd)
+
+
+def _stored_by_candidate(report: BenchReport) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for row in report.rows:
+        out[row.candidate] = out.get(row.candidate, 0) + row.stored_bytes
+    return out
+
+
+def test_compare_numbers_match_a_recomputation_from_the_files(
+    trained: TrainResult, zstd_cli: str, builtin_codecs: None, tmp_path: Path
+) -> None:
+    """Delta rows, file sizes, and the tar | zstd baseline recomputed from the checkpoint files with the library's
+    own loader, `tarfile`, and the zstd command line tool, not with the compare stage's helpers."""
+    cfg = compare_config(trained, tmp_path, zstd_cli, repeats=1)
+    result = run_compare(cfg)
+    dirs = [checkpoint_dir(trained.config.out_dir, c.step) for c in trained.checkpoints]
+    records = [load_records(d) for d in dirs]
+    expected_bases = [(None, None), (0, None), (1, 0)]
+    for i, ckpt in enumerate(result.checkpoints):
+        by_name: dict[str, Section] = {s.name: s for s in ckpt.sections}
+        for name, base_index in zip(("delta_prev", "delta_first"), expected_bases[i]):
+            if base_index is None:
+                assert name not in by_name
+                continue
+            section = by_name[name]
+            assert section.base_step == trained.checkpoints[base_index].step
+            again = bench_compare(records[i], candidates_for(DELTAS), base=records[base_index], threads=2)
+            assert _stored_by_candidate(section.report) == _stored_by_candidate(again)
+
+        files = trained.checkpoints[i].files
+        assert [f.name for f in files] == [MODEL_FILE, OPTIMIZER_FILE]
+        on_disk = sum((dirs[i] / f.name).stat().st_size for f in files)
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as tar:
+            for f in files:
+                tar.add(dirs[i] / f.name, arcname=f"{dirs[i].name}/{f.name}")
+        stream = buf.getvalue()
+        for row in ckpt.tar_zstd:
+            assert row.files_bytes == sum(f.bytes for f in files) == on_disk
+            assert row.tar_bytes == len(stream)
+            cmd = [zstd_cli, f"-{row.level}", f"-T{cfg.threads}", "-q", "-c"]
+            assert row.stored_bytes == len(subprocess.run(cmd, input=stream, capture_output=True, check=True).stdout)
 
 
 def test_failures_finds_a_lossless_row_that_is_not_exact(
