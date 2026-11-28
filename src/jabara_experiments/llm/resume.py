@@ -41,7 +41,13 @@ from jabara_experiments.common.results import (
     sha256_file,
     write_result,
 )
-from jabara_experiments.llm.train import CheckpointFile, TrainResult, _deterministic_cuda, _tokens
+from jabara_experiments.llm.train import (
+    CheckpointFile,
+    TrainResult,
+    _deterministic_cuda,
+    _tokens,
+    expected_bit_reproducible,
+)
 
 if TYPE_CHECKING:
     import torch
@@ -190,9 +196,12 @@ class FrameworkResume(Frozen):
 
 class ResumeResult(RunResult):
     """`train` is the `train.json` whose config was run, with SHA-256 `train_sha256`. `pinned_batch_sha256[s - 1]`
-    is the SHA-256 of the batch the training stage draws for step `s`."""
+    is the SHA-256 of the batch the training stage draws for step `s`. `expected_bit_reproducible` is
+    `train.expected_bit_reproducible(environment)`: whether this stage's own run is expected to repeat its numbers,
+    from its device and the determinism switches in effect when it started, which can differ from `train`'s."""
 
     config: ResumeConfig
+    expected_bit_reproducible: bool
     train: TrainResult
     train_sha256: str
     pinned_batch_sha256: list[str]
@@ -518,6 +527,7 @@ def run_resume(cfg: ResumeConfig) -> ResumeResult:
         run_key=key,
         environment=environment,
         config=cfg,
+        expected_bit_reproducible=expected_bit_reproducible(environment),
         train=train,
         train_sha256=train_sha256,
         pinned_batch_sha256=pinned_batch_sha256(tokens, t, cfg.from_step + cfg.resume_steps),

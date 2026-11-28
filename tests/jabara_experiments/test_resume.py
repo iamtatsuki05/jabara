@@ -15,7 +15,7 @@ from jabara.torch import tensor_records
 from jabara_experiments.common.results import StaleResultError, read_result, sha256_file
 from jabara_experiments.llm import resume
 from jabara_experiments.llm.resume import ResumeConfig, ResumeResult, failures, run_resume
-from jabara_experiments.llm.train import TrainConfig, TrainResult, run_train
+from jabara_experiments.llm.train import TrainConfig, TrainResult, expected_bit_reproducible, run_train
 
 from .conftest import REPO, Restores, make_train_config
 
@@ -317,6 +317,18 @@ def test_an_interrupted_resume_leaves_no_older_result(
     with pytest.raises(KeyboardInterrupt):
         run_resume(cfg.model_copy(update={"threads": 1}))
     assert not (tmp_path / "resume.json").exists()
+
+
+def test_resume_records_whether_its_own_run_is_expected_to_repeat(train_config: TrainConfig, tmp_path: Path) -> None:
+    """From the resume stage's own environment, not from the training run it reads."""
+    trained = run_train(train_config)
+    train_file = trained.config.out_dir / "train.json"
+    train_file.write_text(trained.model_copy(update={"expected_bit_reproducible": False}).model_dump_json())
+    result = run_resume(resume_config(trained, tmp_path, resume_steps=2))
+    assert result.train.expected_bit_reproducible is False
+    assert result.expected_bit_reproducible is True
+    assert expected_bit_reproducible(result.environment) is True
+    assert read_result(tmp_path / "resume.json", ResumeResult).expected_bit_reproducible is True
 
 
 def test_resume_refuses_steps_past_the_training_run(train_config: TrainConfig, tmp_path: Path) -> None:

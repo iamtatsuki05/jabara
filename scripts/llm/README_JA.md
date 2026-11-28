@@ -210,6 +210,9 @@ uv run python scripts/llm/resume/run_resume.py config/llm/resume/run_resume/smol
   はそれより前のステップでの差の最大になる（最初のステップで発散した場合は `null`）。損失が一度有限でなくなると、
   `Trainer` の損失の累積値が NaN のままになるので、それ以降のステップはすべて NaN と記録される。発散していなければ `diverged_at_step` と `max_abs_before_divergence` は `null`。
 
+`expected_bit_reproducible` は、この実行が数値をビット単位で再現すると見込めるかを、再開段階自身のデバイスと決定性の
+設定から示す（`train.expected_bit_reproducible` は学習の実行についての値）。
+
 論文の数値はこれらのフィールドから取る。`resume-steps` は `config.resume_steps`、`resume-maxdiff-hf` と
 `resume-maxdiff-lightning` は `hf.diffs` と `lightning.diffs` の `jabara` の `max_abs`、`resume-maxdiff-baseline` は
 `original_b` の `max_abs`（フレームワークごとに一つ）、`quant-resume-loss-diff` は `hf.diffs` の非可逆コーデックの実行の

@@ -225,6 +225,9 @@ files, so their difference is the device's run-to-run floor. `resume.json` holds
   Otherwise `diverged_at_step` and
   `max_abs_before_divergence` are `null`.
 
+`expected_bit_reproducible` says whether this run is expected to repeat its numbers bit for bit, from the resume
+stage's own device and determinism switches (`train.expected_bit_reproducible` is the training run's).
+
 The paper's numbers come from these fields: `resume-steps` is `config.resume_steps`; `resume-maxdiff-hf` and
 `resume-maxdiff-lightning` are `max_abs` of `jabara` in `hf.diffs` and `lightning.diffs`; `resume-maxdiff-baseline`
 is `max_abs` of `original_b` (one per framework); `quant-resume-loss-diff` is `final_abs` of the lossy codec's run in
