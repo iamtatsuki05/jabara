@@ -5,6 +5,20 @@ This adapter relies on private `Trainer` methods that transformers does not keep
 names `model*.safetensors` and `optimizer.pt`. The tests cover transformers 5.20.2 (Python 3.10) and 5.24.1;
 `pyproject.toml` allows `>=5.0`, so other releases are untested. A transformers release that renames or
 re-signs one of these methods breaks `attach`.
+
+An interrupted save (an `Exception`, `KeyboardInterrupt` or `SystemExit` raised after the Trainer has written
+the checkpoint) leaves every `*.safetensors` file and `optimizer.pt` as its original, as its original beside a
+verified archive, or as that archive alone, with no temporary file:
+
+- Interrupted while the archives are written: the archives this save wrote are removed and every original is
+  there, so the plain Trainer loads the checkpoint. An older save's archive beside an original may stay.
+- Interrupted once all are written, while the originals are deleted: some files exist only as archives, and
+  the checkpoint needs Jabara.
+
+A resume with Jabara attached reads each state as the Trainer saved it, using an original where there is one,
+and leaves the directory as it found it, also when the resume itself is interrupted (DESIGN.md lists what a
+hard crash leaves). It never deletes an original beside its archive, so such an original stays until the
+Trainer saves that step again, which leaves the checkpoint compressed, or rotates it away.
 """
 
 from __future__ import annotations
@@ -53,7 +67,8 @@ def _restored(directory: str | None, pattern: str, threads: int | None) -> Itera
         try:
             for archive in sorted(Path(directory).glob(pattern)):
                 original = archive.with_suffix("")
-                # An original next to its archive was left by a crash; it is complete (writes are atomic).
+                # An original next to its archive wins: the archive was made from it or is older. Not deleted, since
+                # the two cases look alike (DESIGN.md, "jabara.hf", interrupted saves).
                 if not original.exists():
                     # Registered before the restore starts: an interrupt after its rename must still remove it.
                     restored.append(original)

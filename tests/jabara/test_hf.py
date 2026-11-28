@@ -17,12 +17,13 @@ import jabara._durable
 import jabara.hf
 from jabara.assign import CodecChoice, UniformAssigner
 from jabara.errors import ChecksumError, LossyNotAllowedError
-from jabara.files import SUFFIX, compress_file, decompress_dir
+from jabara.files import SUFFIX, compress_file, decompress_dir, decompress_file
 from jabara.hf import attach, detach
 from tests.jabara.statecmp import assert_same_state
 
 MAX_STEPS = 8
 ORIGINALS = ("model.safetensors", "optimizer.pt")
+INTERRUPTS = [RuntimeError, KeyboardInterrupt, SystemExit]
 
 
 @dataclass
@@ -236,6 +237,68 @@ def test_saving_over_a_stale_archive_replaces_it(compressed: Run, tmp_path: Path
     )
 
 
+def assert_same_file(path: Path, reference: Path) -> None:
+    if path.suffix == ".safetensors":
+        assert filecmp.cmp(path, reference, shallow=False)
+    else:
+        assert_same_state(torch.load(path, weights_only=True), torch.load(reference, weights_only=True))
+
+
+def assert_holds_the_checkpoint(checkpoint: Path, reference: Path, scratch: Path) -> None:
+    """Every checkpoint file is in `checkpoint` as itself, as a verified archive, or both, and each copy equals
+    the file in `reference`; no temporary file is left."""
+    assert not list(checkpoint.glob("*.tmp"))
+    for name in ORIGINALS:
+        original, archive = checkpoint / name, checkpoint / f"{name}{SUFFIX}"
+        assert original.exists() or archive.exists()
+        if original.exists():
+            assert_same_file(original, reference / name)
+        if archive.exists():
+            scratch.mkdir(exist_ok=True)
+            shutil.copy(archive, scratch / archive.name)
+            assert_same_file(decompress_file(scratch / archive.name), reference / name)
+
+
+@pytest.mark.parametrize("interrupt", INTERRUPTS)
+@pytest.mark.parametrize(
+    ("name", "when"),
+    [("model.safetensors", "before"), ("optimizer.pt", "before"), ("optimizer.pt", "after")],
+    ids=["before-model", "before-optimizer", "after-optimizer"],
+)
+def test_save_interrupted_at_each_deletion_leaves_a_checkpoint_that_resume_and_a_later_save_handle(
+    plain: Run, tmp_path: Path, name: str, when: str, interrupt: type
+) -> None:
+    out = tmp_path / "out"
+    real_unlink = Path.unlink
+
+    def interrupted(self: Path, missing_ok: bool = False) -> None:
+        # compress_dir deletes the originals in name order, once every archive is written and verified.
+        if self.name == name and when == "before":
+            raise interrupt
+        real_unlink(self, missing_ok=missing_ok)
+        if self.name == name:
+            raise interrupt
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(Path, "unlink", interrupted)
+        with pytest.raises(interrupt):
+            train(out, jabara=True)
+    checkpoint = out / "checkpoint-2"
+    reference = plain.out / "checkpoint-2"
+    assert_holds_the_checkpoint(checkpoint, reference, tmp_path / "scratch")
+
+    resumed = resume_copy(checkpoint, tmp_path / "resumed")
+    assert_same_training(resumed, plain)
+    assert_holds_the_checkpoint(tmp_path / "resumed" / "checkpoint-2", reference, tmp_path / "scratch-resumed")
+
+    # The Trainer saving the same step again over the directory leaves it compressed.
+    again = train(out, jabara=True)
+    assert again.checkpoints() == plain.checkpoints()
+    assert_compressed(checkpoint)
+    assert_holds_the_checkpoint(checkpoint, reference, tmp_path / "scratch-again")
+    assert_same_training(again, plain)
+
+
 @pytest.mark.parametrize("left", [("model.safetensors",), ("optimizer.pt",), ORIGINALS])
 def test_resume_uses_originals_a_crash_left_beside_their_archives(
     compressed: Run, plain: Run, tmp_path: Path, left: tuple[str, ...]
@@ -283,9 +346,6 @@ def test_resume_failing_halfway_through_the_weights_removes_what_it_restored(com
         train(tmp_path, jabara=True, resume=checkpoint)
     assert stray(checkpoint) == []
     assert os.stat(checkpoint).st_mtime_ns == mtime
-
-
-INTERRUPTS = [RuntimeError, KeyboardInterrupt, SystemExit]
 
 
 @pytest.mark.parametrize("interrupt", INTERRUPTS)
