@@ -114,7 +114,8 @@ def load_state(
     base: Archive | None = None,
 ) -> object:
     """Read an archive that `save_state` wrote and return the same nested state, with every tensor on
-    `map_location`, `nn.Parameter` leaves as `nn.Parameter`, and `requires_grad` as saved. A delta archive needs
+    `map_location`, `nn.Parameter` leaves as `nn.Parameter`, `requires_grad` as saved, and every `OrderedDict` with
+    the `_metadata` it had (a module `state_dict` loads with its module versions). A delta archive needs
     `base`, the open archive it was written against. Raises `ArchiveFormatError` for an archive that
     `save_state` did not write.
     """

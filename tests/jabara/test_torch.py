@@ -299,3 +299,70 @@ def test_skeleton_naming_a_missing_tensor_raises_archive_format_error(tmp_path: 
     write_archive(tmp_path / "a.jbr", [], skeleton={"$t": "ghost"}, source={"kind": "torch"})
     with pytest.raises(ArchiveFormatError, match="ghost"):
         load_state(tmp_path / "a.jbr")
+
+
+class Versioned(torch.nn.Module):
+    """Loads only with its version from `local_metadata`, as torchvision's MNASNet does."""
+
+    _version = 2
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.body = torch.nn.Sequential(torch.nn.Linear(3, 4), torch.nn.BatchNorm1d(4))
+
+    def _load_from_state_dict(self, state_dict: Any, prefix: str, local_metadata: Any, *args: Any) -> None:
+        version = local_metadata.get("version")
+        if version not in (1, 2):
+            raise ValueError(f"version should be set to 1 or 2 instead of {version}")
+        super()._load_from_state_dict(state_dict, prefix, local_metadata, *args)
+
+
+def test_versioned_module_loads_its_restored_state_dict(tmp_path: Path) -> None:
+    save_state({"state_dict": Versioned().state_dict()}, tmp_path / "v.jbr")
+    restored: Any = load_state(tmp_path / "v.jbr")
+    Versioned().load_state_dict(restored["state_dict"])
+
+
+def stepped_checkpoint() -> dict[str, Any]:
+    model = Versioned()
+    opt = torch.optim.AdamW(model.parameters(), lr=1e-2)
+    model.body(torch.randn(5, 3)).sum().backward()
+    opt.step()
+    plain: OrderedDict[str, Any] = OrderedDict(w=torch.ones(2), n=3)
+    return {
+        "epoch": 1,
+        "state_dict": model.state_dict(),
+        "optimizer": opt.state_dict(),
+        "plain": plain,
+        "nested": [OrderedDict(inner=torch.nn.Linear(2, 2).state_dict()), (plain.copy(),)],
+    }
+
+
+def test_every_ordered_dict_comes_back_with_its_metadata(tmp_path: Path) -> None:
+    checkpoint = stepped_checkpoint()
+    save_state(checkpoint, tmp_path / "c.jbr")
+    restored: Any = load_state(tmp_path / "c.jbr")
+    assert_same_state(restored, checkpoint)  # compares `_metadata`: type, keys, order, values
+    metadata = restored["state_dict"]._metadata
+    assert type(metadata) is OrderedDict and list(metadata) == ["", "body", "body.0", "body.1"]
+    assert metadata[""] == {"version": 2} and type(metadata[""]) is dict
+    assert not hasattr(restored["plain"], "_metadata")
+    assert restored["nested"][0]["inner"]._metadata == checkpoint["nested"][0]["inner"]._metadata
+
+
+def test_data_parallel_state_dict_keeps_its_metadata(tmp_path: Path) -> None:
+    state = torch.nn.DataParallel(Versioned()).state_dict()
+    assert next(iter(state)).startswith("module.")
+    save_state(state, tmp_path / "dp.jbr")
+    restored: Any = load_state(tmp_path / "dp.jbr")
+    assert_same_state(restored, state)
+    assert list(restored._metadata) == ["", "module", "module.body", "module.body.0", "module.body.1"]
+    torch.nn.DataParallel(Versioned()).load_state_dict(restored)
+
+
+def test_metadata_holding_a_tensor_is_refused_naming_the_path(tmp_path: Path) -> None:
+    state = torch.nn.Linear(2, 2).state_dict()
+    state._metadata[""]["version"] = torch.tensor(1)
+    with pytest.raises(UnsupportedStateError, match="'m/_metadata//version'"):
+        save_state({"m": state}, tmp_path / "x.jbr")
+    assert not list(tmp_path.iterdir())

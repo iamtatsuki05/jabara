@@ -1,5 +1,6 @@
 import math
 from collections import OrderedDict
+from typing import Any
 
 import numpy as np
 import pytest
@@ -19,9 +20,14 @@ def roundtrip(x: object) -> object:
 
 
 def same(a: object, b: object) -> bool:
-    """Strict equality: types, key order, and nan == nan."""
+    """Strict equality: types, key order, nan == nan, and the `_metadata` of an `OrderedDict`."""
     if type(a) is not type(b):
         return False
+    if isinstance(a, OrderedDict):
+        if hasattr(a, "_metadata") != hasattr(b, "_metadata"):
+            return False
+        if hasattr(a, "_metadata") and not same(vars(a)["_metadata"], vars(b)["_metadata"]):
+            return False
     if isinstance(a, dict):
         assert isinstance(b, dict)
         return (
@@ -148,6 +154,95 @@ def test_ordered_dict_subclass_is_unsupported() -> None:
     ],
 )
 def test_malformed_skeleton_names_the_path(skeleton: JSON, path: str) -> None:
+    with pytest.raises(ArchiveFormatError) as e:
+        unflatten(skeleton, {"w": np.zeros(1)})
+    assert repr(path) in str(e.value)
+
+
+def with_metadata(odict: OrderedDict[Any, Any], metadata: object) -> OrderedDict[Any, Any]:
+    odict._metadata = metadata  # type: ignore[attr-defined]
+    return odict
+
+
+def module_metadata() -> OrderedDict[str, dict[str, int]]:
+    """The shape `nn.Module.state_dict()` gives `_metadata`: module prefix -> {"version": n}, in module order."""
+    return OrderedDict([("", {"version": 1}), ("layers.0", {"version": 2}), ("layers.1", {"version": 1})])
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        with_metadata(OrderedDict(w=1), module_metadata()),
+        with_metadata(OrderedDict(), OrderedDict()),
+        with_metadata(OrderedDict(child=OrderedDict(x=1)), module_metadata()),
+        with_metadata(OrderedDict(w=1), None),
+        with_metadata(OrderedDict(w=1), {"": {"version": 1, "extra": (1.5, math.nan)}, 3: [None]}),
+        with_metadata(OrderedDict(w=1), with_metadata(OrderedDict(a={"$t": 1}), OrderedDict(b=2))),
+        {"model": with_metadata(OrderedDict(w=1), module_metadata()), "plain": OrderedDict(w=2)},
+        [OrderedDict(a=with_metadata(OrderedDict(b=1), module_metadata())), (OrderedDict(),)],
+        OrderedDict({"$metadata": 1, "_metadata": 2}),
+    ],
+)
+def test_ordered_dict_metadata_roundtrips_exactly(value: object) -> None:
+    assert same(roundtrip(value), value)
+
+
+def test_ordered_dict_metadata_is_stored_beside_its_items() -> None:
+    skeleton, _ = flatten(with_metadata(OrderedDict(w=1), module_metadata()), is_tensor)
+    assert skeleton == {
+        "$odict": [["w", 1]],
+        "$metadata": {"$odict": [["", {"version": 1}], ["layers.0", {"version": 2}], ["layers.1", {"version": 1}]]},
+    }
+    skeleton, _ = flatten(OrderedDict(w=1), is_tensor)
+    assert skeleton == {"$odict": [["w", 1]]}
+
+
+def test_ordered_dict_without_metadata_comes_back_without_it() -> None:
+    out = roundtrip({"a": OrderedDict(w=1)})
+    assert isinstance(out, dict) and not hasattr(out["a"], "_metadata")
+
+
+def test_other_ordered_dict_attributes_are_not_stored() -> None:
+    value = with_metadata(OrderedDict(w=1), module_metadata())
+    value.note = "dropped"  # type: ignore[attr-defined]
+    out = roundtrip(value)
+    assert not hasattr(out, "note")
+    assert same(out, with_metadata(OrderedDict(w=1), module_metadata()))
+
+
+@pytest.mark.parametrize(
+    ("metadata", "path", "type_name"),
+    [
+        (OrderedDict([("", {"version": np.zeros(1)})]), "m/_metadata//version", "ndarray"),
+        ({"layer": {"version": object()}}, "m/_metadata/layer/version", "object"),
+        ({"layer": {1, 2}}, "m/_metadata/layer", "set"),
+        ({"layer": (1, np.zeros(1))}, "m/_metadata/layer/1", "ndarray"),
+        ({3: [np.zeros(1)]}, "m/_metadata/3/0", "ndarray"),
+        (OrderedDict(a=OrderedDict(b=np.zeros(1))), "m/_metadata/a/b", "ndarray"),
+        (np.zeros(1), "m/_metadata", "ndarray"),
+    ],
+)
+def test_metadata_that_is_not_json_is_refused_naming_the_path(metadata: object, path: str, type_name: str) -> None:
+    with pytest.raises(UnsupportedStateError) as e:
+        flatten({"m": with_metadata(OrderedDict(w=np.ones(1)), metadata)}, is_tensor)
+    assert repr(path) in str(e.value)
+    assert type_name in str(e.value)
+
+
+@pytest.mark.parametrize(
+    ("skeleton", "path"),
+    [
+        ({"a": {"$odict": [], "$metadata": {"$t": "w"}}}, "a/$metadata/$t"),
+        ({"a": {"$odict": [], "$metadata": [{"x": {"$t": "w"}}]}}, "a/$metadata/0/x/$t"),
+        ({"$odict": [], "$metadata": {"$tuple": [{"$t": "w"}]}}, "$metadata/$tuple/0/$t"),
+        ({"$odict": [], "$metadata": {"$dict": [[1, {"$t": "w"}]]}}, "$metadata/$dict/0/1/$t"),
+        ({"$odict": [], "$metadata": {"$odict": [["k", {"$t": "w"}]]}}, "$metadata/$odict/0/1/$t"),
+        ({"$metadata": {}}, "$metadata"),
+        ({"$odict": [], "$x": 1}, "$odict"),
+        ({"$dict": [], "$metadata": {}}, "$dict"),
+    ],
+)
+def test_malformed_metadata_names_the_path(skeleton: JSON, path: str) -> None:
     with pytest.raises(ArchiveFormatError) as e:
         unflatten(skeleton, {"w": np.zeros(1)})
     assert repr(path) in str(e.value)
