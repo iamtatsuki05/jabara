@@ -1,4 +1,4 @@
-% translated-from: 704c19b182cf
+% translated-from: 4501e3053f4c
 # 自分のチェックポイントでコーデックを比較する
 
 このガイドでは、`jabara bench` と `jabara.bench.compare` で、自分のテンソルに対してコーデックを実行する方法と、レポートの読み方を説明する。例では、スクリプトが書く小さなチェックポイントを使う。
@@ -15,7 +15,7 @@ $ python make_checkpoint.py
 
 ## コマンドラインで実行する
 
-候補を名指しし、`--repeats` を指定する。`--candidates` を省くと、`bench` は、ベースを必要としないすべての可逆なコーデックを実行し、`--base` を渡したときは差分コーデックも実行する。オプションのパッケージがないコーデックは、省いて警告で知らせる。
+候補を名指しし、`--repeats` を指定する。`--candidates` を省くと、`bench` は、ベースを必要としないすべての可逆なコーデックを実行し、`--base` を渡したときは差分コーデックも実行する。オプションのパッケージがないコーデックは省き、そのコーデックの名前を含む `jabara: skipped ...` を標準エラー出力に一行出す。標準出力のレポートは変わらない。
 
 ```console
 $ jabara bench checkpoint-1000/model.safetensors --candidates raw/1,zstd/1,bytegroup-zstd/1 --repeats 3
