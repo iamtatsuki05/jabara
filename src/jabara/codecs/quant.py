@@ -62,7 +62,9 @@ def _grid_step(low: float, high: float, steps: int, codec_id: str, name: str) ->
 
 def _payload(table: Array, dtype: str, signs: bytes, codes: Array, level: int) -> bytes:
     entries = _narrow(table, dtype)
-    return struct.pack("<H", len(entries)) + entries + signs + _zstd_compress(codes.tobytes(), level)
+    # `codes` goes to Zstandard as a buffer, and the parts are joined once: a `+` chain or a `tobytes` copies the
+    # codes or the payload while holding the GIL, which a pool thread makes alone.
+    return b"".join([struct.pack("<H", len(entries)), entries, signs, _zstd_compress(codes.data, level)])
 
 
 def _lookup(payload: memoryview, meta: TensorMeta, count: int, codes_at: int) -> Array:
@@ -143,9 +145,11 @@ class Quant8LinearCodec(_Quant8):
             table[0] = low  # low + 0 * scale is +0.0 when low is -0.0
         return _payload(table, meta.dtype, b"", codes, self.params.level)
 
-    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
-        """Return the chunk: the table entry of every code."""
-        return _lookup(payload, meta, raw_length // meta.itemsize, 0).tobytes()
+    def decode(
+        self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None
+    ) -> memoryview:
+        """Return the chunk: the table entry of every code, as a memoryview of the new array that holds them."""
+        return _lookup(payload, meta, raw_length // meta.itemsize, 0).view(np.uint8).data
 
 
 @register_codec
@@ -185,11 +189,15 @@ class Quant8LogCodec(_Quant8):
             table = np.concatenate([[0.0], np.clip(grid, lo, hi)])
         return _payload(table, meta.dtype, signs, codes, self.params.level)
 
-    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
-        """Return the chunk: the magnitude of every code from the table, with the sign bit from the plane."""
+    def decode(
+        self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None
+    ) -> memoryview:
+        """Return the chunk: the magnitude of every code from the table, with the sign bit from the plane, as a
+        memoryview of the new array that holds them.
+        """
         count = raw_length // meta.itemsize
         bits = _lookup(payload, meta, count, (count + 7) // 8)
         (size,) = struct.unpack("<H", payload[:2])
         plane = np.frombuffer(payload[2 + size : 2 + size + (count + 7) // 8], dtype=np.uint8)
         negative = np.unpackbits(plane, count=count).astype(bits.dtype)
-        return (bits | (negative << (8 * meta.itemsize - 1))).tobytes()
+        return (bits | (negative << (8 * meta.itemsize - 1))).view(np.uint8).data

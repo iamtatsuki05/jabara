@@ -11,7 +11,7 @@ A codec turns one chunk of one tensor into bytes and back. Subclass `Codec`, set
 ```
 
 - `id` is `<name>/<version>`. The archive stores it, and a reader finds the codec by it. Change the version when the payload format changes. `register_codec` raises `ValueError` for an id that is already registered, so a module that registers a codec must be imported once.
-- `meta` tells the codec the tensor's dtype, shape, and role. The codec can choose a strategy from them. `data` and `payload` are `memoryview` objects, and `encode` and `decode` return `bytes`.
+- `meta` tells the codec the tensor's dtype, shape, and role. The codec can choose a strategy from them. `data` and `payload` are `memoryview` objects, and `encode` returns `bytes`. `decode` returns `bytes`, a new `bytearray`, or a `memoryview` of unsigned bytes (format `B`, one dimension) over a new buffer, which the caller then owns. A codec that builds its output in a `bytearray` or a numpy array can return it without a copy, and that matters on the thread pool: a copy of a whole chunk holds the GIL, so the pool's threads make it one at a time.
 - A lossless codec must return, from `decode(encode(x))`, the same bytes as `x` for every chunk whose length is a multiple of `meta.itemsize`, including a chunk of length zero. `decode` receives `raw_length`, the length of the bytes that it must return.
 - Jabara codes the chunks of one tensor on a thread pool with one codec instance. Keep no per-call state on `self`.
 - A lossy codec sets `lossless = False` and must be deterministic: the same payload always decodes to the same bytes. The writer then needs `allow_lossy=True` (see {doc}`lossy`).
