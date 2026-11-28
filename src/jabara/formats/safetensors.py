@@ -104,16 +104,16 @@ def read_safetensors(path: str | os.PathLike[str]) -> tuple[bytes, list[TensorRe
 
 
 def write_safetensors(path: str | os.PathLike[str], header: bytes, tensors: Iterable[bytes]) -> None:
-    """Write a safetensors file from its header bytes and the tensor bytes in order. The file is written to `path`
-    plus `.tmp`, synced to stable storage, and renamed at the end. Raises `ValueError` if the tensor bytes do not
-    add up to the header's offsets.
+    """Write a safetensors file from its header bytes and the tensor bytes in order. The file is written to a new
+    temporary file next to `path`, synced to stable storage, and renamed at the end. Raises `ValueError` if the
+    tensor bytes do not add up to the header's offsets.
     """
     final = Path(path)
-    tmp = final.with_name(final.name + ".tmp")
     expected = 0
     for info in json.loads(header).values():
         if "data_offsets" in info:
             expected = max(expected, info["data_offsets"][1])
+    tmp = Path(_durable.new_tmp(final))
     try:
         with open(tmp, "wb") as f:
             f.write(struct.pack("<Q", len(header)))

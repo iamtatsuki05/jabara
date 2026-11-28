@@ -7,9 +7,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import torch
 from safetensors.numpy import save_file
 
 from jabara.container import write_archive
+from jabara.files import compress_file, decompress_file
 from jabara.formats.safetensors import read_safetensors, write_safetensors
 from tests.jabara.conftest import make_record
 
@@ -45,11 +47,20 @@ def safetensors(tmp_path: Path) -> str:
     return "copy.safetensors"
 
 
-@pytest.mark.parametrize("write", [archive, safetensors])
+def torch_file(tmp_path: Path) -> str:
+    torch.save({"w": torch.ones(3)}, tmp_path / "optimizer.pt")
+    compress_file(tmp_path / "optimizer.pt")
+    decompress_file(tmp_path / "optimizer.pt.jbr")
+    return "optimizer.pt"
+
+
+@pytest.mark.parametrize("write", [archive, safetensors, torch_file])
 @pytest.mark.skipif(os.name != "posix", reason="a directory can be fsynced on POSIX only")
 def test_file_is_on_disk_before_its_name_and_name_before_return(
     tmp_path: Path, os_calls: list[str], write: Callable[[Path], str]
 ) -> None:
+    # compress_file and decompress_file delete the source once the new file is written, so the new file's data
+    # and its directory entry must be on stable storage first.
     name = write(tmp_path)
     i = os_calls.index(f"rename {name}")
     assert os_calls[i - 1] == "fsync file" and os_calls[i + 1] == "fsync dir"

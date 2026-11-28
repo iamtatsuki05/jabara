@@ -1,0 +1,249 @@
+"""Compress and restore checkpoint files and directories. See DESIGN.md."""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+from pydantic import JsonValue
+
+from jabara import _durable
+from jabara.assign import Assigner, CodecChoice, UniformAssigner
+from jabara.container import Archive, ArchiveInfo, write_archive
+from jabara.errors import ArchiveFormatError, UnsupportedDtypeError
+from jabara.formats.safetensors import _DTYPES, read_safetensors, write_safetensors
+from jabara.torch import load_state, save_state, tensor_records
+from jabara.types import TensorMeta, TensorRecord
+
+SUFFIX = ".jbr"
+_TORCH_SUFFIXES = {".pt", ".pth"}
+_SAFETENSORS_DTYPES = {name: code for code, name in _DTYPES.items()}
+BASE_FALLBACK = CodecChoice(codec_id="bytegroup-zstd/1")
+DELTA_CODEC = CodecChoice(codec_id="xor-delta/1", fallback=BASE_FALLBACK)
+
+
+@contextmanager
+def _open_base(base: str | os.PathLike[str] | None) -> Iterator[Archive | None]:
+    if base is None:
+        yield None
+        return
+    with Archive.open(base) as archive:
+        yield archive
+
+
+def _load_torch_file(path: Path) -> object:
+    """`torch.load` with `weights_only=True`; any failure to parse the file is an `ArchiveFormatError`."""
+    import torch
+
+    try:
+        return torch.load(path, map_location="cpu", weights_only=True)
+    except OSError:
+        raise
+    except Exception as e:
+        raise ArchiveFormatError(
+            f"{path}: not a torch file that loads with weights_only=True ({type(e).__name__})"
+        ) from e
+
+
+def _kind(archive: Archive) -> object:
+    source = archive.index.source
+    return source.get("kind") if isinstance(source, dict) else None
+
+
+def compress_file(
+    path: str | os.PathLike[str],
+    *,
+    keep: bool = False,
+    threads: int | None = None,
+    assign: Assigner | None = None,
+    allow_lossy: bool = False,
+    base: str | os.PathLike[str] | None = None,
+) -> ArchiveInfo:
+    """Compress one file next to itself. With `base`, an archive of an earlier checkpoint, float tensors are
+    stored as `xor-delta/1` against it unless `assign` says otherwise; tensors the base lacks are stored whole."""
+    src = Path(path)
+    if not src.is_file():
+        raise FileNotFoundError(f"{src}: no such file")
+    out = src.with_name(src.name + SUFFIX)
+    if base is not None and assign is None:
+        assign = UniformAssigner(DELTA_CODEC)
+    with _open_base(base) as base_archive:
+        if src.suffix == ".safetensors":
+            header, records = read_safetensors(src)
+            source: JsonValue = {"kind": "safetensors", "header": header.decode("utf-8")}
+            info = write_archive(
+                out, records, source=source, assign=assign, threads=threads, allow_lossy=allow_lossy, base=base_archive
+            )
+        elif src.suffix in _TORCH_SUFFIXES:
+            state = _load_torch_file(src)
+            info = save_state(state, out, assign=assign, threads=threads, allow_lossy=allow_lossy, base=base_archive)
+        else:
+            raise ValueError(f"{src}: not a checkpoint file Jabara recognises (*.safetensors, *.pt, *.pth)")
+        try:
+            with Archive.open(out, base=base_archive) as archive:
+                archive.verify(threads=threads)
+        except BaseException:
+            out.unlink(missing_ok=True)
+            raise
+    if not keep:
+        src.unlink()
+    return info
+
+
+def _restore_safetensors(archive: Archive, out: Path, threads: int | None) -> None:
+    source = archive.index.source
+    header = source.get("header") if isinstance(source, dict) else None
+    if not isinstance(header, str):
+        raise ArchiveFormatError(f"{archive.path}: safetensors source has no header text")
+    try:
+        write_safetensors(out, header.encode("utf-8"), (archive.read(n, threads=threads) for n in archive.names()))
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError) as e:
+        raise ArchiveFormatError(f"{archive.path}: stored safetensors header does not fit its tensors ({e})") from e
+
+
+def decompress_file(
+    path: str | os.PathLike[str],
+    *,
+    keep: bool = False,
+    threads: int | None = None,
+    base: str | os.PathLike[str] | None = None,
+) -> Path:
+    """Restore the file an archive was made from. A delta archive needs `base`, the archive it was written against."""
+    src = Path(path)
+    if src.suffix != SUFFIX:
+        raise ValueError(f"{src}: not a {SUFFIX} archive")
+    out = src.with_suffix("")
+    if out.exists():
+        raise FileExistsError(f"{out}: already exists")
+    with _open_base(base) as base_archive, Archive.open(src, base=base_archive) as archive:
+        kind = _kind(archive)
+        if kind == "safetensors":
+            _restore_safetensors(archive, out, threads)
+        elif kind == "torch":
+            import torch
+
+            tmp = Path(_durable.new_tmp(out))
+            try:
+                torch.save(load_state(src, threads=threads, base=base_archive), tmp)
+                _durable.replace(tmp, out)
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
+        else:
+            raise ArchiveFormatError(f"{src}: source kind {kind!r} has no file to restore; use export-weights")
+    if not keep:
+        src.unlink()
+    return out
+
+
+def _checkpoint_files(path: str | os.PathLike[str]) -> Iterator[Path]:
+    for p in sorted(Path(path).iterdir()):
+        if p.is_file() and (p.suffix == ".safetensors" or p.name == "optimizer.pt"):
+            yield p
+
+
+def compress_dir(
+    path: str | os.PathLike[str],
+    *,
+    keep: bool = False,
+    threads: int | None = None,
+    assign: Assigner | None = None,
+    allow_lossy: bool = False,
+) -> list[ArchiveInfo]:
+    """Compress each `*.safetensors` file and `optimizer.pt` in the directory, in name order, and return one
+    `ArchiveInfo` per file. Other files stay. It takes no base.
+
+    All or nothing, so the directory stays loadable without Jabara when anything fails: every archive is
+    written and verified next to its original first, and the originals are deleted (unless `keep`) only once
+    all are. A failure deletes the archives this call wrote, an existing archive it overwrote included, and
+    re-raises; every original is still in place.
+    """
+    sources = list(_checkpoint_files(path))
+    infos: list[ArchiveInfo] = []
+    try:
+        for p in sources:
+            infos.append(compress_file(p, keep=True, threads=threads, assign=assign, allow_lossy=allow_lossy))
+    except BaseException:
+        for info in infos:
+            Path(info.path).unlink(missing_ok=True)
+        raise
+    if not keep:
+        for p in sources:
+            p.unlink()
+    return infos
+
+
+def decompress_dir(path: str | os.PathLike[str], *, keep: bool = False, threads: int | None = None) -> list[Path]:
+    """Restore every `*.jbr` file in the directory, in name order, and return the restored paths."""
+    return [
+        decompress_file(p, keep=keep, threads=threads) for p in sorted(Path(path).glob(f"*{SUFFIX}")) if p.is_file()
+    ]
+
+
+def export_weights(archive_path: str | os.PathLike[str], out: str | os.PathLike[str]) -> None:
+    """Write the tensors with role "weight" as a safetensors file."""
+    out = Path(out)
+    with Archive.open(archive_path) as archive:
+        if _kind(archive) == "safetensors":
+            return _restore_safetensors(archive, out, None)
+        names = [n for n in archive.names() if archive.meta(n).role == "weight"]
+        if not names:
+            raise ArchiveFormatError(f"{archive_path}: no tensors with role 'weight'")
+        header: dict[str, object] = {}
+        offset = 0
+        for name in names:
+            meta = archive.meta(name)
+            if meta.dtype not in _SAFETENSORS_DTYPES:
+                raise UnsupportedDtypeError(f"tensor {name!r}: {meta.dtype} cannot be stored in safetensors")
+            header[name] = {
+                "dtype": _SAFETENSORS_DTYPES[meta.dtype],
+                "shape": list(meta.shape),
+                "data_offsets": [offset, offset + meta.nbytes],
+            }
+            offset += meta.nbytes
+        blob = json.dumps(header, separators=(",", ":")).encode("utf-8")
+        write_safetensors(out, blob + b" " * (-len(blob) % 8), (archive.read(n) for n in names))
+
+
+def _file_records(p: Path, threads: int | None) -> list[TensorRecord]:
+    if p.suffix == SUFFIX:
+        with Archive.open(p) as archive:
+            return [TensorRecord(archive.meta(n), archive.read(n, threads=threads)) for n in archive.names()]
+    if p.suffix == ".safetensors":
+        return read_safetensors(p)[1]
+    if p.suffix in _TORCH_SUFFIXES:
+        return tensor_records(_load_torch_file(p))
+    raise ValueError(f"{p}: not a checkpoint file Jabara recognises (*{SUFFIX}, *.safetensors, *.pt, *.pth)")
+
+
+def load_records(path: str | os.PathLike[str], *, threads: int | None = None) -> list[TensorRecord]:
+    """The tensors of an archive, a safetensors file, a torch file, or a checkpoint directory, as raw records.
+
+    A directory yields the files `compress` would take plus its archives, with each tensor name prefixed
+    by the name of the checkpoint file and `/`; an archive counts under the name of the file it restores
+    (`model.safetensors.jbr` as `model.safetensors`), so names match between a compressed and an uncompressed
+    checkpoint directory. A directory that holds both a file and its archive raises `ValueError`.
+    """
+    p = Path(path)
+    if not p.is_dir():
+        if not p.exists():
+            raise FileNotFoundError(f"{p}: no such file or directory")
+        return _file_records(p, threads)
+    records = []
+    seen: set[str] = set()
+    for f in sorted(p.iterdir()):
+        name = f.name.removesuffix(SUFFIX)
+        if f.is_file() and (f.suffix == SUFFIX or f.suffix == ".safetensors" or f.name == "optimizer.pt"):
+            if name in seen:
+                raise ValueError(f"{p}: holds both {name} and {name}{SUFFIX}; remove one")
+            seen.add(name)
+            records += [
+                TensorRecord(TensorMeta(**{**r.meta.model_dump(), "name": f"{name}/{r.meta.name}"}), r.data)
+                for r in _file_records(f, threads)
+            ]
+    if not records:
+        raise ValueError(f"{p}: no checkpoint files Jabara recognises")
+    return records

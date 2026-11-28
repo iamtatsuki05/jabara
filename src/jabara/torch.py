@@ -1,0 +1,136 @@
+"""Nested torch state <-> Jabara archive. Imports torch lazily. See DESIGN.md, "Torch layer"."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+from typing import Any
+
+from pydantic import JsonValue
+
+from jabara.assign import Assigner
+from jabara.container import Archive, ArchiveInfo, write_archive
+from jabara.errors import ArchiveFormatError, UnsupportedDtypeError, UnsupportedStateError
+from jabara.schemas import OptimizerSchema, StateSchema
+from jabara.skeleton import flatten, unflatten
+from jabara.types import DTYPE_ITEMSIZE, TensorMeta, TensorRecord
+
+SOURCE: JsonValue = {"kind": "torch"}
+
+
+def _is_tensor(x: object) -> bool:
+    # Exact types only: a subclass would come back as its base class, so `flatten` refuses it like any other value.
+    import torch
+
+    return type(x) in (torch.Tensor, torch.nn.Parameter)
+
+
+def _attrs(tensor: Any) -> dict[str, JsonValue]:
+    # torch.save keeps a Parameter's type and every tensor's requires_grad; so does the skeleton.
+    import torch
+
+    attrs: dict[str, JsonValue] = {}
+    if isinstance(tensor, torch.nn.Parameter):
+        attrs["parameter"] = True
+    if tensor.requires_grad:
+        attrs["requires_grad"] = True
+    return attrs
+
+
+def _rebuild(tensor: Any, attrs: dict[str, JsonValue]) -> object:
+    import torch
+
+    if set(attrs) - {"parameter", "requires_grad"}:
+        raise ArchiveFormatError(f"malformed skeleton: unknown tensor attributes {attrs!r}")
+    if any(v is not True for v in attrs.values()):
+        raise ArchiveFormatError(f"malformed skeleton: tensor attributes must be true, not {attrs!r}")
+    requires_grad = "requires_grad" in attrs
+    try:
+        if "parameter" in attrs:
+            return torch.nn.Parameter(tensor, requires_grad=requires_grad)
+        return tensor.requires_grad_(requires_grad)
+    except RuntimeError as e:  # for example requires_grad on an integer tensor
+        raise ArchiveFormatError(f"malformed skeleton: tensor attributes {attrs!r} do not fit the tensor: {e}") from e
+
+
+def _records(leaves: list[tuple[str, Any]], schema: StateSchema) -> Iterator[TensorRecord]:
+    import torch
+
+    for name, tensor in leaves:
+        if tensor.layout != torch.strided or tensor.is_meta:
+            where = "meta" if tensor.is_meta else str(tensor.layout).removeprefix("torch.")
+            raise UnsupportedStateError(f"tensor {name!r}: a {where} tensor has no dense data to store")
+        dtype = str(tensor.dtype).removeprefix("torch.")
+        if dtype not in DTYPE_ITEMSIZE:
+            raise UnsupportedDtypeError(f"tensor {name!r}: dtype {tensor.dtype} is not supported")
+        # A conjugate or negative view stores the values it shows; the lazy bit itself is not kept.
+        flat = tensor.detach().to("cpu").resolve_conj().resolve_neg().contiguous().reshape(-1)
+        if dtype == "bfloat16":
+            flat = flat.view(torch.int16)  # numpy has no bfloat16; the bits are what matters
+        meta = TensorMeta(name=name, dtype=dtype, shape=tuple(tensor.shape), role=schema.role(tuple(name.split("/"))))
+        yield TensorRecord(meta, flat.numpy())
+
+
+def tensor_records(obj: object, schema: StateSchema | None = None) -> list[TensorRecord]:
+    """The tensor leaves of a nested state as records, named and given roles the way `save_state` does."""
+    _, leaves = flatten(obj, _is_tensor)
+    return list(_records(leaves, schema or OptimizerSchema()))
+
+
+def save_state(
+    obj: object,
+    path: str | os.PathLike[str],
+    *,
+    schema: StateSchema | None = None,
+    threads: int | None = None,
+    assign: Assigner | None = None,
+    base: Archive | None = None,
+    allow_lossy: bool = False,
+) -> ArchiveInfo:
+    """Write a nested state of tensors and plain values to an archive at `path`, with roles from `schema`
+    (`OptimizerSchema` if None). An `nn.Parameter` leaf and a tensor's `requires_grad` are kept in the skeleton.
+    Returns the `ArchiveInfo`. Raises `UnsupportedStateError` for a value that cannot be stored without pickle
+    (a tensor subclass included) and for a sparse or meta tensor, `UnsupportedDtypeError` for a dtype Jabara does
+    not carry, and the errors of `write_archive`.
+    """
+    skeleton, leaves = flatten(obj, _is_tensor, _attrs)
+    return write_archive(
+        path,
+        _records(leaves, schema or OptimizerSchema()),
+        skeleton=skeleton,
+        source=SOURCE,
+        assign=assign,
+        threads=threads,
+        base=base,
+        allow_lossy=allow_lossy,
+    )
+
+
+def load_state(
+    path: str | os.PathLike[str],
+    *,
+    map_location: Any = "cpu",
+    threads: int | None = None,
+    base: Archive | None = None,
+) -> object:
+    """Read an archive that `save_state` wrote and return the same nested state, with every tensor on
+    `map_location`, `nn.Parameter` leaves as `nn.Parameter`, and `requires_grad` as saved. A delta archive needs
+    `base`, the open archive it was written against. Raises `ArchiveFormatError` for an archive that
+    `save_state` did not write.
+    """
+    import torch
+
+    with Archive.open(path, base=base) as archive:
+        if archive.index.source != SOURCE:
+            raise ArchiveFormatError(f"{path}: not an archive written by save_state")
+        tensors = {}
+        for name in archive.names():
+            meta = archive.meta(name)
+            dtype = getattr(torch, meta.dtype)
+            if meta.nbytes:
+                raw = bytearray(archive.read(name, threads=threads))
+                tensor = torch.frombuffer(raw, dtype=dtype).reshape(meta.shape)
+            else:
+                tensor = torch.empty(meta.shape, dtype=dtype)
+            tensors[name] = tensor.to(map_location)
+        return unflatten(archive.index.skeleton, tensors, _rebuild)
