@@ -24,8 +24,14 @@ Compress a checkpoint directory, check it, and restore it. `compress` replaces e
 
 ```console
 $ jabara compress checkpoint-1000
+checkpoint-1000/model.safetensors.jbr: ... -> ... bytes (...% of original)
+checkpoint-1000/optimizer.pt.jbr: ... -> ... bytes (...% of original)
 $ jabara verify checkpoint-1000
+ok checkpoint-1000/model.safetensors.jbr
+ok checkpoint-1000/optimizer.pt.jbr
 $ jabara decompress checkpoint-1000
+checkpoint-1000/model.safetensors
+checkpoint-1000/optimizer.pt
 ```
 
 Save and load a PyTorch state from Python:

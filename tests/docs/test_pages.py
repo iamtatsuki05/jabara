@@ -9,6 +9,7 @@ page may not hold a plain Python block. The Python blocks of README.md run here.
 from __future__ import annotations
 
 import doctest
+import json
 import pkgutil
 import re
 import shlex
@@ -56,11 +57,35 @@ def commands(page: Path) -> list[tuple[str, list[str]]]:
 
 def lines_match(shown: list[str], actual: list[str]) -> bool:
     """Line for line, with `...` matching any text inside one line. It never matches a newline, so an output line
-    that is missing or extra fails."""
+    that is missing or extra fails. No shown line means that the command prints nothing."""
     checker = doctest.OutputChecker()
     return len(shown) == len(actual) and all(
         checker.check_output(s + "\n", a + "\n", doctest.ELLIPSIS) for s, a in zip(shown, actual)
     )
+
+
+def json_line_matches(shown: str, actual: list[str]) -> bool:
+    """One JSON object on one line. The shown line is JSON in which `...` stands for a value that varies. The
+    object printed must have the same top-level keys, in the same order, and equal the shown value for every key
+    whose shown value is not `...`."""
+    if len(actual) != 1:
+        return False
+    try:
+        want, got = json.loads(shown.replace("...", "null")), json.loads(actual[0])
+    except json.JSONDecodeError:
+        return False
+    return (
+        isinstance(want, dict)
+        and isinstance(got, dict)
+        and list(want) == list(got)
+        and all(v is None or v == got[k] for k, v in want.items())
+    )
+
+
+def output_matches(shown: list[str], actual: list[str]) -> bool:
+    if len(shown) == 1 and shown[0].startswith("{"):
+        return json_line_matches(shown[0], actual)
+    return lines_match(shown, actual)
 
 
 def test_ellipsis_matches_within_one_line_only() -> None:
@@ -68,6 +93,17 @@ def test_ellipsis_matches_within_one_line_only() -> None:
     assert not lines_match(["a", "..."], ["a", "b", "c"])  # a line in the middle is not hidden
     assert not lines_match(["a", "c"], ["a", "b", "c"])
     assert not lines_match(["a ... c"], ["a b", "c"])
+    assert not lines_match([], ["a line the page does not show"])
+
+
+def test_json_line_is_checked_by_its_top_level_keys() -> None:
+    shown = '{"bench":1,"environment":...,"rows":...}'
+    assert output_matches([shown], ['{"bench":1,"environment":{"threads":8},"rows":[]}'])
+    assert not output_matches([shown], ['{"bench":2,"environment":{},"rows":[]}'])  # a shown value must be equal
+    assert not output_matches([shown], ['{"bench":1,"rows":[],"environment":{}}'])  # same keys, same order
+    assert not output_matches([shown], ['{"bench":1,"environment":{}}'])
+    assert not output_matches([shown], ["Warning: text", '{"bench":1,"environment":{},"rows":[]}'])  # one line
+    assert not output_matches([shown], ["not json"])
 
 
 def name(page: Path) -> str:
@@ -122,7 +158,7 @@ def _run(command: str, cwd: Path) -> str:
         raise AssertionError(f"unexpected command {command!r}")
     result = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, check=False)
     assert result.returncode == 0, f"{command!r} exited {result.returncode}:\n{result.stdout}{result.stderr}"
-    return result.stdout + result.stderr
+    return result.stdout
 
 
 @pytest.mark.parametrize("page", [p for p in USER_PAGES if commands(p)], ids=name)
@@ -133,11 +169,13 @@ def test_console_blocks_run(page: Path, tmp_path: Path) -> None:
     if "python make_checkpoint.py" not in [c for c, _ in steps]:
         _run("python make_checkpoint.py", tmp_path)
     for command, shown in steps:
-        actual = _run(command, tmp_path)
-        if shown:
-            assert lines_match(shown, actual.splitlines()), (
-                f"{name(page)}: {command!r} printed\n{actual}\nwhich does not match\n" + "\n".join(shown)
-            )
+        actual = _run(command, tmp_path).splitlines()
+        if command.startswith("jabara bench "):
+            # A row for zipnn/1 exists only where the optional package is installed, so pages show the other rows.
+            actual = [line for line in actual if not line.startswith("zipnn/1 ")]
+        assert output_matches(shown, actual), (
+            f"{name(page)}: {command!r} printed\n" + "\n".join(actual) + "\nwhich does not match\n" + "\n".join(shown)
+        )
 
 
 def test_api_page_lists_every_public_module() -> None:

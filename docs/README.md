@@ -72,5 +72,9 @@ The Sphinx build runs the generator when it starts, so the site always shows the
 ## How the examples are tested
 
 - Python examples on pages are `{testcode}` blocks with `{testoutput}`, which the doctest build runs, or `literalinclude` of a file under `docs/_snippets/` or `examples/`. `tests/docs/test_pages.py` fails on a plain `python` block.
-- Shell examples are `console` blocks. `tests/docs/test_pages.py` runs every `$` line of a page, in order, in a temporary directory that holds `checkpoint-1000/` from `_snippets/make_checkpoint.py`, and compares the output with the lines shown. `...` in a shown line matches any text within that line, and the number of output lines must equal the number shown. Install and clone commands are not run, and the commands in this note are run by the CI job `docs`.
+- Shell examples are `console` blocks. `tests/docs/test_pages.py` runs every `$` line of a page, in order, in a temporary directory that holds `checkpoint-1000/` from `_snippets/make_checkpoint.py`, requires exit status 0, and compares what the command writes to standard output with the lines shown after it. Standard error is not compared.
+  - The number of lines must equal the number shown, so a command shown with no output lines must print nothing. `...` in a shown line matches any text within that line.
+  - A shown output of one line that starts with `{` is JSON. The command must print exactly one line, which parses as a JSON object with the same top-level keys in the same order. `...` stands for a value that varies, and any other shown value must equal the printed one.
+  - For `jabara bench`, the lines of a `zipnn/1` row are dropped before the comparison, because that row exists only where the optional package is installed.
+  - Install and clone commands are not run, and the commands in this note are run by the CI job `docs`.
 - The Python blocks in the top-level `README.md` are run by the same test file.

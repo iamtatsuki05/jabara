@@ -29,14 +29,21 @@ checkpoint-1100/model.safetensors.jbr: ... -> ... bytes (...% of original)
 $ jabara decompress checkpoint-1100/model.safetensors.jbr --base checkpoint-1000/model.safetensors.jbr
 checkpoint-1100/model.safetensors
 $ jabara bench checkpoint-1100/model.safetensors --base checkpoint-1000/model.safetensors.jbr --repeats 1
+... threads, best of 1, 1 warm-up, chunk ... bytes
+bytegroup-zstd/1 weight: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, exact
+raw/1 weight: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, exact
+sub-delta/1 weight: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, exact
+xor-delta/1 weight: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, exact
+zstd/1 weight: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, exact
 $ jabara bench checkpoint-1100/ --candidates zstd/1,quant8-linear/1 --repeats 1 --json
+{"bench":1,"environment":...,"rows":...}
 ```
 
 1. The first command writes `checkpoint-1000/model.safetensors.jbr` and keeps `model.safetensors`, because the archive is the base of the next one.
 2. The second command writes a delta archive and deletes `checkpoint-1100/model.safetensors` after it has written and verified the archive. `--base` works on one file, not on a directory. The command has no codec option. Float tensors become `xor-delta/1` and the rest become `zstd/1`.
 3. `decompress` needs the same base. It writes the original file back and deletes the archive. `verify` needs `--base` too.
-4. The first `bench` adds the delta codecs to the candidates, because `--base` is given, and prints one row per candidate and role.
-5. The second `bench` reads a directory and names its candidates, so it runs those two codecs and prints the report as JSON. A lossy candidate such as `quant8-linear/1` runs without any opt-in, because `bench` writes no archive.
+4. The first `bench` adds the delta codecs to the candidates, because `--base` is given, and prints a header and one row per candidate and role. The rows in the block are the ones that need no optional package. With the optional `zipnn` package installed, a `zipnn/1` row follows `xor-delta/1`. Without it, `bench` leaves that codec out and warns.
+5. The second `bench` reads a directory and names its candidates, so it runs those two codecs and prints the report as one line of JSON with the keys `bench`, `environment`, and `rows`. `...` stands for the parts that differ from run to run. A lossy candidate such as `quant8-linear/1` runs without any opt-in, because `bench` writes no archive.
 
 The base for `bench` can be any path that `bench` reads: an archive, a safetensors file, a torch file, or a directory. To see only the delta codecs, name them. `jabara bench` then prints a header and one row per candidate:
 
