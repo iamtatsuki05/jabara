@@ -74,7 +74,7 @@ def test_a_file_that_is_not_safetensors_raises_the_library_error(demo: Any, tmp_
         demo.load_safetensors(path, {})
 
 
-def test_every_non_cli_dependency_is_a_pinned_pyodide_package() -> None:
+def test_every_dependency_is_a_pinned_pyodide_package() -> None:
     """The browser installs the wheel without dependencies, so each one must be loaded as a Pyodide package."""
     import re
 
@@ -84,5 +84,4 @@ def test_every_non_cli_dependency_is_a_pinned_pyodide_package() -> None:
     )
     assert block is not None
     names = {re.split(r"[<>=]", d)[0].replace("_", "-").lower() for d in re.findall(r'"([^"]+)"', block.group(1))}
-    assert names - set(pins["notInstalled"]) <= set(pins["packages"])
-    assert set(pins["notInstalled"]) <= names
+    assert names <= set(pins["packages"])

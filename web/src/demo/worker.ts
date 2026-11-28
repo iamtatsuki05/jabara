@@ -33,7 +33,7 @@ async function init(baseUrl: string): Promise<void> {
     step = 'library'
     post({ type: 'stage', stage: 'library' })
     const wheel = (await (await fetch(new URL('wheel.json', baseUrl))).json()) as { file: string }
-    // No dependencies: the packages above are the library's own, and `fire` is only for its command line.
+    // No dependencies: the packages above are the library's own, so micropip has nothing to fetch from PyPI.
     await py.pyimport('micropip').install.callKwargs(new URL(wheel.file, baseUrl).href, { deps: false })
     py.FS.mkdirTree('/demo')
     py.FS.writeFile('/demo/demo_compare.py', compareSource)
