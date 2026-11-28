@@ -7,8 +7,10 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 
+from jabara.assign import CodecChoice, UniformAssigner
+from jabara.codecs import Codec, register_codec
 from jabara.container import write_archive
-from jabara.errors import ArchiveFormatError, JabaraError
+from jabara.errors import ArchiveFormatError, ChecksumError, JabaraError
 from jabara.files import compress_dir, compress_file, decompress_dir, decompress_file, export_weights, load_records
 from jabara.schemas import WeightsSchema
 from jabara.torch import save_state
@@ -96,6 +98,31 @@ def test_directory_is_left_as_it_was_when_one_file_fails(tmp_path: Path) -> None
     with pytest.raises(JabaraError, match="model-00002-of-00002"):
         compress_dir(tmp_path)
     assert {p.name: sha(p) for p in tmp_path.iterdir()} == before
+
+
+@register_codec
+class WrongDecode(Codec):
+    """Stores the bytes as they are and decodes them inverted: an archive that only reading it back can expose."""
+
+    id = "test-wrong-decode/1"
+    lossless = True
+    needs_ref = False
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        return bytes(data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        return bytes(b ^ 0xFF for b in payload)
+
+
+def test_archive_that_does_not_decode_to_the_source_leaves_the_source_and_no_archive(tmp_path: Path) -> None:
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    before = src.read_bytes()
+    with pytest.raises(ChecksumError):
+        compress_file(src, assign=UniformAssigner(CodecChoice(codec_id=WrongDecode.id)))
+    assert src.read_bytes() == before
+    assert [p.name for p in tmp_path.iterdir()] == ["model.safetensors"]
 
 
 def test_unrecognised_file_is_refused_and_untouched(tmp_path: Path) -> None:
