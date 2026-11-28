@@ -16,7 +16,19 @@ from jabara.bench import _cpu_model
 from jabara_experiments.common.config import Frozen
 
 REPO = Path(__file__).resolve().parents[3]
-PACKAGES = ("jabara", "torch", "transformers", "tokenizers", "safetensors", "numpy", "zstandard", "zipnn", "pydantic")
+PACKAGES = (
+    "jabara",
+    "torch",
+    "transformers",
+    "accelerate",
+    "lightning",
+    "tokenizers",
+    "safetensors",
+    "numpy",
+    "zstandard",
+    "zipnn",
+    "pydantic",
+)
 # Paths whose changes can change a number; `git_dirty` reports uncommitted changes under them.
 SOURCE_PATHS = ("src", "scripts", "config", "pyproject.toml", "uv.lock")
 

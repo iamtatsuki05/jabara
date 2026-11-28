@@ -1,0 +1,10 @@
+{
+  "train_result": "data/outputs/llm/train/smoke_cpu/train.json",
+  "out_dir": "data/outputs/llm/overhead/smoke_cpu",
+  "work_dir": "data/outputs/llm/overhead/smoke_cpu/work",
+  "train_steps": 2,
+  "saves": 2,
+  "loads": 2,
+  "threads": 2,
+  "page_cache": ["warm"]
+}

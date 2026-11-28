@@ -102,3 +102,25 @@ def builtin_codecs(monkeypatch: pytest.MonkeyPatch) -> None:
 
     builtin = {i: c for i, c in registry._CODECS.items() if c.__module__.startswith("jabara.codecs.")}
     monkeypatch.setattr(registry, "_CODECS", builtin)
+
+
+class Restores:
+    """Every archive the Jabara loaders restored, in call order: what each resume actually read."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import jabara.hf
+        import jabara.lightning
+
+        self.paths: list[Path] = []
+        hf_restore, lightning_load = jabara.hf.decompress_file, jabara.lightning.load_state
+
+        def restore(path: Path, **kwargs: Any) -> Path:
+            self.paths.append(Path(path))
+            return hf_restore(path, **kwargs)
+
+        def load(path: Any, **kwargs: Any) -> object:
+            self.paths.append(Path(path))
+            return lightning_load(path, **kwargs)
+
+        monkeypatch.setattr(jabara.hf, "decompress_file", restore)
+        monkeypatch.setattr(jabara.lightning, "load_state", load)

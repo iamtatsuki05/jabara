@@ -1,0 +1,10 @@
+{
+  "train_result": "data/outputs/llm/train/smollm2_135m_muon/train.json",
+  "out_dir": "data/outputs/llm/overhead/smollm2_135m_muon",
+  "work_dir": "${JABARA_LOCAL_SCRATCH}/jabara/overhead/smollm2_135m_muon",
+  "train_steps": 50,
+  "saves": 5,
+  "loads": 5,
+  "threads": 8,
+  "page_cache": ["warm", "cold"]
+}

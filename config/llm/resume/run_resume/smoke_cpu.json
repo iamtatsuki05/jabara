@@ -1,0 +1,9 @@
+{
+  "train_result": "data/outputs/llm/train/smoke_cpu/train.json",
+  "out_dir": "data/outputs/llm/resume/smoke_cpu",
+  "from_step": 2,
+  "resume_steps": 4,
+  "threads": 2,
+  "lossy_codecs": ["quant8-linear/1", "quant8-log/1"],
+  "lossy_roles": ["adam_m", "adam_v"]
+}
