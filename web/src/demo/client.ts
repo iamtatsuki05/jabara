@@ -52,10 +52,10 @@ export class Runtime {
     this.worker?.postMessage(message, transfer)
   }
 
-  /** Every message restarts the clock, so a slow but moving download is not cut off. */
+  /** Every message restarts the clock, and the worker sends one each second that bytes arrive, so a slow but moving download is not cut off. */
   private arm(): void {
     window.clearTimeout(this.timer)
-    this.timer = window.setTimeout(() => this.fail({ code: 'stalled', detail: `no message for ${STALL_SECONDS} s` }), STALL_SECONDS * 1000)
+    this.timer = window.setTimeout(() => this.fail({ code: 'stalled', detail: `no progress for ${STALL_SECONDS} s` }), STALL_SECONDS * 1000)
   }
 
   private fail(error: DemoError): void {
@@ -65,6 +65,8 @@ export class Runtime {
 
   private receive(m: Response): void {
     switch (m.type) {
+      case 'alive':
+        return this.arm()
       case 'stage':
         this.arm()
         return this.handlers.stage(m.stage)

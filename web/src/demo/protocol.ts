@@ -18,6 +18,8 @@ export interface RunStats {
 }
 
 export type Response =
+  /** Bytes arrived on a download the worker is waiting for. Sent at most once a second. */
+  | { type: 'alive' }
   | { type: 'stage'; stage: LoadStage }
   | { type: 'ready'; seconds: number }
   | { type: 'progress'; done: number; total: number; codec: string }

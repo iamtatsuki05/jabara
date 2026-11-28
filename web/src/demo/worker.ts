@@ -2,6 +2,7 @@
 import compareSource from './demo_compare.py?raw'
 import { PYODIDE_BASE, PYODIDE_PACKAGES, REPEAT_BELOW_BYTES, REPEATS_SMALL } from './config'
 import { classify } from './errors'
+import { countingFetch } from './heartbeat'
 import type { Request, Response, Source } from './protocol'
 
 interface PyProxy {
@@ -18,6 +19,14 @@ interface Pyodide {
 }
 
 const post = (message: Response, transfer: Transferable[] = []) => (self as DedicatedWorkerGlobalScope).postMessage(message, transfer)
+
+let lastAlive = 0
+self.fetch = countingFetch(self.fetch.bind(self), () => {
+  const now = performance.now()
+  if (now - lastAlive < 1000) return
+  lastAlive = now
+  post({ type: 'alive' })
+})
 
 let py: Pyodide
 

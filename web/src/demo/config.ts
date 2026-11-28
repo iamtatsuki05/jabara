@@ -20,7 +20,10 @@ export const MAX_FILE_BYTES = 64 * MIB
 export const REPEAT_BELOW_BYTES = 16 * MIB
 export const REPEATS_SMALL = 3
 
-/** No message from the worker for this long means the page reports a failure instead of waiting for ever. */
+/**
+ * No sign of progress for this long, neither a byte of a download nor a finished step, means the page reports a
+ * failure instead of waiting for ever.
+ */
 export const STALL_SECONDS = 120
 
 /** Codecs the browser build cannot run. `zipnn/1` needs the `zipnn` package, which has no WebAssembly build. */
