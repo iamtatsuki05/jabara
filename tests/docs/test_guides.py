@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
 from pathlib import Path
+
+from jabara.files import compress_file
 
 DOCS = Path(__file__).resolve().parents[2] / "docs"
 HF = Path(__file__).resolve().parents[2] / "src" / "jabara" / "hf.py"
@@ -17,3 +21,20 @@ def test_trainer_guide_quotes_the_deepspeed_and_fsdp_refusals() -> None:
     assert len(quoted) == 2
     for message in quoted:
         assert f'"{message}"' in source
+
+
+def test_export_weights_command_refuses_an_existing_out(tmp_path: Path) -> None:
+    # The guide says the command refuses an existing OUT, and quotes the message.
+    page = (DOCS / "how-to" / "export-weights.md").read_text(encoding="utf-8")
+    quoted = re.search(r"it prints `(jabara: OUT: already exists)` and exits with status 1", page)
+    assert quoted
+    source = tmp_path / "model.safetensors"
+    source.write_bytes(b"\x08\x00\x00\x00\x00\x00\x00\x00{}      ")  # a safetensors file with no tensor
+    compress_file(source, keep=True)
+    command = [str(Path(sys.executable).parent / "jabara"), "export-weights", str(tmp_path / "model.safetensors.jbr")]
+    out = tmp_path / "out.safetensors"
+    first = subprocess.run([*command, str(out)], capture_output=True, text=True, check=False)
+    second = subprocess.run([*command, str(out)], capture_output=True, text=True, check=False)
+    assert first.returncode == 0, first.stderr
+    assert second.returncode == 1
+    assert second.stderr.strip() == quoted.group(1).replace("OUT", str(out))

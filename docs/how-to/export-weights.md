@@ -2,7 +2,7 @@
 
 This guide shows how to turn the weights in a Jabara archive back into a safetensors file that any tool can load, without restoring the whole checkpoint. It assumes that you have an archive (see the {doc}`../getting-started/tutorial`).
 
-`jabara export-weights ARCHIVE OUT` and `jabara.files.export_weights(archive_path, out)` write the tensors with the role `weight`. `OUT` must not exist.
+`jabara export-weights ARCHIVE OUT` and `jabara.files.export_weights(archive_path, out)` write the tensors with the role `weight`. The command refuses an `OUT` that exists: it prints `jabara: OUT: already exists` and exits with status 1. `export_weights` replaces an existing `out` file without an error.
 
 ## Export an archive of a safetensors file
 
@@ -30,6 +30,20 @@ import filecmp
 from jabara.files import compress_file, export_weights
 
 compress_file("checkpoint-1000/model.safetensors", keep=True)
+export_weights("checkpoint-1000/model.safetensors.jbr", "exported.safetensors")
+print(filecmp.cmp("checkpoint-1000/model.safetensors", "exported.safetensors", shallow=False))
+```
+
+```{testoutput}
+True
+```
+
+A second call with the same `out` replaces the file:
+
+```{testcode}
+from pathlib import Path
+
+Path("exported.safetensors").write_bytes(b"not a safetensors file")
 export_weights("checkpoint-1000/model.safetensors.jbr", "exported.safetensors")
 print(filecmp.cmp("checkpoint-1000/model.safetensors", "exported.safetensors", shallow=False))
 ```
