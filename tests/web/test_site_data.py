@@ -25,7 +25,7 @@ def gen() -> Any:
     return module
 
 
-@pytest.mark.parametrize("name", ["src/report.generated.ts", "index.html"])
+@pytest.mark.parametrize("name", ["src/report.generated.ts", "src/demo/registry.generated.ts", "index.html"])
 def test_generated_file_is_current(gen: Any, name: str) -> None:
     path = WEB / name
     assert path.read_text() == gen.outputs()[path], STALE.format(name=name)

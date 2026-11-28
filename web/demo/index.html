@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="Run the Jabara codecs in your browser on a small checkpoint or on a safetensors file of your own. Nothing is uploaded." />
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="../src/style.css" />
+    <title>Jabara demo</title>
+  </head>
+  <body>
+    <div class="page wide">
+      <nav class="top" aria-label="Site">
+        <a class="name" href="../">Jabara</a>
+        <a href="./" aria-current="page">Demo</a>
+        <a href="../results/">Results</a>
+        <a href="https://github.com/iamtatsuki05/jabara/blob/main/DESIGN.md">Design</a>
+        <a href="https://github.com/iamtatsuki05/jabara">Repository</a>
+      </nav>
+
+      <main>
+        <h1>Try the codecs in your browser</h1>
+        <p class="lede">
+          Pick a small checkpoint, or drop a <code>.safetensors</code> file, and the Jabara library compares its codecs
+          on it. The library runs in this page, as Python compiled to WebAssembly. The file is read on this device and
+          is not uploaded; the site has no server.
+        </p>
+
+        <noscript><p class="error">The demo needs JavaScript.</p></noscript>
+
+        <section aria-labelledby="h-load">
+          <h2 id="h-load">1. Load the library</h2>
+          <p id="load-text"></p>
+          <p class="actions">
+            <button type="button" id="load" class="primary" disabled>Load the library</button>
+            <span id="load-status" class="status" role="status" aria-live="polite"></span>
+          </p>
+        </section>
+
+        <section aria-labelledby="h-input">
+          <h2 id="h-input">2. Choose a checkpoint</h2>
+          <fieldset class="choices" id="inputs">
+            <legend class="sr-only">Checkpoint</legend>
+          </fieldset>
+          <p id="preset-note" class="notes-line"></p>
+          <div id="drop" class="drop" hidden>
+            <label for="file">Drop a <code>.safetensors</code> file here, or <span class="link-like">choose one</span></label>
+            <input type="file" id="file" accept=".safetensors" disabled />
+            <p class="notes-line" id="drop-note"></p>
+          </div>
+          <p id="file-error" class="error" role="alert"></p>
+          <p id="file-hint" class="notes-line"></p>
+        </section>
+
+        <section aria-labelledby="h-codecs">
+          <h2 id="h-codecs">3. Choose the codecs</h2>
+          <div id="candidates"></div>
+          <p class="actions">
+            <button type="button" id="run" class="primary" disabled>Run the comparison</button>
+            <span id="run-status" class="status" role="status" aria-live="polite"></span>
+          </p>
+          <div id="problem" class="banner caution" role="alert" hidden>
+            <p><strong id="problem-title"></strong></p>
+            <p id="problem-hint"></p>
+            <p id="problem-detail" class="detail"></p>
+            <p><button type="button" id="problem-retry" hidden>Try again</button></p>
+          </div>
+        </section>
+
+        <section id="outcome" aria-labelledby="h-results" hidden>
+          <h2 id="h-results" tabindex="-1">Results</h2>
+          <p id="outcome-summary"></p>
+          <div class="banner" role="note">
+            <p>
+              Times are measured in this browser, on this device, through Pyodide on one thread. They are slower than
+              native code and say nothing about the speed of the library itself. Browsers also round their clocks; a
+              time too short for this browser's clock is not shown.
+            </p>
+          </div>
+          <p class="notes-line">
+            Stored is the sum of the chunk payloads over the raw tensor bytes; smaller is better. A role under 1 KiB is
+            listed in a note and not charted. A lossy row shows the largest error it introduced.
+          </p>
+          <p id="throughput-note" class="notes-line"></p>
+          <div id="caution" hidden><p id="caution-text"></p></div>
+          <div id="roles"></div>
+          <section id="environment" hidden>
+            <h2>Environment</h2>
+            <dl id="env" class="env"></dl>
+            <p id="env-note" class="notes-line"></p>
+          </section>
+        </section>
+
+        <h2>What runs here</h2>
+        <p id="about"></p>
+
+        <h2>Limits</h2>
+        <ul id="limits"></ul>
+      </main>
+    </div>
+    <script type="module" src="../src/demo-main.ts"></script>
+  </body>
+</html>

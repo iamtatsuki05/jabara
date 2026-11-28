@@ -7,13 +7,16 @@ const ROOT = dirname(fileURLToPath(import.meta.url))
 // base './' so the built site works from any path (GitHub Pages project sites live under /<repo>/).
 export default defineConfig({
   base: './',
+  // The demo's Web Worker is a module worker: it imports Pyodide from its CDN with a dynamic import().
+  worker: { format: 'es' },
   build: {
     target: 'es2022',
     rollupOptions: {
-      // Two pages: the project page at the site root and the results viewer under /results/.
+      // Three pages: the project page at the site root, the results viewer under /results/, the demo under /demo/.
       input: {
         main: resolve(ROOT, 'index.html'),
         results: resolve(ROOT, 'results/index.html'),
+        demo: resolve(ROOT, 'demo/index.html'),
       },
     },
   },
