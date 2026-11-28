@@ -1,0 +1,294 @@
+"""Comparing codec assignments on the same tensors. See DESIGN.md, "Comparison".
+
+What a `BenchRow` number is, exactly (all runs are in memory; no file is read or written):
+
+- `encode_seconds`: best of `repeats` wall-clock runs (`time.perf_counter`) of `Codec.encode` over every chunk of
+  every tensor of the role. It includes slicing the chunks and the base reference, and dispatching chunks to the
+  thread pool. It excludes the CRC-32 of the input, the check decode that measures a lossy codec's error, file
+  I/O, creating the pool, building codecs, and `repeats` runs other than the fastest. Garbage collection stays on.
+- `decode_seconds`: the same for `Codec.decode` plus the length and CRC-32 check that `Archive.read` performs.
+  It excludes joining the chunks and comparing them with the input.
+- `stored_bytes`: the sum of chunk payload lengths from one untimed encode pass. It excludes the archive index
+  and magic, so it is smaller than the file `write_archive` would produce.
+- `peak_traced_bytes`: the `tracemalloc` peak of Python-level allocations (bytes and numpy arrays) during one
+  extra untimed encode and decode pass, minus what was traced when the pass began. That pass holds every payload
+  and every decoded chunk of the role at once, which a streaming writer does not, so the number compares codecs
+  and is not a process maximum. Tracing is process-wide, so allocations by other threads count. It excludes the
+  input, the base, and memory that native code allocates itself (zstd contexts).
+
+Parallelism is across the chunks of one tensor; tensors run one after another, and with `threads=1` or a tensor
+of one chunk nothing runs in parallel.
+"""
+
+from __future__ import annotations
+
+import os
+import platform
+import time
+import tracemalloc
+from collections import defaultdict
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from importlib.metadata import version
+from typing import Literal, NamedTuple
+
+from pydantic import BaseModel
+
+from jabara import __version__
+from jabara.assign import Assigner, CodecChoice, UniformAssigner
+from jabara.codecs import Codec, codec_ids, get_codec
+from jabara.container import (
+    CHUNK_SIZE,
+    _chunk_lengths,
+    _max_abs_diff,
+    _resolve,
+    _thread_count,
+    decode_chunks,
+    encode_chunks,
+    is_reference,
+    seal_chunks,
+)
+from jabara.errors import ChecksumError, MissingBaseError
+from jabara.types import TensorRecord, as_memoryview
+
+WARMUP_PASSES = 1
+
+
+class BenchEnvironment(BaseModel, frozen=True, extra="forbid"):
+    """Where and how the numbers were taken. `load_average_1m` is read once, before the first candidate runs."""
+
+    jabara: str
+    python: str
+    platform: str
+    cpu_count: int | None
+    load_average_1m: float | None
+    threads: int
+    repeats: int
+    warmup_passes: int
+    chunk_size: int
+    numpy: str
+    zstandard: str
+
+
+class BenchRow(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="constants"):
+    """One candidate on all tensors of one role.
+
+    `encode_seconds` is the best of `repeats` wall-clock runs (`time.perf_counter`) of `Codec.encode` over every
+    chunk of every tensor, on the container's thread pool, after `warmup_passes` untimed encode and decode passes.
+    `decode_seconds` is the same for `Codec.decode` plus the length and CRC-32 check the reader does. Both
+    start from bytes in memory: neither includes file I/O, the CRC-32 of the input, the check decode that
+    computes a lossy codec's error, reading the base from disk, or joining and comparing the output.
+    Throughput is `raw_bytes / seconds`. `stored_bytes` is the sum of chunk payload lengths, without the
+    index. `peak_traced_bytes` is the peak of Python-level allocations (`tracemalloc`, numpy included) during
+    one extra untimed encode and decode pass, minus what was allocated before it; it counts payloads and
+    decoded chunks held at once, and leaves out the input tensors and memory that native code (zstd's
+    contexts) allocates itself. `bit_exact` compares the decoded bytes with the input; it is false when
+    the reader's checksum fails. `fallback_tensors` counts the tensors for which the candidate chose a delta
+    codec but the base had no reference, so they were coded with the choice's `fallback`.
+    """
+
+    candidate: str
+    role: str
+    raw_bytes: int
+    stored_bytes: int
+    encode_seconds: float
+    decode_seconds: float
+    peak_traced_bytes: int
+    lossless: bool
+    bit_exact: bool
+    max_abs_err: float | None
+    fallback_tensors: int
+
+
+class BenchReport(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="constants"):
+    """The result of `compare`: the environment of the run and one row per candidate and role. `model_dump_json()`
+    writes the file that the results viewer reads.
+    """
+
+    bench: Literal[1]
+    environment: BenchEnvironment
+    rows: list[BenchRow]
+
+
+class _Job(NamedTuple):
+    record: TensorRecord
+    codec: Codec
+    data: memoryview
+    lengths: list[int]
+    ref: memoryview | None
+    fell_back: bool
+
+
+def _best(repeats: int, fn: Callable[[], object]) -> float:
+    best = float("inf")
+    for _ in range(repeats):
+        start = time.perf_counter()
+        fn()
+        best = min(best, time.perf_counter() - start)
+    return best
+
+
+def _jobs(records: list[TensorRecord], assigner: Assigner, base: Mapping[str, TensorRecord] | None) -> list[_Job]:
+    jobs = []
+    for record in records:
+        meta = record.meta
+        other = base.get(meta.name) if base is not None else None
+        matches = other is not None and is_reference(other.meta, meta)
+        choice = assigner.choose(meta)
+        _, codec = _resolve(meta, choice, matches)
+        ref = as_memoryview(other.data) if codec.needs_ref and other is not None else None
+        data = as_memoryview(record.data)
+        fell_back = get_codec(choice.codec_id, choice.params).needs_ref and not codec.needs_ref
+        jobs.append(_Job(record, codec, data, _chunk_lengths(len(data), CHUNK_SIZE, meta.itemsize), ref, fell_back))
+    return jobs
+
+
+def _check_reference(name: str, jobs: list[_Job]) -> None:
+    fell_back = sum(j.fell_back for j in jobs)
+    if fell_back and fell_back == sum(j.fell_back or j.codec.needs_ref for j in jobs):
+        raise MissingBaseError(
+            f"candidate {name!r}: none of its {fell_back} delta tensors has a reference in the base "
+            "(same name, dtype, and shape), so every one would be measured with the fallback codec"
+        )
+
+
+def _encode(jobs: list[_Job], pool: ThreadPoolExecutor | None) -> list[list[bytes]]:
+    return [encode_chunks(j.codec, j.record.meta, j.data, j.lengths, j.ref, pool) for j in jobs]
+
+
+def _decode(
+    jobs: list[_Job], payloads: list[list[bytes]], crcs: list[list[int]], pool: ThreadPoolExecutor | None
+) -> list[list[bytes]] | None:
+    try:
+        return [
+            decode_chunks(j.codec, j.record.meta, list(zip(p, j.lengths, c)), j.ref, pool, j.record.meta.name)
+            for j, p, c in zip(jobs, payloads, crcs)
+        ]
+    except ChecksumError:
+        return None
+
+
+def _peak_traced(jobs: list[_Job], crcs: list[list[int]], pool: ThreadPoolExecutor | None) -> int:
+    started = not tracemalloc.is_tracing()
+    if started:
+        tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        before = tracemalloc.get_traced_memory()[0]
+        _decode(jobs, _encode(jobs, pool), crcs, pool)
+        return tracemalloc.get_traced_memory()[1] - before
+    finally:
+        if started:
+            tracemalloc.stop()
+
+
+def _row(name: str, role: str, jobs: list[_Job], pool: ThreadPoolExecutor | None, repeats: int) -> BenchRow:
+    payloads = _encode(jobs, pool)
+    crcs = [
+        [crc for crc, _ in seal_chunks(j.codec, j.record.meta, j.data, j.lengths, p, j.ref, pool)]
+        for j, p in zip(jobs, payloads)
+    ]
+    for _ in range(WARMUP_PASSES):
+        _encode(jobs, pool)
+        _decode(jobs, payloads, crcs, pool)
+
+    encode_seconds = _best(repeats, lambda: _encode(jobs, pool))
+    decoded: list[list[bytes]] | None = None
+
+    def decode() -> None:
+        nonlocal decoded
+        decoded = _decode(jobs, payloads, crcs, pool)
+
+    decode_seconds = _best(repeats, decode)
+    peak = _peak_traced(jobs, crcs, pool)
+
+    exact = decoded is not None
+    max_err: float | None = None
+    if decoded is not None:
+        outputs = [b"".join(parts) for parts in decoded]
+        exact = all(out == j.data for out, j in zip(outputs, jobs))
+        max_err = max((_max_abs_diff(j.data, out, j.record.meta.dtype) for out, j in zip(outputs, jobs)), default=0.0)
+    return BenchRow(
+        candidate=name,
+        role=role,
+        raw_bytes=sum(len(j.data) for j in jobs),
+        stored_bytes=sum(len(c) for p in payloads for c in p),
+        encode_seconds=encode_seconds,
+        decode_seconds=decode_seconds,
+        peak_traced_bytes=peak,
+        lossless=all(j.codec.lossless for j in jobs),
+        bit_exact=exact,
+        max_abs_err=max_err,
+        fallback_tensors=sum(j.fell_back for j in jobs),
+    )
+
+
+def candidates_for(names: Sequence[str] | None = None, *, with_base: bool = False) -> dict[str, Assigner]:
+    """Candidates keyed by codec id, each applied to float tensors with `UniformAssigner`.
+
+    Without `names`, every registered lossless codec that needs no ref, plus the delta codecs if `with_base`.
+    Named codecs are used as given, lossy ones included. A delta codec stores a tensor the base lacks with
+    `bytegroup-zstd/1`.
+    """
+    chosen = (
+        names
+        if names is not None
+        else [i for i in codec_ids() if get_codec(i).lossless and (with_base or not get_codec(i).needs_ref)]
+    )
+    fallback = CodecChoice(codec_id="bytegroup-zstd/1")
+    return {
+        i: UniformAssigner(CodecChoice(codec_id=i, fallback=fallback if get_codec(i).needs_ref else None))
+        for i in chosen
+    }
+
+
+def compare(
+    tensors: Sequence[TensorRecord],
+    candidates: Mapping[str, Assigner],
+    *,
+    base: Sequence[TensorRecord] | None = None,
+    threads: int | None = None,
+    repeats: int = 1,
+) -> BenchReport:
+    """Encode and decode `tensors` in memory with every candidate, one row per candidate and role.
+
+    Chunking, the thread pool, the delta reference slicing, and the decode checks are the container's own
+    functions (`encode_chunks`, `seal_chunks`, `decode_chunks`), so a row measures what `write_archive` and
+    `Archive.read` ask of the codec, without the file. See `BenchRow` for what the seconds and
+    `peak_traced_bytes` include and exclude, and `BenchEnvironment` for what is recorded about the run.
+    Before timing, each row does `WARMUP_PASSES` untimed passes. `bit_exact` and `max_abs_err` are
+    recomputed from the decoded bytes, never taken from a codec's claim. Lossy candidates run without any
+    opt-in; `base` holds the tensors that delta candidates refer to, and a delta tensor with no match in it
+    uses the choice's `fallback` or raises `MissingBaseError`. A candidate that chose a delta codec for some
+    tensors but found a reference for none of them raises `MissingBaseError` instead of reporting rows that
+    measure only its fallback.
+    """
+    if repeats < 1:
+        raise ValueError(f"repeats must be at least 1, got {repeats}")
+    n_threads = _thread_count(threads)
+    by_role: dict[str, list[TensorRecord]] = defaultdict(list)
+    for record in tensors:
+        by_role[record.meta.role].append(record)
+    base_by_name = {r.meta.name: r for r in base} if base is not None else None
+    load = os.getloadavg()[0] if hasattr(os, "getloadavg") else None
+    rows: list[BenchRow] = []
+    with ThreadPoolExecutor(n_threads) if n_threads > 1 else nullcontext() as pool:
+        for name, assigner in candidates.items():
+            jobs = {role: _jobs(records, assigner, base_by_name) for role, records in by_role.items()}
+            _check_reference(name, [j for role_jobs in jobs.values() for j in role_jobs])
+            rows.extend(_row(name, role, role_jobs, pool, repeats) for role, role_jobs in jobs.items())
+    env = BenchEnvironment(
+        jabara=__version__,
+        python=platform.python_version(),
+        platform=platform.platform(),
+        cpu_count=os.cpu_count(),
+        load_average_1m=load,
+        threads=n_threads,
+        repeats=repeats,
+        warmup_passes=WARMUP_PASSES,
+        chunk_size=CHUNK_SIZE,
+        numpy=version("numpy"),
+        zstandard=version("zstandard"),
+    )
+    return BenchReport(bench=1, environment=env, rows=rows)
