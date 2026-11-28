@@ -29,7 +29,7 @@ files      jabara.files                         checkpoint files and directories
 cli        jabara.cli                           `fire` front end over the layers above
 ```
 
-The core never imports torch. It depends on numpy, zstandard, and pydantic. It handles a tensor as raw little-endian bytes plus a `TensorMeta`. `bfloat16`, which numpy lacks, is carried as 2-byte items with the dtype name `"bfloat16"`.
+The core modules never import torch. (The optional `zipnn/1` codec is the one exception at run time: see its entry under the codecs.) The core depends on numpy, zstandard, and pydantic. It handles a tensor as raw little-endian bytes plus a `TensorMeta`. `bfloat16`, which numpy lacks, is carried as 2-byte items with the dtype name `"bfloat16"`.
 
 ## Core types (`jabara.types`)
 
@@ -90,7 +90,7 @@ class Zstd(Codec):
   - `zstd/1`: Zstandard on the chunk as is.
   - `xor-delta/1` and `sub-delta/1`: difference against `ref` (bitwise XOR of the bytes; wrap-around subtraction of the values viewed as unsigned integers of `itemsize` bytes), then an inner lossless codec named in `params` (`inner: str = "bytegroup-zstd/1"`, `inner_params: dict`). The inner codec must be lossless and must not need a ref. Lossless, `needs_ref = True`. `sub-delta/1` has no unsigned integer for 16-byte items, so `complex128` raises `UnsupportedDtypeError`; `xor-delta/1` takes every dtype.
   - `quant8-linear/1` and `quant8-log/1`: 8-bit quantization of a float chunk, then Zstandard (`params`: `level: int = 3`). Lossy, deterministic. Float dtypes (`float16`, `bfloat16`, `float32`, `float64`) only; any other dtype raises `UnsupportedDtypeError`. NaN, an infinity, or a value range that overflows float64 raises `NonFiniteError`; nothing is clamped. Values are widened to float64 (`bfloat16` through its float32 bit pattern) and quantized per chunk. Each chunk stores at most 256 reconstruction values, rounded once to the tensor's dtype (nearest, ties to even), and decoding looks them up: no floating-point arithmetic runs on the reader, so a payload decodes to the same bytes, and passes the same CRC-32, on every machine. Layouts and bounds are below.
-  - `zipnn/1`: wraps the `zipnn` package (extra `jabara[zipnn]`). Lossless. Accepts `float16`, `bfloat16`, and `float32`; any other dtype raises `UnsupportedDtypeError`. Importing the package lazily; a missing package raises `MissingDependencyError` naming the extra.
+  - `zipnn/1`: wraps the `zipnn` package (extra `jabara[zipnn]`). Lossless. Accepts `float16`, `bfloat16`, and `float32`; any other dtype raises `UnsupportedDtypeError`. The package is imported on first use, not when `jabara` or `jabara.codecs` is imported. A missing package raises `MissingDependencyError` naming the extra. `zipnn` itself imports torch at module level (and requires it), so the first `zipnn/1` encode or decode in a process loads torch and shows torch's `torch.jit.script` `FutureWarning`; the other codecs do not.
   - `bytegroup-zstd/1`: split the chunk into `itemsize` byte planes (all first bytes, all second bytes, ...), compress each plane with Zstandard, and concatenate with a small header of plane lengths. Trained floats have near-random low mantissa bytes and compressible sign/exponent bytes, so separating the planes lets the entropy coder work on each on its own. For `itemsize == 1` it behaves like `zstd/1`.
 
 ### Quantization payloads and error bounds
