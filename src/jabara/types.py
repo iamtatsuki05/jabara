@@ -80,6 +80,6 @@ def as_memoryview(data: Buffer) -> memoryview:
             raise ValueError("ndarray buffers must be C-contiguous")
         if data.size == 0:
             return memoryview(b"")  # memoryview.cast rejects zero-size shapes
-        return memoryview(data).cast("B")
+        return data.data.cast("B")
     view = memoryview(data)
     return view.cast("B") if view.nbytes else memoryview(b"")
