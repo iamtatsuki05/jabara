@@ -1,0 +1,17 @@
+"""Codecs and their registry. See DESIGN.md, "Codec interface"."""
+
+from __future__ import annotations
+
+from jabara.codecs.base import Codec
+from jabara.codecs.builtin import ByteGroupZstdCodec, RawCodec, ZstdCodec
+from jabara.codecs.registry import codec_ids, get_codec, register_codec
+
+__all__ = [
+    "ByteGroupZstdCodec",
+    "Codec",
+    "RawCodec",
+    "ZstdCodec",
+    "codec_ids",
+    "get_codec",
+    "register_codec",
+]

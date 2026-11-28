@@ -1,0 +1,45 @@
+"""Exceptions raised by Jabara."""
+
+
+class JabaraError(Exception):
+    """Base class for every error Jabara raises."""
+
+
+class ArchiveFormatError(JabaraError):
+    """The file is not a Jabara archive this version can read."""
+
+
+class ChecksumError(JabaraError):
+    """A decoded chunk does not match its recorded checksum."""
+
+
+class UnknownCodecError(JabaraError):
+    """An archive or an assigner names a codec that is not registered."""
+
+
+class UnsupportedStateError(JabaraError):
+    """A nested state holds a value Jabara cannot store without pickle."""
+
+
+class MissingBaseError(JabaraError):
+    """A delta codec needs a base archive tensor that was not supplied or has no match."""
+
+
+class BaseMismatchError(JabaraError):
+    """The supplied base archive is not the one a delta archive was written against."""
+
+
+class LossyNotAllowedError(JabaraError):
+    """The assigner chose a lossy codec but the caller did not opt in with allow_lossy."""
+
+
+class UnsupportedDtypeError(JabaraError):
+    """A codec cannot handle the tensor's dtype."""
+
+
+class MissingDependencyError(JabaraError):
+    """A codec needs an optional package that is not installed."""
+
+
+class NonFiniteError(JabaraError):
+    """A lossy codec was given NaN or an infinity, or a range it cannot represent."""

@@ -1,0 +1,434 @@
+from __future__ import annotations
+
+import json
+import os
+import struct
+import zlib
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from jabara.assign import Assigner, CodecChoice, DefaultAssigner
+from jabara.codecs import Codec, register_codec
+from jabara.container import MAGIC_END, MAX_CHUNK_SIZE, Archive, write_archive
+from jabara.errors import (
+    ArchiveFormatError,
+    BaseMismatchError,
+    ChecksumError,
+    LossyNotAllowedError,
+    MissingBaseError,
+    UnknownCodecError,
+)
+from jabara.types import TensorMeta, TensorRecord
+from tests.jabara.conftest import make_record
+
+
+@register_codec
+class ToyXorDelta(Codec):
+    id = "toy-xor/1"
+    lossless = True
+    needs_ref = True
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        if ref is None:
+            raise MissingBaseError("ref required")
+        return bytes(a ^ b for a, b in zip(data, ref))
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        if ref is None:
+            raise MissingBaseError("ref required")
+        return bytes(a ^ b for a, b in zip(payload, ref))
+
+
+@register_codec
+class ToyLossy(Codec):
+    """Keeps the high nibble of every byte."""
+
+    id = "toy-nibble/1"
+    lossless = False
+    needs_ref = False
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        return bytes(b & 0xF0 for b in data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        return bytes(payload)
+
+
+class Fixed(Assigner):
+    def __init__(self, choice: CodecChoice) -> None:
+        self.choice = choice
+
+    def choose(self, meta: TensorMeta) -> CodecChoice:
+        return self.choice
+
+
+TENSORS = [
+    ("float32", (257, 31)),
+    ("bfloat16", (1001,)),
+    ("int64", (13,)),
+    ("float32", (0,)),
+    ("bfloat16", (3,)),
+]
+
+
+def records() -> list[TensorRecord]:
+    return [make_record(f"t{i}", d, s, seed=i, role="weight") for i, (d, s) in enumerate(TENSORS)]
+
+
+def test_round_trip_multi_chunk(tmp_path: Path) -> None:
+    recs = records()
+    path = tmp_path / "a.jbr"
+    info = write_archive(path, recs, chunk_size=1000)
+    with Archive.open(path) as ar:
+        assert ar.names() == [r.meta.name for r in recs]
+        for r in recs:
+            assert ar.meta(r.meta.name) == r.meta
+            assert ar.read(r.meta.name) == bytes(r.data)
+        assert len(ar.index.tensors[0].chunks) > 1
+        assert ar.index.tensors[3].chunks == []
+        assert all(c.raw_length % 4 == 0 for c in ar.index.tensors[0].chunks)
+        ar.verify()
+    assert info.raw_bytes == sum(len(r.data) for r in recs)
+
+
+def test_ndarray_input(tmp_path: Path) -> None:
+    arr = np.arange(100, dtype="<f4")
+    rec = TensorRecord(TensorMeta(name="a", dtype="float32", shape=(100,)), arr)
+    write_archive(
+        tmp_path / "a.jbr", [rec, TensorRecord(TensorMeta(name="e", dtype="float32", shape=(0,)), np.empty(0, "<f4"))]
+    )
+    with Archive.open(tmp_path / "a.jbr") as ar:
+        assert ar.read("a") == arr.tobytes()
+        assert ar.read("e") == b""
+
+
+def test_threads_give_identical_content(tmp_path: Path) -> None:
+    recs = records()
+    write_archive(tmp_path / "one.jbr", recs, threads=1, chunk_size=1000)
+    write_archive(tmp_path / "four.jbr", recs, threads=4, chunk_size=1000)
+    with Archive.open(tmp_path / "one.jbr") as a, Archive.open(tmp_path / "four.jbr") as b:
+        for r in recs:
+            n = r.meta.name
+            assert a.read(n, threads=1) == b.read(n, threads=4) == bytes(r.data)
+    assert (tmp_path / "one.jbr").read_bytes() == (tmp_path / "four.jbr").read_bytes()
+
+
+def test_skeleton_and_source_are_kept(tmp_path: Path) -> None:
+    write_archive(tmp_path / "a.jbr", records()[:1], skeleton={"x": 1}, source={"kind": "safetensors", "h": "ab"})
+    with Archive.open(tmp_path / "a.jbr") as ar:
+        assert ar.index.skeleton == {"x": 1}
+        assert ar.index.source == {"kind": "safetensors", "h": "ab"}
+        assert ar.index.base is None
+
+
+def test_stats_add_up_to_file_size(tmp_path: Path) -> None:
+    recs = records()
+    path = tmp_path / "a.jbr"
+    info = write_archive(path, recs, chunk_size=1000)
+    with Archive.open(path) as ar:
+        stats = ar.stats()
+        index_len = os.path.getsize(path) - 8 - sum(s.stored_bytes for s in stats) - 8 - 4 - len(MAGIC_END)
+        assert index_len > 0
+        assert sum(s.stored_bytes for s in stats) == info.stored_bytes
+        assert sum(s.raw_bytes for s in stats) == info.raw_bytes
+        assert stats[0].codec == "bytegroup-zstd/1" and stats[2].codec == "zstd/1"
+        assert stats[0].stored_bytes < stats[0].raw_bytes
+        # Chunks are contiguous after the magic, so the index starts right after the last one.
+        last = max(c.offset + c.length for t in ar.index.tensors for c in t.chunks)
+        assert last == 8 + info.stored_bytes
+
+
+def test_corrupted_chunk_raises_checksum_error(tmp_path: Path) -> None:
+    path = tmp_path / "a.jbr"
+    write_archive(path, records(), assign=Fixed(CodecChoice(codec_id="raw/1")))
+    with Archive.open(path) as ar:
+        offset = ar.index.tensors[0].chunks[0].offset
+    raw = bytearray(path.read_bytes())
+    raw[offset + 5] ^= 0xFF
+    path.write_bytes(raw)
+    with Archive.open(path) as ar, pytest.raises(ChecksumError, match="t0"):
+        ar.read("t0")
+    with Archive.open(path) as ar:
+        assert ar.read("t1")  # other tensors are unaffected
+        with pytest.raises(ChecksumError):
+            ar.verify()
+
+
+def test_corrupted_compressed_chunk_raises_checksum_error(tmp_path: Path) -> None:
+    path = tmp_path / "a.jbr"
+    write_archive(path, records())
+    with Archive.open(path) as ar:
+        c = ar.index.tensors[0].chunks[0]
+    raw = bytearray(path.read_bytes())
+    for i in range(c.offset, c.offset + c.length):
+        raw[i] ^= 0xA5
+    path.write_bytes(raw)
+    with Archive.open(path) as ar, pytest.raises(ChecksumError):
+        ar.read("t0")
+
+
+def test_bad_magic(tmp_path: Path) -> None:
+    path = tmp_path / "a.jbr"
+    write_archive(path, records())
+    raw = bytearray(path.read_bytes())
+    raw[0] ^= 1
+    path.write_bytes(raw)
+    with pytest.raises(ArchiveFormatError, match="magic"):
+        Archive.open(path)
+
+
+def test_bad_index_crc(tmp_path: Path) -> None:
+    path = tmp_path / "a.jbr"
+    write_archive(path, records())
+    raw = bytearray(path.read_bytes())
+    raw[-len(MAGIC_END) - 4] ^= 1  # a CRC byte
+    path.write_bytes(raw)
+    with pytest.raises(ArchiveFormatError, match="checksum"):
+        Archive.open(path)
+
+
+def test_corrupted_index_body(tmp_path: Path) -> None:
+    path = tmp_path / "a.jbr"
+    write_archive(path, records())
+    raw = bytearray(path.read_bytes())
+    raw[-len(MAGIC_END) - 12 - 3] ^= 1
+    path.write_bytes(raw)
+    with pytest.raises(ArchiveFormatError):
+        Archive.open(path)
+
+
+def test_truncated_and_tiny_files(tmp_path: Path) -> None:
+    path = tmp_path / "a.jbr"
+    write_archive(path, records())
+    raw = path.read_bytes()
+    (tmp_path / "cut.jbr").write_bytes(raw[:-5])
+    (tmp_path / "tiny.jbr").write_bytes(b"JABARA")
+    for name in ("cut.jbr", "tiny.jbr"):
+        with pytest.raises(ArchiveFormatError):
+            Archive.open(tmp_path / name)
+
+
+def rewrite_index(path: Path, edit: object) -> None:
+    raw = path.read_bytes()
+    n = struct.unpack("<Q", raw[-len(MAGIC_END) - 12 : -len(MAGIC_END) - 4])[0]
+    start = len(raw) - len(MAGIC_END) - 12 - n
+    index = json.loads(raw[start : start + n])
+    edit(index)  # type: ignore[operator]
+    blob = json.dumps(index).encode()
+    path.write_bytes(raw[:start] + blob + struct.pack("<QI", len(blob), zlib.crc32(blob)) + MAGIC_END)
+
+
+def test_unknown_format_version(tmp_path: Path) -> None:
+    path = tmp_path / "a.jbr"
+    write_archive(path, records()[:1])
+    rewrite_index(path, lambda index: index.update(format=2))
+    with pytest.raises(ArchiveFormatError, match="format"):
+        Archive.open(path)
+
+
+def test_malformed_index_is_an_archive_format_error(tmp_path: Path) -> None:
+    path = tmp_path / "a.jbr"
+    for name, edit in {
+        "missing": lambda index: index["tensors"][0].pop("codec"),
+        "extra": lambda index: index.update(surprise=1),
+        "dtype": lambda index: index["tensors"][0].update(dtype="float7"),
+        "shape": lambda index: index["tensors"][0].update(shape=[-1]),
+    }.items():
+        write_archive(path, records()[:1])
+        rewrite_index(path, edit)
+        with pytest.raises(ArchiveFormatError, match="malformed index"), Archive.open(path):
+            pytest.fail(f"{name}: opened a malformed archive")
+
+
+def shift_first_byte(index: dict[str, Any]) -> None:
+    # Keeps the total and moves one byte between two chunks, so only the itemsize rule is broken.
+    first, second = index["tensors"][0]["chunks"][:2]
+    first["raw_length"] -= 1
+    second["raw_length"] += 1
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda index: index["tensors"][0].update(chunks=[]),
+        lambda index: index["tensors"][0]["chunks"].pop(),
+        lambda index: index["tensors"][0]["chunks"][0].update(raw_length=1 << 36),
+        lambda index: index["tensors"][0].update(shape=[1 << 34])
+        or index["tensors"][0].update(chunks=[{**index["tensors"][0]["chunks"][0], "raw_length": 1 << 36}]),
+        shift_first_byte,
+        lambda index: index["tensors"][0]["chunks"][0].update(raw_length=0),
+        lambda index: index["tensors"][0]["chunks"][0].update(offset=-1),
+        lambda index: index["tensors"][0]["chunks"][0].update(length=-1),
+        lambda index: index["tensors"][0]["chunks"][0].update(length=1 << 40),
+        lambda index: index["tensors"][0]["chunks"][0].update(crc32=1 << 32),
+        lambda index: index["tensors"][0]["chunks"][1].update(offset=index["tensors"][0]["chunks"][0]["offset"]),
+    ],
+    ids=[
+        "no-chunks", "chunk-removed", "raw-length-64GiB", "shape-and-raw-length-64GiB", "not-a-multiple-of-itemsize",
+        "empty-chunk", "negative-offset", "negative-length", "past-the-index", "crc-out-of-range",
+        "chunks-overlap",
+    ],
+)  # fmt: skip
+def test_index_that_contradicts_itself_or_the_file_is_refused_at_open(tmp_path: Path, edit: Any) -> None:
+    path = tmp_path / "a.jbr"
+    write_archive(path, records()[:1], chunk_size=1000)
+    rewrite_index(path, edit)
+    with pytest.raises(ArchiveFormatError), Archive.open(path):
+        pytest.fail("opened an archive whose index does not describe its tensors")
+
+
+def test_chunk_size_above_the_format_limit_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="chunk_size"):
+        write_archive(tmp_path / "a.jbr", records()[:1], chunk_size=MAX_CHUNK_SIZE + 1)
+    assert not list(tmp_path.iterdir())
+
+
+def test_index_json_field_names_follow_design(tmp_path: Path) -> None:
+    path = tmp_path / "a.jbr"
+    write_archive(path, records()[:1])
+    with Archive.open(path) as ar:
+        dumped = json.loads(ar.index.model_dump_json())
+    assert list(dumped) == ["format", "writer", "tensors", "skeleton", "source", "base"]
+    assert list(dumped["tensors"][0]) == [
+        "name", "dtype", "shape", "role", "codec", "params", "lossless", "max_abs_err", "chunks",
+    ]  # fmt: skip
+    assert list(dumped["tensors"][0]["chunks"][0]) == ["offset", "length", "raw_length", "crc32"]
+    assert dumped["tensors"][0]["params"] == {"level": 3}
+
+
+def test_custom_codec_end_to_end(tmp_path: Path) -> None:
+    rec = TensorRecord(TensorMeta(name="q", dtype="uint8", shape=(4,)), bytes([1, 2, 3, 4]))
+    write_archive(tmp_path / "a.jbr", [rec], assign=Fixed(CodecChoice(codec_id="toy-nibble/1")), allow_lossy=True)
+    with Archive.open(tmp_path / "a.jbr") as ar:
+        assert ar.index.tensors[0].codec == "toy-nibble/1"
+        assert ar.read("q") == bytes(4)
+
+
+def test_failed_write_leaves_no_file(tmp_path: Path) -> None:
+    path = tmp_path / "a.jbr"
+
+    def tensors():  # type: ignore[no-untyped-def]
+        yield records()[0]
+        raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        write_archive(path, tensors())
+    assert os.listdir(tmp_path) == []
+
+
+def test_tensors_are_consumed_lazily(tmp_path: Path) -> None:
+    seen: list[str] = []
+
+    def tensors():  # type: ignore[no-untyped-def]
+        for r in records():
+            seen.append(r.meta.name)
+            yield r
+
+    write_archive(tmp_path / "a.jbr", tensors())
+    assert seen == [r.meta.name for r in records()]
+
+
+def test_duplicate_names_and_bad_length_fail_cleanly(tmp_path: Path) -> None:
+    r = records()[0]
+    with pytest.raises(ValueError, match="duplicate"):
+        write_archive(tmp_path / "a.jbr", [r, r])
+    with pytest.raises(ValueError, match="expected"):
+        write_archive(tmp_path / "b.jbr", [TensorRecord(r.meta, b"xx")])
+    assert os.listdir(tmp_path) == []
+
+
+def test_unknown_codec_in_assigner_and_in_archive(tmp_path: Path) -> None:
+    with pytest.raises(UnknownCodecError, match="ghost/1"):
+        write_archive(tmp_path / "a.jbr", records(), assign=Fixed(CodecChoice(codec_id="ghost/1")))
+    assert os.listdir(tmp_path) == []
+
+
+def test_lossy_needs_opt_in(tmp_path: Path) -> None:
+    rec = TensorRecord(TensorMeta(name="q", dtype="uint8", shape=(4,)), bytes([0x0F, 0x1F, 0xFF, 0x00]))
+    assign = Fixed(CodecChoice(codec_id="toy-nibble/1"))
+    with pytest.raises(LossyNotAllowedError, match="q"):
+        write_archive(tmp_path / "a.jbr", [rec], assign=assign)
+    assert os.listdir(tmp_path) == []
+    write_archive(tmp_path / "a.jbr", [rec], assign=assign, allow_lossy=True)
+    with Archive.open(tmp_path / "a.jbr") as ar:
+        entry = ar.index.tensors[0]
+        assert entry.lossless is False
+        assert entry.max_abs_err == 15.0
+        # crc covers the decoded bytes, so a lossy read verifies cleanly
+        assert ar.read("q") == bytes([0x00, 0x10, 0xF0, 0x00])
+        assert ar.stats()[0].max_abs_err == 15.0
+
+
+delta_assign = Fixed(CodecChoice(codec_id="toy-xor/1", fallback=CodecChoice(codec_id="zstd/1")))
+
+
+def test_delta_round_trip(tmp_path: Path) -> None:
+    full = [make_record("a", "float32", (500,), seed=1), make_record("b", "int64", (10,), seed=2)]
+    new = [make_record("a", "float32", (500,), seed=3), make_record("b", "int64", (10,), seed=4)]
+    write_archive(tmp_path / "full.jbr", full, chunk_size=700)
+    with Archive.open(tmp_path / "full.jbr") as base:
+        write_archive(tmp_path / "delta.jbr", new, assign=delta_assign, base=base, chunk_size=64)
+        # a delta tensor keeps the base's chunk boundaries, not the writer's chunk_size
+        with Archive.open(tmp_path / "delta.jbr", base=base) as d:
+            assert d.index.base is not None
+            assert (d.index.base.name, d.index.base.index_crc) == ("full.jbr", base.index_crc)
+            assert d.chunk_lengths("a") == base.chunk_lengths("a")
+            for r in new:
+                assert d.read(r.meta.name, threads=3) == bytes(r.data)
+            d.verify()
+
+
+def test_delta_falls_back_when_base_lacks_the_tensor(tmp_path: Path) -> None:
+    write_archive(tmp_path / "full.jbr", [make_record("a", "float32", (8,))])
+    new = [make_record("a", "float32", (9,)), make_record("z", "float32", (8,)), make_record("a2", "int64", (2,))]
+    with Archive.open(tmp_path / "full.jbr") as base:
+        write_archive(tmp_path / "d.jbr", new, assign=delta_assign, base=base)
+    with Archive.open(tmp_path / "d.jbr") as d:
+        assert [t.codec for t in d.index.tensors] == ["zstd/1"] * 3
+        assert d.index.base is None
+        assert d.read("a") == bytes(new[0].data)
+
+
+def test_delta_without_base_or_fallback_raises(tmp_path: Path) -> None:
+    rec = make_record("a", "float32", (8,))
+    with pytest.raises(MissingBaseError, match="a"):
+        write_archive(tmp_path / "a.jbr", [rec], assign=Fixed(CodecChoice(codec_id="toy-xor/1")))
+    # With a fallback, no base at all is fine.
+    write_archive(tmp_path / "b.jbr", [rec], assign=delta_assign)
+    assert sorted(os.listdir(tmp_path)) == ["b.jbr"]
+
+
+def test_fallback_must_not_need_ref(tmp_path: Path) -> None:
+    rec = make_record("a", "float32", (8,))
+    bad = Fixed(CodecChoice(codec_id="toy-xor/1", fallback=CodecChoice(codec_id="toy-xor/1")))
+    with pytest.raises(ValueError, match="fallback"):
+        write_archive(tmp_path / "a.jbr", [rec], assign=bad)
+
+
+def test_reading_delta_without_base_or_with_wrong_base(tmp_path: Path) -> None:
+    a = make_record("a", "float32", (64,), seed=1)
+    write_archive(tmp_path / "full.jbr", [a])
+    write_archive(tmp_path / "other.jbr", [make_record("a", "float32", (64,), seed=9)])
+    with Archive.open(tmp_path / "full.jbr") as base:
+        write_archive(tmp_path / "d.jbr", [make_record("a", "float32", (64,), seed=2)], assign=delta_assign, base=base)
+    with Archive.open(tmp_path / "d.jbr") as d, pytest.raises(MissingBaseError, match="'a'"):
+        d.read("a")
+    with Archive.open(tmp_path / "other.jbr") as other, pytest.raises(BaseMismatchError):
+        Archive.open(tmp_path / "d.jbr", base=other)
+
+
+def test_delta_archive_cannot_be_a_base(tmp_path: Path) -> None:
+    a = make_record("a", "float32", (8,))
+    write_archive(tmp_path / "full.jbr", [a])
+    with Archive.open(tmp_path / "full.jbr") as base:
+        write_archive(tmp_path / "d.jbr", [a], assign=delta_assign, base=base)
+        with Archive.open(tmp_path / "d.jbr", base=base) as d, pytest.raises(BaseMismatchError):
+            write_archive(tmp_path / "e.jbr", [a], assign=delta_assign, base=d)
+    assert not (tmp_path / "e.jbr").exists()
+
+
+def test_default_assigner_is_default(tmp_path: Path) -> None:
+    write_archive(tmp_path / "a.jbr", records(), assign=DefaultAssigner())
