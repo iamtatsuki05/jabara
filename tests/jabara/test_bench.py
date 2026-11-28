@@ -384,7 +384,11 @@ def test_repeats_run_round_robin_across_candidates() -> None:
     compare([record], {"a": uniform(a), "b": uniform(b)}, threads=1, repeats=3)
     assert EVENTS[:2] == [(a, "encode"), (b, "encode")]  # the sealing pass of each candidate
     # a warm-up round, then 3 timed rounds: each candidate encodes, then decodes what it just encoded
-    assert EVENTS[2:] == [(a, "encode"), (a, "decode"), (b, "encode"), (b, "decode")] * 4
+    forward, reverse = [a, b], [b, a]
+    order = forward + forward + reverse + forward  # the order reverses on every other timed round
+    assert [codec for codec, _ in EVENTS[2::2]] == order
+    assert [codec for codec, _ in EVENTS[3::2]] == order
+    assert [op for _, op in EVENTS[2:]] == ["encode", "decode"] * 8
 
 
 @pytest.mark.parametrize("repeats", [1, 3])

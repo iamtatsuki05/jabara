@@ -310,10 +310,12 @@ class _Run:
 def _measure(runs: list[_Run], pool: ThreadPoolExecutor | None, repeats: int) -> None:
     """Take every run's timings round-robin: in each round every candidate in turn encodes and decodes once, so that
     drift in the machine's speed is spread over all candidates instead of landing on whichever ran first or last.
+    The candidate order reverses on every other timed round, so a steady drift does not favour the same candidate.
     """
     for k in range(WARMUP_PASSES + repeats):
-        for run in runs:
-            run.take_pass(pool, timed=k >= WARMUP_PASSES, judge=k == 0)
+        timed = k >= WARMUP_PASSES
+        for run in runs[::-1] if timed and (k - WARMUP_PASSES) % 2 else runs:
+            run.take_pass(pool, timed=timed, judge=k == 0)
 
 
 def _row(run: _Run) -> BenchRow:
