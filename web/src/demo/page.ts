@@ -310,13 +310,15 @@ export async function init(): Promise<void> {
     if (!picked || !file) return
     label = picked.name
     dispatch({ type: 'run', total: codecs.length })
+    let buffer: ArrayBuffer
     try {
-      runtime.run({ kind: 'file', buffer: await file.arrayBuffer(), roles: picked.roles }, null, codecs)
+      buffer = await file.arrayBuffer()
     } catch (e) {
-      runtime.stop()
-      const text = e instanceof Error ? `${e.name}: ${e.message}` : String(e)
-      dispatch({ type: 'error', error: { code: /memory|allocation/i.test(text) ? 'out-of-memory' : 'run-failed', detail: text } })
+      // The read failed in this page before anything reached the worker, so the runtime stays loaded and ready.
+      dispatch({ type: 'error', error: { code: 'unreadable-file', detail: e instanceof Error ? `${e.name}: ${e.message}` : String(e) } })
+      return
     }
+    runtime.run({ kind: 'file', buffer, roles: picked.roles }, null, codecs)
   }
 
   $('load-text').textContent =

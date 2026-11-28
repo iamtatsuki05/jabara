@@ -1,5 +1,5 @@
 import { PYODIDE_VERSION, STALL_SECONDS } from './config'
-import type { DemoError } from './errors'
+import { isFatal, type DemoError } from './errors'
 import type { LoadStage, Request, Response, RunStats, Source } from './protocol'
 
 export interface Handlers {
@@ -81,8 +81,8 @@ export class Runtime {
         return this.handlers.result(m.report, m.stats)
       case 'error':
         window.clearTimeout(this.timer)
-        // Any error from a load, or an out-of-memory error from a run, leaves a worker that cannot be trusted.
-        if (m.error.code !== 'file-too-large' && !['not-safetensors', 'unsupported-dtype', 'run-failed'].includes(m.error.code)) this.stop()
+        // A fatal error leaves a worker that cannot be trusted; any other leaves it ready for the next run.
+        if (isFatal(m.error)) this.stop()
         return this.handlers.error(m.error)
     }
   }

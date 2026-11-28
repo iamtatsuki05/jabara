@@ -65,6 +65,32 @@ describe('stall detection', () => {
   })
 })
 
+describe('errors', () => {
+  beforeEach(() => vi.stubGlobal('Worker', FakeWorker))
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('keeps the worker after an error that leaves it usable, so the next run reaches it', () => {
+    const { rt } = runtime()
+    rt.load('http://example.test/')
+    const worker = FakeWorker.last
+    worker.answer({ type: 'ready', seconds: 1 })
+    for (const code of ['file-too-large', 'unreadable-file', 'not-safetensors', 'unsupported-dtype', 'run-failed'] as const) {
+      rt.run({ kind: 'preset', url: 'p' }, null, ['raw/1'])
+      worker.answer({ type: 'error', error: { code, detail: '' } })
+    }
+    rt.run({ kind: 'preset', url: 'p' }, null, ['raw/1'])
+    expect(worker.terminated).toBe(false)
+    expect(worker.sent.filter((m) => m.type === 'run')).toHaveLength(6)
+  })
+
+  it('ends the worker after an error that leaves it unusable', () => {
+    const { rt } = runtime()
+    rt.load('http://example.test/')
+    FakeWorker.last.answer({ type: 'error', error: { code: 'out-of-memory', detail: '' } })
+    expect(FakeWorker.last.terminated).toBe(true)
+  })
+})
+
 describe('countingFetch', () => {
   it('passes the body through unchanged and reports each chunk as it arrives', async () => {
     const chunks = ['pyodide', '.asm', '.wasm'].map((s) => new TextEncoder().encode(s))

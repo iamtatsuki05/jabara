@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, truncateSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
@@ -125,10 +125,8 @@ test('blocking the runtime download shows a message and a way to retry', async (
   await expect(page.getByRole('button', { name: 'Try again' }).first()).toBeVisible()
 })
 
-test('a dropped safetensors file runs with roles taken from its names', async ({ page }) => {
-  await loadLibrary(page)
-  await page.getByLabel('Your own file').check()
-  const names = ['w', 'state.0.exp_avg', 'state.0.exp_avg_sq']
+/** A small float32 safetensors file whose tensors take the given names. */
+function safetensors(names: string[]): Buffer {
   const data = Buffer.alloc(4096 * 4 * names.length)
   for (let i = 0; i < data.length / 4; i++) data.writeFloatLE(Math.sin(i) * 0.02, i * 4)
   const header = Buffer.from(
@@ -136,7 +134,30 @@ test('a dropped safetensors file runs with roles taken from its names', async ({
   )
   const length = Buffer.alloc(8)
   length.writeBigUInt64LE(BigInt(header.length))
-  await page.locator('#file').setInputFiles({ name: 'tiny.safetensors', mimeType: 'application/octet-stream', buffer: Buffer.concat([length, header, data]) })
+  return Buffer.concat([length, header, data])
+}
+
+test('a preset runs right after a file that could not be read', async ({ page }) => {
+  await loadLibrary(page)
+  await page.getByLabel('Your own file').check()
+  const path = join(mkdtempSync(join(tmpdir(), 'jabara-e2e-')), 'changed.safetensors')
+  writeFileSync(path, safetensors(['w']))
+  await page.locator('#file').setInputFiles(path)
+  await expect(page.locator('#file-hint')).toContainText('1 tensors')
+  // Chromium refuses to read a file that changed on disk after it was picked.
+  appendFileSync(path, Buffer.alloc(16))
+  await page.getByRole('button', { name: 'Run the comparison' }).click()
+  await expect(page.locator('#problem-title')).toContainText('could not read this file')
+  await page.getByLabel('Tiny GPT, step 100').check()
+  await page.getByRole('button', { name: 'Run the comparison' }).click()
+  await expect(page.locator('#outcome')).toBeVisible({ timeout: 60_000 })
+})
+
+test('a dropped safetensors file runs with roles taken from its names', async ({ page }) => {
+  await loadLibrary(page)
+  await page.getByLabel('Your own file').check()
+  const names = ['w', 'state.0.exp_avg', 'state.0.exp_avg_sq']
+  await page.locator('#file').setInputFiles({ name: 'tiny.safetensors', mimeType: 'application/octet-stream', buffer: safetensors(names) })
   await expect(page.locator('#file-hint')).toContainText('3 tensors')
   await page.getByRole('button', { name: 'Run the comparison' }).click()
   await expect(page.locator('#outcome')).toBeVisible({ timeout: 60_000 })
