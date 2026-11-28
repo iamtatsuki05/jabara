@@ -1,0 +1,85 @@
+name: Pages
+
+# Builds the site under web/ and deploys it to GitHub Pages. Pull requests never run this workflow; the tests
+# workflow builds the same site under the same base path and runs it in a browser before a change merges.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One deployment at a time. A newer push waits for the running deployment instead of cancelling it half-way.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    env:
+      # The one place the deployment path is set: https://<owner>.github.io/<repository>/
+      JABARA_BASE: /${{ github.event.repository.name }}/
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check
+        run: npx tsc --noEmit
+
+      - name: Test
+        run: npm test
+
+      # Also builds the library wheel the demo installs.
+      - name: Build
+        run: npm run build
+
+      - name: Check links
+        run: node scripts/check-links.mjs dist "$JABARA_BASE"
+
+      # Everything that is published goes into _site/. Add further parts here, for example
+      # `cp -R ../docs/_build/html _site/docs`.
+      - name: Assemble the site
+        working-directory: .
+        run: |
+          mkdir _site
+          cp -R web/dist/. _site/
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
