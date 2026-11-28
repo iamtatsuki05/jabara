@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Literal
 
@@ -8,10 +9,11 @@ import pytest
 
 from jabara.assign import Assigner, CodecChoice
 from jabara.bench import compare
-from jabara.codecs import Codec, register_codec
+from jabara.codecs import Codec, get_codec, register_codec
 from jabara.container import Archive, write_archive
 from jabara.types import DTYPE_ITEMSIZE, FLOAT_DTYPES, TensorMeta, TensorRecord
 from tests.jabara.conftest import FLOAT_NP, make_record
+from tests.jabara.test_lossless_codecs import traced_peak
 
 
 class Fixed(Assigner):
@@ -126,3 +128,49 @@ def _record(name: str, dtype: str, count: int, seed: int) -> TensorRecord:
             TensorMeta(name=name, dtype=dtype, shape=(count,)), values.astype(FLOAT_NP[dtype]).tobytes()
         )
     return make_record(name, dtype, (count,), seed=seed)
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_linear_quantizer_decode_writes_the_chunk_once(dtype: str) -> None:
+    # The decoded array and the table lookup that feeds it; a `tobytes` copy of the chunk would add a third buffer.
+    rec = _record("t", dtype, 1 << 20, seed=4)
+    codec = get_codec("quant8-linear/1")
+    payload = codec.encode(memoryview(bytes(rec.data)), rec.meta)
+    n = len(rec.data)
+    out, peak = traced_peak(lambda: codec.decode(memoryview(payload), rec.meta, n))
+    assert isinstance(out, memoryview) and len(out) == n
+    assert peak <= 2 * n + (1 << 20) + (64 << 10), (peak, n)
+
+
+PAYLOAD_DIGESTS = {
+    "raw/1": "6af17140e5cf16b8f37a6646ad41e77a6940c5550a08073f617f6d0eb5dce039",
+    "zstd/1": "6af17140e5cf16b8f37a6646ad41e77a6940c5550a08073f617f6d0eb5dce039",
+    "bytegroup-zstd/1": "4ae89118a4757017d3ba288b2f3b6670549eb76a67e25d681ec78e7ca57007cb",
+    "xor-delta/1": "2c3cc91a0a8595099ce30979748697d697b85fe984e91aabc2a88ce26ea26bdf",
+    "sub-delta/1": "59831bf4ce2d3e5ebe415428e9f15fd72603229529d92afe5ee01555c2860627",
+    "quant8-linear/1": "a182502bb17c960ef23471538ebb797f2ecb03c9d7e811e4a16ac45a003b8a51",
+    "quant8-log/1": "f925f5daa584ae5358610f2b7d53f7fd44439d04b96fe8516fc8e34f0b958b42",
+}
+
+
+def payload_digest(codec_id: str) -> str:
+    codec = get_codec(codec_id)
+    digest = hashlib.sha256()
+    for dtype in [d for d in DTYPE_ITEMSIZE if accepts(codec_id, d)]:
+        for count in COUNTS:
+            rec = _record(f"{dtype}-{count}", dtype, count, seed=count)
+            data = bytes(rec.data)
+            ref = memoryview(_perturb(rec)) if codec.needs_ref else None
+            digest.update(codec.encode(memoryview(data), rec.meta, ref))
+    return digest.hexdigest()
+
+
+@pytest.mark.parametrize("codec_id", list(PAYLOAD_DIGESTS))
+def test_payload_bytes_are_pinned(monkeypatch: pytest.MonkeyPatch, codec_id: str) -> None:
+    # The digest covers the payloads of one codec over every supported dtype and chunk length, with Zstandard replaced
+    # by the identity so that it depends on Jabara's layout and arithmetic only, not on the zstandard version. A change
+    # of a payload's bytes makes the archives of earlier versions differ from the new ones: change the codec id (the
+    # version) with it, then update the digest.
+    monkeypatch.setattr("jabara.codecs.builtin._zstd_compress", lambda data, level: bytes(data))
+    monkeypatch.setattr("jabara.codecs.quant._zstd_compress", lambda data, level: bytes(data))
+    assert payload_digest(codec_id) == PAYLOAD_DIGESTS[codec_id]
