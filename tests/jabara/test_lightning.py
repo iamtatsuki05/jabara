@@ -305,7 +305,9 @@ def test_windows_drive_and_relative_paths_are_local(tmp_path: Path) -> None:
     assert sorted(p.name for p in tmp_path.iterdir()) == ["x.ckpt", "y.ckpt"]
 
 
-@pytest.mark.parametrize("map_location", [{"cpu": "cpu"}, lambda storage, loc: storage], ids=["dict", "callable"])
+@pytest.mark.parametrize(
+    "map_location", [{"cpu": "cpu"}, lambda storage, loc: storage, torch.float16], ids=["dict", "callable", "dtype"]
+)
 def test_unsupported_map_location_is_refused_by_name(tmp_path: Path, map_location: Any) -> None:
     io = JabaraCheckpointIO()
     io.save_checkpoint(checkpoint_with(), tmp_path / "x.ckpt")

@@ -14,7 +14,7 @@ $ python make_checkpoint.py
 
 ## Run it from the command line
 
-Name the candidates and set `--repeats`. Without `--candidates`, `bench` runs every lossless codec that needs no base, plus the delta codecs when you pass `--base`. It skips a codec whose optional package is missing and says so in a warning.
+Name the candidates and set `--repeats`. Without `--candidates`, `bench` runs every lossless codec that needs no base, plus the delta codecs when you pass `--base`. It skips a codec whose optional package is missing and prints one `jabara: skipped ...` line on stderr that names it. The report on stdout is unchanged.
 
 ```console
 $ jabara bench checkpoint-1000/model.safetensors --candidates raw/1,zstd/1,bytegroup-zstd/1 --repeats 3

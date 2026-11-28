@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import platform
-import sys
 import threading
 import time
 import tracemalloc
@@ -285,9 +284,9 @@ def test_data_length_must_match_the_metadata() -> None:
         compare([TensorRecord(meta, bytes(40))], {"raw": uniform("raw/1")})
 
 
-def test_default_candidates_skip_a_codec_whose_package_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(sys.modules, "zipnn", None)  # makes `import zipnn` raise ImportError
-    with pytest.warns(UserWarning, match=r"skipped zipnn/1: .*jabara\[zipnn\]"):
+@pytest.mark.usefixtures("no_zipnn")
+def test_default_candidates_skip_a_codec_whose_package_is_missing() -> None:
+    with pytest.warns(UserWarning, match=r"skipped zipnn/1: .*install the zipnn extra"):
         cands = candidates_for()
     assert "zipnn/1" not in cands and {"raw/1", "zstd/1", "bytegroup-zstd/1"} <= set(cands)
     compare(one_chunk(), {i: cands[i] for i in ("raw/1", "zstd/1")})

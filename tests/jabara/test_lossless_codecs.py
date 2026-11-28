@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import threading
+import warnings
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 
+import jabara.codecs.zipnn as zipnn_codec
 from jabara.assign import CodecChoice, UniformAssigner
 from jabara.bench import compare
 from jabara.codecs import get_codec
@@ -89,11 +92,92 @@ def test_zipnn_writes_neither_the_callers_buffer_nor_the_payload(dtype: str, thr
         assert payload == kept
 
 
-def test_zipnn_missing_package_names_the_extra(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(sys.modules, "zipnn", None)
+@pytest.mark.usefixtures("no_zipnn")
+def test_zipnn_missing_package_names_the_extra() -> None:
     meta = TensorMeta(name="t", dtype="float32", shape=(2,))
-    with pytest.raises(MissingDependencyError, match=r"jabara\[zipnn\]"):
+    with pytest.raises(MissingDependencyError, match=r"install the zipnn extra"):
         get_codec("zipnn/1").encode(memoryview(bytes(8)), meta)
+
+
+FAKE_ZIPNN = """
+import warnings
+{emitted}
+class ZipNN:
+    def __init__(self, **kwargs):
+        pass
+    def compress(self, buf):
+        return bytes(buf)
+    def decompress(self, payload):
+        return bytearray(payload)
+"""
+TORCH_WARNING = 'warnings.warn("torch.jit.script is deprecated", FutureWarning)'
+META = TensorMeta(name="t", dtype="float32", shape=(2,))
+
+
+def install_fake_zipnn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, emitted: str) -> None:
+    """A `zipnn` module that runs `emitted` at import, in place of the real package, imported afresh."""
+    (tmp_path / "zipnn.py").write_text(FAKE_ZIPNN.format(emitted=emitted))
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, "zipnn", raising=False)
+    monkeypatch.setattr(zipnn_codec, "_ZIPNN", None)
+
+
+def test_zipnn_import_hides_torchs_future_warning_from_the_caller(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install_fake_zipnn(tmp_path, monkeypatch, TORCH_WARNING)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert get_codec("zipnn/1").encode(memoryview(bytes(8)), META) == bytes(8)
+
+
+def test_zipnn_import_does_not_swallow_another_warning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fake_zipnn(tmp_path, monkeypatch, 'warnings.warn("something else", FutureWarning)')
+    with pytest.warns(FutureWarning, match="something else"):
+        get_codec("zipnn/1").encode(memoryview(bytes(8)), META)
+
+
+def test_zipnn_leaves_the_warning_filters_alone_after_the_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install_fake_zipnn(tmp_path, monkeypatch, TORCH_WARNING)
+    codec = get_codec("zipnn/1")
+    before = list(warnings.filters)
+    codec.encode(memoryview(bytes(8)), META)
+    assert warnings.filters == before  # the first call's import restored what it changed
+
+    class Untouchable:
+        def __getattr__(self, name: str) -> None:
+            raise AssertionError(f"warnings.{name} used after the import")
+
+    monkeypatch.setattr(zipnn_codec, "warnings", Untouchable())
+    assert codec.decode(memoryview(bytes(8)), META, 8) == bytes(8)
+    codec.encode(memoryview(bytes(8)), META)
+
+
+def test_zipnn_first_import_from_two_threads_imports_once_and_keeps_user_filters(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install_fake_zipnn(tmp_path, monkeypatch, TORCH_WARNING + "\nimport time; time.sleep(0.05)")
+    codec = get_codec("zipnn/1")
+    start = threading.Barrier(4)
+    errors: list[BaseException] = []
+
+    def first_use() -> None:
+        try:
+            start.wait()
+            codec.encode(memoryview(bytes(8)), META)
+        except BaseException as e:  # noqa: BLE001 - reported by the assert below
+            errors.append(e)
+
+    with warnings.catch_warnings():
+        before = list(warnings.filters)
+        threads = [threading.Thread(target=first_use) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert not errors and warnings.filters == before
 
 
 ZIPNN = UniformAssigner(CodecChoice(codec_id="zipnn/1"))
@@ -126,7 +210,7 @@ def test_zipnn_codes_with_the_threads_the_caller_asked_for(
         built.append(kwargs["threads"])
         return real(**kwargs)
 
-    monkeypatch.setattr(zipnn, "ZipNN", spy)
+    monkeypatch.setattr(zipnn_codec, "_ZIPNN", spy)
     recs = [make_record("w", "float32", (3001,), seed=1, role="weight")]
     write_archive(tmp_path / "z.jbr", recs, assign=ZIPNN, chunk_size=1000, threads=threads)
     with Archive.open(tmp_path / "z.jbr") as ar:

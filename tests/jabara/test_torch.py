@@ -366,3 +366,53 @@ def test_metadata_holding_a_tensor_is_refused_naming_the_path(tmp_path: Path) ->
     with pytest.raises(UnsupportedStateError, match="'m/_metadata//version'"):
         save_state({"m": state}, tmp_path / "x.jbr")
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    "map_location",
+    [torch.float16, (0, "cpu"), {"cpu": "cpu"}, lambda storage, loc: storage],
+    ids=["dtype", "tuple", "dict", "callable"],
+)
+def test_map_location_that_is_not_a_device_is_refused_before_reading(tmp_path: Path, map_location: Any) -> None:
+    # A missing file would raise first if the check came after the archive was opened.
+    with pytest.raises(ValueError, match="map_location"):
+        load_state(tmp_path / "missing.jbr", map_location=map_location)
+
+
+@pytest.mark.parametrize("map_location", ["meta", torch.device("meta")], ids=["str", "device"])
+def test_map_location_meta_is_refused_before_reading(tmp_path: Path, map_location: Any) -> None:
+    # A meta tensor has no data, so loading onto it would not restore the saved bytes; `save_state` refuses them too.
+    with pytest.raises(ValueError, match="meta"):
+        load_state(tmp_path / "missing.jbr", map_location=map_location)
+
+
+def test_map_location_string_that_is_not_a_device_is_refused(tmp_path: Path) -> None:
+    save_state({"w": torch.ones(2)}, tmp_path / "w.jbr")
+    with pytest.raises(RuntimeError, match="not-a-device"):
+        load_state(tmp_path / "w.jbr", map_location="not-a-device")
+
+
+ALL_DTYPES = [
+    torch.bool,
+    torch.uint8,
+    torch.int8,
+    torch.int16,
+    torch.int32,
+    torch.int64,
+    torch.float16,
+    torch.bfloat16,
+    torch.float32,
+    torch.float64,
+    torch.complex64,
+    torch.complex128,
+]
+
+
+@pytest.mark.parametrize("map_location", [None, "cpu", torch.device("cpu")], ids=["none", "str", "device"])
+def test_device_map_location_keeps_every_dtype(tmp_path: Path, map_location: Any) -> None:
+    state = {str(d): torch.ones(3, dtype=d) for d in ALL_DTYPES}
+    save_state(state, tmp_path / "d.jbr")
+    back = load_state(tmp_path / "d.jbr", map_location=map_location)
+    assert isinstance(back, dict)
+    assert {k: v.dtype for k, v in back.items()} == {k: v.dtype for k, v in state.items()}
+    assert_same_state(back, state)

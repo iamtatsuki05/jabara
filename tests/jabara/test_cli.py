@@ -4,7 +4,9 @@ import hashlib
 import shutil
 import subprocess
 import sys
+import warnings
 from pathlib import Path
+from typing import Any
 
 import pytest
 import torch
@@ -12,6 +14,7 @@ from pydantic import TypeAdapter
 from safetensors.torch import load_file, save_file
 
 from jabara import cli
+from jabara.assign import CodecChoice, UniformAssigner
 from jabara.bench import BenchReport, BenchRow, candidates_for
 from jabara.cli import Listing, _row_line, main
 from jabara.container import Archive
@@ -811,21 +814,33 @@ def test_bench_lossy_codecs_run_only_when_named(model: Path, capsys: Capture) ->
     assert "quant8" not in capsys.readouterr().out
 
 
-def test_bench_skips_a_candidate_whose_package_is_missing(
-    model: Path, capsys: Capture, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setitem(sys.modules, "zipnn", None)  # makes `import zipnn` raise ImportError
-    with pytest.warns(UserWarning, match=r"skipped zipnn/1"):
-        run("bench", str(model), "--json", "--repeats", "1")
+@pytest.mark.usefixtures("no_zipnn")
+def test_bench_skips_a_candidate_whose_package_is_missing(model: Path, capsys: Capture) -> None:
+    run("bench", str(model), "--json", "--repeats", "1")
     captured = capsys.readouterr()
+    assert captured.err.startswith("jabara: skipped zipnn/1: ")
     names = {r.candidate for r in BenchReport.model_validate_json(captured.out).rows}
     assert "zipnn/1" not in names and {"raw/1", "zstd/1"} <= names
 
 
-def test_bench_names_a_missing_package_when_the_codec_is_requested(
+def test_bench_passes_on_a_warning_other_than_the_skip_notice(
     model: Path, capsys: Capture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setitem(sys.modules, "zipnn", None)
+    real = cli.candidates_for
+
+    def noisy(*args: Any, **kwargs: Any) -> Any:
+        warnings.warn("something else", DeprecationWarning, stacklevel=2)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(cli, "candidates_for", noisy)
+    with pytest.warns(DeprecationWarning, match="something else") as seen:
+        run("bench", str(model), "--json", "--repeats", "1", "--candidates", "raw/1")
+    assert [str(w.message) for w in seen] == ["something else"]
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.usefixtures("no_zipnn")
+def test_bench_names_a_missing_package_when_the_codec_is_requested(model: Path, capsys: Capture) -> None:
     assert "zipnn" in fails_in_one_line(capsys, "bench", str(model), "--candidates", "zipnn/1", "--repeats", "1")
 
 
@@ -887,3 +902,75 @@ def test_console_script_runs_in_a_subprocess(model: Path) -> None:
     assert done.returncode == 1 and done.stderr.startswith("jabara: ") and done.stdout == ""
     done = subprocess.run([script, "nope"], capture_output=True, text=True, check=False)
     assert done.returncode == 2
+
+
+def _bench_subprocess(model: Path, *, zipnn_importable: bool) -> subprocess.CompletedProcess[str]:
+    # A fresh interpreter, so `zipnn` has not been imported and Python's own warning display is in play.
+    block = "" if zipnn_importable else "sys.modules['zipnn'] = None; "
+    code = (
+        f"import sys; {block}from jabara.cli import main; main(['bench', {str(model)!r}, '--json', '--repeats', '1'])"
+    )
+    return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+
+
+def test_bench_without_zipnn_prints_one_notice_on_stderr(model: Path) -> None:
+    done = _bench_subprocess(model, zipnn_importable=False)
+    assert done.returncode == 0
+    assert done.stderr == (
+        "jabara: skipped zipnn/1: codec zipnn/1 needs the zipnn package; "
+        'install the zipnn extra (add --extra zipnn to your "uv sync --no-dev" command, or run pip install ".[zipnn]")\n'
+    )
+    assert len(done.stdout.splitlines()) == 1
+    names = {r.candidate for r in BenchReport.model_validate_json(done.stdout).rows}
+    assert "zipnn/1" not in names and {"raw/1", "zstd/1"} <= names
+
+
+def test_bench_with_zipnn_prints_nothing_on_stderr(model: Path) -> None:
+    pytest.importorskip("zipnn")
+    done = _bench_subprocess(model, zipnn_importable=True)
+    assert done.returncode == 0
+    assert done.stderr == ""
+    assert len(done.stdout.splitlines()) == 1
+    assert "zipnn/1" in {r.candidate for r in BenchReport.model_validate_json(done.stdout).rows}
+
+
+@pytest.fixture
+def zipnn_archive(tmp_path: Path) -> Path:
+    path = tmp_path / "z.pt.jbr"
+    save_state(
+        {"weight": torch.randn(8, 8)},
+        path,
+        schema=WeightsSchema(),
+        assign=UniformAssigner(CodecChoice(codec_id="zipnn/1")),
+    )
+    return path
+
+
+ZIPNN_ARCHIVE_COMMANDS = [
+    ["ls", "{a}"],
+    ["verify", "{a}"],
+    ["decompress", "--keep", "{a}"],
+    ["export-weights", "{a}", "{a}.safetensors"],
+    ["bench", "{a}", "--repeats", "1"],
+    ["bench", "{a}", "--repeats", "1", "--candidates", "zipnn/1"],
+]
+
+
+@pytest.mark.parametrize("argv", ZIPNN_ARCHIVE_COMMANDS, ids=lambda argv: " ".join(argv[:1] + argv[2:3]))
+@pytest.mark.parametrize("zipnn_importable", [True, False], ids=["zipnn", "no-zipnn"])
+def test_commands_on_a_zipnn_archive_print_nothing_raw(
+    zipnn_archive: Path, argv: list[str], zipnn_importable: bool
+) -> None:
+    if zipnn_importable:
+        pytest.importorskip("zipnn")
+    block = "" if zipnn_importable else "sys.modules['zipnn'] = None; "
+    args = [part.format(a=zipnn_archive) for part in argv]
+    code = f"import sys; {block}from jabara.cli import main; main({args!r})"
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    if zipnn_importable or argv[0] == "ls":  # `ls` reads the index only and decodes nothing
+        assert done.returncode == 0 and done.stderr == "", done.stderr
+    else:
+        # One `jabara:` line from the library's error, which names the extra; no traceback, no Python warning.
+        assert done.returncode == 1 and done.stdout == ""
+        assert done.stderr.startswith("jabara: ") and len(done.stderr.splitlines()) == 1
+        assert "install the zipnn extra" in done.stderr
