@@ -1,0 +1,63 @@
+# Integration scripts
+
+English / [日本語](README_JA.md)
+
+Each script in this directory is a framework's official example, copied unchanged, with the lines that Jabara needs added in fenced blocks. Read the blocks to see everything a training script has to change to compress its checkpoints with Jabara.
+
+## Scripts
+
+| Script | Upstream file | Framework adapter |
+| --- | --- | --- |
+| [`transformers/run_clm.py`](transformers/README.md) | `huggingface/transformers` `examples/pytorch/language-modeling/run_clm.py` at `v5.19.0` | `jabara.hf.attach` |
+
+[`upstream.json`](upstream.json) records, for each script, the upstream repository, path, release tag, commit SHA, and the SHA-256 of the upstream file. [`THIRD_PARTY.md`](THIRD_PARTY.md) lists the upstream licenses.
+
+## Jabara blocks
+
+A block starts with a comment that says what it does and ends with a closing comment:
+
+```python
+# >>> jabara: <what this block does>
+...
+# <<< jabara
+```
+
+Every line outside a block is the upstream line, byte for byte. When a block replaces an upstream line, the block keeps that line as a comment that starts with `# upstream: `, at the indentation of the line it replaces:
+
+```python
+    # >>> jabara: parse the training arguments with the Jabara options
+    # upstream: parser = HfArgumentParser((ModelArguments, DataTrainingArguments, TrainingArguments))
+    parser = HfArgumentParser((ModelArguments, DataTrainingArguments, JabaraTrainingArguments))
+    # <<< jabara
+```
+
+`ruff format` skips these scripts, and `pyproject.toml` turns off, for each script by name, the lint rules that upstream code breaks. mypy skips them too.
+
+## Check a script against its upstream file
+
+[`check_upstream.py`](check_upstream.py) removes every block, puts each `# upstream: ` line back, and compares the SHA-256 of the result with the one in `upstream.json`. It prints each block with its line number:
+
+```bash
+uv run python scripts/integrations/check_upstream.py
+```
+
+```text
+ok transformers/run_clm.py: huggingface/transformers@v5.19.0:examples/pytorch/language-modeling/run_clm.py plus 5 jabara blocks
+  line 15: state that this copy is modified, as Apache License 2.0 section 4(b) requires
+  line 70: import the Hugging Face Trainer adapter
+  line 247: add the --jabara and --jabara_threads options to the training arguments
+  line 303: parse the training arguments with the Jabara options
+  line 666: compress the checkpoints this Trainer saves, and restore them on resume
+```
+
+The check runs offline, and `tests/integrations/test_check_upstream.py` runs it on every script in the manifest. With `--fetch`, the checker also downloads each upstream file at the recorded commit, confirms the recorded SHA-256 and that the tag points to the recorded commit, and names the first line where a script differs from its upstream file. Offline, a mismatch reports only that the hashes differ. The exit status is 0 when every script matches and 1 otherwise.
+
+## Run the scripts
+
+The scripts need the `integrations` dependency group on top of the default `dev` group:
+
+```bash
+uv sync --group integrations
+```
+
+Each script directory has a README with the commands to run the script with and without Jabara, and to resume.
