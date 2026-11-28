@@ -1,0 +1,201 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import lightning as L
+import numpy as np
+import pytest
+import torch
+from lightning.pytorch.callbacks import ModelCheckpoint
+from lightning.pytorch.plugins.io import TorchCheckpointIO
+from torch.utils.data import DataLoader, TensorDataset
+
+from jabara.container import Archive
+from jabara.errors import UnsupportedStateError
+from jabara.lightning import JabaraCheckpointIO
+from tests.jabara.statecmp import assert_same_state
+
+EPOCHS = 4
+
+
+class Regressor(L.LightningModule):
+    def __init__(self) -> None:
+        super().__init__()
+        self.net = torch.nn.Sequential(torch.nn.Linear(8, 16), torch.nn.Tanh(), torch.nn.Linear(16, 1))
+        self.losses: list[float] = []
+
+    def training_step(self, batch: Any, batch_idx: int) -> torch.Tensor:
+        x, y = batch
+        loss = torch.nn.functional.mse_loss(self.net(x), y)
+        self.losses.append(loss.item())
+        return loss
+
+    def configure_optimizers(self) -> Any:
+        optimizer = torch.optim.AdamW(self.parameters(), lr=1e-2)
+        return [optimizer], [torch.optim.lr_scheduler.StepLR(optimizer, step_size=3, gamma=0.5)]
+
+
+def loader() -> DataLoader:
+    g = torch.Generator().manual_seed(1)
+    x = torch.randn(32, 8, generator=g)
+    return DataLoader(TensorDataset(x, x.sum(dim=1, keepdim=True).sin()), batch_size=8)
+
+
+def fit(out: Path, *, jabara: bool, ckpt_path: Path | None = None) -> tuple[L.Trainer, Regressor]:
+    L.seed_everything(0)
+    model = Regressor()
+    trainer = L.Trainer(
+        max_epochs=EPOCHS,
+        accelerator="cpu",
+        devices=1,
+        logger=False,
+        enable_progress_bar=False,
+        enable_model_summary=False,
+        callbacks=[ModelCheckpoint(dirpath=out, every_n_epochs=1, save_top_k=-1)],
+        plugins=[JabaraCheckpointIO()] if jabara else [],
+    )
+    trainer.fit(model, loader(), ckpt_path=None if ckpt_path is None else str(ckpt_path))
+    return trainer, model
+
+
+@pytest.fixture(scope="module")
+def plain(tmp_path_factory: pytest.TempPathFactory) -> tuple[L.Trainer, Regressor]:
+    return fit(tmp_path_factory.mktemp("plain"), jabara=False)
+
+
+@pytest.fixture(scope="module")
+def compressed(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    out = tmp_path_factory.mktemp("jabara")
+    fit(out, jabara=True)
+    return out
+
+
+def test_checkpoints_are_archives(compressed: Path) -> None:
+    checkpoints = sorted(compressed.glob("*.ckpt"))
+    assert [p.name for p in checkpoints] == [f"epoch={e}-step={4 * (e + 1)}.ckpt" for e in range(EPOCHS)]
+    for path in checkpoints:
+        with Archive.open(path) as archive:
+            archive.verify()
+
+
+def test_resume_matches_uninterrupted_run(
+    plain: tuple[L.Trainer, Regressor], compressed: Path, tmp_path: Path
+) -> None:
+    expected_trainer, expected = plain
+    trainer, resumed = fit(tmp_path, jabara=True, ckpt_path=compressed / "epoch=1-step=8.ckpt")
+    assert_same_state(resumed.state_dict(), expected.state_dict())
+    assert_same_state(trainer.optimizers[0].state_dict(), expected_trainer.optimizers[0].state_dict())
+    assert resumed.losses == expected.losses[8:]
+
+
+def test_load_returns_what_torch_checkpoint_io_stores(plain: tuple[L.Trainer, Regressor], compressed: Path) -> None:
+    expected_trainer, _ = plain
+    name = "epoch=1-step=8.ckpt"
+    got = JabaraCheckpointIO().load_checkpoint(compressed / name)
+    want = torch.load(Path(expected_trainer.checkpoint_callback.dirpath) / name, weights_only=True)
+    assert list(got) == list(want)
+    for key in ("state_dict", "optimizer_states", "lr_schedulers", "loops", "epoch", "global_step"):
+        assert_same_state(got[key], want[key])
+    assert got["state_dict"]._metadata == want["state_dict"]._metadata
+
+
+class TeeCheckpointIO(JabaraCheckpointIO):
+    """Writes each checkpoint twice, as a Jabara archive and, beside it, as `TorchCheckpointIO` would."""
+
+    def save_checkpoint(self, checkpoint: dict[str, Any], path: Any, storage_options: Any | None = None) -> None:
+        super().save_checkpoint(checkpoint, path, storage_options)
+        TorchCheckpointIO().save_checkpoint(checkpoint, Path(f"{path}.torch"))
+
+
+class Logged(Regressor):
+    def training_step(self, batch: Any, batch_idx: int) -> torch.Tensor:
+        loss = super().training_step(batch, batch_idx)
+        self.log("loss", loss)
+        return loss
+
+
+@pytest.mark.parametrize(
+    ("top_k", "hparams", "precision"),
+    [
+        pytest.param(None, False, "32-true", id="plain"),
+        pytest.param(2, False, "32-true", id="save_top_k"),
+        pytest.param(None, True, "32-true", id="hyper_parameters"),
+        pytest.param(None, False, "bf16-mixed", id="bf16-mixed"),
+    ],
+)
+def test_real_checkpoint_dict_round_trips(tmp_path: Path, top_k: int | None, hparams: bool, precision: str) -> None:
+    model = Logged()
+    if hparams:
+        model.save_hyperparameters({"lr": 1e-2, "sizes": (8, 16), "name": "run"})
+    callbacks = [ModelCheckpoint(dirpath=tmp_path, save_top_k=top_k, monitor="loss")] if top_k else []
+    trainer = L.Trainer(
+        max_epochs=2,
+        accelerator="cpu",
+        devices=1,
+        logger=False,
+        enable_progress_bar=False,
+        enable_model_summary=False,
+        precision=precision,
+        callbacks=callbacks,
+        default_root_dir=tmp_path,
+        plugins=[TeeCheckpointIO()],
+    )
+    trainer.fit(model, loader())
+    paths = sorted(tmp_path.rglob("*.ckpt"))
+    assert paths
+    for path in paths:
+        want = TorchCheckpointIO().load_checkpoint(f"{path}.torch", weights_only=False)
+        got = JabaraCheckpointIO().load_checkpoint(path)
+        assert_same_state(got, want)
+        assert got["state_dict"]._metadata == want["state_dict"]._metadata
+    assert ("hyper_parameters" in got) is hparams
+    assert len(got["callbacks"]) == 1
+    assert got["lr_schedulers"]
+
+
+def test_resume_restores_scheduler_and_top_k_state(tmp_path: Path) -> None:
+    def run(max_epochs: int, out: Path, ckpt_path: Path | None = None) -> L.Trainer:
+        L.seed_everything(0)
+        trainer = L.Trainer(
+            max_epochs=max_epochs,
+            accelerator="cpu",
+            devices=1,
+            logger=False,
+            enable_progress_bar=False,
+            enable_model_summary=False,
+            callbacks=[ModelCheckpoint(dirpath=out, save_top_k=2, monitor="loss")],
+            plugins=[JabaraCheckpointIO()],
+        )
+        trainer.fit(Logged(), loader(), ckpt_path=None if ckpt_path is None else str(ckpt_path))
+        return trainer
+
+    full = run(4, tmp_path / "full")
+    first = run(2, tmp_path / "first")
+    resumed = run(4, tmp_path / "first", Path(first.checkpoint_callback.best_model_path))
+    assert (
+        resumed.lr_scheduler_configs[0].scheduler.state_dict() == full.lr_scheduler_configs[0].scheduler.state_dict()
+    )
+    assert resumed.global_step == full.global_step
+    assert_same_state(resumed.model.state_dict(), full.model.state_dict())
+
+
+def checkpoint_with(**extra: Any) -> dict[str, Any]:
+    return {"epoch": 0, "state_dict": {"w": torch.zeros(2)}, **extra}
+
+
+@pytest.mark.parametrize(
+    ("extra", "needle"),
+    [
+        pytest.param({"hyper_parameters": {"root": Path("/tmp")}}, "pathlib", id="path"),
+        pytest.param(
+            {"callbacks": {"x": {"best": np.float32(0.5)}}},
+            "numpy.float32 at 'checkpoint/callbacks/x/best'",
+            id="numpy",
+        ),
+        pytest.param({"loops": {"n": np.int64(3)}}, "numpy.int64 at 'checkpoint/loops/n'", id="numpy-int"),
+    ],
+)
+def test_unstorable_value_names_its_path(tmp_path: Path, extra: dict[str, Any], needle: str) -> None:
+    with pytest.raises(UnsupportedStateError, match=needle):
+        JabaraCheckpointIO().save_checkpoint(checkpoint_with(**extra), tmp_path / "x.ckpt")
