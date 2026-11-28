@@ -14,8 +14,8 @@ import pytest
 import zstandard
 
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner
-from jabara.codecs import Codec, register_codec
-from jabara.container import MAGIC_END, MAX_CHUNK_SIZE, Archive, write_archive
+from jabara.codecs import Codec, get_codec, register_codec
+from jabara.container import MAGIC_END, MAX_CHUNK_SIZE, Archive, decode_chunks, write_archive
 from jabara.errors import (
     ArchiveFormatError,
     BaseMismatchError,
@@ -367,6 +367,27 @@ def test_index_that_contradicts_itself_or_the_file_is_refused_at_open(tmp_path: 
     rewrite_index(path, edit)
     with pytest.raises(ArchiveFormatError), Archive.open(path):
         pytest.fail("opened an archive whose index does not describe its tensors")
+
+
+@pytest.mark.parametrize("threads", [0, -1])
+def test_threads_below_one_are_refused(tmp_path: Path, threads: int) -> None:
+    with pytest.raises(ValueError, match="threads"):
+        write_archive(tmp_path / "a.jbr", records()[:1], threads=threads)
+    assert os.listdir(tmp_path) == []
+    write_archive(tmp_path / "a.jbr", records()[:1])
+    with Archive.open(tmp_path / "a.jbr") as ar:
+        with pytest.raises(ValueError, match="threads"):
+            ar.read("t0", threads=threads)
+        with pytest.raises(ValueError, match="threads"):
+            ar.verify(threads=threads)
+
+
+def test_decoded_chunk_of_the_wrong_length_fails_even_when_its_crc_matches() -> None:
+    # The codec returns its payload unchanged, so a 5-byte payload decodes to 5 bytes for a 4-byte chunk.
+    long = b"\x01\x02\x03\x04\x05"
+    meta = TensorMeta(name="q", dtype="uint8", shape=(4,))
+    with pytest.raises(ChecksumError, match="'q' chunk 0"):
+        decode_chunks(get_codec("toy-nibble/1"), meta, [(long, 4, zlib.crc32(long))], None, None, "tensor 'q'")
 
 
 def test_chunk_size_above_the_format_limit_is_refused(tmp_path: Path) -> None:
