@@ -6,6 +6,7 @@ from jabara.codecs.base import Codec
 from jabara.codecs.builtin import ByteGroupZstdCodec, RawCodec, ZstdCodec
 from jabara.codecs.delta import SubDeltaCodec, XorDeltaCodec
 from jabara.codecs.registry import codec_ids, get_codec, register_codec
+from jabara.codecs.zipnn import ZipNNCodec
 
 __all__ = [
     "ByteGroupZstdCodec",
@@ -13,6 +14,7 @@ __all__ = [
     "RawCodec",
     "SubDeltaCodec",
     "XorDeltaCodec",
+    "ZipNNCodec",
     "ZstdCodec",
     "codec_ids",
     "get_codec",
