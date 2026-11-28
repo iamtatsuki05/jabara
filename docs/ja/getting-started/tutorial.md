@@ -3,7 +3,7 @@
 
 このチュートリアルでは、小さなチェックポイントのディレクトリを `jabara` コマンドで圧縮し、中身を確認し、検証し、復元する。そのあと、`save_state` と `load_state` を使って、同じことを Python から行う。
 
-必要なものは、有効な仮想環境にインストールした `torch` extra 付きの Jabara（{doc}`installation` を参照）と、以下のチェックポイント用スクリプトがモデルの重みを書き出すために使う `safetensors` パッケージである。後者は同じ環境にインストールする。
+有効な仮想環境に `torch` extra 付きでインストールした Jabara（{doc}`installation` を参照）と、`safetensors` パッケージが必要である。`safetensors` は、以下のチェックポイント用スクリプトがモデルの重みを書き出すのに使う。同じ環境にインストールする。
 
 ```console
 $ pip install safetensors
@@ -13,7 +13,7 @@ $ pip install safetensors
 
 ## チェックポイントのディレクトリを作る
 
-空のディレクトリで、次のスクリプトを `make_checkpoint.py` として保存する（クローンでは `docs/_snippets/make_checkpoint.py`、[GitHub](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) でも読める）。このスクリプトは、256 × 256 の線形層二つからなる小さなモデルを、固定したシードで AdamW を 3 ステップ学習させ、Hugging Face の `Trainer` のチェックポイントと同じ名前で、重み、オプティマイザ状態、トレーナー状態の三つのファイルを書き出す。
+空のディレクトリで、次のスクリプトを `make_checkpoint.py` として保存する（クローンでは `docs/_snippets/make_checkpoint.py`、[GitHub](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) でも読める）。このスクリプトは、256 × 256 の線形層二つからなる小さなモデルを、シードを固定して AdamW で 3 ステップ学習させる。そして、重み、オプティマイザ状態、`Trainer` の状態を、Hugging Face の `Trainer` のチェックポイントと同じ名前の三つのファイルに書き出す。
 
 ```{literalinclude} ../../_snippets/make_checkpoint.py
 :language: python
@@ -35,7 +35,7 @@ checkpoint-1000/model.safetensors.jbr: ... -> ... bytes (...% of original)
 checkpoint-1000/optimizer.pt.jbr: ... -> ... bytes (...% of original)
 ```
 
-各行は新しいアーカイブの名前を示し、圧縮の前後のテンソルのバイト数と、元のサイズに対する保存サイズの割合を表す。
+各行には、新しいアーカイブの名前、圧縮前と圧縮後のテンソルのバイト数、元のサイズに対する保存サイズの割合が並ぶ。
 
 `model.safetensors` と `optimizer.pt` は削除されている。Jabara は、両方のアーカイブを書き出して検証してから、これらを削除した。`trainer_state.json` は変わらない。ディレクトリに対する `jabara compress` が対象にするのは、`*.safetensors` ファイルと `optimizer.pt` だけだからである。
 

@@ -28,7 +28,7 @@ trainer.train()
 
 `attach` が変更するのは、この `Trainer` のインスタンスだけである。保存のたびに、まず通常のチェックポイントを書く。`Trainer` 自身による古いチェックポイントのローテーションもここで行われる。次に Jabara が、モデルのファイル（`*.safetensors`）と `optimizer.pt` を、検証済みのアーカイブに置き換える。保存はアーカイブの書き込みが終わってから戻るので、学習が進んでいる間に、チェックポイントが半分だけ圧縮された状態になることはない。{doc}`../explanation/synchronous-save` を参照。
 
-`attach` は `threads`、`assign`、`allow_lossy` を受け取る。`threads` は、一つのテンソルのチャンクを符号化するプールの大きさを決める。`assign` は Assigner である（{doc}`choose-codecs` を参照）。`allow_lossy=True` は、非可逆な Assigner に必要な明示的な許可である（{doc}`lossy` を参照）。
+`attach` は `threads`、`assign`、`allow_lossy` を受け取る。`threads` は、一つのテンソルのチャンクを符号化するスレッドプールの大きさを決める。`assign` は Assigner である（{doc}`choose-codecs` を参照）。`allow_lossy=True` は、非可逆な Assigner に必要な明示的な許可である（{doc}`lossy` を参照）。
 
 ### Trainer を作る前に `check_arguments` を呼ぶ
 
@@ -73,7 +73,7 @@ print(sorted(os.listdir("out/checkpoint-2")) == before)
 True
 ```
 
-`Trainer` は、`model.safetensors` と `optimizer.pt` を名前で開く。アタッチした `Trainer` は、読み込みのたびに、この二つのファイルをアーカイブの隣に復元し、元のローダーを実行して、復元したファイルを削除する。アーカイブには手を触れないので、ディレクトリは再開前の状態のままである。
+`Trainer` は、`model.safetensors` と `optimizer.pt` を名前で開く。アタッチした `Trainer` は、読み込みのたびに、この二つのファイルをアーカイブの隣に復元し、元の読み込み処理を実行して、復元したファイルを削除する。アーカイブには手を触れないので、ディレクトリは再開前の状態のままである。
 
 再開すると `There were missing keys in the checkpoint model loaded: ['lm_head.weight']` と表示される。このモデルは `lm_head.weight` を埋め込みと共有しているので、失われた重みはない。Jabara を使わない `Trainer` でも、同じ行が表示される。
 
@@ -117,7 +117,7 @@ print(sorted(n for n in os.listdir(best.state.best_model_checkpoint) if n.endswi
 - **元のファイルとアーカイブが並んでいる。** すべてのアーカイブを書いて検証し終え、元のファイルを削除している途中で中断した。アーカイブは、`Trainer` が保存した元のファイルを符号化したものである。
 - **アーカイブだけがある。** このファイルの削除は終わっている。通常の `Trainer` では、このディレクトリを読み込めない。Jabara が必要である。
 
-同じディレクトリへの古い保存が、元のファイルの隣にアーカイブを残すこともある。そのアーカイブは元のファイルを符号化したものではないかもしれず、ディスク上の情報からは、二つの場合を区別できない。
+同じディレクトリへの古い保存が、元のファイルの隣にアーカイブを残すこともある。そのアーカイブが元のファイルを符号化したものとは限らず、ディスク上の情報からは二つの場合を区別できない。
 
 Jabara をアタッチした再開は、これらのどの状態も、`Trainer` が保存したとおりに読み込む。元のファイルがあればそれを、なければアーカイブを読む。再開そのものが中断した場合も、ディレクトリは見つけたときの状態のままにする。アーカイブと並んでいる元のファイルは、削除しない。
 
@@ -145,7 +145,7 @@ print(sorted(n for n in os.listdir(checkpoint) if n.startswith("optimizer")))
 ['optimizer.pt.jbr']
 ```
 
-電源断や `SIGKILL` のような強制終了では、後始末が行われない。`*.tmp` ファイルが残ることがあり、これは削除してよい。また、すべての元のファイルの隣にアーカイブが残ることがある。再開では元のファイルが使われる。再開中にクラッシュすると、復元した元のファイルがアーカイブの隣に残ることがある。そのファイルは完全であり、後の再開で使われる。
+電源断や `SIGKILL` のような強制終了では、後始末が行われない。`*.tmp` ファイルが残ることがあり、これは削除してよい。また、元のファイルすべての隣にアーカイブが残ることがある。再開では元のファイルが使われる。再開中にクラッシュすると、復元した元のファイルがアーカイブの隣に残ることがある。そのファイルは完全であり、後の再開で使われる。
 
 ディレクトリに元のファイルとそのアーカイブが並んでいる間は、`jabara decompress` はそのディレクトリを拒否し、`jabara compress` も拒否する。先に、組になったファイルの一方を削除すること。
 
@@ -178,7 +178,7 @@ hub_strategy='checkpoint' uploads checkpoint folders in the background, which wo
 jabara.hf supports single-process training only
 ```
 
-`hub_strategy='all_checkpoints'` も、同じように拒否される。`attach` は、DeepSpeed と FSDP も拒否し、そのメッセージは `jabara.hf does not support DeepSpeed: it saves and loads sharded checkpoints itself` と `jabara.hf does not support FSDP: it saves and loads sharded checkpoints itself` である。どちらのエンジンも、分割した状態を独自の形式で保存し、独自のコードで読み込む。`attach` がラップするローダーは、そのコードには届かない。拒否はすべて、`attach` が何かを変更する前に行われる。
+`hub_strategy='all_checkpoints'` も、同じように拒否される。`attach` は、DeepSpeed と FSDP も拒否し、そのメッセージは `jabara.hf does not support DeepSpeed: it saves and loads sharded checkpoints itself` と `jabara.hf does not support FSDP: it saves and loads sharded checkpoints itself` である。どちらのエンジンも、分割した状態を独自の形式で保存し、独自のコードで読み込むので、`attach` がラップする読み込み処理は使われない。拒否はすべて、`attach` が何かを変更する前に行われる。
 
 ## 圧縮をやめる
 

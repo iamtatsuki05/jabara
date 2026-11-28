@@ -30,17 +30,17 @@ optimizer.load_state_dict(load_state("optimizer.jbr"))
 
 どちらの呼び出しも、元のサイズと保存サイズを持つ `ArchiveInfo` を返す。各テンソルの役割はスキーマが決める。モデルには `WeightsSchema` が必要で、オプティマイザ状態には必要ない理由は、次の節以降で説明する。
 
-復元した状態の、コンテナの型、キーの型、キーの順序、dtype、形状、ビットは、保存した状態と同じである。すべてのテンソルが `requires_grad` フラグを保ち、`nn.Parameter` は `nn.Parameter` として戻る。
+復元した状態は、コンテナの型、キーの型、キーの順序、dtype、形状、ビットが、保存した状態と同じになる。すべてのテンソルが `requires_grad` フラグを保ち、`nn.Parameter` は `nn.Parameter` として戻る。
 
 ## `save_state` が受け付けるもの
 
-テンソルの葉は、`torch.Tensor` か、ちょうどその型の `nn.Parameter` で、dtype は Jabara が扱うものなら何でもよい。`bfloat16`、`bool`、複素数型も含む。共役ビューや負のビューは、そのビューが表す値として保存される。連続でないテンソルは、連続にして保存される。GPU 上のテンソルは、先に CPU にコピーされる。
+テンソルの葉は、`torch.Tensor` か `nn.Parameter` そのもの（サブクラスではないもの）で、dtype は Jabara が扱うものなら何でもよい。`bfloat16`、`bool`、複素数型も含む。共役ビューや負のビューは、そのビューが表す値として保存される。連続でないテンソルは、連続にして保存される。GPU 上のテンソルは、先に CPU にコピーされる。
 
 ほかの葉は、`None`、`bool`、`int`、`str`、`float` で、`inf` と `nan` も含む。コンテナは `dict`、`list`、`tuple`、`collections.OrderedDict` である。dict のキーには、文字列のほか、オプティマイザの `state` の整数キーのような、単純な値を使える。
 
 ## 拒否されるもの
 
-それ以外のものは、状態の中の場所を示すエラーを発生させる。Jabara は pickle に切り替えることがないので、アーカイブが名指しするクラスをインポートする必要が生じない。
+それ以外のものは、状態の中の場所を示すエラーを発生させる。Jabara は pickle にフォールバックしないので、アーカイブに名前が書かれたクラスをインポートすることもない。
 
 ```{testcode}
 import collections
@@ -75,7 +75,7 @@ UnsupportedStateError tensor 'meta': a meta tensor has no dense data to store
 UnsupportedDtypeError tensor 'q': dtype torch.float8_e4m3fn is not supported
 ```
 
-- テンソルのサブクラスは、基底クラスとして戻ってしまう。サブクラスそのものを復元するには、アーカイブが名指しするクラスをインポートすることになる。ほかのサポート外の値と同じように、拒否される。
+- テンソルのサブクラスは、基底クラスとして戻ってしまう。サブクラスそのものを復元するには、アーカイブに名前が書かれたクラスをインポートすることになる。ほかのサポート外の値と同じように、拒否される。
 - テンソルでも単純な値でもない値は、同じ理由で拒否される。`set`、カスタムオブジェクト、`dict`、`list`、`tuple` のサブクラスのインスタンスがこれに当たる。
 - スパーステンソルには保存できる密なデータがなく、メタテンソルにはデータがない。
 - Jabara が扱わない dtype では、`UnsupportedDtypeError` が発生する。
@@ -99,7 +99,7 @@ cpu
 
 ## スキーマで役割を選ぶ
 
-テンソルの役割は、Assigner と分析が読むラベルである（{doc}`../explanation/tensor-roles` を参照）。スキーマは、入れ子の状態の中でのテンソルのパスから、役割を決める。`save_state` は、何も渡さなければ `OptimizerSchema` を使う。これはオプティマイザが使う名前を知っているので、名前が `weight` と `bias` のモデルの `state_dict` は、役割 `other` になる。
+テンソルの役割は、Assigner と分析が読むラベルである（{doc}`../explanation/tensor-roles` を参照）。スキーマは、各テンソルのパス（入れ子の状態のどこにあるか）から役割を決める。`save_state` は、何も渡さなければ `OptimizerSchema` を使う。`OptimizerSchema` が役割を割り当てるのはオプティマイザが使う名前なので、名前が `weight` と `bias` であるモデルの `state_dict` は、役割 `other` になる。
 
 ```{testcode}
 from jabara.container import Archive
@@ -116,7 +116,7 @@ model.jbr ['weight']
 optimizer.jbr ['adam_m', 'adam_v', 'step']
 ```
 
-`WeightsSchema` は、すべてのテンソルに役割 `weight` を与える。`jabara export-weights` と `RoleAssigner` は、この役割を読む。モデルとオプティマイザを一つのアーカイブに入れるには、必要なスキーマのサブクラスを作り、重みをそのパスで指定する。
+`WeightsSchema` は、すべてのテンソルに役割 `weight` を与える。`jabara export-weights` と `RoleAssigner` は、この役割を読む。モデルとオプティマイザを一つのアーカイブに入れるには、必要なスキーマのサブクラスを作り、重みにはパスを見て役割を付ける。
 
 ```{testcode}
 from jabara.schemas import OptimizerSchema
@@ -137,7 +137,7 @@ with Archive.open("training.jbr") as archive:
 ['adam_m', 'adam_v', 'step', 'weight']
 ```
 
-`MuonSchema` が `OptimizerSchema` と異なるのは名前一つだけで、`momentum_buffer` に役割 `muon_momentum` を与える。別のオプティマイザのスキーマの書き方は、{doc}`extend` で説明している。保存する前にスキーマを確認したいときは、`tensor_records(state, schema)` が、`save_state` が書くレコードを、名前と役割つきで返す。
+`MuonSchema` が `OptimizerSchema` と異なるのは名前一つだけで、`momentum_buffer` に役割 `muon_momentum` を与える。ほかのオプティマイザ用のスキーマを書く方法は、{doc}`extend` で説明している。保存する前にスキーマを確認したいときは、`tensor_records(state, schema)` を使う。`save_state` が書くレコードを、名前と役割つきで返す。
 
 ## そのほかのオプション
 

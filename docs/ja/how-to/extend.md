@@ -1,7 +1,7 @@
 % translated-from: 2e223aee9f6c
 # コーデック、Assigner、状態スキーマを追加する
 
-このガイドでは、Jabara のほかの部分に手を加えずに差し替えられる三つのもの、コーデック、Assigner、状態スキーマを、それぞれ追加する方法を説明する。どれも抽象基底クラスのサブクラスである。三つの例は、クローンの `examples/extend/` にある完全なスクリプトである。各スクリプトは、クラスを定義し、一時ディレクトリにアーカイブを書き、読み戻した内容を検査する。リポジトリのテストは、この三つのファイルをすべて実行する。
+コーデック、Assigner、状態スキーマの三つは、Jabara のほかの部分に手を加えずに差し替えられる。このガイドでは、それぞれを追加する方法を説明する。どれも抽象基底クラスのサブクラスである。三つの例は、クローンの `examples/extend/` にある完全なスクリプトである。各スクリプトは、クラスを定義し、一時ディレクトリにアーカイブを書き、読み込んだ内容を検査する。リポジトリのテストは、この三つのファイルをすべて実行する。
 
 ## コーデックを追加する
 
@@ -11,11 +11,11 @@
 :language: python
 ```
 
-- `id` は `<name>/<version>` である。アーカイブがこれを保存し、読み手はこれでコーデックを見つける。ペイロードの形式を変えるときは、バージョンを変えること。`register_codec` は、すでに登録されている ID に対して `ValueError` を発生させるので、コーデックを登録するモジュールは、一度だけインポートされなければならない。
+- `id` は `<name>/<version>` である。アーカイブがこれを保存し、読み出し側はこれでコーデックを見つける。ペイロードの形式を変えるときは、バージョンを変えること。`register_codec` は、すでに登録されている ID に対して `ValueError` を発生させるので、コーデックを登録するモジュールは、一度だけインポートされなければならない。
 - `meta` は、テンソルの dtype、形状、役割をコーデックに伝える。コーデックは、これらから方式を選べる。`data` と `payload` は `memoryview` オブジェクトで、`encode` と `decode` は `bytes` を返す。
 - 可逆なコーデックは、長さが `meta.itemsize` の倍数であるすべてのチャンク（長さ 0 のチャンクを含む）について、`decode(encode(x))` から `x` と同じバイト列を返さなければならない。`decode` は、返すべきバイト列の長さ `raw_length` を受け取る。
 - Jabara は、一つのテンソルのチャンクを、一つのコーデックのインスタンスで、スレッドプール上で符号化する。呼び出しごとの状態を `self` に持たせないこと。
-- 非可逆なコーデックは、`lossless = False` を設定し、決定的でなければならない。同じペイロードは、常に同じバイト列に復号される。このとき書き手には `allow_lossy=True` が必要になる（{doc}`lossy` を参照）。
+- 非可逆なコーデックは、`lossless = False` を設定し、決定的でなければならない。同じペイロードは、常に同じバイト列に復号される。このコーデックでアーカイブを書くには、`allow_lossy=True` が必要になる（{doc}`lossy` を参照）。
 - 設定を持つコーデックは、`Params` モデルを宣言し、`self.params` を読む。`Params` は、`frozen=True` と `extra="forbid"` を持つ pydantic の `BaseModel` である。差分コーデックは `needs_ref = True` を設定し、ベースのテンソルの同じチャンクを `ref` として受け取る（{doc}`delta-checkpoints` を参照）。
 
 `jabara` コマンドが知っているのは、起動時に登録されているコーデック、つまり組み込みのコーデックだけである。自分のモジュールが登録したコーデックは、そのモジュールをインポートする Python のコード、たとえば `write_archive`、`save_state`、`jabara.bench.compare` で使える。
@@ -28,11 +28,11 @@ Assigner は、各テンソルの `CodecChoice` を選ぶ。`Assigner` のサブ
 :language: python
 ```
 
-`choose` は `TensorMeta` を見られるので、名前、dtype、形状、役割を使える。これはすべてのテンソルに対して実行され、非可逆なコーデックを名指しする選択は、その Assigner を使う場所で `allow_lossy=True` を必要とする。インスタンスは、このスクリプトのように `assign=` として渡すか、`compress_file`、`save_state`、`jabara.hf.attach` に渡す。`JabaraCheckpointIO` も `assign=` を受け取るが、非可逆なテンソルは書かないので、この Assigner では `LossyNotAllowedError` が発生する。役割だけで選ぶなら、`RoleAssigner` が、クラスを書かずに同じことを行う（{doc}`choose-codecs` を参照）。
+`choose` は `TensorMeta` を見られるので、名前、dtype、形状、役割を使える。`choose` はすべてのテンソルに対して呼ばれる。非可逆なコーデックを指定する選択を返すなら、その Assigner を使う場所で `allow_lossy=True` が必要になる。インスタンスは、このスクリプトのように `assign=` として渡すか、`compress_file`、`save_state`、`jabara.hf.attach` に渡す。`JabaraCheckpointIO` も `assign=` を受け取るが、非可逆なテンソルは書かないので、この Assigner では `LossyNotAllowedError` が発生する。役割だけで選ぶなら、`RoleAssigner` が、クラスを書かずに同じことを行う（{doc}`choose-codecs` を参照）。
 
 ## 状態スキーマを追加する
 
-スキーマは、入れ子の状態の中でのパスから、各テンソルの役割を決める。`StateSchema` のサブクラスを作り、`role` を実装する。この例は、Adam とはキーが異なる Adafactor の状態の役割を決める。
+スキーマは、各テンソルのパス（入れ子の状態のどこにあるか）から役割を決める。`StateSchema` のサブクラスを作り、`role` を実装する。この例は、Adam とはキーが異なる Adafactor の状態の役割を決める。
 
 ```{literalinclude} ../../../examples/extend/custom_schema.py
 :language: python

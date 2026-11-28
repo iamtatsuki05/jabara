@@ -3,7 +3,7 @@
 
 [English](README.md) / 日本語
 
-Jabara は、学習チェックポイントに含まれるモデルの重みとオプティマイザ状態を圧縮する。可逆符号化器、以前のチェックポイントとの差分、量子化器はどれも一つのコーデックインタフェースを実装している。既定では、すべてのテンソルをビット単位で同一に復元し、読み出すたびに CRC-32 を検査し、非可逆なコーデックでアーカイブを書くのは、利用者が選んだときだけである。
+Jabara は、学習チェックポイントに含まれるモデルの重みとオプティマイザ状態を圧縮する。可逆符号化器、以前のチェックポイントとの差分、量子化器はどれも一つのコーデックインタフェースを実装している。既定では、すべてのテンソルをビット単位で同一に復元し、読み出すたびに CRC-32 を検査する。非可逆なコーデックでアーカイブを書くのは、利用者が明示的に選んだときだけである。
 
 ## インストール
 
@@ -19,7 +19,12 @@ $ pip install ".[torch]"
 
 uv を使う場合は、最後の三行の代わりに、クローンで `uv sync --no-dev --extra torch` を実行し、`source .venv/bin/activate` を実行する。
 
-extra は、`torch`（PyTorch の状態と `.pt` ファイル）、`hf`（Hugging Face の `Trainer` のアダプタ）、`lightning`（PyTorch Lightning のプラグイン）、`zipnn`（`zipnn/1` コーデック）である。[インストール](docs/ja/getting-started/installation.html)を参照。
+extra には次のものがある。詳しくは[インストール](docs/ja/getting-started/installation.html)を参照。
+
+- `torch`: PyTorch の状態と `.pt` ファイル
+- `hf`: Hugging Face の `Trainer` のアダプタ
+- `lightning`: PyTorch Lightning のプラグイン
+- `zipnn`: `zipnn/1` コーデック
 
 ## クイックスタート
 
@@ -75,7 +80,7 @@ optimizer.load_state_dict(load_state("optimizer.jbr"))
 
 - `Codec` は、一つのテンソルの一つのチャンクをバイト列に変換し、元に戻す。例: [examples/extend/custom_codec.py](examples/extend/custom_codec.py)。
 - `Assigner` は、各テンソルのコーデックを選ぶ。例: [examples/extend/custom_assigner.py](examples/extend/custom_assigner.py)。
-- `StateSchema` は、入れ子の状態の中でのパスから、各テンソルの役割を決める。例: [examples/extend/custom_schema.py](examples/extend/custom_schema.py)。
+- `StateSchema` は、各テンソルのパス（入れ子の状態のどこにあるか）から役割を決める。例: [examples/extend/custom_schema.py](examples/extend/custom_schema.py)。
 
 ## ドキュメント
 

@@ -11,7 +11,7 @@
 
 ## プラグインを Trainer に渡す
 
-`JabaraCheckpointIO` は、Lightning の `CheckpointIO` である。これを `plugins` に渡すと、Lightning が Lightning の選んだパスに書くチェックポイントのファイルは、すべて Jabara のアーカイブになる。この例では、`ModelCheckpoint` がエポックごとに一つ書く。
+`JabaraCheckpointIO` は、Lightning の `CheckpointIO` である。これを `plugins` に渡すと、Lightning が書くチェックポイントのファイルは、Lightning が選んだパスのまま、すべて Jabara のアーカイブになる。この例では、`ModelCheckpoint` がエポックごとに一つ書く。
 
 ```{testcode}
 import os
@@ -30,7 +30,7 @@ print(sorted(os.listdir("checkpoints")))
 
 ファイルには、Lightning が付けた `.ckpt` の名前がそのまま残る。これらは Jabara のアーカイブであり、`torch.load` で読むファイルではない。これらは `JabaraCheckpointIO` で読める。`jabara ls`、`jabara verify`、`jabara.container.Archive` も、ほかのアーカイブと同じようにこれらを開ける。
 
-コンストラクタは `threads`（1 未満は `ValueError`）と `assign`（Assigner。{doc}`choose-codecs` を参照）を受け取る。このプラグインは、非可逆なテンソルを書かない。`allow_lossy` がなく、非可逆なコーデックを選ぶ Assigner を渡すと、保存が `LossyNotAllowedError` で失敗する。
+コンストラクタは `threads` と `assign` を受け取る。`threads` が 1 未満なら `ValueError` が発生する。`assign` は Assigner である（{doc}`choose-codecs` を参照）。このプラグインは、非可逆なテンソルを書かない。`allow_lossy` がなく、非可逆なコーデックを選ぶ Assigner を渡すと、保存が `LossyNotAllowedError` で失敗する。
 
 `jabara.lightning` は、インポートするときに torch と Lightning をインポートするので、インポートするだけでも `lightning` extra が必要である。torch をインポートすることのないコアのモジュールとは、この点が異なる。
 
@@ -51,7 +51,7 @@ with Archive.open("checkpoints/epoch=1-step=8.ckpt") as archive:
 [('adam_m', 4), ('adam_v', 4), ('other', 1), ('step', 4), ('weight', 4)]
 ```
 
-`state_dict` の下のテンソルの役割は `weight` である。残りは `OptimizerSchema` に従う。AdamW の一次モーメントと二次モーメントは `adam_m` と `adam_v` で、名前が未知のテンソルは `other` である。ここでの `other` のテンソルは、`ModelCheckpoint` が保持している `kth_value` である。テンソルの dtype、形状、ビットは変わらない。
+`state_dict` の下にあるテンソルは、役割が `weight` になる。残りは `OptimizerSchema` に従う。AdamW の一次モーメントと二次モーメントは `adam_m` と `adam_v` で、名前が未知のテンソルは `other` である。ここでの `other` のテンソルは、`ModelCheckpoint` が保持している `kth_value` である。テンソルの dtype、形状、ビットは変わらない。
 
 テンソルでない値は、すべて単純な JSON の値か、それらの dict、list、tuple でなければならない。それ以外の値があると、保存は `UnsupportedStateError` を発生させ、チェックポイント内の場所を示す。このプラグインは pickle を使わない。`storage_options` には対応しておらず、渡すと `save_checkpoint` が `TypeError` を発生させる。
 
