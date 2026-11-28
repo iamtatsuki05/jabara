@@ -9,8 +9,9 @@
 | スクリプト | 複製元のファイル | 使うアダプタ |
 | --- | --- | --- |
 | [`transformers/run_clm.py`](transformers/README_JA.md) | `huggingface/transformers` の `examples/pytorch/language-modeling/run_clm.py`（`v5.19.0`） | `jabara.hf.attach` |
+| [`pytorch_imagenet/main.py`](pytorch_imagenet/README_JA.md) | `pytorch/examples` の `imagenet/main.py`（コミット `42068585f7da`） | `jabara.torch.save_state`、`jabara.torch.load_state` |
 
-[`upstream.json`](upstream.json) には、スクリプトごとに複製元のリポジトリ、パス、リリースタグ、コミット SHA、複製元ファイルの SHA-256 を記録してある。複製元のライセンスは [`THIRD_PARTY.md`](THIRD_PARTY.md) にまとめ、ライセンスの全文は各スクリプトのディレクトリに置いた。
+[`upstream.json`](upstream.json) には、スクリプトごとに複製元のリポジトリ、パス、リリースタグ（リポジトリにあれば）、コミット SHA、複製元ファイルの SHA-256 を記録してある。複製元のライセンスは [`THIRD_PARTY.md`](THIRD_PARTY.md) にまとめ、ライセンスの全文は各スクリプトのディレクトリに置いた。
 
 ## Jabara ブロックの書き方
 
@@ -51,9 +52,16 @@ ok transformers/run_clm.py: huggingface/transformers@v5.19.0:examples/pytorch/la
   line 319: receive the Jabara options from the command line
   line 323: refuse unsupported options before the Trainer creates a Hub repository
   line 680: compress the checkpoints this Trainer saves, and restore them on resume
+ok pytorch_imagenet/main.py: pytorch/examples@42068585f7da:imagenet/main.py plus 6 jabara blocks
+  line 1: keep the upstream copyright notice, which BSD-3-Clause requires of a source redistribution
+  line 27: import Jabara's torch layer, and give the model weights of a checkpoint the role "weight"
+  line 95: define the --jabara option, which save_checkpoint reads through use_jabara
+  line 126: refuse distributed training before anything is trained, and tell save_checkpoint that --jabara is on
+  line 238: read a Jabara archive with load_state, mapped to the device torch.load maps to below
+  line 461: write the checkpoint with save_state in place of torch.save, and copy that archive as the best model
 ```
 
-この確認で保証されるのは、ブロックの外の行が一行も変わっていないことであり、ブロックの中身の妥当性は対象外である。確認はネットワークなしで動き、`tests/integrations/test_check_upstream.py` がマニフェストの全スクリプトに対して実行する。`--fetch` を付けると、記録したコミットの複製元ファイルを取得し、記録した SHA-256 と一致するか、タグが記録したコミットを指しているかも確かめる。スクリプトが複製元と食い違えば、最初に違う行を表示する。ネットワークなしの場合、食い違いはハッシュの不一致としてだけ報告される。終了コードは、全スクリプトが一致すれば 0、そうでなければ 1 である。
+この確認で保証されるのは、ブロックの外の行が一行も変わっていないことであり、ブロックの中身の妥当性は対象外である。確認はネットワークなしで動き、`tests/integrations/test_check_upstream.py` がマニフェストの全スクリプトに対して実行する。`--fetch` を付けると、記録したコミットの複製元ファイルを取得し、記録した SHA-256 と一致するか、タグのあるエントリではタグが記録したコミットを指しているかも確かめる。スクリプトが複製元と食い違えば、最初に違う行を表示する。ネットワークなしの場合、食い違いはハッシュの不一致としてだけ報告される。終了コードは、全スクリプトが一致すれば 0、そうでなければ 1 である。
 
 ## スクリプトの実行
 

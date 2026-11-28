@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import sys
+import tokenize
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,8 +35,11 @@ class UpstreamFile(BaseModel):
     script: str = Field(description="Path of the script, relative to the manifest's directory.")
     repository: str = Field(pattern=r"^[\w.-]+/[\w.-]+$", description="GitHub repository, as owner/name.")
     path: str = Field(description="Path of the upstream file in that repository.")
-    tag: str = Field(description="Release tag the file was copied from.")
-    commit: str = Field(pattern=r"^[0-9a-f]{40}$", description="Commit the tag points to.")
+    tag: str | None = Field(
+        min_length=1,
+        description="Release tag the file was copied from; null, written out, when the repository has no tags.",
+    )
+    commit: str = Field(pattern=r"^[0-9a-f]{40}$", description="Commit the file was copied from.")
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$", description="SHA-256 of the upstream file at that commit.")
 
 
@@ -54,14 +59,29 @@ class Block:
     description: str
 
 
+def string_lines(text: str) -> set[int]:
+    """Lines after the first of every multi-line string literal: a fence there would hide upstream lines in a string."""
+    lines: set[int] = set()
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(text).readline):
+            if token.type == tokenize.STRING:
+                lines.update(range(token.start[0] + 1, token.end[0] + 1))
+    except (tokenize.TokenError, SyntaxError) as e:
+        raise FenceError(f"cannot tokenize the script as Python: {e}") from e
+    return lines
+
+
 def restore(text: str) -> tuple[str, list[Block]]:
     """Return `text` with every Jabara block removed and its `# upstream: ` lines put back, and the blocks found."""
     out: list[str] = []
     blocks: list[Block] = []
     inside = False
+    strings = string_lines(text)
     for number, line in enumerate(text.splitlines(keepends=True), start=1):
         body = line.lstrip(" ")
         indent = line[: len(line) - len(body)]
+        if number in strings and body.startswith((OPEN, CLOSE)):
+            raise FenceError(f"line {number}: a fence line inside a multi-line string literal")
         if body.startswith(OPEN):
             if inside:
                 raise FenceError(f"line {number}: block opened inside the block opened at line {blocks[-1].line}")
@@ -111,16 +131,23 @@ def check(entry: UpstreamFile, root: Path, *, online: bool) -> list[str]:
         upstream = fetch(f"https://raw.githubusercontent.com/{entry.repository}/{entry.commit}/{entry.path}")
         if hashlib.sha256(upstream).hexdigest() != entry.sha256:
             problems.append(f"upstream file at {entry.commit} does not have the recorded sha256")
-        api = json.loads(fetch(f"https://api.github.com/repos/{entry.repository}/commits/{entry.tag}"))
-        if api["sha"] != entry.commit:
-            problems.append(f"tag {entry.tag} points to {api['sha']}, not the recorded commit {entry.commit}")
+        if entry.tag is None:
+            tags = json.loads(fetch(f"https://api.github.com/repos/{entry.repository}/tags?per_page=1"))
+            if tags:
+                problems.append(f"the manifest records no tag, but {entry.repository} has tag {tags[0]['name']}")
+        else:
+            api = json.loads(fetch(f"https://api.github.com/repos/{entry.repository}/commits/{entry.tag}"))
+            if api["sha"] != entry.commit:
+                problems.append(f"tag {entry.tag} points to {api['sha']}, not the recorded commit {entry.commit}")
     if hashlib.sha256(restored.encode("utf-8")).hexdigest() != entry.sha256:
         if upstream is None:
             problems.append("restored file does not have the recorded sha256 (run with --fetch to see the line)")
         else:
             problems.append(f"restored file differs from upstream: {first_difference(restored, upstream.decode())}")
     if not problems:
-        print(f"ok {entry.script}: {entry.repository}@{entry.tag}:{entry.path} plus {len(blocks)} jabara blocks")
+        print(
+            f"ok {entry.script}: {entry.repository}@{entry.tag or entry.commit[:12]}:{entry.path} plus {len(blocks)} jabara blocks"
+        )
         for block in blocks:
             print(f"  line {block.line}: {block.description}")
     return problems

@@ -7,6 +7,14 @@
       "tag": "v5.19.0",
       "commit": "c4c4605f961877852b89b97478536bb3a26b6fd1",
       "sha256": "51c31563702ccf37c5e2924737725b872c5424cf66140c1c6a5193619ebd843f"
+    },
+    {
+      "script": "pytorch_imagenet/main.py",
+      "repository": "pytorch/examples",
+      "path": "imagenet/main.py",
+      "tag": null,
+      "commit": "42068585f7da9a2f8656f793d21c30ee6806c6b9",
+      "sha256": "f67ca2cd730bf91afe0504694abf07b88cbd03ac8c8a0426023620d29175c158"
     }
   ]
 }

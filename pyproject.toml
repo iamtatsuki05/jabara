@@ -60,8 +60,15 @@ dev = [
 docs = ["sphinx>=8.1", "furo>=2024.8", "myst-parser>=4.0"]
 # scripts/integrations/transformers/run_clm.py imports datasets and evaluate at the top; scikit-learn, sentencepiece and
 # protobuf are the rest of upstream's requirements.txt for this example (--do_eval needs scikit-learn). It runs with the
-# dev group plus this one.
-integrations = ["datasets>=2.14.0", "evaluate>=0.4", "scikit-learn", "sentencepiece!=0.1.92", "protobuf"]
+# dev group plus this one. scripts/integrations/pytorch_imagenet/main.py imports torchvision.
+integrations = [
+    "datasets>=2.14.0",
+    "evaluate>=0.4",
+    "scikit-learn",
+    "sentencepiece!=0.1.92",
+    "protobuf",
+    "torchvision",
+]
 # src/jabara_experiments and scripts/llm need the dev group plus this: torch.optim.Muon arrived in torch 2.9, and the
 # scripts are fire entry points.
 experiments = ["torch>=2.9", "fire>=0.7"]
@@ -72,6 +79,7 @@ default-groups = ["dev", "experiments"]
 # CPU-only torch on Linux (CI); macOS wheels from PyPI are already CPU/MPS builds.
 [tool.uv.sources]
 torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 
 [[tool.uv.index]]
 name = "pytorch-cpu"
@@ -92,18 +100,25 @@ extend-select = ["I"]
 # force an edit outside a block, and the formatter must not touch them.
 [tool.ruff.lint.per-file-ignores]
 "scripts/integrations/transformers/run_clm.py" = ["I001", "RUF015"]
+"scripts/integrations/pytorch_imagenet/main.py" = ["I001", "PLR0402", "UP004", "UP031", "UP032"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["jabara", "jabara_experiments"]
 
 [tool.ruff.format]
 quote-style = "double"
-exclude = ["scripts/integrations/transformers/run_clm.py"]
+exclude = [
+    "scripts/integrations/transformers/run_clm.py",
+    "scripts/integrations/pytorch_imagenet/main.py",
+]
 
 [tool.mypy]
 python_version = "3.10"
 # Upstream code, unannotated; scripts/integrations/check_upstream.py keeps it identical to upstream instead.
-exclude = ['^scripts/integrations/transformers/run_clm\.py$']
+exclude = [
+    '^scripts/integrations/transformers/run_clm\.py$',
+    '^scripts/integrations/pytorch_imagenet/main\.py$',
+]
 disallow_untyped_defs = true
 warn_unused_ignores = true
 warn_redundant_casts = true
@@ -115,7 +130,7 @@ module = ["fire", "zipnn"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["zstandard.*", "torch.*", "transformers.*", "lightning.*", "fsspec.*", "safetensors.*"]
+module = ["zstandard.*", "torch.*", "transformers.*", "lightning.*", "fsspec.*", "safetensors.*", "torchvision.*"]
 ignore_missing_imports = true
 follow_imports = "skip"
 

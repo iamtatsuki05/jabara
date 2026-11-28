@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -36,7 +35,9 @@ def test_every_script_matches_its_upstream_file() -> None:
 
 @pytest.mark.parametrize("script", SCRIPTS)
 def test_an_edit_outside_a_jabara_block_fails(tmp_path: Path, script: str) -> None:
-    shutil.copy(INTEGRATIONS / "upstream.json", tmp_path)
+    manifest = json.loads((INTEGRATIONS / "upstream.json").read_text())
+    manifest["scripts"] = [entry for entry in manifest["scripts"] if entry["script"] == script]
+    (tmp_path / "upstream.json").write_text(json.dumps(manifest))
     copy = tmp_path / script
     copy.parent.mkdir(parents=True)
     lines = (INTEGRATIONS / script).read_text().splitlines(keepends=True)
@@ -87,3 +88,32 @@ def test_a_changed_line_ending_fails(tmp_path: Path) -> None:
     result = check_one(tmp_path, b"a\r\n# >>> jabara: x\n# <<< jabara\nb\n", b"a\nb\n")
     assert result.returncode == 1
     assert "FAIL s.py: restored file does not have the recorded sha256" in result.stderr
+
+
+def entry_json(tmp_path: Path, **fields: object) -> subprocess.CompletedProcess[str]:
+    entry = {"script": "s.py", "repository": "o/r", "path": "s.py", "commit": "0" * 40, **fields}
+    entry["sha256"] = hashlib.sha256(b"a\n").hexdigest()
+    (tmp_path / "upstream.json").write_text(json.dumps({"scripts": [entry]}))
+    (tmp_path / "s.py").write_bytes(b"a\n# >>> jabara: x\n# <<< jabara\n")
+    return check(tmp_path / "upstream.json")
+
+
+def test_an_entry_whose_repository_has_no_tags_says_so_with_a_null_tag(tmp_path: Path) -> None:
+    result = entry_json(tmp_path, tag=None)
+    assert result.returncode == 0, result.stderr
+    assert f"ok s.py: o/r@{'0' * 12}:s.py plus 1 jabara blocks" in result.stdout
+
+
+@pytest.mark.parametrize("fields", [{}, {"tag": ""}])
+def test_an_entry_that_omits_its_tag_or_leaves_it_empty_is_rejected(tmp_path: Path, fields: dict[str, str]) -> None:
+    result = entry_json(tmp_path, **fields)
+    assert result.returncode != 0
+    assert "tag" in result.stderr
+
+
+def test_a_string_literal_that_spans_two_blocks_fails(tmp_path: Path) -> None:
+    # Each block is fenced on its own lines, yet the string turns the upstream line between them into text.
+    script = b'a\n# >>> jabara: x\ns = """\n# <<< jabara\nupstream()\n# >>> jabara: y\n"""\n# <<< jabara\nb\n'
+    result = check_one(tmp_path, script, b"a\nupstream()\nb\n")
+    assert result.returncode == 1
+    assert "FAIL s.py: line 4: a fence line inside a multi-line string literal" in result.stderr
