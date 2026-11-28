@@ -76,6 +76,35 @@ def test_unsupported_dtype_is_rejected(tmp_path: Path) -> None:
         read_safetensors(p)
 
 
+def write_raw(path: Path, header: bytes, data: bytes = b"", length: int | None = None) -> None:
+    path.write_bytes(struct.pack("<Q", len(header) if length is None else length) + header + data)
+
+
+def f32(shape: object, offsets: object) -> dict[str, object]:
+    return {"dtype": "F32", "shape": shape, "data_offsets": offsets}
+
+
+@pytest.mark.parametrize(
+    ("header", "data"),
+    [
+        pytest.param({"x": f32([-1, -2], [0, 8])}, bytes(8), id="negative-shape"),
+        pytest.param({"x": f32("ab", [0, 4])}, bytes(4), id="string-shape"),
+        pytest.param({"x": f32([1.0], [0, 4])}, bytes(4), id="float-shape"),
+        pytest.param({"x": f32([1], [0.0, 4.0])}, bytes(4), id="float-offsets"),
+        pytest.param({"x": {"dtype": "U8", "shape": [1], "data_offsets": [False, True]}}, bytes(1), id="bool-offsets"),
+        pytest.param({"x": f32([1], [0, 4, 4])}, bytes(4), id="three-offsets"),
+        pytest.param({"x": 5}, b"", id="entry-not-object"),
+        pytest.param({"__metadata__": {"k": 1}, "x": f32([1], [0, 4])}, bytes(4), id="non-string-metadata"),
+        pytest.param(b"[" * 100_000, b"", id="deeply-nested"),
+    ],
+)
+def test_invalid_file_is_rejected(tmp_path: Path, header: dict[str, object] | bytes, data: bytes) -> None:
+    p = tmp_path / "bad.safetensors"
+    write_raw(p, header if isinstance(header, bytes) else json.dumps(header).encode(), data)
+    with pytest.raises(ArchiveFormatError, match="bad.safetensors"):
+        read_safetensors(p)
+
+
 def test_write_rejects_mismatched_data_and_leaves_no_file(tmp_path: Path) -> None:
     src, dst = tmp_path / "in.safetensors", tmp_path / "out.safetensors"
     make(src)

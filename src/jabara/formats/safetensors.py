@@ -7,12 +7,14 @@ import mmap
 import os
 import struct
 from collections.abc import Iterable
-from math import prod
 from pathlib import Path
+from typing import Annotated
+
+from pydantic import BaseModel, NonNegativeInt, Strict, ValidationError
 
 from jabara import _durable
 from jabara.errors import ArchiveFormatError
-from jabara.types import DTYPE_ITEMSIZE, TensorMeta, TensorRecord
+from jabara.types import TensorMeta, TensorRecord
 
 _DTYPES = {
     "BOOL": "bool",
@@ -30,6 +32,17 @@ _DTYPES = {
     "F64": "float64",
     "C64": "complex64",
 }
+
+# Strict ints: JSON floats and booleans are not sizes, as in the reference parser.
+_Size = Annotated[NonNegativeInt, Strict()]
+
+
+class _Entry(BaseModel, frozen=True):
+    """One tensor's entry in the header, as the format defines it."""
+
+    dtype: str
+    shape: tuple[_Size, ...]
+    data_offsets: tuple[_Size, _Size]
 
 
 def read_safetensors(path: str | os.PathLike[str]) -> tuple[bytes, list[TensorRecord]]:
@@ -51,8 +64,8 @@ def read_safetensors(path: str | os.PathLike[str]) -> tuple[bytes, list[TensorRe
         mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
     try:
         parsed = json.loads(header)
-    except ValueError as e:
-        raise bad(f"header is not JSON ({e})") from e
+    except (ValueError, RecursionError) as e:
+        raise bad(f"header is not JSON ({e!r})") from e
     if not isinstance(parsed, dict):
         raise bad("header is not a JSON object")
 
@@ -60,31 +73,30 @@ def read_safetensors(path: str | os.PathLike[str]) -> tuple[bytes, list[TensorRe
     entries = []
     for name, info in parsed.items():
         if name == "__metadata__":
+            if not isinstance(info, dict) or not all(type(v) is str for v in info.values()):
+                raise bad("__metadata__ is not an object of strings")
             continue
         try:
-            dtype = _DTYPES[info["dtype"]]
-            shape = tuple(info["shape"])
-            begin, end = info["data_offsets"]
-        except (KeyError, TypeError, ValueError) as e:
-            raise bad(f"tensor {name!r} has an unsupported or malformed entry ({e!r})") from e
-        if end - begin != prod(shape) * DTYPE_ITEMSIZE[dtype]:
+            entry = _Entry.model_validate(info)
+        except ValidationError as e:
+            raise bad(f"tensor {name!r} has a malformed entry ({e})") from e
+        if entry.dtype not in _DTYPES:
+            raise bad(f"tensor {name!r} has the unsupported dtype {entry.dtype!r}")
+        meta = TensorMeta(name=name, dtype=_DTYPES[entry.dtype], shape=entry.shape, role="weight")
+        begin, end = entry.data_offsets
+        if end - begin != meta.nbytes:
             raise bad(f"tensor {name!r}: data_offsets do not match dtype and shape")
-        entries.append((begin, end, name, dtype, shape))
+        entries.append((begin, end, meta))
     entries.sort(key=lambda e: e[0])
 
     view = memoryview(mm)
     records = []
     expected = 0
-    for begin, end, name, dtype, shape in entries:
+    for begin, end, meta in entries:
         if begin != expected:
-            raise bad(f"tensor {name!r} leaves a gap or overlap in the data section")
+            raise bad(f"tensor {meta.name!r} leaves a gap or overlap in the data section")
         expected = end
-        records.append(
-            TensorRecord(
-                TensorMeta(name=name, dtype=dtype, shape=shape, role="weight"),
-                view[data_start + begin : data_start + end],
-            )
-        )
+        records.append(TensorRecord(meta, view[data_start + begin : data_start + end]))
     if data_start + expected != size:
         raise bad("data section size does not match the header")
     return header, records
