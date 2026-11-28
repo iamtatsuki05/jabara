@@ -19,6 +19,10 @@ def _zstd_compress(data: bytes | memoryview, level: int) -> bytes:
 
 
 def _zstd_decompress(payload: bytes | memoryview, raw_length: int) -> bytes:
+    # python-zstandard allocates the content size a frame header declares and ignores `max_output_size`, which
+    # bounds only frames that declare no size, so a crafted header must be refused before decompressing.
+    if zstandard.frame_content_size(payload) > raw_length:
+        raise ValueError(f"zstd frame declares more than {raw_length} bytes")
     return zstandard.ZstdDecompressor().decompress(payload, max_output_size=max(raw_length, 1))
 
 

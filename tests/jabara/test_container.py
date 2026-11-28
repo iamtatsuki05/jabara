@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 import struct
+import tracemalloc
 import zlib
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
+import zstandard
 
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner
 from jabara.codecs import Codec, register_codec
@@ -219,6 +222,49 @@ def rewrite_index(path: Path, edit: object) -> None:
     edit(index)  # type: ignore[operator]
     blob = json.dumps(index).encode()
     path.write_bytes(raw[:start] + blob + struct.pack("<QI", len(blob), zlib.crc32(blob)) + MAGIC_END)
+
+
+def replace_only_chunk(path: Path, payload: bytes) -> None:
+    """Swap the payload of an archive's only chunk and point the index at it; the chunk CRC is kept."""
+    raw = path.read_bytes()
+    n = struct.unpack("<Q", raw[-len(MAGIC_END) - 12 : -len(MAGIC_END) - 4])[0]
+    start = len(raw) - len(MAGIC_END) - 12 - n
+    index = json.loads(raw[start : start + n])
+    index["tensors"][0]["chunks"][0].update(offset=8, length=len(payload))
+    blob = json.dumps(index).encode()
+    path.write_bytes(raw[:8] + payload + blob + struct.pack("<QI", len(blob), zlib.crc32(blob)) + MAGIC_END)
+
+
+def zstd_frame_of_zeros(n: int, *, declare_size: bool) -> bytes:
+    if declare_size:
+        return zstandard.ZstdCompressor().compress(bytes(n))
+    out = io.BytesIO()
+    with zstandard.ZstdCompressor(write_content_size=False).stream_writer(out, closefd=False) as w:
+        w.write(bytes(n))
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("declare_size", [True, False], ids=["size-in-header", "no-size-in-header"])
+@pytest.mark.parametrize("codec_id", ["zstd/1", "bytegroup-zstd/1"])
+def test_zstd_frame_larger_than_its_chunk_is_refused_without_allocating_it(
+    tmp_path: Path, codec_id: str, declare_size: bool
+) -> None:
+    path = tmp_path / "a.jbr"
+    write_archive(path, [make_record("t", "float32", (16,))], assign=Fixed(CodecChoice(codec_id=codec_id)))
+    bomb = zstd_frame_of_zeros(64 << 20, declare_size=declare_size)
+    if codec_id == "bytegroup-zstd/1":  # the bomb is plane 0 of 4; the other planes are honest
+        planes = [bomb] + [zstandard.ZstdCompressor().compress(bytes(16))] * 3
+        bomb = struct.pack("<4Q", *(len(p) for p in planes)) + b"".join(planes)
+    replace_only_chunk(path, bomb)
+    with Archive.open(path) as ar:
+        tracemalloc.start()
+        try:
+            with pytest.raises(ChecksumError, match="'t' chunk 0"):
+                ar.read("t")
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+    assert peak < len(bomb) + (1 << 20), f"peak traced {peak} bytes for a 64-byte chunk"
 
 
 def test_unknown_format_version(tmp_path: Path) -> None:
