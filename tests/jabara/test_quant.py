@@ -47,6 +47,8 @@ def sample(kind: str, dtype: str) -> bytes:
         values = rng.standard_normal(1000) * 0.02
     elif kind == "constant":
         values = np.full(50, 0.3141)
+    elif kind == "negative-zeros":
+        values = np.full(50, -0.0)
     elif kind == "wide":  # wide range, both signs, with exact zeros
         values = rng.choice([-1.0, 1.0], 1000) * 10.0 ** rng.uniform(-4, 4, 1000)
         values[::50] = 0.0
@@ -93,7 +95,18 @@ def overflows_float64(codec_id: str, dtype: str, kind: str) -> bool:
     return codec_id == "quant8-linear/1" and dtype == "float64" and kind == "top"
 
 
-KINDS = ["random", "constant", "wide", "subnormal", "few-subnormals", "near-max", "top", "tiny-to-huge", "single"]
+KINDS = [
+    "random",
+    "constant",
+    "negative-zeros",
+    "wide",
+    "subnormal",
+    "few-subnormals",
+    "near-max",
+    "top",
+    "tiny-to-huge",
+    "single",
+]
 
 
 @pytest.mark.parametrize("codec_id", CODECS)
@@ -117,9 +130,9 @@ def test_error_is_recorded_and_within_bound(tmp_path: Path, codec_id: str, dtype
     else:
         assert np.abs(x_hat).max() <= np.abs(x).max()
         assert (np.signbit(x_hat) == np.signbit(x)).all()
-    if kind in ("constant", "single") or codec_id == "quant8-log/1":
+    if kind in ("constant", "negative-zeros", "single") or codec_id == "quant8-log/1":
         assert (x_hat[x == 0] == 0).all()
-    if kind in ("constant", "single"):
+    if kind in ("constant", "negative-zeros", "single"):
         assert out == raw
 
 
@@ -130,6 +143,31 @@ def test_constant_chunk_decodes_closely(tmp_path: Path, codec_id: str) -> None:
     assert recorded is not None and recorded <= 1e-7
     if codec_id == "quant8-linear/1":
         assert out == raw
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize(
+    ("values", "zero_bits"),
+    [
+        ([0.0, -0.0, 0.0, -0.0], "-"),  # the minimum is zero and the chunk holds -0.0: every zero is -0.0
+        ([-0.0, 0.0, 3.0, 0.0], "-"),
+        ([0.0, 0.0, 3.0], "+"),  # no -0.0 in the chunk
+        ([-1.0, -0.0, 0.0], "not -"),  # a negative minimum: a zero decodes to +0.0 or a nonzero value
+        ([-1.0, -0.0, -0.0], "not -"),
+        ([-3.0, -0.0, 0.0, 5.0], "not -"),
+    ],
+    ids=["zeros", "zero-min", "plus-zeros", "zero-max", "neg-zero-max", "both-signs"],
+)
+def test_linear_sign_of_zeros(tmp_path: Path, dtype: str, values: list[float], zero_bits: str) -> None:
+    raw = float_bytes(dtype, values)
+    x, x_hat = widen(raw, dtype), widen(roundtrip(tmp_path, "quant8-linear/1", dtype, raw)[0], dtype)
+    negative_zero = (x_hat == 0) & np.signbit(x_hat)
+    if zero_bits == "-":
+        assert negative_zero[x == 0].all()
+    elif zero_bits == "+":
+        assert (x_hat[x == 0] == 0).all() and not negative_zero.any()
+    else:
+        assert not negative_zero.any()
 
 
 def test_log_keeps_signs_and_signed_zeros(tmp_path: Path) -> None:
@@ -208,8 +246,9 @@ def test_non_float_dtype_is_rejected(codec_id: str) -> None:
 @pytest.mark.parametrize("codec_id", CODECS)
 def test_empty_and_single_item(tmp_path: Path, codec_id: str) -> None:
     assert roundtrip(tmp_path, codec_id, "float32", b"")[0] == b""
-    raw = float_bytes("float32", [3.5])
-    assert roundtrip(tmp_path, codec_id, "float32", raw)[0] == raw
+    for value in (3.5, -0.0):
+        raw = float_bytes("float32", [value])
+        assert roundtrip(tmp_path, codec_id, "float32", raw)[0] == raw
 
 
 @pytest.mark.parametrize("codec_id", CODECS)

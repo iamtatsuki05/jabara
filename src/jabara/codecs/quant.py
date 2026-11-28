@@ -103,9 +103,16 @@ class Quant8LinearCodec(_Quant8):
 
     Per chunk, ``scale = (max - min) / 255`` (the exact quotient). With ``tiny`` the smallest positive subnormal of
     the dtype, ``abs(x - x_hat) <= m * scale / 2 + 2**-48 * max(abs(x)) + tiny``, where ``m`` is 1 for float64 and
-    2 for float16, bfloat16, and float32. No decoded value leaves ``[min, max]``. A constant chunk decodes exactly. Payload: the table size in bytes (uint16),
-    the table (entry ``c`` is ``lo + c * scale`` rounded to the dtype, for ``c`` up to the largest code used),
-    then the Zstandard-coded codes.
+    2 for float16, bfloat16, and float32. No decoded value leaves ``[min, max]``. A chunk whose items all have the
+    same bits decodes exactly, ``-0.0`` included.
+
+    Zeros keep no sign of their own. Entry 0 is ``lo``, the chunk minimum, and no other entry is ``-0.0``. When the
+    minimum is zero, every zero gets code 0 and decodes to ``-0.0`` if the chunk holds a ``-0.0``, else to ``+0.0``,
+    so a chunk that mixes ``0.0`` and ``-0.0`` decodes all its zeros to ``-0.0``. When the minimum is negative, a zero
+    decodes to ``+0.0`` or to a nonzero value within the bound, so every ``-0.0`` loses its sign.
+
+    Payload: the table size in bytes (uint16), the table (entry ``c`` is ``lo + c * scale`` kept inside
+    ``[min, max]`` and rounded to the dtype, for ``c`` up to the largest code used), then the Zstandard-coded codes.
     """
 
     id = "quant8-linear/1"
@@ -119,6 +126,11 @@ class Quant8LinearCodec(_Quant8):
         table: Array = np.zeros(0)
         if values.size:
             low, high = float(values.min()), float(values.max())
+            # numpy's min and max return either zero when a chunk holds both; fix the signs so the documented rule
+            # holds on every CPU. `high + 0.0` is +0.0 for -0.0, so clipping never makes an entry other than 0 -0.0.
+            if low == 0:
+                low = -0.0 if np.signbit(values).any() else 0.0
+            high += 0.0
             scale = _grid_step(low, high, 255, self.id, meta.name)
             if scale:
                 codes = np.rint((values - low) / scale).astype(np.uint8)
@@ -126,6 +138,7 @@ class Quant8LinearCodec(_Quant8):
                 grid = low + np.arange(int(np.max(codes)) + 1) * scale
             # The exact grid lies in [low, high]; keeping rounded entries there never moves one away from an input.
             table = np.clip(grid, low, high)
+            table[0] = low  # low + 0 * scale is +0.0 when low is -0.0
         return _payload(table, meta.dtype, b"", codes, self.params.level)
 
     def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
