@@ -9,6 +9,7 @@ page may not hold a plain Python block. The Python blocks of README.md run here.
 from __future__ import annotations
 
 import doctest
+import pkgutil
 import re
 import shlex
 import shutil
@@ -18,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+import jabara
 from jabara.codecs import codec_ids, get_codec
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -115,6 +117,18 @@ def test_console_blocks_run(page: Path, tmp_path: Path) -> None:
             assert lines_match(shown, actual.splitlines()), (
                 f"{name(page)}: {command!r} printed\n{actual}\nwhich does not match\n" + "\n".join(shown)
             )
+
+
+def test_api_page_lists_every_public_module() -> None:
+    # Packages only re-export names of their modules, so the modules are what the page must list.
+    public = {
+        m.name
+        for m in pkgutil.walk_packages(jabara.__path__, "jabara.")
+        if not m.ispkg and not any(part.startswith("_") for part in m.name.split("."))
+    }
+    page = (DOCS / "reference" / "api.md").read_text(encoding="utf-8")
+    listed = set(re.findall(r"^\.\. automodule:: (\S+)", page, re.MULTILINE))
+    assert public - listed == set(), f"docs/reference/api.md does not list {sorted(public - listed)}"
 
 
 def test_build_commands_run_in_ci() -> None:
