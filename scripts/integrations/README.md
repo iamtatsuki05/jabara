@@ -33,7 +33,7 @@ Every line outside a block is the upstream line, byte for byte, line ending incl
     # <<< jabara
 ```
 
-`ruff format` skips these scripts, and `pyproject.toml` turns off, for each script by name, the lint rules that upstream code breaks. mypy skips them too.
+`ruff format` skips these scripts, and `pyproject.toml` names them to keep only ruff's pycodestyle (E) and Pyflakes (F) rules on them, so a rule the rest of the repository adopts never asks for an edit outside a block. mypy skips them too.
 
 ## Check a script against its upstream file
 
