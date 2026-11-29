@@ -672,11 +672,12 @@ class _Writing:
 
     def write(self, f: BinaryIO, results: list[tuple[bytes, _Seal | Exception]]) -> None:
         for payload, seal in results:
-            if self.failed is None and isinstance(seal, Exception):
-                self.failed = seal
             if self.failed is not None:
                 continue
-            crc, err = seal  # type: ignore[misc]
+            if isinstance(seal, Exception):
+                self.failed = seal
+                continue
+            crc, err = seal
             n = self.lengths[len(self.chunks)]
             self.chunks.append(ChunkEntry(offset=f.tell(), length=len(payload), raw_length=n, crc32=crc))
             f.write(payload)
