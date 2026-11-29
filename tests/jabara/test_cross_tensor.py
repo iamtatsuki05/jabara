@@ -263,6 +263,26 @@ def test_the_work_for_empty_tensors_after_a_chunk_grows_in_proportion_to_their_n
     assert many[1] < 6 * few[1], (few, many)
 
 
+@pytest.mark.parametrize("threads", [2, 4])
+def test_reading_a_tensor_of_one_chunk_by_itself_decodes_on_the_calling_thread(tmp_path: Path, threads: int) -> None:
+    recs = [make_record(f"t{i}", "float32", (CHUNK // 4 * (1 + i % 2),), seed=i) for i in range(6)]  # 1 or 2 chunks
+    plain = UniformAssigner(CodecChoice(codec_id=NoThreadsInside.id))
+    delta = UniformAssigner(CodecChoice(codec_id="xor-delta/1", params={"inner": NoThreadsInside.id}, fallback=None))
+    write_archive(tmp_path / "base.jbr", recs, assign=plain, chunk_size=CHUNK, threads=threads)
+    me = threading.get_ident()
+    with Archive.open(tmp_path / "base.jbr") as base:
+        write_archive(tmp_path / "d.jbr", recs, assign=delta, threads=threads, base=base)
+        with Archive.open(tmp_path / "d.jbr", base=base) as d:
+            for ar, decodes in ((base, 1), (d, 2)):  # a delta tensor decodes its base's chunk, then its own
+                for i, r in enumerate(recs):
+                    NoThreadsInside.calls.clear()
+                    assert ar.read(r.meta.name, threads=threads) == bytes(r.data)
+                    if i % 2 == 0:
+                        assert NoThreadsInside.calls == [me] * decodes
+                    else:
+                        assert len(NoThreadsInside.calls) == 2 * decodes and me not in NoThreadsInside.calls
+
+
 class Window:
     """Pool tasks submitted and not yet taken back, and the most at once. Until `want` are, every call of `Held`
     waits for that (at most 10 s), so a window that fills reaches `want` and one that stops short cannot.

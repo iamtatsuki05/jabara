@@ -520,10 +520,12 @@ def _decode_tasks(
     ref_all: memoryview | None,
     workers: _Workers,
     where: str,
+    *,
+    alone: bool = False,
 ) -> Iterator[_Task[K, _Decoded]]:
     """The tasks that decode and check the `(payload, raw_length, crc32)` chunks of one tensor: one per chunk on the
     pool, taking each chunk from `chunks` only when its task is made, or one `alone` task for a codec with threads
-    of its own (`decode_chunks`).
+    of its own (`decode_chunks`). With `alone`, every task is `alone`: the chunks are decoded on the calling thread.
     """
     threaded = workers.threaded(codec)
     if threaded is not None:
@@ -534,7 +536,7 @@ def _decode_tasks(
     lo = 0
     for i, chunk in enumerate(chunks):
         n = chunk[1]
-        yield _Task(key, partial(_decode_chunk, codec, meta, ref_all, where, (i, (lo, n), chunk)))
+        yield _Task(key, partial(_decode_chunk, codec, meta, ref_all, where, (i, (lo, n), chunk)), alone=alone)
         lo += n
 
 
@@ -888,21 +890,26 @@ class Archive:
             yield from self._decoded(names, workers)
 
     def _read_with(self, name: str, workers: _Workers) -> bytes:
-        ((_, parts),) = self._decoded([name], workers)
+        # A tensor read by itself (a `read`, or a base behind its barrier) has nothing to share the pool with, so one
+        # chunk is decoded on the calling thread: handing it to a pool thread would only add the cost of the handoff.
+        alone = len(self._entry(name).chunks) < 2
+        ((_, parts),) = self._decoded([name], workers, alone=alone)
         return b"".join(parts)
 
     def _decoded(
-        self, names: Iterable[str], workers: _Workers, *, keep: bool = True
+        self, names: Iterable[str], workers: _Workers, *, keep: bool = True, alone: bool = False
     ) -> Iterator[tuple[str, list[_Decoded]]]:
-        for (name, parts), results in workers.ordered(self._read_tasks(names, workers)):
+        for (name, parts), results in workers.ordered(self._read_tasks(names, workers, alone=alone)):
             if results is None:
                 yield name, parts
             elif keep:
                 parts.extend(results)
 
-    def _read_tasks(self, names: Iterable[str], workers: _Workers) -> Iterator[_Task[tuple[str, list[_Decoded]], Any]]:
+    def _read_tasks(
+        self, names: Iterable[str], workers: _Workers, *, alone: bool = False
+    ) -> Iterator[_Task[tuple[str, list[_Decoded]], Any]]:
         """For each tensor: the checks that refuse it, then the tasks that decode its chunks, each chunk read from the
-        file only when its task is made, then a task that marks its end.
+        file only when its task is made, then a task that marks its end. `alone` is that of `_decode_tasks`.
         """
         for name in names:
             entry = self._entry(name)
@@ -919,7 +926,8 @@ class Archive:
                 yield _Task(key, None, alone=True)
                 ref_all = memoryview(self._base._read_with(name, workers))
             chunks = ((self._read_at(c.offset, c.length), c.raw_length, c.crc32) for c in entry.chunks)
-            yield from _decode_tasks(key, codec, meta, chunks, ref_all, workers, f"{self.path}: tensor {name!r}")
+            where = f"{self.path}: tensor {name!r}"
+            yield from _decode_tasks(key, codec, meta, chunks, ref_all, workers, where, alone=alone)
             yield _Task(key, None)
 
     def stats(self) -> list[TensorStats]:
