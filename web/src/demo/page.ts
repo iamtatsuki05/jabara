@@ -357,7 +357,8 @@ export async function init(): Promise<void> {
       'Within these limits, the largest WebAssembly heap measured was 574 MiB, for a 64 MiB file of two float64 tensors at the cap, in Chromium, Firefox, and WebKit on a desktop computer. Phones were not measured.',
     `${Object.keys(UNAVAILABLE).join(', ')} is not available: its package has no WebAssembly build, so the library skips it here.`,
     'One thread. The WebAssembly build cannot start a second one, so every run uses a single thread.',
-    'Times come from this browser and device and are slower than native code; compare them with each other, not with other reports.',
+    'Times come from this browser and device and are slower than native code, so compare them only with times from the same browser and device. ' +
+      "The codecs of one run take turns on one thread in one process and can change each other's times, so the rows of a run are not independent measurements.",
     'The difference codecs run only on the presets, against the earlier step of the same run.',
   ]
   $('limits').replaceChildren(...limits.map((t) => Object.assign(document.createElement('li'), { textContent: t })))
