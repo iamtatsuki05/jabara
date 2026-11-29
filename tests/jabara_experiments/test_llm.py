@@ -452,7 +452,7 @@ def test_an_interrupted_training_leaves_no_older_result(
     def interrupted(*args: object) -> None:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr("jabara_experiments.llm.train.save_checkpoint", interrupted)
+    monkeypatch.setattr("jabara_experiments.common.checkpoints.save_checkpoint", interrupted)
     with pytest.raises(KeyboardInterrupt):
         run_train(train_config.model_copy(update={"lr": 2e-3}))
     assert not (train_config.out_dir / "train.json").exists()

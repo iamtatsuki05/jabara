@@ -32,7 +32,6 @@ import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
-from functools import partial
 from importlib import metadata
 from pathlib import Path
 from typing import Literal, NoReturn
@@ -882,50 +881,32 @@ def _signals_raise() -> Iterator[None]:
             signal.signal(s, handler)
 
 
-def result_failures(result: CompareResult) -> list[str]:
-    """`failures` of every checkpoint of `result`."""
-    return [b for c in result.checkpoints for b in failures(c)]
-
-
-STAGE = Stage("compare", CompareResult, result_failures)
-
-
-def _run(
-    cfg: CompareConfig,
-    train: TrainRun,
-    train_sha256: str,
-    zstd_version: str,
-    zstd_sha256: str,
-    environment: RunEnvironment,
-    key: str,
-) -> CompareResult:
-    isolated = isolation()
-    with _signals_raise():
-        checkpoints = [compare_checkpoint(train, i, cfg) for i in range(len(train.checkpoints))]
-    return CompareResult(
-        run_key=key,
-        environment=environment,
-        config=cfg,
-        train=train,
-        train_sha256=train_sha256,
-        zstd_version=zstd_version,
-        zstd_sha256=zstd_sha256,
-        isolation=isolated,
-        checkpoints=checkpoints,
-    )
-
-
 def run_compare(cfg: CompareConfig) -> CompareResult:
-    """Compare every checkpoint of `cfg.train_result` and write `compare.json` in `cfg.out_dir`. Skipped when that file
-    records the same run key (config, environment identity, the SHA-256 of `train.json`, and the zstd tool) and its
-    covered files are unchanged; otherwise `compare.json` and `compare.failed.json` are deleted before the run. The
-    checkpoint files are checked against `train.json` before and after the measurement. When `failures` finds
-    anything, it writes `compare.failed.json` instead of `compare.json` and raises `RuntimeError`."""
+    """Compare every checkpoint of `cfg.train_result`: the `compare` stage of `cfg.out_dir` (see `run_stage`). The run
+    key covers the SHA-256 of `train.json` and the zstd tool. The checkpoint files are checked against `train.json`
+    before and after the measurement."""
     train, train_sha256 = read_input(cfg.train_result, TRAIN_RUN)
     zstd_version = subprocess.run([cfg.zstd, "--version"], capture_output=True, text=True, check=True).stdout.strip()
     zstd_sha256 = sha256_file(_which(cfg.zstd))
-    compute = partial(_run, cfg, train, train_sha256, zstd_version, zstd_sha256)
-    return run_stage(STAGE, cfg, cfg.out_dir, "cpu", None, [train_sha256, zstd_version, zstd_sha256], compute)
+
+    def compute(environment: RunEnvironment, key: str) -> CompareResult:
+        isolated = isolation()
+        with _signals_raise():
+            checkpoints = [compare_checkpoint(train, i, cfg) for i in range(len(train.checkpoints))]
+        return CompareResult(
+            run_key=key,
+            environment=environment,
+            config=cfg,
+            train=train,
+            train_sha256=train_sha256,
+            zstd_version=zstd_version,
+            zstd_sha256=zstd_sha256,
+            isolation=isolated,
+            checkpoints=checkpoints,
+        )
+
+    stage = Stage("compare", CompareResult, lambda result: [b for c in result.checkpoints for b in failures(c)])
+    return run_stage(stage, cfg, cfg.out_dir, "cpu", None, [train_sha256, zstd_version, zstd_sha256], compute)
 
 
 if __name__ == "__main__":

@@ -14,7 +14,8 @@ differs between the two base trees is noise (a timing, or the SHA-256 of a file 
 every index of the lists it is in: the clock is coarse enough that one of a thousand short timings comes out equal
 twice.
 Every other value that differs between the first base tree and the head is printed, and so is a file that only one
-of them has; the exit status is then 1.
+of them has; the exit status is then 1. Each field left out as noise is printed as a `noise:` line, so a reader sees
+whether a value they care about was compared.
 
 Two base trees do not show that a value is noise when it is coarse enough to come out equal twice. Three kinds of
 value are therefore left out for what they are: the fields `IGNORED`; the files `RUN_FILES` and what a result records
@@ -136,6 +137,7 @@ if __name__ == "__main__":
     left_out = noise(base_a, base_b)
     values = [(name, place) for name, places in base_a.items() for place in places]
     print(
+        *(f"noise: {name}:{field}" for name, field in sorted(left_out)),
         *differences,
         f"{len(differences)} differences: {len(values)} values in {len(base_a)} files of the base, "
         f"{sum((name, _field(place)) in left_out for name, place in values)} of them left out as noise between the "

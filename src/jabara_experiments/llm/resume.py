@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import logging
 import shutil
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -526,43 +525,35 @@ def failures(result: ResumeResult) -> list[str]:
     return bad
 
 
-STAGE = Stage("resume", ResumeResult, failures)
-
-
-def _run(
-    cfg: ResumeConfig, train: TrainResult, train_sha256: str, environment: RunEnvironment, key: str
-) -> ResumeResult:
-    t = train.config
-    for framework in FRAMEWORKS:
-        shutil.rmtree(cfg.out_dir / framework, ignore_errors=True)
-    tokens, _ = _tokens(t)
-    from jabara_experiments.llm.frameworks import pinned_batch_sha256
-
-    result = ResumeResult(
-        run_key=key,
-        environment=environment,
-        config=cfg,
-        expected_bit_reproducible=expected_bit_reproducible(environment),
-        train=train,
-        train_sha256=train_sha256,
-        pinned_batch_sha256=pinned_batch_sha256(tokens, t, cfg.from_step + cfg.resume_steps),
-        hf=run_hf(cfg, train, tokens),
-        lightning=run_lightning(cfg, train, tokens),
-    )
-    check_environment_unchanged(environment)
-    return result
-
-
 def run_resume(cfg: ResumeConfig) -> ResumeResult:
-    """Run both frameworks as the module docstring says and write `resume.json` in `cfg.out_dir`. Skipped when that
-    file records the same run key (config, environment identity, and the SHA-256 of `train.json`) and `train.json` is
-    unchanged; otherwise `resume.json`, `resume.failed.json`, and the `hf` and `lightning` directories are deleted
-    before the run. When `failures` finds anything, it writes `resume.failed.json` instead and raises
-    `RuntimeError`."""
+    """Run both frameworks as the module docstring says: the `resume` stage of `cfg.out_dir` (see `run_stage`). The run
+    key covers the SHA-256 of `train.json`. A run first deletes the `hf` and `lightning` directories of
+    `cfg.out_dir`."""
     train, train_sha256 = read_input(cfg.train_result, TrainResult)
     t = train.config
     if cfg.from_step + cfg.resume_steps > t.steps:
         raise ValueError(f"from_step + resume_steps passes step {t.steps}, the last step of {cfg.train_result}")
+
+    def compute(environment: RunEnvironment, key: str) -> ResumeResult:
+        for framework in FRAMEWORKS:
+            shutil.rmtree(cfg.out_dir / framework, ignore_errors=True)
+        tokens, _ = _tokens(t)
+        from jabara_experiments.llm.frameworks import pinned_batch_sha256
+
+        result = ResumeResult(
+            run_key=key,
+            environment=environment,
+            config=cfg,
+            expected_bit_reproducible=expected_bit_reproducible(environment),
+            train=train,
+            train_sha256=train_sha256,
+            pinned_batch_sha256=pinned_batch_sha256(tokens, t, cfg.from_step + cfg.resume_steps),
+            hf=run_hf(cfg, train, tokens),
+            lightning=run_lightning(cfg, train, tokens),
+        )
+        check_environment_unchanged(environment)
+        return result
+
     return run_stage(
-        STAGE, cfg, cfg.out_dir, t.device, t.seed, [train_sha256], partial(_run, cfg, train, train_sha256)
+        Stage("resume", ResumeResult, failures), cfg, cfg.out_dir, t.device, t.seed, [train_sha256], compute
     )

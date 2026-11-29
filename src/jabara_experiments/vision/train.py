@@ -16,23 +16,13 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal
 
 import numpy as np
 from pydantic import Field, NonNegativeFloat, PositiveFloat, PositiveInt, model_validator
 
-from jabara_experiments.common.checkpoints import (
-    Checkpoint,
-    check_checkpoint_steps,
-    checkpoint_dir,
-    checkpoint_files,
-    expected_bit_reproducible,
-    fetch_pinned,
-    save_checkpoint,
-    save_steps,
-)
+from jabara_experiments.common import checkpoints as ckpt
 from jabara_experiments.common.config import Frozen
 from jabara_experiments.common.environment import Device, RunEnvironment
 from jabara_experiments.common.results import RunResult, sha256_file
@@ -84,14 +74,14 @@ class VisionTrainConfig(Frozen):
 
     @model_validator(mode="after")
     def _consistent(self) -> VisionTrainConfig:
-        save_steps(self.steps, self.saves)
+        ckpt.save_steps(self.steps, self.saves)
         if isinstance(self.data, Synthetic) and self.batch_size > self.data.images:
             raise ValueError(f"batch_size ({self.batch_size}) exceeds the {self.data.images} synthetic images")
         return self
 
     @property
     def save_steps(self) -> list[int]:
-        return save_steps(self.steps, self.saves)
+        return ckpt.save_steps(self.steps, self.saves)
 
 
 class DataRecord(Frozen):
@@ -119,10 +109,10 @@ class VisionTrainResult(RunResult):
     parameters: int
     loss: list[float]
     learning_rate: list[float]
-    checkpoints: list[Checkpoint]
+    checkpoints: list[ckpt.Checkpoint]
 
     def covered_files(self) -> dict[Path, str]:
-        return checkpoint_files(self.config.out_dir, self.checkpoints)
+        return ckpt.checkpoint_files(self.config.out_dir, self.checkpoints)
 
     @model_validator(mode="after")
     def _complete(self) -> VisionTrainResult:
@@ -130,15 +120,8 @@ class VisionTrainResult(RunResult):
             raise ValueError(
                 f"{len(self.loss)} losses and {len(self.learning_rate)} learning rates for {self.config.steps} steps"
             )
-        check_checkpoint_steps(self.checkpoints, self.config.save_steps)
+        ckpt.check_checkpoint_steps(self.checkpoints, self.config.save_steps)
         return self
-
-
-def _check_sha256(path: Path, expected: str) -> str:
-    sha256 = sha256_file(path)
-    if sha256 != expected:
-        raise ValueError(f"{path}: SHA-256 {sha256} differs from the pinned {expected}")
-    return sha256
 
 
 def _load_cifar10(src: Cifar10) -> tuple[np.ndarray, np.ndarray, str]:
@@ -148,8 +131,10 @@ def _load_cifar10(src: Cifar10) -> tuple[np.ndarray, np.ndarray, str]:
 
     archive = src.root / CIFAR10_FILE
     if not archive.exists():
-        fetch_pinned(src.url, archive, src.sha256)
-    sha256 = _check_sha256(archive, src.sha256)
+        ckpt.fetch_pinned(src.url, archive, src.sha256)
+    sha256 = sha256_file(archive)
+    if sha256 != src.sha256:
+        raise ValueError(f"{archive}: SHA-256 {sha256} differs from the pinned {src.sha256}")
     data = CIFAR10(root=str(src.root), train=True, download=True)  # finds the archive; extracts it if need be
     return np.asarray(data.data), np.asarray(data.targets, dtype="<i8"), sha256
 
@@ -201,66 +186,61 @@ def build_model() -> torch.nn.Module:
     return model
 
 
-def _cudnn_fp32() -> None:
-    """Convolutions run in true FP32. `set_float32_matmul_precision("highest")` does not cover them: cuDNN's default
-    for FP32 convolutions is TF32 on Ampere GPUs such as the RTX 3090."""
-    import torch
-
-    torch.backends.cudnn.conv.fp32_precision = "ieee"
-
-
-STAGE = Stage("train", VisionTrainResult)
-
-
-def _run(cfg: VisionTrainConfig, environment: RunEnvironment, key: str) -> VisionTrainResult:
-    import torch
-    import torchvision
-
-    images, labels, data = _load_data(cfg)
-    torch.manual_seed(cfg.seed)
-    model = build_model().to(cfg.device).train()
-    dtypes = {t.dtype for t in model.state_dict().values() if t.is_floating_point()}
-    if dtypes != {torch.float32}:
-        raise RuntimeError(f"expected FP32 floating-point state, got {sorted(map(str, dtypes))}")
-    opt = torch.optim.SGD(model.parameters(), lr=cfg.lr, momentum=cfg.momentum, weight_decay=cfg.weight_decay)
-    losses: list[float] = []
-    rates: list[float] = []
-    checkpoints: list[Checkpoint] = []
-    for step in range(1, cfg.steps + 1):
-        x, y = _batch(images, labels, cfg, step)
-        loss = torch.nn.functional.cross_entropy(model(x.to(cfg.device)), y.to(cfg.device))
-        loss.backward()
-        rates.append(opt.param_groups[0]["lr"])
-        opt.step()
-        opt.zero_grad(set_to_none=True)
-        losses.append(float(loss.item()))
-        if step == 1 or step % 10 == 0:
-            logger.info("sgd step %d loss %.4f lr %g", step, losses[-1], rates[-1])
-        if step in cfg.save_steps:
-            files = save_checkpoint(model, {"sgd": opt}, checkpoint_dir(cfg.out_dir, step))
-            checkpoints.append(Checkpoint(step=step, files=files))
-    return VisionTrainResult(
-        run_key=key,
-        environment=environment,
-        config=cfg,
-        expected_bit_reproducible=expected_bit_reproducible(environment),
-        torchvision_version=torchvision.__version__,
-        cudnn_conv_fp32_precision="ieee" if cfg.device == "cuda" else None,  # what `_cudnn_fp32` set
-        data=data,
-        parameters=sum(p.numel() for p in model.parameters()),
-        loss=losses,
-        learning_rate=rates,
-        checkpoints=checkpoints,
-    )
-
-
 def run_vision_train(cfg: VisionTrainConfig) -> VisionTrainResult:
-    """Train as `cfg` says and write `train.json` in `cfg.out_dir`. Skipped when that file records the same run key
-    (config, environment identity, torchvision version) and the checkpoint files it lists still have their recorded
-    SHA-256; otherwise the old `train.json` is deleted before training starts. On `cuda` it first turns on the
-    determinism switches (`deterministic_cuda`) and FP32 convolutions; both stay on for the rest of the
-    process."""
+    """Train as `cfg` says: the `train` stage of `cfg.out_dir` (see `run_stage`). The run key covers the torchvision
+    version. On `cuda` a run also turns on FP32 convolutions, which stay on for the rest of the process."""
     import torchvision
 
-    inputs = [f"torchvision {torchvision.__version__}"]
-    return run_stage(STAGE, cfg, cfg.out_dir, cfg.device, cfg.seed, inputs, partial(_run, cfg), cuda_setup=_cudnn_fp32)
+    def compute(environment: RunEnvironment, key: str) -> VisionTrainResult:
+        import torch
+
+        if cfg.device == "cuda":
+            # True FP32 convolutions, set before the first one runs. `set_float32_matmul_precision("highest")` does
+            # not cover them: cuDNN's default for FP32 convolutions is TF32 on Ampere GPUs such as the RTX 3090.
+            torch.backends.cudnn.conv.fp32_precision = "ieee"
+        images, labels, data = _load_data(cfg)
+        torch.manual_seed(cfg.seed)
+        model = build_model().to(cfg.device).train()
+        dtypes = {t.dtype for t in model.state_dict().values() if t.is_floating_point()}
+        if dtypes != {torch.float32}:
+            raise RuntimeError(f"expected FP32 floating-point state, got {sorted(map(str, dtypes))}")
+        opt = torch.optim.SGD(model.parameters(), lr=cfg.lr, momentum=cfg.momentum, weight_decay=cfg.weight_decay)
+        losses: list[float] = []
+        rates: list[float] = []
+        checkpoints: list[ckpt.Checkpoint] = []
+        for step in range(1, cfg.steps + 1):
+            x, y = _batch(images, labels, cfg, step)
+            loss = torch.nn.functional.cross_entropy(model(x.to(cfg.device)), y.to(cfg.device))
+            loss.backward()
+            rates.append(opt.param_groups[0]["lr"])
+            opt.step()
+            opt.zero_grad(set_to_none=True)
+            losses.append(float(loss.item()))
+            if step == 1 or step % 10 == 0:
+                logger.info("sgd step %d loss %.4f lr %g", step, losses[-1], rates[-1])
+            if step in cfg.save_steps:
+                files = ckpt.save_checkpoint(model, {"sgd": opt}, ckpt.checkpoint_dir(cfg.out_dir, step))
+                checkpoints.append(ckpt.Checkpoint(step=step, files=files))
+        return VisionTrainResult(
+            run_key=key,
+            environment=environment,
+            config=cfg,
+            expected_bit_reproducible=ckpt.expected_bit_reproducible(environment),
+            torchvision_version=torchvision.__version__,
+            cudnn_conv_fp32_precision="ieee" if cfg.device == "cuda" else None,
+            data=data,
+            parameters=sum(p.numel() for p in model.parameters()),
+            loss=losses,
+            learning_rate=rates,
+            checkpoints=checkpoints,
+        )
+
+    return run_stage(
+        Stage("train", VisionTrainResult),
+        cfg,
+        cfg.out_dir,
+        cfg.device,
+        cfg.seed,
+        [f"torchvision {torchvision.__version__}"],
+        compute,
+    )

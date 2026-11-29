@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from jabara_experiments.common import environment
+from jabara_experiments.common import environment, stage
 from jabara_experiments.common.config import Frozen
 from jabara_experiments.common.environment import RunEnvironment, run_environment
 from jabara_experiments.common.results import RunResult, StaleResultError, read_result, sha256_file
@@ -70,7 +70,7 @@ def test_the_same_run_is_computed_once(cfg: Config, out: Path) -> None:
     first = run(cfg, out, found)
     assert run(cfg, out, found) == first
     assert found == [[]]
-    assert read_result(STAGE.path(out), Result) == first
+    assert read_result(out / "fake.json", Result) == first
 
 
 def test_a_changed_key_deletes_the_old_result_before_computing(cfg: Config, out: Path) -> None:
@@ -88,7 +88,7 @@ def test_a_failure_writes_only_the_failure_file_and_names_the_stage(cfg: Config,
     with pytest.raises(RuntimeError, match="fake failed:\nvalue -1 is negative"):
         run(negative, out, found)
     assert [p.name for p in out.iterdir()] == ["fake.failed.json"]
-    assert read_result(STAGE.failed_path(out), Result).config == negative
+    assert read_result(out / "fake.failed.json", Result).config == negative
     run(cfg, out, found)
     assert [p.name for p in out.iterdir()] == ["fake.json"] and found == [[], [], []]
 
@@ -101,10 +101,10 @@ def test_an_input_that_changes_during_the_run_is_refused_and_nothing_is_written(
 
 def test_read_input_returns_the_result_and_the_hash_of_its_file(cfg: Config, out: Path) -> None:
     result = run(cfg, out, [])
-    assert read_input(STAGE.path(out), Result) == (result, sha256_file(STAGE.path(out)))
+    assert read_input(out / "fake.json", Result) == (result, sha256_file(out / "fake.json"))
     cfg.watched.write_text("changed")
     with pytest.raises(StaleResultError, match="SHA-256 differs"):
-        read_input(STAGE.path(out), Result)
+        read_input(out / "fake.json", Result)
 
 
 def test_an_environment_that_changed_during_the_run_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -113,3 +113,24 @@ def test_an_environment_that_changed_during_the_run_is_refused(monkeypatch: pyte
     monkeypatch.setattr(environment, "_cpu_model", lambda: "another CPU")
     with pytest.raises(RuntimeError, match="the environment changed during the run"):
         check_environment_unchanged(before)
+
+
+def test_on_cuda_the_determinism_switches_are_set_before_the_environment_is_recorded(
+    cfg: Config, out: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+    cpu = run_environment("cpu", None)
+
+    def recorded(device: str, seed: int | None) -> RunEnvironment:
+        calls.append(f"environment {device} {seed}")
+        return cpu
+
+    monkeypatch.setattr(stage, "deterministic_cuda", lambda: calls.append("switches"))
+    monkeypatch.setattr(stage, "run_environment", recorded)
+
+    def compute(environment: RunEnvironment, key: str) -> Result:
+        calls.append("compute")
+        return Result(run_key=key, environment=environment, config=cfg, watched_sha256=sha256_file(cfg.watched))
+
+    run_stage(STAGE, cfg, out, "cuda", 3, [], compute)
+    assert calls == ["switches", "environment cuda 3", "compute"]

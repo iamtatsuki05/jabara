@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -18,17 +17,7 @@ import numpy as np
 from pydantic import Field, NonNegativeFloat, PositiveFloat, PositiveInt, model_validator
 
 from jabara.formats.safetensors import read_safetensors
-from jabara_experiments.common.checkpoints import (
-    MODEL_FILE,
-    Checkpoint,
-    check_checkpoint_steps,
-    checkpoint_dir,
-    checkpoint_files,
-    expected_bit_reproducible,
-    fetch_pinned,
-    save_checkpoint,
-    save_steps,
-)
+from jabara_experiments.common import checkpoints as ckpt
 from jabara_experiments.common.config import Frozen
 from jabara_experiments.common.environment import Device, RunEnvironment
 from jabara_experiments.common.results import RunResult, sha256_file
@@ -69,12 +58,12 @@ class TrainConfig(Frozen):
 
     @model_validator(mode="after")
     def _saves_divide_steps(self) -> TrainConfig:
-        save_steps(self.steps, self.saves)
+        ckpt.save_steps(self.steps, self.saves)
         return self
 
     @property
     def save_steps(self) -> list[int]:
-        return save_steps(self.steps, self.saves)
+        return ckpt.save_steps(self.steps, self.saves)
 
 
 class DatasetRecord(Frozen):
@@ -97,23 +86,23 @@ class TrainResult(RunResult):
     unsaved_names: list[str]
     optimizer_parameters: dict[str, int]
     loss: list[float]
-    checkpoints: list[Checkpoint]
+    checkpoints: list[ckpt.Checkpoint]
 
     def covered_files(self) -> dict[Path, str]:
-        return checkpoint_files(self.config.out_dir, self.checkpoints)
+        return ckpt.checkpoint_files(self.config.out_dir, self.checkpoints)
 
     @model_validator(mode="after")
     def _complete(self) -> TrainResult:
         if len(self.loss) != self.config.steps:
             raise ValueError(f"{len(self.loss)} losses for {self.config.steps} steps")
-        check_checkpoint_steps(self.checkpoints, self.config.save_steps)
+        ckpt.check_checkpoint_steps(self.checkpoints, self.config.save_steps)
         return self
 
 
 def _load_text(cfg: TrainConfig) -> bytes:
     path = cfg.dataset_path
     if not path.exists():
-        fetch_pinned(cfg.dataset_url, path, cfg.dataset_sha256)
+        ckpt.fetch_pinned(cfg.dataset_url, path, cfg.dataset_sha256)
     raw = path.read_bytes()
     if hashlib.sha256(raw).hexdigest() != cfg.dataset_sha256:
         raise ValueError(f"{path}: SHA-256 differs from dataset_sha256 {cfg.dataset_sha256}")
@@ -155,7 +144,7 @@ def build_optimizers(model: torch.nn.Module, cfg: TrainConfig) -> dict[str, torc
 
 
 def _saved_names(out_dir: Path, step: int) -> set[str]:
-    return {r.meta.name for r in read_safetensors(checkpoint_dir(out_dir, step) / MODEL_FILE)[1]}
+    return {r.meta.name for r in read_safetensors(ckpt.checkpoint_dir(out_dir, step) / ckpt.MODEL_FILE)[1]}
 
 
 def _init_model(cfg: TrainConfig) -> torch.nn.Module:
@@ -186,53 +175,50 @@ def model_fingerprint(cfg: TrainConfig) -> str:
     return h.hexdigest()
 
 
-STAGE = Stage("train", TrainResult)
-
-
-def _run(cfg: TrainConfig, environment: RunEnvironment, key: str) -> TrainResult:
-    import torch
-
-    tokens, dataset = _tokens(cfg)
-    torch.manual_seed(cfg.seed)
-    model = _init_model(cfg).to(cfg.device).train()
-    dtypes = {p.dtype for p in model.parameters()}
-    if dtypes != {torch.float32}:
-        raise RuntimeError(f"expected FP32 parameters, got {sorted(map(str, dtypes))}")
-    opts = build_optimizers(model, cfg)
-    losses: list[float] = []
-    checkpoints: list[Checkpoint] = []
-    for step in range(1, cfg.steps + 1):
-        batch = _batch(tokens, cfg, step).to(cfg.device)
-        loss = model(input_ids=batch, labels=batch).loss
-        loss.backward()
-        torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.clip_norm)
-        for opt in opts.values():
-            opt.step()
-            opt.zero_grad(set_to_none=True)
-        losses.append(float(loss.item()))
-        if step == 1 or step % 10 == 0:
-            logger.info("%s step %d loss %.4f", cfg.optimizer, step, losses[-1])
-        if step in cfg.save_steps:
-            files = save_checkpoint(model, opts, checkpoint_dir(cfg.out_dir, step))
-            checkpoints.append(Checkpoint(step=step, files=files))
-    params = list(model.parameters())
-    return TrainResult(
-        run_key=key,
-        environment=environment,
-        config=cfg,
-        expected_bit_reproducible=expected_bit_reproducible(environment),
-        dataset=dataset,
-        parameters=sum(p.numel() for p in params),
-        unsaved_names=sorted(set(model.state_dict()) - _saved_names(cfg.out_dir, cfg.save_steps[0])),
-        optimizer_parameters={n: sum(len(g["params"]) for g in o.param_groups) for n, o in opts.items()},
-        loss=losses,
-        checkpoints=checkpoints,
-    )
-
-
 def run_train(cfg: TrainConfig) -> TrainResult:
-    """Train as `cfg` says and write `train.json` in `cfg.out_dir`. Skipped when that file records the same run key
-    (config, environment identity, and model files) and the checkpoint files it lists still have their recorded
-    SHA-256; otherwise the old `train.json` is deleted before training starts. On `cuda` it first turns on the
-    determinism switches (`deterministic_cuda`), which stay on for the rest of the process."""
-    return run_stage(STAGE, cfg, cfg.out_dir, cfg.device, cfg.seed, [model_fingerprint(cfg)], partial(_run, cfg))
+    """Train as `cfg` says: the `train` stage of `cfg.out_dir` (see `run_stage`). The run key covers the model files
+    (`model_fingerprint`)."""
+
+    def compute(environment: RunEnvironment, key: str) -> TrainResult:
+        import torch
+
+        tokens, dataset = _tokens(cfg)
+        torch.manual_seed(cfg.seed)
+        model = _init_model(cfg).to(cfg.device).train()
+        dtypes = {p.dtype for p in model.parameters()}
+        if dtypes != {torch.float32}:
+            raise RuntimeError(f"expected FP32 parameters, got {sorted(map(str, dtypes))}")
+        opts = build_optimizers(model, cfg)
+        losses: list[float] = []
+        checkpoints: list[ckpt.Checkpoint] = []
+        for step in range(1, cfg.steps + 1):
+            batch = _batch(tokens, cfg, step).to(cfg.device)
+            loss = model(input_ids=batch, labels=batch).loss
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.clip_norm)
+            for opt in opts.values():
+                opt.step()
+                opt.zero_grad(set_to_none=True)
+            losses.append(float(loss.item()))
+            if step == 1 or step % 10 == 0:
+                logger.info("%s step %d loss %.4f", cfg.optimizer, step, losses[-1])
+            if step in cfg.save_steps:
+                files = ckpt.save_checkpoint(model, opts, ckpt.checkpoint_dir(cfg.out_dir, step))
+                checkpoints.append(ckpt.Checkpoint(step=step, files=files))
+        params = list(model.parameters())
+        return TrainResult(
+            run_key=key,
+            environment=environment,
+            config=cfg,
+            expected_bit_reproducible=ckpt.expected_bit_reproducible(environment),
+            dataset=dataset,
+            parameters=sum(p.numel() for p in params),
+            unsaved_names=sorted(set(model.state_dict()) - _saved_names(cfg.out_dir, cfg.save_steps[0])),
+            optimizer_parameters={n: sum(len(g["params"]) for g in o.param_groups) for n, o in opts.items()},
+            loss=losses,
+            checkpoints=checkpoints,
+        )
+
+    return run_stage(
+        Stage("train", TrainResult), cfg, cfg.out_dir, cfg.device, cfg.seed, [model_fingerprint(cfg)], compute
+    )

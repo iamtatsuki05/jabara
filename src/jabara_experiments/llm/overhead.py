@@ -36,7 +36,6 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -439,53 +438,10 @@ def failures(result: OverheadResult) -> list[str]:
     return bad
 
 
-STAGE = Stage("overhead", OverheadResult, failures)
-
-
-def _run(
-    cfg: OverheadConfig, train: TrainResult, train_sha256: str, where: Storage, environment: RunEnvironment, key: str
-) -> OverheadResult:
-    t = train.config
-    root = cfg.work_dir / "hf"
-    shutil.rmtree(root, ignore_errors=True)
-    from jabara_experiments.llm.frameworks import HFRun, free_memory
-
-    tokens, _ = _tokens(t)
-    run = HFRun(t, tokens, cfg.train_steps, root / "trainer")
-    run.trainer.train()
-    saved_state = run.state_sha256()
-    saves = measure_saves(cfg, run, root, t.device)
-    del run
-    free_memory()
-    raw = {arm: sum(r.meta.nbytes for r in load_records(root / "checkpoints" / arm)) for arm in ("plain", "jabara")}
-    if raw["plain"] != raw["jabara"]:
-        raise RuntimeError(f"the checkpoints hold different tensors: {raw}")
-    loads = measure_loads(cfg, train, tokens, root)
-    check_environment_unchanged(environment)
-    blocking, durable = save_summaries(saves)
-    return OverheadResult(
-        run_key=key,
-        environment=environment,
-        config=cfg,
-        train=train,
-        train_sha256=train_sha256,
-        storage=where,
-        saved_state_sha256=saved_state,
-        raw_tensor_bytes=raw["plain"],
-        saves=saves,
-        loads=loads,
-        save_blocking_seconds=blocking,
-        save_durable_seconds=durable,
-        load_seconds=load_summary(loads),
-    )
-
-
 def run_overhead(cfg: OverheadConfig) -> OverheadResult:
-    """Measure as the module docstring says and write `overhead.json` in `cfg.out_dir`. Raises `ValueError` before
-    anything runs for `cold` on a network file system or off Linux. Skipped when that file records the same run key
-    (config, environment identity, and the SHA-256 of `train.json`) and `train.json` is unchanged; otherwise
-    `overhead.json`, `overhead.failed.json`, and `cfg.work_dir / "hf"` are deleted before the run. When `failures`
-    finds anything, it writes `overhead.failed.json` instead and raises `RuntimeError`."""
+    """Measure as the module docstring says: the `overhead` stage of `cfg.out_dir` (see `run_stage`). Raises `ValueError`
+    before anything runs for `cold` on a network file system or off Linux. The run key covers the SHA-256 of
+    `train.json`. A run first deletes `cfg.work_dir / "hf"`."""
     train, train_sha256 = read_input(cfg.train_result, TrainResult)
     t = train.config
     if cfg.train_steps + 1 > t.steps:
@@ -500,5 +456,43 @@ def run_overhead(cfg: OverheadConfig) -> OverheadResult:
         )
     if "cold" in cfg.page_cache and sys.platform != "linux":
         raise ValueError("page_cache 'cold' drops pages with posix_fadvise, which needs Linux")
-    compute = partial(_run, cfg, train, train_sha256, where)
-    return run_stage(STAGE, cfg, cfg.out_dir, t.device, t.seed, [train_sha256], compute)
+
+    def compute(environment: RunEnvironment, key: str) -> OverheadResult:
+        root = cfg.work_dir / "hf"
+        shutil.rmtree(root, ignore_errors=True)
+        from jabara_experiments.llm.frameworks import HFRun, free_memory
+
+        tokens, _ = _tokens(t)
+        run = HFRun(t, tokens, cfg.train_steps, root / "trainer")
+        run.trainer.train()
+        saved_state = run.state_sha256()
+        saves = measure_saves(cfg, run, root, t.device)
+        del run
+        free_memory()
+        raw = {
+            arm: sum(r.meta.nbytes for r in load_records(root / "checkpoints" / arm)) for arm in ("plain", "jabara")
+        }
+        if raw["plain"] != raw["jabara"]:
+            raise RuntimeError(f"the checkpoints hold different tensors: {raw}")
+        loads = measure_loads(cfg, train, tokens, root)
+        check_environment_unchanged(environment)
+        blocking, durable = save_summaries(saves)
+        return OverheadResult(
+            run_key=key,
+            environment=environment,
+            config=cfg,
+            train=train,
+            train_sha256=train_sha256,
+            storage=where,
+            saved_state_sha256=saved_state,
+            raw_tensor_bytes=raw["plain"],
+            saves=saves,
+            loads=loads,
+            save_blocking_seconds=blocking,
+            save_durable_seconds=durable,
+            load_seconds=load_summary(loads),
+        )
+
+    return run_stage(
+        Stage("overhead", OverheadResult, failures), cfg, cfg.out_dir, t.device, t.seed, [train_sha256], compute
+    )

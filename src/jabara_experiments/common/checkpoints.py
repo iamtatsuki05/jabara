@@ -1,10 +1,5 @@
-"""What the training stages share: the checkpoint layout, the steps that save one, the pinned download, and the CUDA
-determinism switches.
-
-A checkpoint is a directory `step-NNNNNN/` holding `model.safetensors` (safetensors keeps one name of tensors that
-share storage, such as tied embeddings) and `optimizer.pt` (`torch.save` of a dict of optimizer `state_dict`s, keyed
-by optimizer name).
-"""
+"""What the training stages share: the checkpoint layout (`step-NNNNNN/` holding `model.safetensors` and
+`optimizer.pt`), the steps that save one, the pinned download, and the CUDA determinism switches."""
 
 from __future__ import annotations
 
@@ -48,13 +43,11 @@ def save_steps(steps: int, saves: int) -> list[int]:
 
 
 def check_checkpoint_steps(checkpoints: list[Checkpoint], steps: list[int]) -> None:
-    """Raise `ValueError` unless `checkpoints` are those of the save steps `steps`, in order."""
     if [c.step for c in checkpoints] != steps:
         raise ValueError(f"checkpoints at {[c.step for c in checkpoints]}, config saves at {steps}")
 
 
 def checkpoint_files(out_dir: Path, checkpoints: list[Checkpoint]) -> dict[Path, str]:
-    """Every file of `checkpoints` under `out_dir`, with the SHA-256 recorded for it."""
     return {checkpoint_dir(out_dir, c.step) / f.name: f.sha256 for c in checkpoints for f in c.files}
 
 
