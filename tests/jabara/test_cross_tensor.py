@@ -229,6 +229,22 @@ def test_a_write_and_a_verify_hold_a_bounded_number_of_chunks(tmp_path: Path, th
     assert peak < bound, (peak, bound)
 
 
+@pytest.mark.parametrize("threads", [1, 2, 8])
+def test_a_lazy_source_that_makes_a_new_buffer_for_each_record_round_trips(tmp_path: Path, threads: int) -> None:
+    # The contract of a lazy source: the bytes of a record stay unchanged until `write_archive` returns.
+    recs = [make_record(f"t{i}", "float32", (1 + 37 * i,), seed=i, role="weight") for i in range(64)]
+
+    def source() -> Iterator[TensorRecord]:
+        for r in recs:
+            yield TensorRecord(r.meta, bytearray(r.data))
+
+    path = tmp_path / "a.jbr"
+    write_archive(path, source(), chunk_size=CHUNK, threads=threads)
+    with Archive.open(path) as ar:
+        ar.verify(threads=1)
+        assert [ar.read(r.meta.name, threads=1) for r in recs] == [bytes(r.data) for r in recs]
+
+
 def calls_on_this_thread(run: Callable[[], object]) -> int:
     """How many Python and C calls and returns the calling thread makes in `run`: its work, whatever the load."""
     count = 0

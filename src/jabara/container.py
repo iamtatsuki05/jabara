@@ -596,7 +596,10 @@ def write_archive(
     allow_lossy: bool = False,
 ) -> ArchiveInfo:
     """Write `tensors` to an archive at `path` and return its sizes. Each tensor is coded chunk by chunk with the
-    codec that `assign` picks, `DefaultAssigner` if None. The file is written to a new temporary file next to
+    codec that `assign` picks, `DefaultAssigner` if None. `tensors` may be lazy: with `threads` above 1 the next
+    record is taken while chunks of earlier ones are still being coded, from the caller's buffers and without a copy,
+    so the bytes of a record must not change until the call returns. A source that refills one buffer for every
+    record writes an archive with wrong contents, and no error is raised. The file is written to a new temporary file next to
     `path`, synced to stable storage, and renamed at the end. Raises `LossyNotAllowedError` for a lossy codec
     unless `allow_lossy`, `MissingBaseError` for a delta tensor with no base match and no fallback,
     `BaseMismatchError` if `base` is a delta archive, and `ValueError` for a `path` that is the base archive itself,
