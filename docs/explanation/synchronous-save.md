@@ -10,7 +10,7 @@ An interrupted save leaves each file in one of three forms: the original alone, 
 
 ## What `threads` sets
 
-`threads` sets the size of the pool that codes the chunks of one tensor in parallel. Tensors and files are coded one after another. The comparison report times the codec's share of the wait, not the whole save (see {doc}`../how-to/compare-codecs`).
+`threads` sets the size of the pool that codes chunks in parallel. The chunks of all tensors of a file share it, so a checkpoint of many small tensors uses every thread. Files are coded one after another. The comparison report times the codec's share of the wait, not the whole save (see {doc}`../how-to/compare-codecs`).
 
 ## Why the Hub strategies are refused
 

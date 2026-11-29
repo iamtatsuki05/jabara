@@ -89,7 +89,7 @@ A chunk entry has `offset` and `length`, the position and size of the encoded ch
 ## Chunks
 
 - The writer splits the raw bytes of each tensor into chunks of `chunk_size` bytes, rounded down to a whole number of items and never less than one item. The default is 16 MiB (`CHUNK_SIZE`). The largest allowed value is 256 MiB (`MAX_CHUNK_SIZE`).
-- Each chunk is encoded on its own, so the chunks of one tensor can be coded in parallel on a thread pool of `threads` workers. Tensors are coded one after another.
+- Each chunk is encoded on its own, so chunks can be coded in parallel on a thread pool of `threads` workers, the chunks of different tensors together. The writer writes the chunks in tensor and chunk order, whichever finishes first.
 - A delta tensor has the same chunk boundaries as its reference in the base, so the reference of chunk *k* is chunk *k* of the base tensor.
 
 ## What a reader checks

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
+from contextlib import closing
 from typing import TYPE_CHECKING, Any
 
 from pydantic import JsonValue
@@ -149,14 +150,13 @@ def load_state(
     with Archive.open(path, base=base) as archive:
         if archive.index.source != SOURCE:
             raise ArchiveFormatError(f"{path}: not an archive written by save_state")
-        tensors = {}
-        for name in archive.names():
-            meta = archive.meta(name)
-            dtype = getattr(torch, meta.dtype)
-            if meta.nbytes:
-                raw = bytearray(archive.read(name, threads=threads))
-                tensor = torch.frombuffer(raw, dtype=dtype).reshape(meta.shape)
-            else:
-                tensor = torch.empty(meta.shape, dtype=dtype)
-            tensors[name] = tensor.to(device)
+        metas = [archive.meta(name) for name in archive.names()]
+        tensors = {
+            m.name: torch.empty(m.shape, dtype=getattr(torch, m.dtype)).to(device) for m in metas if not m.nbytes
+        }
+        with closing(archive._read_many([m.name for m in metas if m.nbytes], threads=threads)) as decoded:
+            for name, parts in decoded:
+                meta = archive.meta(name)
+                raw = bytearray().join(parts)  # one copy, into the writable buffer torch.frombuffer needs
+                tensors[name] = torch.frombuffer(raw, dtype=getattr(torch, meta.dtype)).reshape(meta.shape).to(device)
         return unflatten(archive.index.skeleton, tensors, _rebuild)
