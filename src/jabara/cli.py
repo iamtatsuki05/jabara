@@ -306,7 +306,7 @@ class ExportWeights(_Command):
     @_guard
     def run(self) -> None:
         if Path(self.out).exists():
-            if Path(self.archive).exists() and os.path.samefile(self.archive, self.out):
+            if Path(self.archive).exists() and Path(self.archive).samefile(self.out):
                 raise ValueError(f"{self.out}: is the archive itself")
             raise FileExistsError(f"{self.out}: already exists")
         export_weights(self.archive, self.out)

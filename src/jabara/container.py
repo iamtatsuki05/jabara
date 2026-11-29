@@ -13,6 +13,7 @@ from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import partial
+from pathlib import Path
 from types import TracebackType
 from typing import Annotated, Any, BinaryIO, Generic, Literal, TypeVar
 
@@ -619,10 +620,10 @@ def write_archive(
     if base is not None and base.index.base is not None:
         raise BaseMismatchError(f"{base.path}: a delta archive cannot be used as a base")
     # Compared by inode, not by name, so neither a symlink nor another spelling of the path gets past it.
-    if base is not None and os.path.exists(final) and os.path.samestat(os.stat(final), os.fstat(base._f.fileno())):
+    if base is not None and Path(final).exists() and os.path.samestat(Path(final).stat(), os.fstat(base._f.fileno())):
         raise ValueError(f"{final}: is the base archive {base.path}; the new archive would replace the base it needs")
     entries: list[TensorEntry] = []
-    with _Workers(n_threads) as workers, _durable.writing(final) as tmp, open(tmp, "wb") as f:
+    with _Workers(n_threads) as workers, _durable.writing(final) as tmp, tmp.open("wb") as f:
         f.write(MAGIC)
         tasks = _write_tasks(tensors, assign, base, chunk_size, allow_lossy, workers)
         # Payloads arrive in tensor and chunk order, whichever chunk finished first, so the layout is fixed.
@@ -653,7 +654,7 @@ def _index(
         tensors=entries,
         skeleton=skeleton,
         source=source if source is not None else {"kind": "tensors"},
-        base=BaseRef(name=os.path.basename(base.path), index_crc=base.index_crc)
+        base=BaseRef(name=Path(base.path).name, index_crc=base.index_crc)
         if uses_delta and base is not None
         else None,
     )
@@ -769,7 +770,7 @@ class Archive:
         against. All of this is checked before any chunk is read.
         """
         p = os.fspath(path)
-        f = open(p, "rb")  # noqa: SIM115 - the handle lives as long as the Archive
+        f = Path(p).open("rb")  # noqa: SIM115 - the handle lives as long as the Archive
         try:
             index, crc = cls._parse(p, f)
             wanted = index.base

@@ -51,7 +51,7 @@ class _Attachment:
 @contextmanager
 def _keep_mtime(directory: str) -> Iterator[None]:
     # The Trainer rotates checkpoints by directory mtime; touching an old checkpoint would make it look newest.
-    st = os.stat(directory)
+    st = Path(directory).stat()
     try:
         yield
     finally:
@@ -60,7 +60,7 @@ def _keep_mtime(directory: str) -> Iterator[None]:
 
 @contextmanager
 def _restored(directory: str | None, pattern: str, threads: int | None) -> Iterator[None]:
-    if directory is None or not os.path.isdir(directory):
+    if directory is None or not Path(directory).is_dir():
         yield
         return
     restored: list[Path] = []
@@ -134,7 +134,8 @@ def attach(
     def _save_checkpoint(model: Any, trial: Any) -> None:
         save_checkpoint(model, trial)
         run_dir = trainer._get_output_dir(trial=trial)
-        directory = os.path.join(run_dir, f"{PREFIX_CHECKPOINT_DIR}-{trainer.state.global_step}")
+        # Joined as Trainer._save_checkpoint joins it, so the directory is spelled as Trainer spelled it.
+        directory = os.path.join(run_dir, f"{PREFIX_CHECKPOINT_DIR}-{trainer.state.global_step}")  # noqa: PTH118
         with _keep_mtime(directory):
             compress_dir(directory, threads=threads, assign=assign, allow_lossy=allow_lossy)
 

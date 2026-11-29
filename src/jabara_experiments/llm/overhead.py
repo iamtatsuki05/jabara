@@ -237,7 +237,7 @@ def storage(path: Path) -> Storage:
 
 def _device(path: str) -> int | None:
     try:
-        return os.stat(path).st_dev
+        return Path(path).stat().st_dev
     except OSError:
         return None
 

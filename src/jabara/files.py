@@ -78,7 +78,7 @@ def compress_file(
         assign = UniformAssigner(DELTA_CODEC)
     with _open_base(base) as base_archive:
         # write_archive refuses to replace its base, but it writes to the temporary name; the check is on `out`.
-        if base is not None and out.exists() and os.path.samefile(out, base):
+        if base is not None and out.exists() and out.samefile(base):
             raise ValueError(f"{out}: is the base archive {base}; the new archive would replace the base it needs")
         with _durable.writing(out) as tmp:
             if src.suffix == ".safetensors":

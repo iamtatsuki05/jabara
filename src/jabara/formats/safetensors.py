@@ -7,6 +7,7 @@ import mmap
 import os
 import struct
 from collections.abc import Iterable
+from pathlib import Path
 from typing import Annotated
 
 from pydantic import BaseModel, NonNegativeInt, Strict, ValidationError
@@ -52,7 +53,7 @@ def read_safetensors(path: str | os.PathLike[str]) -> tuple[bytes, list[TensorRe
     def bad(msg: str) -> ArchiveFormatError:
         return ArchiveFormatError(f"{path}: not a valid safetensors file: {msg}")
 
-    with open(path, "rb") as f:
+    with Path(path).open("rb") as f:
         size = os.fstat(f.fileno()).st_size
         if size < 8:
             raise bad("shorter than the 8-byte header length")
@@ -111,7 +112,7 @@ def write_safetensors(path: str | os.PathLike[str], header: bytes, tensors: Iter
     for info in json.loads(header).values():
         if "data_offsets" in info:
             expected = max(expected, info["data_offsets"][1])
-    with _durable.writing(path) as tmp, open(tmp, "wb") as f:
+    with _durable.writing(path) as tmp, tmp.open("wb") as f:
         f.write(struct.pack("<Q", len(header)))
         f.write(header)
         written = 0

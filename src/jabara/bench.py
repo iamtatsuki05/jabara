@@ -29,6 +29,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from importlib.metadata import version
+from pathlib import Path
 from typing import Literal, NamedTuple, TypeVar
 
 from pydantic import BaseModel, JsonValue, model_validator
@@ -357,7 +358,7 @@ def _cpu_model() -> str | None:
             )
             return out.stdout.strip() or None
         if system == "Linux":
-            with open("/proc/cpuinfo", encoding="utf-8") as f:
+            with Path("/proc/cpuinfo").open(encoding="utf-8") as f:
                 for line in f:
                     if line.startswith("model name"):
                         return line.split(":", 1)[1].strip()

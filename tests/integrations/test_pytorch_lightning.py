@@ -197,7 +197,7 @@ def test_save_last_behaves_as_it_does_without_jabara(tmp_path: Path, save_last: 
     run_all((plain, extra(plain)), (packed, (*extra(packed), "--jabara")))
 
     def listing(out: Path) -> dict[str, str | None]:
-        return {p.name: (os.readlink(p) if p.is_symlink() else None) for p in sorted((out / "last").iterdir())}
+        return {p.name: (str(p.readlink()) if p.is_symlink() else None) for p in sorted((out / "last").iterdir())}
 
     names = listing(plain)
     assert "last.ckpt" in names

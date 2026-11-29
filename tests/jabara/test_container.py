@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import io
 import json
-import os
 import re
 import struct
 import threading
@@ -336,7 +335,7 @@ def test_skeleton_or_source_too_deep_to_read_back_is_refused_at_write(tmp_path: 
     with pytest.raises(ValueError, match="skeleton or source"):
         write_archive(tmp_path / "a.jbr", tensors(), **{field: nested(depth)})
     assert seen == []  # refused before any tensor is coded
-    assert os.listdir(tmp_path) == []
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_stats_add_up_to_file_size(tmp_path: Path) -> None:
@@ -345,7 +344,7 @@ def test_stats_add_up_to_file_size(tmp_path: Path) -> None:
     info = write_archive(path, recs, chunk_size=1000)
     with Archive.open(path) as ar:
         stats = ar.stats()
-        index_len = os.path.getsize(path) - 8 - sum(s.stored_bytes for s in stats) - 8 - 4 - len(MAGIC_END)
+        index_len = path.stat().st_size - 8 - sum(s.stored_bytes for s in stats) - 8 - 4 - len(MAGIC_END)
         assert index_len > 0
         assert sum(s.stored_bytes for s in stats) == info.stored_bytes
         assert sum(s.raw_bytes for s in stats) == info.raw_bytes
@@ -544,7 +543,7 @@ def test_index_that_contradicts_itself_or_the_file_is_refused_at_open(tmp_path: 
 def test_threads_below_one_are_refused(tmp_path: Path, threads: int) -> None:
     with pytest.raises(ValueError, match="threads"):
         write_archive(tmp_path / "a.jbr", records()[:1], threads=threads)
-    assert os.listdir(tmp_path) == []
+    assert list(tmp_path.iterdir()) == []
     write_archive(tmp_path / "a.jbr", records()[:1])
     with Archive.open(tmp_path / "a.jbr") as ar:
         with pytest.raises(ValueError, match="threads"):
@@ -597,7 +596,7 @@ def test_failed_write_leaves_no_file(tmp_path: Path) -> None:
 
     with pytest.raises(RuntimeError, match="boom"):
         write_archive(path, tensors())
-    assert os.listdir(tmp_path) == []
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_tensors_are_consumed_lazily(tmp_path: Path) -> None:
@@ -618,13 +617,13 @@ def test_duplicate_names_and_bad_length_fail_cleanly(tmp_path: Path) -> None:
         write_archive(tmp_path / "a.jbr", [r, r])
     with pytest.raises(ValueError, match="expected"):
         write_archive(tmp_path / "b.jbr", [TensorRecord(r.meta, b"xx")])
-    assert os.listdir(tmp_path) == []
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_unknown_codec_in_assigner_and_in_archive(tmp_path: Path) -> None:
     with pytest.raises(UnknownCodecError, match="ghost/1"):
         write_archive(tmp_path / "a.jbr", records(), assign=Fixed(CodecChoice(codec_id="ghost/1")))
-    assert os.listdir(tmp_path) == []
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_lossy_needs_opt_in(tmp_path: Path) -> None:
@@ -632,7 +631,7 @@ def test_lossy_needs_opt_in(tmp_path: Path) -> None:
     assign = Fixed(CodecChoice(codec_id="toy-nibble/1"))
     with pytest.raises(LossyNotAllowedError, match="q"):
         write_archive(tmp_path / "a.jbr", [rec], assign=assign)
-    assert os.listdir(tmp_path) == []
+    assert list(tmp_path.iterdir()) == []
     write_archive(tmp_path / "a.jbr", [rec], assign=assign, allow_lossy=True)
     with Archive.open(tmp_path / "a.jbr") as ar:
         entry = ar.index.tensors[0]
@@ -647,7 +646,7 @@ def test_lossy_decode_of_the_wrong_length_is_refused_at_write(tmp_path: Path) ->
     rec = TensorRecord(TensorMeta(name="s", dtype="float32", shape=(4,)), np.ones(4, "<f4"))
     with pytest.raises(ValueError, match="'s' chunk 0"):
         write_archive(tmp_path / "a.jbr", [rec], assign=Fixed(CodecChoice(codec_id="toy-short/1")), allow_lossy=True)
-    assert os.listdir(tmp_path) == []
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize(
@@ -661,7 +660,7 @@ def test_lossy_error_that_is_not_finite_is_refused_at_write(
     rec = TensorRecord(TensorMeta(name="e", dtype="float32", shape=(2,)), np.array(values, "<f4"))
     with pytest.raises(ValueError, match="'e'.*max_abs_err"):
         write_archive(tmp_path / "a.jbr", [rec], assign=Fixed(CodecChoice(codec_id=codec_id)), allow_lossy=True)
-    assert os.listdir(tmp_path) == []
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_nan_decoded_to_nan_is_an_exact_item(tmp_path: Path) -> None:
@@ -707,7 +706,7 @@ def test_delta_without_base_or_fallback_raises(tmp_path: Path) -> None:
         write_archive(tmp_path / "a.jbr", [rec], assign=Fixed(CodecChoice(codec_id="toy-xor/1")))
     # With a fallback, no base at all is fine.
     write_archive(tmp_path / "b.jbr", [rec], assign=delta_assign)
-    assert sorted(os.listdir(tmp_path)) == ["b.jbr"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["b.jbr"]
 
 
 def test_fallback_must_not_need_ref(tmp_path: Path) -> None:

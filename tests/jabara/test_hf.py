@@ -317,7 +317,7 @@ def test_loader_failure_after_restore_removes_the_restored_files(compressed: Run
     checkpoint = tmp_path / "checkpoint-4"
     shutil.copytree(compressed.out / "checkpoint-4", checkpoint)
     before = {p.name: p.read_bytes() for p in checkpoint.glob("*.jbr")}
-    mtime = os.stat(checkpoint).st_mtime_ns
+    mtime = checkpoint.stat().st_mtime_ns
     trainer = make_trainer(tmp_path, jabara=False)
 
     def failing_load(*args: Any, **kwargs: Any) -> None:
@@ -330,7 +330,7 @@ def test_loader_failure_after_restore_removes_the_restored_files(compressed: Run
         trainer.train(resume_from_checkpoint=str(checkpoint))
     assert stray(checkpoint) == []
     assert {p.name: p.read_bytes() for p in checkpoint.glob("*.jbr")} == before
-    assert os.stat(checkpoint).st_mtime_ns == mtime
+    assert checkpoint.stat().st_mtime_ns == mtime
 
 
 def test_resume_failing_halfway_through_the_weights_removes_what_it_restored(compressed: Run, tmp_path: Path) -> None:
@@ -341,11 +341,11 @@ def test_resume_failing_halfway_through_the_weights_removes_what_it_restored(com
     data = bytearray((checkpoint / "zzz.safetensors.jbr").read_bytes())
     data[len(data) // 3] ^= 0xFF
     (checkpoint / "zzz.safetensors.jbr").write_bytes(bytes(data))
-    mtime = os.stat(checkpoint).st_mtime_ns
+    mtime = checkpoint.stat().st_mtime_ns
     with pytest.raises(ChecksumError):
         train(tmp_path, jabara=True, resume=checkpoint)
     assert stray(checkpoint) == []
-    assert os.stat(checkpoint).st_mtime_ns == mtime
+    assert checkpoint.stat().st_mtime_ns == mtime
 
 
 @pytest.mark.parametrize("interrupt", INTERRUPTS)
@@ -358,7 +358,7 @@ def test_resume_interrupted_around_the_rename_of_a_restored_file_leaves_the_chec
     checkpoint = tmp_path / "checkpoint-4"
     shutil.copytree(compressed.out / "checkpoint-4", checkpoint)
     before = {p.name: p.read_bytes() for p in checkpoint.iterdir()}
-    mtime = os.stat(checkpoint).st_mtime_ns
+    mtime = checkpoint.stat().st_mtime_ns
     real_replace = jabara._durable.replace
     calls: list[str] = []
 
@@ -375,7 +375,7 @@ def test_resume_interrupted_around_the_rename_of_a_restored_file_leaves_the_chec
         train(tmp_path, jabara=True, resume=checkpoint)
     assert Path(calls[-1]).name == ORIGINALS[nth - 1]
     assert {p.name: p.read_bytes() for p in checkpoint.iterdir()} == before
-    assert os.stat(checkpoint).st_mtime_ns == mtime
+    assert checkpoint.stat().st_mtime_ns == mtime
 
 
 def test_every_restored_file_is_removed_even_if_one_removal_fails(compressed: Run, tmp_path: Path) -> None:
