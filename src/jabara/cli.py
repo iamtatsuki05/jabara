@@ -142,7 +142,12 @@ class _HelpSpelling(Action):
     """`main` answers -h and --help before parsing, so argparse reaches this only for another spelling (-hx, -hh,
     --help=x), which argparse would otherwise treat differently across Python versions."""
 
-    def __init__(self, option_strings: list[str], dest: str, **kwargs: Unpack[_HelpOptions]) -> None:
+    def __init__(
+        self,
+        option_strings: list[str],
+        dest: str,  # noqa: ARG002 - argparse.Action's signature
+        **kwargs: Unpack[_HelpOptions],
+    ) -> None:
         super().__init__(option_strings, dest=SUPPRESS, default=SUPPRESS, nargs=0, **kwargs)
 
     def __call__(self, parser: ArgumentParser, *_: object) -> NoReturn:

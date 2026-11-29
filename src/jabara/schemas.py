@@ -45,6 +45,6 @@ class MuonSchema(OptimizerSchema):
 class WeightsSchema(StateSchema):
     """Gives every tensor the role `weight`."""
 
-    def role(self, path: tuple[object, ...]) -> Role:
+    def role(self, path: tuple[object, ...]) -> Role:  # noqa: ARG002 - StateSchema.role's signature
         """Return `weight`."""
         return "weight"

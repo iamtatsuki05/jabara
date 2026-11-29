@@ -109,10 +109,6 @@ ignore = [
     "E501",
     # Size heuristics. Meeting them means splitting functions or changing signatures that DESIGN.md fixes.
     "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR0917",
-    # Every unused method argument here is a parameter of an interface the method implements (Codec, StateSchema,
-    # CheckpointIO, TrainerCallback, LightningModule hooks, torch module hooks, argparse.Action). Ruff exempts those only under @override, which Python 3.10
-    # takes from typing-extensions at run time, a dependency the core does not declare (DESIGN.md, "Layers").
-    "ARG002",
     # pydantic models and Tap parsers read annotations at run time, and first-party imports have side effects (a
     # codec module registers its codec), so these imports stay where they are. TC004 and the rest stay on.
     "TC001", "TC002", "TC003",
@@ -127,8 +123,6 @@ ignore = [
     # os.path.exists, isdir and isfile answer False for any OSError; Path.exists and its kin raise PermissionError
     # and ENAMETOOLONG, so replacing them would turn a skipped branch into an error.
     "PTH110", "PTH112", "PTH113",
-    # ReportRefused and UpstreamGone name what happened; renaming them is out of scope, and docs and tests use them.
-    "N818",
 ]
 # The Japanese report text uses full-width parentheses, as Japanese prose does.
 allowed-confusables = ["（", "）"]
@@ -158,11 +152,15 @@ allowed-confusables = ["（", "）"]
     # A test imports a framework or a helper inside the test that needs it, so collecting the suite stays light.
     "PLC0415",
 ]
+# Files whose methods implement an interface (Codec, the Trainer callback, LightningModule and torch module hooks) and
+# so take parameters they do not read. Ruff exempts those only under @override, which Python 3.10 takes from
+# typing-extensions at run time, a dependency the core does not declare (DESIGN.md, "Layers").
+"{src/jabara/codecs,examples,docs/_snippets,tests}/**" = ["ARG002"]
+"src/jabara_experiments/llm/frameworks.py" = ["ARG002", "TID253"]
 # The pages include these files as they are, and a reader's own factory hands **kwargs to TrainingArguments untyped.
 "docs/_snippets/tiny_trainer.py" = ["ANN401"]
 # Modules that exist to drive a framework import it at module level; nothing in the core imports them.
 "src/jabara/lightning.py" = ["TID253"]
-"src/jabara_experiments/llm/frameworks.py" = ["TID253"]
 # Tests, the pages' snippets and the scripts import the frameworks they run.
 "{tests,docs,scripts,web/scripts}/**" = ["TID253"]
 # Command-line entry points: printing is their output.

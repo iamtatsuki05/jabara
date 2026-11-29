@@ -33,7 +33,7 @@ Pipeline = Literal["llm", "vision"]
 Stage = Literal["train", "compare", "resume", "overhead"]
 
 
-class ReportRefused(RuntimeError):
+class ReportRefused(RuntimeError):  # noqa: N818 - names what happened; the docs and tests use the name
     """A result file is missing, failed, does not validate, is stale, was measured on a dirty tree, or disagrees with
     the others. The message names each file and why."""
 
