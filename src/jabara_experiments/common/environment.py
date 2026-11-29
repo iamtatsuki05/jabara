@@ -12,6 +12,7 @@ from importlib.metadata import distributions, version
 from pathlib import Path
 from typing import Literal
 
+import jabara
 from jabara.bench import _cpu_model
 from jabara_experiments.common.config import Frozen
 
@@ -91,7 +92,7 @@ def _git(*args: str) -> str:
     done = git(*args)
     if done.returncode != 0:
         raise RuntimeError(
-            f"{REPO}: `git {' '.join(args)}` failed ({done.stderr.decode().strip()}). A stage records the git commit "
+            f"{REPO}: `git {' '.join(args)}` failed ({done.stderr.decode(errors='replace').strip()}). A stage records the git commit "
             "of the code it ran and refuses to run without one, so run it from a git checkout of the repository at "
             "one commit, not from a copy or an archive of the files"
         )
@@ -104,8 +105,6 @@ def _require_recorded_repository() -> None:
     `git rev-parse HEAD` answers for whichever repository encloses `REPO`, so a copy of the tree inside another
     repository (a home directory under git, a vendored directory) would record that repository's commit and a clean
     flag for code it does not hold. The report would refuse such a result, but only after the run's time is spent."""
-    import jabara
-
     toplevel = Path(_git("rev-parse", "--show-toplevel")).resolve()
     paths = (Path(__file__).resolve(), Path(jabara.__file__).resolve())
     required = (

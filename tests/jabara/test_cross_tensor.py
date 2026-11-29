@@ -5,7 +5,6 @@ flight, and report the same first error as when tensors ran one after another.
 
 from __future__ import annotations
 
-import os
 import re
 import subprocess
 import sys
@@ -187,7 +186,8 @@ def test_the_budget_holds_with_codecs_with_and_without_threads_of_their_own(tmp_
     compare(recs, {"m": ByName()}, threads=threads, repeats=1)
     assert in_flight.peak == threads
     # The codec with threads of its own always gets the whole budget, on the calling thread.
-    assert ThreadsInside.calls and set(ThreadsInside.calls) == {(threads, threading.get_ident())}
+    assert ThreadsInside.calls
+    assert set(ThreadsInside.calls) == {(threads, threading.get_ident())}
 
 
 @pytest.mark.usefixtures("counted_crc32")
@@ -288,7 +288,8 @@ def test_reading_a_tensor_of_one_chunk_by_itself_decodes_on_the_calling_thread(t
                     if i % 2 == 0:
                         assert NoThreadsInside.calls == [me] * decodes
                     else:
-                        assert len(NoThreadsInside.calls) == 2 * decodes and me not in NoThreadsInside.calls
+                        assert len(NoThreadsInside.calls) == 2 * decodes
+                        assert me not in NoThreadsInside.calls
 
 
 class Window:
@@ -423,7 +424,7 @@ def test_a_write_raises_the_error_of_the_earliest_tensor_even_when_a_later_one_f
     fails_on.update({"t3": ("encode", 0.3), "t5": ("encode", 0.0)})
     with pytest.raises(ValueError, match="encode failed on t3"):
         write_archive(tmp_path / "a.jbr", single_chunk_tensors(), assign=failing(), threads=threads)
-    assert os.listdir(tmp_path) == []
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize("threads", [1, 4])
@@ -461,7 +462,7 @@ def test_an_error_in_coding_a_tensor_comes_before_a_refusal_of_the_next_tensor(
 
     with pytest.raises(LossyNotAllowedError, match="t5"):
         write_archive(tmp_path / "a.jbr", recs, assign=LossyFromT5(), threads=threads)
-    assert os.listdir(tmp_path) == []
+    assert list(tmp_path.iterdir()) == []
 
 
 @register_codec
@@ -495,7 +496,7 @@ def test_every_chunk_of_a_tensor_is_encoded_before_a_failed_check_of_one_is_rais
     rec = TensorRecord(TensorMeta(name="q", dtype="uint8", shape=(len(data),)), data)
     with pytest.raises(ValueError, match=re.escape("'q' chunk 0: codec test-short-seal-failing-encode/1 decoded")):
         write_archive(tmp_path / "a.jbr", [rec], assign=assign, chunk_size=CHUNK, threads=threads, allow_lossy=True)
-    assert os.listdir(tmp_path) == []
+    assert list(tmp_path.iterdir()) == []
 
 
 # Each scenario runs in a process of its own, so that a call that hangs fails the test at the timeout instead of

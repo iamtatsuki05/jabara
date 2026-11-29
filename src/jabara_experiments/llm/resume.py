@@ -27,9 +27,12 @@ from typing import TYPE_CHECKING, Literal
 import numpy as np
 from pydantic import Field, PositiveInt, model_validator
 
+from jabara.assign import CodecChoice, RoleAssigner
 from jabara.container import Archive
 from jabara.files import SUFFIX
+from jabara.hf import attach, detach
 from jabara.schemas import OptimizerSchema
+from jabara.torch import tensor_records
 from jabara_experiments.common.checkpoints import CheckpointFile, expected_bit_reproducible
 from jabara_experiments.common.config import Frozen
 from jabara_experiments.common.environment import RunEnvironment
@@ -296,8 +299,6 @@ def optimizer_errors(state: object, reference: object) -> dict[str, float]:
     same tensor names: 0.0 for a role whose tensors are equal."""
     import torch
 
-    from jabara.torch import tensor_records
-
     ref = {r.meta.name: r for r in tensor_records(reference, OptimizerSchema())}
     out: dict[str, float] = {}
     for r in tensor_records(state, OptimizerSchema()):
@@ -363,8 +364,6 @@ def checkpoint_of(run: str) -> str:
 def run_hf(cfg: ResumeConfig, train: TrainResult, tokens: torch.Tensor) -> FrameworkResume:
     import transformers
 
-    from jabara.assign import CodecChoice, RoleAssigner
-    from jabara.hf import attach, detach
     from jabara_experiments.llm.frameworks import HFRun
 
     t, root = train.config, cfg.out_dir / "hf"
@@ -384,7 +383,8 @@ def run_hf(cfg: ResumeConfig, train: TrainResult, tokens: torch.Tensor) -> Frame
             attach(first.trainer, threads=cfg.threads)
         else:
             attach(first.trainer, threads=cfg.threads, assign=lossy[arm], allow_lossy=True)
-        first.trainer._save_checkpoint(first.trainer.model, None)
+        assert first.trainer.model is not None
+        first.trainer._save_checkpoint(first.trainer.model, None)  # noqa: SLF001 - the save that jabara.hf.attach wraps, as the Trainer calls it
         path = root / "checkpoints" / arm.replace("/", "_") / f"checkpoint-{cfg.from_step}"
         path.parent.mkdir(parents=True)
         (root / "trainer" / f"checkpoint-{cfg.from_step}").rename(path)
@@ -437,7 +437,7 @@ def run_lightning(cfg: ResumeConfig, train: TrainResult, tokens: torch.Tensor) -
     del first, trainer
     checkpoints = [_saved(arm, path) for arm, path in paths.items()]
 
-    def resume(name: str, arm: str, path: Path) -> tuple[Loaded, list[str], list[float]]:
+    def resume(_name: str, arm: str, path: Path) -> tuple[Loaded, list[str], list[float]]:
         module = LightningRun(t, tokens)
         plugins = [JabaraCheckpointIO(threads=cfg.threads)] if arm != "original" else None
         lightning_trainer(t, end, plugins).fit(module, lightning_batches(end), ckpt_path=str(path))

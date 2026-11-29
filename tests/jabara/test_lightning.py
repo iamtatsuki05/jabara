@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import os
 import re
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import lightning as L
 import numpy as np
@@ -26,18 +28,18 @@ class Regressor(L.LightningModule):
         self.net = torch.nn.Sequential(torch.nn.Linear(8, 16), torch.nn.Tanh(), torch.nn.Linear(16, 1))
         self.losses: list[float] = []
 
-    def training_step(self, batch: Any, batch_idx: int) -> torch.Tensor:
+    def training_step(self, batch: list[torch.Tensor], batch_idx: int) -> torch.Tensor:
         x, y = batch
         loss = torch.nn.functional.mse_loss(self.net(x), y)
         self.losses.append(loss.item())
         return loss
 
-    def configure_optimizers(self) -> Any:
+    def configure_optimizers(self) -> tuple[list[torch.optim.Optimizer], list[torch.optim.lr_scheduler.LRScheduler]]:
         optimizer = torch.optim.AdamW(self.parameters(), lr=1e-2)
         return [optimizer], [torch.optim.lr_scheduler.StepLR(optimizer, step_size=3, gamma=0.5)]
 
 
-def loader() -> DataLoader:
+def loader() -> DataLoader[tuple[torch.Tensor, ...]]:
     g = torch.Generator().manual_seed(1)
     x = torch.randn(32, 8, generator=g)
     return DataLoader(TensorDataset(x, x.sum(dim=1, keepdim=True).sin()), batch_size=8)
@@ -94,7 +96,10 @@ def test_load_returns_what_torch_checkpoint_io_stores(plain: tuple[L.Trainer, Re
     expected_trainer, _ = plain
     name = "epoch=1-step=8.ckpt"
     got = JabaraCheckpointIO().load_checkpoint(compressed / name)
-    want = torch.load(Path(expected_trainer.checkpoint_callback.dirpath) / name, weights_only=True)
+    callback = expected_trainer.checkpoint_callback
+    assert isinstance(callback, ModelCheckpoint)
+    assert callback.dirpath is not None
+    want = torch.load(Path(callback.dirpath) / name, weights_only=True)
     assert list(got) == list(want)
     for key in ("state_dict", "optimizer_states", "lr_schedulers", "loops", "epoch", "global_step"):
         assert_same_state(got[key], want[key])
@@ -104,13 +109,15 @@ def test_load_returns_what_torch_checkpoint_io_stores(plain: tuple[L.Trainer, Re
 class TeeCheckpointIO(JabaraCheckpointIO):
     """Writes each checkpoint twice, as a Jabara archive and, beside it, as `TorchCheckpointIO` would."""
 
-    def save_checkpoint(self, checkpoint: dict[str, Any], path: Any, storage_options: Any | None = None) -> None:
+    def save_checkpoint(
+        self, checkpoint: dict[str, Any], path: str | os.PathLike[str], storage_options: object = None
+    ) -> None:
         super().save_checkpoint(checkpoint, path, storage_options)
         TorchCheckpointIO().save_checkpoint(checkpoint, Path(f"{path}.torch"))
 
 
 class Logged(Regressor):
-    def training_step(self, batch: Any, batch_idx: int) -> torch.Tensor:
+    def training_step(self, batch: list[torch.Tensor], batch_idx: int) -> torch.Tensor:
         loss = super().training_step(batch, batch_idx)
         self.log("loss", loss)
         return loss
@@ -128,7 +135,7 @@ class Logged(Regressor):
     ],
 )
 def test_real_checkpoint_dict_round_trips(
-    tmp_path: Path, top_k: int | None, hparams: bool, precision: str, swa: bool | str
+    tmp_path: Path, top_k: int | None, hparams: bool, precision: Literal["32-true", "bf16-mixed"], swa: bool | str
 ) -> None:
     model = Logged()
     if hparams:
@@ -200,7 +207,11 @@ def test_resume_restores_scheduler_and_top_k_state(tmp_path: Path) -> None:
         resumed.lr_scheduler_configs[0].scheduler.state_dict() == full.lr_scheduler_configs[0].scheduler.state_dict()
     )
     assert resumed.global_step == full.global_step
+    assert isinstance(resumed.checkpoint_callback, ModelCheckpoint)
+    assert isinstance(full.checkpoint_callback, ModelCheckpoint)
     assert top_k_state(resumed.checkpoint_callback) == top_k_state(full.checkpoint_callback)
+    assert resumed.model is not None
+    assert full.model is not None
     assert_same_state(resumed.model.state_dict(), full.model.state_dict())
 
 
@@ -224,7 +235,7 @@ def test_remove_checkpoint_deletes_the_files_lightning_rotates_out(tmp_path: Pat
     assert len(callback.best_k_models) == 1
 
 
-def checkpoint_with(**extra: Any) -> dict[str, Any]:
+def checkpoint_with(**extra: object) -> dict[str, Any]:
     return {"epoch": 0, "state_dict": {"w": torch.zeros(2)}, **extra}
 
 
@@ -269,7 +280,7 @@ def test_url_path_is_refused_before_anything_is_written(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     io = JabaraCheckpointIO()
-    calls = {
+    calls: dict[str, Callable[[], object]] = {
         "save": lambda: io.save_checkpoint(checkpoint_with(), url),
         "load": lambda: io.load_checkpoint(url),
         "remove": lambda: io.remove_checkpoint(url),
@@ -308,7 +319,7 @@ def test_windows_drive_and_relative_paths_are_local(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "map_location", [{"cpu": "cpu"}, lambda storage, loc: storage, torch.float16], ids=["dict", "callable", "dtype"]
 )
-def test_unsupported_map_location_is_refused_by_name(tmp_path: Path, map_location: Any) -> None:
+def test_unsupported_map_location_is_refused_by_name(tmp_path: Path, map_location: object) -> None:
     io = JabaraCheckpointIO()
     io.save_checkpoint(checkpoint_with(), tmp_path / "x.ckpt")
     with pytest.raises(ValueError, match="map_location"):
@@ -316,7 +327,7 @@ def test_unsupported_map_location_is_refused_by_name(tmp_path: Path, map_locatio
 
 
 @pytest.mark.parametrize("map_location", [None, "cpu", torch.device("cpu")])
-def test_str_and_device_map_location_load(tmp_path: Path, map_location: Any) -> None:
+def test_str_and_device_map_location_load(tmp_path: Path, map_location: str | torch.device | None) -> None:
     io = JabaraCheckpointIO()
     io.save_checkpoint(checkpoint_with(), tmp_path / "x.ckpt")
     assert io.load_checkpoint(tmp_path / "x.ckpt", map_location=map_location)["state_dict"]["w"].device.type == "cpu"

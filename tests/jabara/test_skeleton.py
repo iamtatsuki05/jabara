@@ -32,12 +32,12 @@ def same(a: object, b: object) -> bool:
         assert isinstance(b, dict)
         return (
             list(a) == list(b)
-            and all(type(k1) is type(k2) for k1, k2 in zip(a, b))
+            and all(type(k1) is type(k2) for k1, k2 in zip(a, b, strict=True))
             and all(same(a[k], b[k]) for k in a)
         )
     if isinstance(a, (list, tuple)):
         assert isinstance(b, (list, tuple))
-        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b, strict=True))
     if isinstance(a, float):
         assert isinstance(b, float)
         return (math.isnan(a) and math.isnan(b)) or (a == b and math.copysign(1, a) == math.copysign(1, b))
@@ -45,7 +45,7 @@ def same(a: object, b: object) -> bool:
 
 
 def test_optimizer_shaped_state_roundtrips() -> None:
-    state = {
+    state: dict[str, Any] = {
         "state": {
             0: {"step": np.array(3.0), "exp_avg": np.zeros((3, 2)), "exp_avg_sq": np.ones((3, 2))},
         },
@@ -53,10 +53,10 @@ def test_optimizer_shaped_state_roundtrips() -> None:
     }
     skeleton, tensors = flatten(state, is_tensor)
     assert [n for n, _ in tensors] == ["state/0/step", "state/0/exp_avg", "state/0/exp_avg_sq"]
-    out = unflatten(skeleton, dict(tensors))
-    assert same({k: v for k, v in out.items() if k != "state"}, {k: v for k, v in state.items() if k != "state"})  # type: ignore[attr-defined]
-    assert list(out["state"]) == [0]  # type: ignore[index]
-    assert out["state"][0]["exp_avg"] is state["state"][0]["exp_avg"]  # type: ignore[index]
+    out: Any = unflatten(skeleton, dict(tensors))
+    assert same({k: v for k, v in out.items() if k != "state"}, {k: v for k, v in state.items() if k != "state"})
+    assert list(out["state"]) == [0]
+    assert out["state"][0]["exp_avg"] is state["state"][0]["exp_avg"]
 
 
 @pytest.mark.parametrize(
@@ -95,8 +95,9 @@ def test_tensors_are_named_by_path_and_restored_by_identity() -> None:
     a, b = np.zeros(1), np.ones(2)
     skeleton, tensors = flatten({"w": [a, (b,)]}, is_tensor)
     assert skeleton == {"w": [{"$t": "w/0"}, {"$tuple": [{"$t": "w/1/0"}]}]}
-    out = unflatten(skeleton, dict(tensors))
-    assert out["w"][0] is a and out["w"][1][0] is b  # type: ignore[index]
+    out: Any = unflatten(skeleton, dict(tensors))
+    assert out["w"][0] is a
+    assert out["w"][1][0] is b
 
 
 @pytest.mark.parametrize(
@@ -125,8 +126,9 @@ def test_ordered_dict_holds_tensors_and_keeps_its_type() -> None:
     state = OrderedDict([("weight", np.zeros((3, 2))), ("bias", np.zeros(3))])
     skeleton, tensors = flatten({"model": state}, is_tensor)
     assert [n for n, _ in tensors] == ["model/weight", "model/bias"]
-    out = unflatten(skeleton, dict(tensors))
-    assert type(out["model"]) is OrderedDict and list(out["model"]) == ["weight", "bias"]  # type: ignore[index]
+    out: Any = unflatten(skeleton, dict(tensors))
+    assert type(out["model"]) is OrderedDict
+    assert list(out["model"]) == ["weight", "bias"]
 
 
 def test_ordered_dict_subclass_is_unsupported() -> None:
@@ -160,7 +162,7 @@ def test_malformed_skeleton_names_the_path(skeleton: JSON, path: str) -> None:
 
 
 def with_metadata(odict: OrderedDict[Any, Any], metadata: object) -> OrderedDict[Any, Any]:
-    odict._metadata = metadata  # type: ignore[attr-defined]
+    vars(odict)["_metadata"] = metadata
     return odict
 
 
@@ -199,12 +201,13 @@ def test_ordered_dict_metadata_is_stored_beside_its_items() -> None:
 
 def test_ordered_dict_without_metadata_comes_back_without_it() -> None:
     out = roundtrip({"a": OrderedDict(w=1)})
-    assert isinstance(out, dict) and not hasattr(out["a"], "_metadata")
+    assert isinstance(out, dict)
+    assert not hasattr(out["a"], "_metadata")
 
 
 def test_other_ordered_dict_attributes_are_not_stored() -> None:
     value = with_metadata(OrderedDict(w=1), module_metadata())
-    value.note = "dropped"  # type: ignore[attr-defined]
+    vars(value)["note"] = "dropped"
     out = roundtrip(value)
     assert not hasattr(out, "note")
     assert same(out, with_metadata(OrderedDict(w=1), module_metadata()))
@@ -253,7 +256,9 @@ def test_tensor_attributes_reach_rebuild_and_are_required() -> None:
     skeleton, tensors = flatten([a, b], is_tensor, lambda t: {"tag": "x"} if t is b else {})
     assert skeleton == [{"$t": "0"}, {"$t": ["1", {"tag": "x"}]}]
     out = unflatten(skeleton, dict(tensors), lambda t, attrs: (t, attrs))
-    assert isinstance(out, list) and out[0] is a
-    assert out[1][0] is b and out[1][1] == {"tag": "x"}
+    assert isinstance(out, list)
+    assert out[0] is a
+    assert out[1][0] is b
+    assert out[1][1] == {"tag": "x"}
     with pytest.raises(ArchiveFormatError, match="rebuild"):
         unflatten(skeleton, dict(tensors))

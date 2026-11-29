@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 import pytest
 
 from jabara.assign import CodecChoice
@@ -25,7 +27,7 @@ HUGE = {
 }
 
 
-def widen(raw: bytes, dtype: str) -> np.ndarray:
+def widen(raw: bytes, dtype: str) -> npt.NDArray[Any]:
     """Independent of the library: float64 values of little-endian float bytes."""
     if dtype == "bfloat16":
         return (np.frombuffer(raw, "<u2").astype("<u4") << 16).view("<f4").astype(np.float64)
@@ -72,7 +74,7 @@ def roundtrip(tmp_path: Path, codec_id: str, dtype: str, raw: bytes) -> tuple[by
         return ar.read("t"), ar.index.tensors[0].max_abs_err
 
 
-def bound(codec_id: str, dtype: str, x: np.ndarray) -> np.ndarray:
+def bound(codec_id: str, dtype: str, x: npt.NDArray[Any]) -> npt.NDArray[Any]:
     """What DESIGN.md guarantees: the code's own error, doubled for a dtype narrower than float64 (rounding back
     to the nearest value of a dtype that holds x), plus float64 evaluation error and one smallest subnormal."""
     narrow = 1.0 if dtype == "float64" else 2.0
@@ -83,7 +85,8 @@ def bound(codec_id: str, dtype: str, x: np.ndarray) -> np.ndarray:
     step = (np.log(mags.max()) - np.log(mags.min())) / 254 if mags.size else 0.0
     with np.errstate(over="ignore", invalid="ignore"):
         own = np.where(x == 0, 0.0, np.abs(x) * math.expm1(step / 2))
-    return narrow * own + 2.0**-40 * np.abs(x) + TINY[dtype]
+    total: npt.NDArray[Any] = narrow * own + 2.0**-40 * np.abs(x) + TINY[dtype]
+    return total
 
 
 def overflows_float64(codec_id: str, dtype: str, kind: str) -> bool:
@@ -123,7 +126,8 @@ def test_error_is_recorded_and_within_bound(tmp_path: Path, codec_id: str, dtype
         assert (err[start : start + per] <= bound(codec_id, dtype, x[start : start + per])).all()
     # No code wraps around and no reconstruction leaves the chunk's range (linear) or magnitude range (log).
     if codec_id == "quant8-linear/1":
-        assert x_hat.min() >= x.min() and x_hat.max() <= x.max()
+        assert x_hat.min() >= x.min()
+        assert x_hat.max() <= x.max()
     else:
         assert np.abs(x_hat).max() <= np.abs(x).max()
         assert (np.signbit(x_hat) == np.signbit(x)).all()
@@ -137,7 +141,8 @@ def test_error_is_recorded_and_within_bound(tmp_path: Path, codec_id: str, dtype
 def test_constant_chunk_decodes_closely(tmp_path: Path, codec_id: str) -> None:
     raw = float_bytes("float32", [0.5] * 20)
     out, recorded = roundtrip(tmp_path, codec_id, "float32", raw)
-    assert recorded is not None and recorded <= 1e-7
+    assert recorded is not None
+    assert recorded <= 1e-7
     if codec_id == "quant8-linear/1":
         assert out == raw
 
@@ -162,7 +167,8 @@ def test_linear_sign_of_zeros(tmp_path: Path, dtype: str, values: list[float], z
     if zero_bits == "-":
         assert negative_zero[x == 0].all()
     elif zero_bits == "+":
-        assert (x_hat[x == 0] == 0).all() and not negative_zero.any()
+        assert (x_hat[x == 0] == 0).all()
+        assert not negative_zero.any()
     else:
         assert not negative_zero.any()
 
@@ -184,7 +190,8 @@ def test_max_abs_err_is_the_largest_over_chunks(tmp_path: Path, codec_id: str, d
         out, entry = ar.read("t"), ar.index.tensors[0]
     assert len(entry.chunks) == 4
     per_chunk = np.abs(widen(raw, dtype) - widen(out, dtype)).reshape(4, per).max(axis=1)
-    assert per_chunk.argmax() == 1 and (per_chunk[[0, 2, 3]] > 0).all()
+    assert per_chunk.argmax() == 1
+    assert (per_chunk[[0, 2, 3]] > 0).all()
     assert entry.max_abs_err == per_chunk.max()
 
 
@@ -283,7 +290,9 @@ def test_error_is_finite_at_the_extremes(tmp_path: Path, codec_id: str, dtype: s
     out, recorded = roundtrip(tmp_path, codec_id, dtype, raw)
     x, x_hat = widen(raw, dtype), widen(out, dtype)
     err = np.abs(x - x_hat)
-    assert recorded is not None and math.isfinite(recorded) and recorded == err.max()
+    assert recorded is not None
+    assert math.isfinite(recorded)
+    assert recorded == err.max()
     assert (err <= bound(codec_id, dtype, x)).all()
 
 

@@ -29,6 +29,7 @@ from jabara_experiments.common.results import RunResult, sha256_file
 from jabara_experiments.common.stage import Stage, run_stage
 
 if TYPE_CHECKING:
+    import numpy.typing as npt
     import torch
 
 logger = logging.getLogger(__name__)
@@ -124,7 +125,7 @@ class VisionTrainResult(RunResult):
         return self
 
 
-def _load_cifar10(src: Cifar10) -> tuple[np.ndarray, np.ndarray, str]:
+def _load_cifar10(src: Cifar10) -> tuple[npt.NDArray[np.uint8], npt.NDArray[np.int64], str]:
     """The training images and labels, and the SHA-256 of the archive. The archive is downloaded when missing and its
     SHA-256 is checked before torchvision opens it (torchvision alone checks an MD5)."""
     from torchvision.datasets import CIFAR10
@@ -139,7 +140,7 @@ def _load_cifar10(src: Cifar10) -> tuple[np.ndarray, np.ndarray, str]:
     return np.asarray(data.data), np.asarray(data.targets, dtype="<i8"), sha256
 
 
-def _load_data(cfg: VisionTrainConfig) -> tuple[np.ndarray, np.ndarray, DataRecord]:
+def _load_data(cfg: VisionTrainConfig) -> tuple[npt.NDArray[np.uint8], npt.NDArray[np.int64], DataRecord]:
     if isinstance(cfg.data, Cifar10):
         images, labels, archive_sha256 = _load_cifar10(cfg.data)
     else:
@@ -163,7 +164,7 @@ def _load_data(cfg: VisionTrainConfig) -> tuple[np.ndarray, np.ndarray, DataReco
 
 
 def _batch(
-    images: np.ndarray, labels: np.ndarray, cfg: VisionTrainConfig, step: int
+    images: npt.NDArray[np.uint8], labels: npt.NDArray[np.int64], cfg: VisionTrainConfig, step: int
 ) -> tuple[torch.Tensor, torch.Tensor]:
     import torch
 
@@ -181,7 +182,7 @@ def build_model() -> torch.nn.Module:
     import torch
     from torchvision.models import resnet18
 
-    model = resnet18(weights=None, num_classes=CLASSES)
+    model: torch.nn.Module = resnet18(weights=None, num_classes=CLASSES)
     model.avgpool = torch.nn.AvgPool2d(kernel_size=1)
     return model
 
@@ -197,7 +198,8 @@ def run_vision_train(cfg: VisionTrainConfig) -> VisionTrainResult:
         if cfg.device == "cuda":
             # True FP32 convolutions, set before the first one runs. `set_float32_matmul_precision("highest")` does
             # not cover them: cuDNN's default for FP32 convolutions is TF32 on Ampere GPUs such as the RTX 3090.
-            torch.backends.cudnn.conv.fp32_precision = "ieee"
+            # CudnnModule declares `conv` as a class attribute that torch's module-level types do not show.
+            torch.backends.cudnn.conv.fp32_precision = "ieee"  # type: ignore[attr-defined]
         images, labels, data = _load_data(cfg)
         torch.manual_seed(cfg.seed)
         model = build_model().to(cfg.device).train()

@@ -5,7 +5,6 @@ import math
 import os
 import subprocess
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pytest
@@ -51,14 +50,14 @@ STATE_TENSORS = PARAMETER_TENSORS + 3 * BN_LAYERS
 TENSORS = STATE_TENSORS + PARAMETER_TENSORS  # the model's state_dict and one momentum buffer per parameter
 
 
-def smoke_config(out_dir: Path, **overrides: Any) -> VisionTrainConfig:
+def smoke_config(out_dir: Path, **overrides: object) -> VisionTrainConfig:
     """The committed smoke config, with the output directory moved into the test's temporary directory."""
     return load_cli_config(
         VisionTrainConfig, CONFIG / "train/run_vision_train/smoke_cpu.json", out_dir=out_dir, **overrides
     )
 
 
-def smoke_compare_config(trained: VisionTrainResult, out_dir: Path, zstd: str, **overrides: Any) -> CompareConfig:
+def smoke_compare_config(trained: VisionTrainResult, out_dir: Path, zstd: str, **overrides: object) -> CompareConfig:
     return load_cli_config(
         CompareConfig,
         CONFIG / "compare/run_compare/smoke_cpu.json",
@@ -113,15 +112,18 @@ def stored_by_candidate(report: BenchReport) -> dict[str, int]:
 @pytest.mark.parametrize("path", sorted(CONFIG.glob("train/*/*.json")), ids=lambda p: p.stem)
 def test_every_train_config_validates(path: Path) -> None:
     cfg = load_cli_config(VisionTrainConfig, path)
-    assert cfg.optimizer == "sgd" and cfg.steps % cfg.saves == 0
+    assert cfg.optimizer == "sgd"
+    assert cfg.steps % cfg.saves == 0
     assert path.stem == cfg.out_dir.name
     compare = load_cli_config(CompareConfig, CONFIG / "compare/run_compare" / path.name)
-    assert compare.train_result == cfg.out_dir / "train.json" and compare.out_dir.name == path.stem
+    assert compare.train_result == cfg.out_dir / "train.json"
+    assert compare.out_dir.name == path.stem
 
 
 def test_the_paper_config_pins_cifar10_and_the_gpu_switches() -> None:
     cfg = load_cli_config(VisionTrainConfig, CONFIG / "train/run_vision_train/resnet18_cifar10_sgd.json")
-    assert isinstance(cfg.data, Cifar10) and cfg.device == "cuda"
+    assert isinstance(cfg.data, Cifar10)
+    assert cfg.device == "cuda"
     assert cfg.data.url == "https://www.cs.toronto.edu/~kriz/cifar-10-python.tar.gz"
     assert cfg.data.sha256 == "6d958be074577803d12ecdefd02955f39262c83c16fe9348329d7fe0b5c001ce"
     assert (cfg.steps, cfg.saves, cfg.save_steps) == (300, 3, [100, 200, 300])
@@ -138,10 +140,12 @@ def test_the_config_refuses_a_run_that_cannot_save_evenly_or_draw_its_batch(tmp_
 def test_train_writes_a_complete_result(trained: VisionTrainResult) -> None:
     cfg = trained.config
     assert read_result(cfg.out_dir / "train.json", VisionTrainResult) == trained
-    assert len(trained.loss) == 3 and all(math.isfinite(x) for x in trained.loss)
+    assert len(trained.loss) == 3
+    assert all(math.isfinite(x) for x in trained.loss)
     assert trained.learning_rate == [trained.config.lr] * trained.config.steps == [0.05] * 3
     assert [c.step for c in trained.checkpoints] == [1, 2, 3]
-    assert trained.environment.device == "cpu" and trained.expected_bit_reproducible
+    assert trained.environment.device == "cpu"
+    assert trained.expected_bit_reproducible
     assert trained.cudnn_conv_fp32_precision is None
     assert trained.parameters == sum(p.numel() for p in build_model().parameters()) == 11_181_642
     assert (trained.data.kind, trained.data.images, trained.data.archive_sha256) == ("synthetic", 16, None)
@@ -161,13 +165,13 @@ def test_the_model_is_resnet18_and_only_its_identity_pool_differs() -> None:
     stock = resnet18(weights=None, num_classes=10).eval()
     assert not any(isinstance(m, torch.nn.AdaptiveAvgPool2d) for m in ours.modules())
     assert list(ours.state_dict()) == list(stock.state_dict())
-    assert all(torch.equal(a, b) for a, b in zip(ours.state_dict().values(), stock.state_dict().values()))
+    assert all(torch.equal(a, b) for a, b in zip(ours.state_dict().values(), stock.state_dict().values(), strict=True))
     x = torch.randn(4, 3, 32, 32)
     assert torch.equal(ours(x), stock(x))
     ours.train()
     stock.train()
     assert torch.equal(ours(x), stock(x))
-    assert all(torch.equal(a, b) for a, b in zip(ours.state_dict().values(), stock.state_dict().values()))
+    assert all(torch.equal(a, b) for a, b in zip(ours.state_dict().values(), stock.state_dict().values(), strict=True))
 
 
 def test_checkpoint_tensors_have_the_documented_roles(trained: VisionTrainResult) -> None:
@@ -175,7 +179,8 @@ def test_checkpoint_tensors_have_the_documented_roles(trained: VisionTrainResult
     `num_batches_tracked`), every momentum buffer is `momentum`, and nothing is `other`."""
     state = build_model().state_dict()
     params = [p.shape for p in build_model().parameters()]
-    assert len(state) == STATE_TENSORS == 122 and len(params) == PARAMETER_TENSORS
+    assert len(state) == STATE_TENSORS == 122
+    assert len(params) == PARAMETER_TENSORS
     for c in trained.checkpoints:
         src = checkpoint_dir(trained.config.out_dir, c.step)
         for records in (load_records(src), checkpoint_records(src, trained.config.optimizer)):
@@ -190,7 +195,8 @@ def test_checkpoint_tensors_have_the_documented_roles(trained: VisionTrainResult
                 assert r.meta.shape == tuple(state[name].shape)
                 assert r.meta.dtype == ("int64" if kind == "num_batches_tracked" else "float32")
             counts = [np.frombuffer(r.data, dtype="<i8") for n, r in weights.items() if n.endswith("batches_tracked")]
-            assert len(counts) == BN_LAYERS and all(a.tolist() == [c.step] for a in counts)
+            assert len(counts) == BN_LAYERS
+            assert all(a.tolist() == [c.step] for a in counts)
             momentum = sorted(by_role["momentum"], key=lambda r: int(r.meta.name.split("/")[-2]))
             assert [r.meta.name for r in momentum] == [
                 f"{OPTIMIZER_FILE}/sgd/state/{i}/momentum_buffer" for i in range(62)
@@ -224,7 +230,8 @@ def test_checkpoints_reload_into_the_model_and_the_optimizer(trained: VisionTrai
         src = checkpoint_dir(trained.config.out_dir, c.step)
         model = build_model()
         missing, unexpected = load_model(model, src / MODEL_FILE)
-        assert not missing and not unexpected
+        assert not missing
+        assert not unexpected
         saved = load_file(src / MODEL_FILE)
         assert all(torch.equal(model.state_dict()[n], t) for n, t in saved.items())
         opt = torch.optim.SGD(model.parameters(), lr=0.1, momentum=0.9)
@@ -237,7 +244,9 @@ def test_checkpoints_reload_into_the_model_and_the_optimizer(trained: VisionTrai
 def test_batches_are_a_function_of_the_data_the_seed_and_the_step(tmp_path: Path) -> None:
     cfg = smoke_config(tmp_path)
     images, labels, data = vision._load_data(cfg)
-    assert images.shape == (16, 32, 32, 3) and images.dtype == np.uint8 and labels.dtype == np.dtype("<i8")
+    assert images.shape == (16, 32, 32, 3)
+    assert images.dtype == np.uint8
+    assert labels.dtype == np.dtype("<i8")
     assert vision._load_data(cfg)[2] == data
     x, y = vision._batch(images, labels, cfg, 3)
     chosen = np.random.default_rng([0, 3]).choice(16, size=4, replace=False)
@@ -246,7 +255,8 @@ def test_batches_are_a_function_of_the_data_the_seed_and_the_step(tmp_path: Path
         np.array(vision.STD, dtype="f4").reshape(1, 3, 1, 1),
     )
     expected = (images[chosen].transpose(0, 3, 1, 2).astype("f4") / 255 - mean) / std
-    assert np.allclose(x.numpy(), expected, atol=1e-6) and y.tolist() == labels[chosen].tolist()
+    assert np.allclose(x.numpy(), expected, atol=1e-6)
+    assert y.tolist() == labels[chosen].tolist()
     assert len(set(chosen.tolist())) == 4
     for other in (
         vision._batch(images, labels, cfg, 4)[0],
@@ -273,11 +283,13 @@ def test_train_skips_the_same_run_and_reruns_a_changed_one(tmp_path: Path, monke
     assert run_vision_train(cfg) == first
     assert result_file.stat().st_mtime_ns == stamp
     changed = run_vision_train(cfg.model_copy(update={"lr": 0.01}))
-    assert changed.run_key != first.run_key and changed.loss != first.loss
+    assert changed.run_key != first.run_key
+    assert changed.loss != first.loss
     assert read_result(result_file, VisionTrainResult) == changed
     monkeypatch.setattr("torchvision.__version__", "0.0.0")
     other_torchvision = run_vision_train(cfg.model_copy(update={"lr": 0.01}))
-    assert other_torchvision.run_key != changed.run_key and other_torchvision.torchvision_version == "0.0.0"
+    assert other_torchvision.run_key != changed.run_key
+    assert other_torchvision.torchvision_version == "0.0.0"
     monkeypatch.setattr("jabara_experiments.common.environment.code_fingerprint", lambda: "edited code")
     assert run_vision_train(cfg.model_copy(update={"lr": 0.01})).run_key != other_torchvision.run_key
 
@@ -322,7 +334,8 @@ def test_cifar10_is_checked_against_its_pinned_hash_before_torchvision_opens_it(
     source = Cifar10(kind="cifar10", url="https://example.invalid/c.tar.gz", sha256="0" * 64, root=tmp_path / "raw")
     with pytest.raises(ValueError, match="differs from the pinned"):
         vision._load_cifar10(source)
-    assert downloads == [source.url] and not (source.root / vision.CIFAR10_FILE).exists()
+    assert downloads == [source.url]
+    assert not (source.root / vision.CIFAR10_FILE).exists()
     assert not list(source.root.glob("*.download"))
     (source.root / vision.CIFAR10_FILE).write_bytes(b"another file")
     with pytest.raises(ValueError, match="differs from the pinned"):
@@ -355,9 +368,11 @@ def test_the_shared_compare_stage_runs_on_the_vision_run(trained: VisionTrainRes
                 {"weight", "momentum"},
                 expected[section.name],
             )
-            assert all(r.bit_exact for r in rows if r.lossless) and all(r.fallback_tensors == 0 for r in rows)
+            assert all(r.bit_exact for r in rows if r.lossless)
+            assert all(r.fallback_tensors == 0 for r in rows)
         assert all((a.tensors, a.identical, a.errors) == (TENSORS, TENSORS, []) for a in ckpt.archive_checks)
-        assert [t.level for t in ckpt.tar_zstd] == [3] and all(t.bit_exact for t in ckpt.tar_zstd)
+        assert [t.level for t in ckpt.tar_zstd] == [3]
+        assert all(t.bit_exact for t in ckpt.tar_zstd)
 
 
 def test_the_bfloat16_cast_covers_the_float32_weights_and_not_the_counters(
@@ -365,14 +380,16 @@ def test_the_bfloat16_cast_covers_the_float32_weights_and_not_the_counters(
 ) -> None:
     from safetensors.torch import load_file
 
-    for c, ckpt in zip(trained.checkpoints, compared.checkpoints):
+    for c, ckpt in zip(trained.checkpoints, compared.checkpoints, strict=True):
         weights = load_file(checkpoint_dir(trained.config.out_dir, c.step) / MODEL_FILE)
         floats = {n: w for n, w in weights.items() if w.dtype == torch.float32}
         assert len(floats) == STATE_TENSORS - BN_LAYERS
         error = max(float((w.to(torch.bfloat16).float() - w).abs().max()) for w in floats.values())
         assert error > 0
         for total in ckpt.bf16_cast.totals:
-            assert total.max_abs_err == error and total.coding_bit_exact and not total.lossless
+            assert total.max_abs_err == error
+            assert total.coding_bit_exact
+            assert not total.lossless
             assert total.raw_bytes == sum(w.numel() * 4 for w in floats.values())
 
 
@@ -383,20 +400,22 @@ def test_the_lossy_weight_errors_are_also_recorded_over_the_trained_parameters_a
     statistics and counters, recomputed here from the files with `jabara.bench.compare` and torch."""
     names = {f"{MODEL_FILE}/{n}" for n, _ in build_model().named_parameters()}
     raw = json.loads((compared.config.out_dir / "compare.json").read_text())["checkpoints"]
-    for c, ckpt, in_json in zip(trained.checkpoints, compared.checkpoints, raw):
+    for c, ckpt, in_json in zip(trained.checkpoints, compared.checkpoints, raw, strict=True):
         records = load_records(checkpoint_dir(trained.config.out_dir, c.step))
         params = [r for r in records if r.meta.name in names]
         assert len(params) == PARAMETER_TENSORS
         again = bench_compare(params, candidates_for(QUANTIZERS), threads=compared.config.threads)
         parameter_error = {r.candidate: r.max_abs_err for r in again.rows if r.max_abs_err is not None}
         assert len(parameter_error) == len(QUANTIZERS)
-        assert ckpt.weight_parameters is not None and in_json["weight_parameters"]["tensors"] == PARAMETER_TENSORS
+        assert ckpt.weight_parameters is not None
+        assert in_json["weight_parameters"]["tensors"] == PARAMETER_TENSORS
         assert ckpt.weight_parameters.elements == trained.parameters
         assert ckpt.weight_parameters.quant8 == parameter_error
         quant8 = next(s for s in ckpt.sections if s.name == "quant8")
         for row in quant8.report.rows:
             if row.role == "weight":
-                assert row.max_abs_err is not None and parameter_error[row.candidate] <= row.max_abs_err
+                assert row.max_abs_err is not None
+                assert parameter_error[row.candidate] <= row.max_abs_err
         weights = [torch.from_numpy(np.frombuffer(r.data, dtype="<f4").copy()) for r in params]
         cast_error = max(float((w.to(torch.bfloat16).float() - w).abs().max()) for w in weights)
         assert ckpt.weight_parameters.bf16_cast == cast_error <= ckpt.bf16_cast.totals[0].max_abs_err
@@ -442,7 +461,7 @@ def test_compare_numbers_match_a_recomputation_from_the_files(
             assert {(r.candidate, r.role): r.stored_bytes for r in again.rows} == {
                 k: sizes[k] for k in sizes if k[0] in {"zstd/1", "bytegroup-zstd/1"}
             }
-        for name, base_index in zip(("delta_prev", "delta_first"), expected_bases[i]):
+        for name, base_index in zip(("delta_prev", "delta_first"), expected_bases[i], strict=True):
             if base_index is None:
                 assert name not in by_name
                 continue
@@ -485,7 +504,8 @@ def test_the_train_result_is_read_as_a_vision_run_and_refused_when_a_checkpoint_
     trained = run_vision_train(smoke_config(tmp_path))
     path = trained.config.out_dir / "train.json"
     read = read_result(path, TRAIN_RUN)
-    assert isinstance(read, VisionTrainResult) and read == trained
+    assert isinstance(read, VisionTrainResult)
+    assert read == trained
     changed = checkpoint_dir(trained.config.out_dir, 2) / OPTIMIZER_FILE
     original = changed.read_bytes()
     changed.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))

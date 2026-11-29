@@ -12,6 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import numpy.typing as npt
 
 from jabara.bench import candidates_for, compare
 from jabara.types import TensorMeta, TensorRecord
@@ -20,16 +21,18 @@ OUT = Path(__file__).resolve().parents[1] / "public" / "data" / "bench-synthetic
 SHAPES = {"embed": (2048, 256), "attn": (256, 1024), "mlp": (256, 1024)}
 
 
-def record(name: str, role: str, values: np.ndarray, dtype: str = "float32") -> TensorRecord:
+def record(
+    name: str, role: str, values: npt.NDArray[np.float32 | np.float64 | np.int64], dtype: str = "float32"
+) -> TensorRecord:
     meta = TensorMeta(name=name, dtype=dtype, shape=tuple(values.shape), role=role)
     return TensorRecord(meta, np.ascontiguousarray(values.astype("<f4" if dtype == "float32" else "<i8")))
 
 
 def checkpoint(
-    rng: np.random.Generator, previous: dict[str, np.ndarray] | None
-) -> tuple[list[TensorRecord], dict[str, np.ndarray]]:
+    rng: np.random.Generator, previous: dict[str, npt.NDArray[np.float32]] | None
+) -> tuple[list[TensorRecord], dict[str, npt.NDArray[np.float32]]]:
     records: list[TensorRecord] = []
-    weights: dict[str, np.ndarray] = {}
+    weights: dict[str, npt.NDArray[np.float32]] = {}
     for key, shape in SHAPES.items():
         if previous is None:
             w = rng.standard_normal(shape) * 0.02

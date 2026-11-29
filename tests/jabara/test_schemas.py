@@ -1,3 +1,5 @@
+from typing import Any
+
 import numpy as np
 import pytest
 
@@ -5,7 +7,7 @@ from jabara.schemas import MuonSchema, OptimizerSchema, StateSchema, WeightsSche
 from jabara.skeleton import flatten
 
 
-def adamw_state() -> dict[str, object]:
+def adamw_state() -> dict[str, Any]:
     entry = {
         "step": np.array(2.0),
         "exp_avg": np.zeros(4),
@@ -16,7 +18,7 @@ def adamw_state() -> dict[str, object]:
 
 
 def test_adamw_paths_map_to_adam_roles() -> None:
-    roles = {key: OptimizerSchema().role(("state", 0, key)) for key in adamw_state()["state"][0]}  # type: ignore[index]
+    roles = {key: OptimizerSchema().role(("state", 0, key)) for key in adamw_state()["state"][0]}
     assert roles == {"step": "step", "exp_avg": "adam_m", "exp_avg_sq": "adam_v", "max_exp_avg_sq": "adam_vmax"}
 
 
@@ -48,4 +50,4 @@ def test_custom_schema_subclass() -> None:
     assert schema.role(("model", "w")) == "weight"
     assert schema.role(("state", 0)) == "other"
     with pytest.raises(TypeError):
-        StateSchema()  # type: ignore[abstract]
+        StateSchema()  # type: ignore[abstract]  # instantiating the abstract base is what is tested

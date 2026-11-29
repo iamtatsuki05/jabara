@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
-torch = pytest.importorskip("torch")
-
 from jabara.schemas import WeightsSchema
 from jabara.torch import save_state
+
+torch = pytest.importorskip("torch")
 
 JABARA = str(Path(sys.executable).parent / "jabara")
 

@@ -8,8 +8,8 @@ from jabara.types import as_memoryview
     "data",
     [b"\x01\x02\x03\x04", bytearray(b"\x01\x02\x03\x04"), memoryview(b"\x01\x02\x03\x04")],
 )
-def test_as_memoryview_bytes_like(data: object) -> None:
-    view = as_memoryview(data)  # type: ignore[arg-type]
+def test_as_memoryview_bytes_like(data: bytes | bytearray | memoryview) -> None:
+    view = as_memoryview(data)
     assert view.format == "B"
     assert bytes(view) == b"\x01\x02\x03\x04"
 

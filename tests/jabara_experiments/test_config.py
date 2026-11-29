@@ -136,7 +136,7 @@ def test_the_paper_train_configs_differ_only_in_the_fields_that_are_meant_to() -
 def test_the_paper_compare_configs_differ_only_in_the_paths() -> None:
     meant_to_differ = {"train_result", "out_dir"}
     base = load_cli_config(CompareConfig, stage_config_path("compare", "smollm2_135m_adamw")).model_dump(mode="json")
-    for name in LARGER_MODELS + ["smollm2_135m_muon"]:
+    for name in [*LARGER_MODELS, "smollm2_135m_muon"]:
         other = load_cli_config(CompareConfig, stage_config_path("compare", name)).model_dump(mode="json")
         assert {f for f in base if base[f] != other[f]} == meant_to_differ, name
 

@@ -11,15 +11,18 @@ from __future__ import annotations
 
 import gc
 import hashlib
+import os
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast, overload
 
 import lightning as L
 import torch
-from transformers import Trainer, TrainerCallback, TrainingArguments
+from transformers import Trainer, TrainerCallback, TrainerControl, TrainerState, TrainingArguments
 
+import jabara.hf
+import jabara.lightning
 from jabara.torch import tensor_records
 from jabara.types import as_memoryview
 from jabara_experiments.llm.train import TrainConfig, _batch, _init_model, build_optimizers
@@ -35,7 +38,11 @@ class Optimizers(torch.optim.Optimizer):
         self.optimizers = optimizers
         self.param_groups = [g for o in optimizers.values() for g in o.param_groups]
 
-    def step(self, closure: Callable[[], Any] | None = None) -> Any:
+    @overload
+    def step(self, closure: None = None) -> None: ...
+    @overload
+    def step(self, closure: Callable[[], float]) -> float: ...
+    def step(self, closure: Callable[[], float] | None = None) -> float | None:
         loss = None
         if closure is not None:
             with torch.enable_grad():
@@ -44,7 +51,7 @@ class Optimizers(torch.optim.Optimizer):
             opt.step()
         return loss
 
-    def zero_grad(self, set_to_none: bool = True) -> None:
+    def zero_grad(self, set_to_none: bool = True) -> None:  # noqa: FBT001, FBT002 - torch.optim.Optimizer's signature
         for opt in self.optimizers.values():
             opt.zero_grad(set_to_none=set_to_none)
 
@@ -104,25 +111,25 @@ class BatchLog:
 def archive_reads() -> Iterator[list[Path]]:
     """Every archive the Jabara loaders read while the block runs, in call order: each archive `jabara.hf` restores
     for a `Trainer` and each checkpoint `JabaraCheckpointIO` loads. A load of the original files adds nothing."""
-    import jabara.hf
-    import jabara.lightning
-
     paths: list[Path] = []
-    hf_restore, lightning_load = jabara.hf.decompress_file, jabara.lightning.load_state
+    # Patched where the adapters look them up, as module globals; that is a seam, not an export of either module.
+    hf, lightning = vars(jabara.hf), vars(jabara.lightning)
+    hf_restore: Callable[..., Path] = hf["decompress_file"]
+    lightning_load: Callable[..., object] = lightning["load_state"]
 
-    def restore(path: Any, **kwargs: Any) -> Any:
+    def restore(path: str | os.PathLike[str], **kwargs: object) -> Path:
         paths.append(Path(path))
         return hf_restore(path, **kwargs)
 
-    def load(path: Any, **kwargs: Any) -> Any:
+    def load(path: str | os.PathLike[str], **kwargs: object) -> object:
         paths.append(Path(path))
         return lightning_load(path, **kwargs)
 
-    jabara.hf.decompress_file, jabara.lightning.load_state = restore, load
+    hf["decompress_file"], lightning["load_state"] = restore, load
     try:
         yield paths
     finally:
-        jabara.hf.decompress_file, jabara.lightning.load_state = hf_restore, lightning_load
+        hf["decompress_file"], lightning["load_state"] = hf_restore, lightning_load
 
 
 def free_memory() -> None:
@@ -153,7 +160,7 @@ class PinnedBatches(torch.utils.data.Dataset[dict[str, torch.Tensor]]):
         return {"input_ids": self.rows[i], "labels": self.rows[i]}
 
 
-def cpu_copy(state: Any) -> Any:
+def cpu_copy(state: object) -> object:
     """A copy of a nested state with every tensor copied to the CPU."""
     if isinstance(state, torch.Tensor):
         return state.detach().to("cpu", copy=True)
@@ -171,7 +178,7 @@ class Loaded:
 
     sha256: str | None = None
     tensors: dict[str, str] | None = None
-    optimizer: Any = None
+    optimizer: object = None
 
     def record(self, model: torch.nn.Module, optimizer: torch.optim.Optimizer) -> None:
         self.sha256 = state_sha256(model, optimizer)
@@ -183,8 +190,13 @@ class _OnTrainBegin(TrainerCallback):
     def __init__(self, loaded: Loaded) -> None:
         self.loaded = loaded
 
-    def on_train_begin(self, args: Any, state: Any, control: Any, **kwargs: Any) -> None:
-        self.loaded.record(kwargs["model"], kwargs["optimizer"])
+    def on_train_begin(
+        self, args: TrainingArguments, state: TrainerState, control: TrainerControl, **kwargs: object
+    ) -> None:
+        # The Trainer passes its model and optimizer to every callback event.
+        self.loaded.record(
+            cast("torch.nn.Module", kwargs["model"]), cast("torch.optim.Optimizer", kwargs["optimizer"])
+        )
 
 
 class HFRun:
@@ -233,9 +245,13 @@ class HFRun:
         return [float(h["loss"]) for h in sorted(logged, key=lambda h: h["step"])]
 
     def state_sha256(self) -> str:
+        assert self.trainer.model is not None
+        assert self.trainer.optimizer is not None
         return state_sha256(self.trainer.model, self.trainer.optimizer)
 
     def tensor_sha256(self) -> dict[str, str]:
+        assert self.trainer.model is not None
+        assert self.trainer.optimizer is not None
         return tensor_sha256(self.trainer.model, self.trainer.optimizer)
 
 
@@ -251,10 +267,10 @@ class LightningRun(L.LightningModule):
         self.batches = BatchLog(self.net)
         self.loaded = Loaded()
 
-    def training_step(self, batch: Any, batch_idx: int) -> torch.Tensor:
+    def training_step(self, batch: torch.Tensor, batch_idx: int) -> torch.Tensor:
         # global_step counts the optimizer steps already taken, restored ones included.
         ids = _batch(self.tokens, self.cfg, self.global_step + 1).to(self.device)
-        loss = self.net(input_ids=ids, labels=ids).loss
+        loss: torch.Tensor = self.net(input_ids=ids, labels=ids).loss
         self.loss.append(float(loss.item()))
         return loss
 
@@ -293,4 +309,5 @@ def lightning_trainer(cfg: TrainConfig, steps: int, plugins: list[Any] | None = 
 
 def lightning_batches(steps: int) -> torch.utils.data.DataLoader[int]:
     """Paces the steps only: `LightningRun.training_step` draws its batch from the step number."""
-    return torch.utils.data.DataLoader(list(range(steps)), batch_size=1)
+    # A list is a map-style dataset to the DataLoader: it needs only __getitem__ and __len__.
+    return torch.utils.data.DataLoader(cast("torch.utils.data.Dataset[int]", list(range(steps))), batch_size=1)

@@ -38,6 +38,8 @@ ROLE_PHRASES_JA = {
 }
 # Significant digits of a Fraction turned into a Decimal before it is rounded: far more than any format keeps.
 PRECISION = 80
+# Scientific notation is base 10: a mantissa that rounds up to it carries into the exponent.
+_BASE = 10
 
 Optimizer = Literal["adamw", "muon"]
 Format = Literal["text", "count", "decimal1", "integer", "sci2", "loss", "yesno"]
@@ -127,7 +129,8 @@ def _decimal(x: Fraction | float) -> Decimal:
         return Decimal(x.numerator) / Decimal(x.denominator)
 
 
-def _number(x: Exact) -> Fraction | float:
+def as_number(x: Exact) -> Fraction | float:
+    """`x` as the number it is; `TypeError` for text, yes/no, and a divergence marker."""
     if isinstance(x, bool) or not isinstance(x, (Fraction, int, float)):
         raise TypeError(f"expected a number, got {x!r}")
     return x
@@ -158,7 +161,7 @@ def _sci2(x: Fraction | float) -> str:
     with localcontext() as ctx:
         ctx.prec = PRECISION  # scaleb rounds to the context's precision; this keeps it exact
         mantissa = d.scaleb(-exponent).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
-    if abs(mantissa) >= 10:  # 9.96e-5 rounds to 10.0e-5, which is 1.0e-4
+    if abs(mantissa) >= _BASE:  # 9.96e-5 rounds to 10.0e-5, which is 1.0e-4
         mantissa, exponent = Decimal("1.0") * (1 if mantissa > 0 else -1), exponent + 1
     return f"${mantissa}{{\\times}}10^{{{exponent}}}$"
 
@@ -226,7 +229,7 @@ def format_value(x: Exact, fmt: Format) -> str:
         if x.before is None:
             return f"diverged at step {x.step}"
         return f"diverged at step {x.step}, after differing by at most {_loss(x.before)}"
-    number = _number(x)
+    number = as_number(x)
     if fmt in ("decimal1", "integer"):
         d = _decimal(number)
         if two_significant_digits(number, fmt):

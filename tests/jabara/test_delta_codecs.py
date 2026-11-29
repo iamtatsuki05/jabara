@@ -72,7 +72,8 @@ def test_sub_delta_rejects_16_byte_items() -> None:
 def test_delta_needs_a_ref(codec_id: str) -> None:
     meta = TensorMeta(name="t", dtype="float32", shape=(1,))
     codec = get_codec(codec_id)
-    assert codec.needs_ref and codec.lossless
+    assert codec.needs_ref
+    assert codec.lossless
     with pytest.raises(MissingBaseError):
         codec.encode(memoryview(bytes(4)), meta)
     with pytest.raises(MissingBaseError):

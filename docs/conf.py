@@ -8,7 +8,7 @@ sys.path.insert(0, str(DOCS / "_ext"))
 
 project = "Jabara"
 author = "Tatsuki Okada"
-copyright = "2026, Tatsuki Okada"
+copyright = "2026, Tatsuki Okada"  # noqa: A001 - the setting Sphinx reads
 language = "en"
 
 extensions = [

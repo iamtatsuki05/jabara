@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 import numpy as np
 from pydantic import Field, NonNegativeFloat, PositiveFloat, PositiveInt, model_validator
@@ -25,6 +25,7 @@ from jabara_experiments.common.stage import Stage, run_stage
 
 if TYPE_CHECKING:
     import torch
+    from transformers import PreTrainedModel
 
 logger = logging.getLogger(__name__)
 
@@ -128,15 +129,20 @@ def _batch(tokens: torch.Tensor, cfg: TrainConfig, step: int) -> torch.Tensor:
     return torch.stack([tokens[s : s + cfg.seq_len] for s in starts])
 
 
+# Muon updates the hidden weight matrices; AdamW the rest (embeddings, norms, biases).
+_MATRIX = 2
+
+
 def build_optimizers(model: torch.nn.Module, cfg: TrainConfig) -> dict[str, torch.optim.Optimizer]:
     import torch
 
     params = list(model.parameters())  # a tied output head is the embedding's parameter, listed once
     if cfg.optimizer == "adamw":
         return {"adamw": torch.optim.AdamW(params, lr=cfg.lr, weight_decay=cfg.weight_decay)}
-    embeddings = {id(model.get_input_embeddings().weight), id(model.get_output_embeddings().weight)}
-    hidden = [p for p in params if p.ndim == 2 and id(p) not in embeddings]
-    rest = [p for p in params if p.ndim != 2 or id(p) in embeddings]
+    lm = cast("PreTrainedModel", model)  # _init_model builds a transformers model
+    embeddings = {id(lm.get_input_embeddings().weight), id(lm.get_output_embeddings().weight)}
+    hidden = [p for p in params if p.ndim == _MATRIX and id(p) not in embeddings]
+    rest = [p for p in params if p.ndim != _MATRIX or id(p) in embeddings]
     return {
         "muon": torch.optim.Muon(hidden, lr=cfg.lr, weight_decay=cfg.weight_decay, adjust_lr_fn="match_rms_adamw"),
         "adamw": torch.optim.AdamW(rest, lr=cfg.lr, weight_decay=cfg.weight_decay),
@@ -160,7 +166,8 @@ def _init_model(cfg: TrainConfig) -> torch.nn.Module:
     if unknown:
         raise ValueError(f"random_init: {unknown} are not fields of the config of {cfg.model}")
     config = type(pretrained).from_dict({**fields, **cfg.random_init})
-    return AutoModelForCausalLM.from_config(config, dtype=torch.float32)
+    model: torch.nn.Module = AutoModelForCausalLM.from_config(config, dtype=torch.float32)
+    return model
 
 
 def model_fingerprint(cfg: TrainConfig) -> str:

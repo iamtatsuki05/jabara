@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import ast
+import os
 import re
 import runpy
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 import jabara.container
+from jabara.container import ArchiveInfo
 from jabara.files import SUFFIX
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples" / "extend"
@@ -19,9 +21,9 @@ EXAMPLES = Path(__file__).resolve().parents[2] / "examples" / "extend"
 @pytest.mark.parametrize("name", ["custom_codec", "codec_with_params", "custom_assigner", "custom_schema"])
 def test_example_runs(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
     written: list[Path] = []
-    write_archive = jabara.container.write_archive
+    write_archive: Callable[..., ArchiveInfo] = jabara.container.write_archive
 
-    def recording(path: Any, *args: Any, **kwargs: Any) -> Any:
+    def recording(path: str | os.PathLike[str], *args: object, **kwargs: object) -> ArchiveInfo:
         written.append(Path(path))
         return write_archive(path, *args, **kwargs)
 

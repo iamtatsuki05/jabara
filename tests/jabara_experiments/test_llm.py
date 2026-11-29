@@ -6,20 +6,23 @@ import itertools
 import json
 import math
 import os
+import platform
 import shutil
 import signal
 import subprocess
 import sys
 import time
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 import pytest
 import torch
 
+from jabara.assign import Assigner
 from jabara.bench import BenchEnvironment, BenchReport, candidates_for
 from jabara.bench import compare as bench_compare
 from jabara.files import load_records
@@ -70,9 +73,11 @@ def compare_config(trained: TrainResult, out_dir: Path, zstd: str, repeats: int 
 def test_train_writes_a_complete_result(trained: TrainResult) -> None:
     cfg = trained.config
     assert read_result(cfg.out_dir / "train.json", TrainResult) == trained
-    assert len(trained.loss) == 6 and all(math.isfinite(x) for x in trained.loss)
+    assert len(trained.loss) == 6
+    assert all(math.isfinite(x) for x in trained.loss)
     assert [c.step for c in trained.checkpoints] == [2, 4, 6]
-    assert trained.environment.device == "cpu" and trained.expected_bit_reproducible
+    assert trained.environment.device == "cpu"
+    assert trained.expected_bit_reproducible
     assert len(trained.unsaved_names) == 1
     assert trained.unsaved_names[0] in {"model.embed_tokens.weight", "lm_head.weight"}
     expected = {"adamw": {"adamw"}, "muon": {"muon", "adamw"}}[cfg.optimizer]
@@ -91,7 +96,8 @@ def test_checkpoints_reload_into_the_model_and_optimizers(trained: TrainResult) 
         src = checkpoint_dir(cfg.out_dir, c.step)
         model = AutoModelForCausalLM.from_pretrained(cfg.model, dtype=torch.float32)
         missing, unexpected = load_model(model, src / MODEL_FILE)
-        assert not missing and not unexpected
+        assert not missing
+        assert not unexpected
         saved = load_file(src / MODEL_FILE)
         state = model.state_dict()
         assert all(torch.equal(state[name], tensor) for name, tensor in saved.items())
@@ -123,7 +129,8 @@ def test_train_skips_the_same_run_and_reruns_a_changed_one(
     assert run_train(train_config) == first
     assert result_file.stat().st_mtime_ns == stamp
     changed = run_train(train_config.model_copy(update={"lr": 2e-3}))
-    assert changed.run_key != first.run_key and changed.loss != first.loss
+    assert changed.run_key != first.run_key
+    assert changed.loss != first.loss
     assert read_result(result_file, TrainResult) == changed
     monkeypatch.setattr("jabara_experiments.common.environment.code_fingerprint", lambda: "edited code")
     edited = run_train(train_config.model_copy(update={"lr": 2e-3}))
@@ -153,7 +160,8 @@ def test_a_download_that_fails_the_pinned_hash_never_gets_the_dataset_name(
     cfg = train_config.model_copy(update={"dataset_path": tmp_path / "raw" / "text.txt"})
     with pytest.raises(ValueError, match="SHA-256"):
         run_train(cfg)
-    assert downloads == [cfg.dataset_url] and not list(cfg.dataset_path.parent.iterdir())
+    assert downloads == [cfg.dataset_url]
+    assert not list(cfg.dataset_path.parent.iterdir())
 
 
 def test_compare_rows_are_exact_and_totals_add_up(
@@ -161,7 +169,8 @@ def test_compare_rows_are_exact_and_totals_add_up(
 ) -> None:
     result = run_compare(compare_config(trained, tmp_path, zstd_cli))
     assert read_result(tmp_path / "compare.json", CompareResult) == result
-    assert result.isolation.candidates_per_process == 1 and result.isolation.allocator == isolation.allocator()
+    assert result.isolation.candidates_per_process == 1
+    assert result.isolation.allocator == isolation.allocator()
     # The parameter-only errors exist for vision runs: a language-model comparison has no such key in its JSON.
     assert all(
         "weight_parameters" not in c for c in json.loads((tmp_path / "compare.json").read_text())["checkpoints"]
@@ -218,7 +227,7 @@ def test_bf16_cast_rows_are_lossy_and_carry_the_cast_error(
     from safetensors.torch import load_file
 
     result = run_compare(compare_config(trained, tmp_path, zstd_cli, repeats=1))
-    for c, ckpt in zip(trained.checkpoints, result.checkpoints):
+    for c, ckpt in zip(trained.checkpoints, result.checkpoints, strict=True):
         weights = load_file(checkpoint_dir(trained.config.out_dir, c.step) / MODEL_FILE)
         error = max(float((w.to(torch.bfloat16).float() - w).abs().max()) for w in weights.values())
         assert error > 0
@@ -247,7 +256,7 @@ def test_compare_records_dtypes_and_archive_round_trips(
 ) -> None:
     result = run_compare(compare_config(trained, tmp_path, zstd_cli, repeats=1))
     roles = ["adam_m", "adam_v", "step", "weight"] + (["muon_momentum"] if trained.config.optimizer == "muon" else [])
-    for i, (c, ckpt) in enumerate(zip(trained.checkpoints, result.checkpoints)):
+    for i, (c, ckpt) in enumerate(zip(trained.checkpoints, result.checkpoints, strict=True)):
         assert ckpt.dtypes == {role: ["float32"] for role in sorted(roles)}
         tensors = len(load_records(checkpoint_dir(trained.config.out_dir, c.step)))
         expected: list[tuple[str, int | None]] = [(codec, None) for codec in LOSSLESS]
@@ -275,7 +284,8 @@ def test_an_archive_read_that_raises_counts_as_not_identical(
     (check,) = compare.archive_checks(records, None, None, {"zstd/1": candidates_for(["zstd/1"])["zstd/1"]}, tmp_path)
     assert check.tensors == len(records)
     assert check.identical == len(records) - len(check.errors) > 0
-    assert check.errors and all("broken on purpose" in e for e in check.errors)
+    assert check.errors
+    assert all("broken on purpose" in e for e in check.errors)
 
 
 def _stored_by_candidate(report: BenchReport) -> dict[str, int]:
@@ -297,7 +307,7 @@ def test_compare_numbers_match_a_recomputation_from_the_files(
     expected_bases = [(None, None), (0, None), (1, 0)]
     for i, ckpt in enumerate(result.checkpoints):
         by_name: dict[str, Section] = {s.name: s for s in ckpt.sections}
-        for name, base_index in zip(("delta_prev", "delta_first"), expected_bases[i]):
+        for name, base_index in zip(("delta_prev", "delta_first"), expected_bases[i], strict=True):
             if base_index is None:
                 assert name not in by_name
                 continue
@@ -373,7 +383,8 @@ def test_compare_skips_the_same_run_and_reruns_a_changed_one(
     assert read_result(result_file, CompareResult) == changed
     retrained = run_train(train_config.model_copy(update={"lr": 2e-3}))
     rerun = run_compare(cfg.model_copy(update={"repeats": 2}))
-    assert rerun.run_key != changed.run_key and rerun.train == retrained
+    assert rerun.run_key != changed.run_key
+    assert rerun.train == retrained
 
 
 def test_compare_reruns_with_another_zstd(
@@ -467,7 +478,8 @@ def test_a_failed_compare_replaces_the_result_with_the_failure_file(
     assert not (tmp_path / "compare.json").exists()
     assert read_result(tmp_path / "compare.failed.json", CompareResult).config.repeats == 2
     run_compare(cfg)
-    assert (tmp_path / "compare.json").exists() and not (tmp_path / "compare.failed.json").exists()
+    assert (tmp_path / "compare.json").exists()
+    assert not (tmp_path / "compare.failed.json").exists()
 
 
 def test_the_smoke_configs_run_both_scripts(tiny_model: Path, text_file: Path, zstd_cli: str, tmp_path: Path) -> None:
@@ -511,7 +523,8 @@ def test_the_smoke_configs_run_both_scripts(tiny_model: Path, text_file: Path, z
         str(i) for i in range(arch["num_hidden_layers"])
     }
     result = read_result(tmp_path / "compare" / "compare.json", CompareResult)
-    assert result.config.zstd == zstd_cli and len(result.checkpoints) == trained.config.saves
+    assert result.config.zstd == zstd_cli
+    assert len(result.checkpoints) == trained.config.saves
     assert [s.name for s in result.checkpoints[-1].sections] == ["lossless", "quant8", "delta_prev", "delta_first"]
 
 
@@ -533,10 +546,11 @@ def test_the_environment_records_the_cuda_determinism_switches() -> None:
     before, after = (json.loads(line) for line in out.splitlines()[-2:])
     switches = ["deterministic_algorithms", "cudnn_benchmark", "cublas_workspace_config", "float32_matmul_precision"]
     assert [after[k] for k in switches] == [True, False, ":4096:8", "highest"]
-    assert after["cudnn_deterministic"] is True and before["deterministic_algorithms"] is False
+    assert after["cudnn_deterministic"] is True
+    assert before["deterministic_algorithms"] is False
     cuda = RunEnvironment.model_validate({**after, "device": "cuda"})
     assert expected_bit_reproducible(cuda)
-    for switch, off in [*zip(switches, [False, True, None, "high"]), ("cudnn_deterministic", False)]:
+    for switch, off in [*zip(switches, [False, True, None, "high"], strict=True), ("cudnn_deterministic", False)]:
         assert not expected_bit_reproducible(cuda.model_copy(update={switch: off})), switch
     assert not expected_bit_reproducible(cuda.model_copy(update={"device": "mps"}))
 
@@ -590,7 +604,8 @@ def test_a_copy_inside_another_repository_is_refused_at_start(tmp_path: Path) ->
     done = _start_run_in(outer / "copy")
     assert done.returncode != 0
     assert "working tree of the git repository whose commit is recorded" in done.stderr
-    assert str((outer / "copy").resolve()) in done.stderr and str(outer.resolve()) in done.stderr
+    assert str((outer / "copy").resolve()) in done.stderr
+    assert str(outer.resolve()) in done.stderr
 
 
 def test_a_copy_that_its_own_repository_does_not_track_is_refused_at_start(tmp_path: Path) -> None:
@@ -625,14 +640,16 @@ class Spawned:
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.calls: list[tuple[str, dict[str, str]]] = []
-        real = subprocess.run
+        real: Callable[..., object] = subprocess.run
 
         def run(*args: object, **kwargs: object) -> object:
             if args and args[0] == isolation.CHILD:  # subprocess.run is shared by every caller
-                self.calls.append((json.loads(str(kwargs["input"]))["candidate"], dict(kwargs["env"])))  # type: ignore[call-overload]
-            return real(*args, **kwargs)  # type: ignore[call-overload]
+                env = kwargs["env"]
+                assert isinstance(env, dict)
+                self.calls.append((json.loads(str(kwargs["input"]))["candidate"], dict(env)))
+            return real(*args, **kwargs)
 
-        monkeypatch.setattr(isolation.subprocess, "run", run)
+        monkeypatch.setattr(subprocess, "run", run)
 
 
 @pytest.mark.parametrize("section", ["lossless", "quant8", "delta_prev"])
@@ -671,11 +688,12 @@ def two_roles() -> list[TensorRecord]:
     ]
 
 
-def doctor(monkeypatch: pytest.MonkeyPatch, change: Callable[[int, Any], None]) -> None:
+def doctor(monkeypatch: pytest.MonkeyPatch, change: Callable[[int, dict[str, Any]], None]) -> None:
     """Pass what the `i`-th isolated process prints, as JSON, through `change(i, data)` before the parent reads it."""
-    real, count = subprocess.run, itertools.count()
+    real: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
+    count = itertools.count()
 
-    def run(*args: Any, **kwargs: Any) -> Any:
+    def run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
         done = real(*args, **kwargs)
         if args and args[0] == isolation.CHILD and done.returncode == 0:
             data = json.loads(done.stdout)
@@ -683,36 +701,38 @@ def doctor(monkeypatch: pytest.MonkeyPatch, change: Callable[[int, Any], None]) 
             done.stdout = json.dumps(data)
         return done
 
-    monkeypatch.setattr(isolation.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
 
 
-def _report(data: Any) -> Any:
-    return data.get("report", data)
+def _report(data: dict[str, Any]) -> dict[str, Any]:
+    report: dict[str, Any] = data.get("report", data)
+    return report
 
 
-def _rows(data: Any) -> list[Any]:
+def _rows(data: dict[str, Any]) -> list[Any]:
     rows: list[Any] = _report(data)["rows"]
     return rows
 
 
-def _env(data: Any) -> Any:
-    return _report(data)["environment"]
+def _env(data: dict[str, Any]) -> dict[str, Any]:
+    env: dict[str, Any] = _report(data)["environment"]
+    return env
 
 
-def _in(process: int, change: Callable[[Any], object]) -> Callable[[int, Any], None]:
-    def apply(i: int, data: Any) -> None:
+def _in(process: int, change: Callable[[dict[str, Any]], object]) -> Callable[[int, dict[str, Any]], None]:
+    def apply(i: int, data: dict[str, Any]) -> None:
         if i == process:
             change(data)
 
     return apply
 
 
-def _two_passes(data: Any) -> None:
+def _two_passes(data: dict[str, Any]) -> None:
     row = _rows(data)[0]
     row["encode_seconds_all"] *= 2
 
 
-DOCTORED: dict[str, tuple[Callable[[int, Any], None], str]] = {
+DOCTORED: dict[str, tuple[Callable[[int, dict[str, Any]], None], str]] = {
     "another candidate measured": (
         _in(0, lambda d: [r.update(candidate="zipnn/1") for r in _rows(d)]),
         (
@@ -801,7 +821,7 @@ def test_merge_takes_one_timed_pass_per_round_of_every_candidate() -> None:
     records = two_roles()
     report = bench_compare(records, candidates_for(["zstd/1"]), threads=1)
 
-    def measured(k: int, report: BenchReport = report) -> Any:
+    def measured(k: int, report: BenchReport = report) -> isolation._Measured:
         job = isolation._Measurement(records=Path("r"), base=None, candidate="zstd/1", threads=1, round=k)
         return isolation._Measured(job=job, candidates=["zstd/1"], allocator=isolation.allocator(), report=report)
 
@@ -814,7 +834,9 @@ def test_merge_takes_one_timed_pass_per_round_of_every_candidate() -> None:
         merge([measured(0)], ["zstd/1"], repeats=2)
 
 
-def measure_alone(job: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> Any:
+def measure_alone(
+    job: isolation._Measurement, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> isolation._Measured:
     """Run the body of an isolated process on `job` in this process, and return what it prints."""
     monkeypatch.setattr(sys, "stdin", io.StringIO(job.model_dump_json()))
     isolation._measure_alone()
@@ -825,9 +847,9 @@ def test_a_process_runs_its_one_candidate_and_records_it(
     builtin_codecs: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     calls: list[list[str]] = []
-    real = isolation.compare
+    real: Callable[..., BenchReport] = bench_compare
 
-    def spy(tensors: Any, candidates: Any, **kwargs: Any) -> BenchReport:
+    def spy(tensors: Sequence[TensorRecord], candidates: Mapping[str, Assigner], **kwargs: object) -> BenchReport:
         calls.append(list(candidates))
         return real(tensors, candidates, **kwargs)
 
@@ -871,13 +893,17 @@ def test_reading_the_tensors_stays_out_of_the_timed_passes(
     ],
 )
 def test_the_allocator_is_named_as_the_process_reports_it(
-    monkeypatch: pytest.MonkeyPatch, system: str, libc: Any, mac: Any, expected: tuple[str, str]
+    monkeypatch: pytest.MonkeyPatch,
+    system: str,
+    libc: tuple[str, str],
+    mac: tuple[str, tuple[str, str, str], str],
+    expected: tuple[str, str],
 ) -> None:
     """glibc with its version on Linux, the macOS system allocator with the macOS version, and nothing claimed
     elsewhere: platform.libc_ver() reports no C library on macOS."""
-    monkeypatch.setattr(isolation.sys, "platform", system)
-    monkeypatch.setattr(isolation.platform, "libc_ver", lambda: libc)
-    monkeypatch.setattr(isolation.platform, "mac_ver", lambda: mac)
+    monkeypatch.setattr(sys, "platform", system)
+    monkeypatch.setattr(platform, "libc_ver", lambda: libc)
+    monkeypatch.setattr(platform, "mac_ver", lambda: mac)
     assert (isolation.allocator().libc, isolation.allocator().version) == expected
 
 
@@ -911,7 +937,7 @@ def test_a_library_in_ld_so_preload_is_refused_before_any_process_starts(
     records = write_records(tmp_path / "records", two_roles())
     with pytest.raises(RuntimeError, match=r"ld\.so\.preload lists /usr/lib/x86_64-linux-gnu/libjemalloc\.so\.2"):
         compare_isolated(records, None, ["zstd/1"], threads=2, repeats=1)
-    with pytest.raises(RuntimeError, match="ld.so.preload"):
+    with pytest.raises(RuntimeError, match=r"ld\.so\.preload"):
         isolation.isolation()
     assert spawned.calls == []
 
@@ -921,11 +947,11 @@ def test_this_process_holds_no_tensor_while_a_process_measures(
 ) -> None:
     """The isolated processes read their own copy of the checkpoint and the base, so this process keeps neither in
     memory while one runs: every array it read from the checkpoint, the base, or the records file is freed by then."""
-    arrays: list[weakref.ref[np.ndarray]] = []
+    arrays: list[weakref.ref[npt.NDArray[Any]]] = []
     called: list[str] = []
 
     def tracked(read: Callable[..., list[TensorRecord]]) -> Callable[..., list[TensorRecord]]:
-        def run(*args: Any) -> list[TensorRecord]:
+        def run(*args: object) -> list[TensorRecord]:
             called.append(read.__name__)
             records = read(*args)
             arrays.extend(weakref.ref(r.data) for r in records if isinstance(r.data, np.ndarray))
@@ -934,11 +960,11 @@ def test_this_process_holds_no_tensor_while_a_process_measures(
         return run
 
     monkeypatch.setattr(compare, "checkpoint_records", tracked(compare.checkpoint_records))
-    monkeypatch.setattr(compare, "read_records", tracked(compare.read_records))
+    monkeypatch.setattr(compare, "read_records", tracked(isolation.read_records))
     held: list[int] = []
     real = isolation._run_child
 
-    def run_child(job: Any, where: str) -> str:
+    def run_child(job: isolation._Measurement, where: str) -> str:
         gc.collect()
         held.append(sum(a() is not None for a in arrays))
         return real(job, where)
@@ -949,7 +975,9 @@ def test_this_process_holds_no_tensor_while_a_process_measures(
     assert [s.name for s in ckpt.sections] == ["lossless", "quant8", "delta_prev", "delta_first"]
     # Each patch must see calls: a patch on a name `compare_checkpoint` no longer reads would track nothing.
     assert {"checkpoint_records", "read_records"} <= set(called)
-    assert arrays and held and set(held) == {0}
+    assert arrays
+    assert held
+    assert set(held) == {0}
 
 
 HANG = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(600)"
@@ -978,7 +1006,9 @@ def test_a_process_gets_only_the_variables_it_needs(
     spawned = Spawned(monkeypatch)
     compare_isolated(write_records(tmp_path / "records", two_roles()), None, ["zstd/1"], threads=2, repeats=1)
     ((_, env),) = spawned.calls
-    assert env["OMP_NUM_THREADS"] == "3" and env["PATH"] == os.environ["PATH"] and env["PYTHONUTF8"] == "1"
+    assert env["OMP_NUM_THREADS"] == "3"
+    assert env["PATH"] == os.environ["PATH"]
+    assert env["PYTHONUTF8"] == "1"
     allowed = {"PATH", "TMPDIR", "PYTHONPATH", "LD_LIBRARY_PATH", "PYTHONUTF8"}
     assert {k for k in env if not k.startswith(isolation.THREAD_VARIABLES)} <= allowed
 

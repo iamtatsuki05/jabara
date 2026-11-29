@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import hashlib
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
 import numpy as np
+import numpy.typing as npt
 import pytest
 
 from jabara.assign import CodecChoice
@@ -32,7 +34,7 @@ class _Identity(Codec):
             return bytes(payload)
         if self.kind == "bytearray":
             return bytearray(payload)
-        out = np.frombuffer(bytes(payload), dtype=np.uint8).copy()
+        out: npt.NDArray[np.uint8] = np.frombuffer(bytes(payload), dtype=np.uint8).copy()
         return out.data
 
 
@@ -107,7 +109,7 @@ def test_archives_are_the_same_bytes_for_every_thread_count(tmp_path: Path, code
 
 
 def _perturb(rec: TensorRecord) -> bytes:
-    arr = np.frombuffer(bytes(rec.data), dtype=np.uint8).copy()
+    arr: npt.NDArray[np.uint8] = np.frombuffer(bytes(rec.data), dtype=np.uint8).copy()
     arr[::7] ^= 0x35
     return arr.tobytes()
 
@@ -131,7 +133,8 @@ def test_linear_quantizer_decode_writes_the_chunk_once(dtype: str) -> None:
     payload = codec.encode(memoryview(bytes(rec.data)), rec.meta)
     n = len(rec.data)
     out, peak = traced_peak(lambda: codec.decode(memoryview(payload), rec.meta, n))
-    assert isinstance(out, memoryview) and len(out) == n
+    assert isinstance(out, memoryview)
+    assert len(out) == n
     assert peak <= n + n // rec.meta.itemsize + (128 << 10), (peak, n)
 
 
@@ -198,7 +201,7 @@ class _Shaped(Codec):
     ) -> bytes | bytearray | memoryview:
         if self.shape == "good":
             return bytes(payload)
-        return _shaped(self.shape, payload)  # type: ignore[return-value]
+        return _shaped(self.shape, payload)  # type: ignore[return-value]  # the results decode must refuse
 
 
 @register_codec
@@ -293,6 +296,6 @@ def test_the_result_check_copies_nothing() -> None:
     codec = get_codec("zstd/1")
     n = 8 << 20
     for out in (bytes(n), bytearray(n), np.empty(n, dtype=np.uint8).data):
-        checked, peak = traced_peak(lambda out=out: _checked_result(codec, out, "t"))  # type: ignore[misc]
+        checked, peak = traced_peak(partial(_checked_result, codec, out, "t"))
         assert checked is out
         assert peak < n // 64, peak

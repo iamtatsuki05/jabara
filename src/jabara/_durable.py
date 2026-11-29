@@ -37,11 +37,12 @@ def replace(tmp: str | os.PathLike[str], final: str | os.PathLike[str]) -> None:
     platform can sync a directory (POSIX). Callers delete the source a file was made from right after this.
     On macOS, `fsync` reaches the drive but not past its write cache, which takes `F_FULLFSYNC`; that is not done.
     """
-    with open(tmp, "r+b") as f:
+    with Path(tmp).open("r+b") as f:
         os.fsync(f.fileno())
-    os.replace(tmp, final)
+    # Python 3.10's Path.replace calls the os.replace pathlib bound at import, which a patched os.replace never sees.
+    os.replace(tmp, final)  # noqa: PTH105 - see above
     if os.name == "posix":
-        fd = os.open(os.path.dirname(os.path.abspath(final)), os.O_RDONLY)
+        fd = os.open(Path(os.path.abspath(final)).parent, os.O_RDONLY)
         try:
             os.fsync(fd)
         finally:

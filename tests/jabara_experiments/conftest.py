@@ -5,6 +5,7 @@ import io
 import os
 import shutil
 import tarfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -62,7 +63,7 @@ def train_config(tiny_model: Path, text_file: Path, tmp_path: Path) -> TrainConf
     return make_train_config(tiny_model, text_file, tmp_path / "train")
 
 
-def make_train_config(model: Path, text: Path, out_dir: Path, **overrides: Any) -> TrainConfig:
+def make_train_config(model: Path, text: Path, out_dir: Path, **overrides: object) -> TrainConfig:
     fields: dict[str, Any] = {
         "model": str(model),
         "revision": None,
@@ -129,13 +130,15 @@ class Restores:
         import jabara.lightning
 
         self.paths: list[Path] = []
-        hf_restore, lightning_load = jabara.hf.decompress_file, jabara.lightning.load_state
+        # Read where the adapters look them up, as module globals, which monkeypatch then replaces.
+        hf_restore: Callable[..., Path] = vars(jabara.hf)["decompress_file"]
+        lightning_load: Callable[..., object] = vars(jabara.lightning)["load_state"]
 
-        def restore(path: Path, **kwargs: Any) -> Path:
+        def restore(path: Path, **kwargs: object) -> Path:
             self.paths.append(Path(path))
             return hf_restore(path, **kwargs)
 
-        def load(path: Any, **kwargs: Any) -> object:
+        def load(path: str | os.PathLike[str], **kwargs: object) -> object:
             self.paths.append(Path(path))
             return lightning_load(path, **kwargs)
 

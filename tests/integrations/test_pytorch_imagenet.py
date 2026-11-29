@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 import torch
@@ -55,14 +56,14 @@ def roles(path: Path) -> dict[str, str]:
 def test_a_jabara_run_matches_the_plain_run(tmp_path: Path) -> None:
     plain, packed = tmp_path / "plain", tmp_path / "jabara"
     processes = [run(plain, "--epochs", "2"), run(packed, "--epochs", "2", "--jabara")]
-    for process, out in zip(processes, (plain, packed)):
+    for process, out in zip(processes, (plain, packed), strict=True):
         wait(process, out)
 
     assert sorted(p.name for p in plain.iterdir()) == sorted(PLAIN)
     # The Jabara run leaves archives only: no checkpoint.pth.tar or model_best.pth.tar.
     assert sorted(p.name for p in packed.iterdir()) == sorted(PACKED)
 
-    for before, after in zip(PLAIN, PACKED):
+    for before, after in zip(PLAIN, PACKED, strict=True):
         expected, got = read(plain / before), read(packed / after)
         assert same(got, expected)
     checkpoint = read(packed / PACKED[0])
@@ -92,7 +93,7 @@ def test_a_run_resumed_from_a_jabara_checkpoint_matches_one_resumed_from_a_plain
         run(first["plain"], "--epochs", "2", arch=arch),
         run(first["jabara"], "--epochs", "2", "--jabara", arch=arch),
     ]
-    for process, out in zip(processes, first.values()):
+    for process, out in zip(processes, first.values(), strict=True):
         wait(process, out)
 
     # Resume from a directory that holds only the checkpoint, so a resume that reads model_best.pth.tar(.jbr), which
@@ -108,16 +109,16 @@ def test_a_run_resumed_from_a_jabara_checkpoint_matches_one_resumed_from_a_plain
         run(second["plain"], "--epochs", "3", "--resume", str(resume["plain"]), arch=arch),
         run(second["jabara"], "--epochs", "3", "--resume", str(resume["jabara"]), "--jabara", arch=arch),
     ]
-    logs = [wait(process, out) for process, out in zip(processes, second.values())]
+    logs = [wait(process, out) for process, out in zip(processes, second.values(), strict=True)]
     assert all("(epoch 2)" in log and "Epoch: [2]" in log and "Epoch: [1]" not in log for log in logs)
 
     # model_best is written only when validation accuracy beats the best one loaded from the checkpoint.
-    assert {p.name for p in second["jabara"].iterdir()} <= set(PACKED) and PACKED[0] in {
-        p.name for p in second["jabara"].iterdir()
-    }
+    assert {p.name for p in second["jabara"].iterdir()} <= set(PACKED)
+    assert PACKED[0] in {p.name for p in second["jabara"].iterdir()}
     checkpoint = read(second["jabara"] / PACKED[0])
     assert same(checkpoint, read(second["plain"] / PLAIN[0]))
-    assert isinstance(checkpoint, dict) and checkpoint["epoch"] == 3
+    assert isinstance(checkpoint, dict)
+    assert checkpoint["epoch"] == 3
     # Not asserted: that these equal a run that never stopped. main.py keeps the random state out of the checkpoint, so
     # a resumed run reshuffles epoch 2 with the shuffle epoch 1 used; that holds for the plain run just the same.
 
@@ -140,10 +141,10 @@ def test_distributed_training_is_refused_before_it_trains(tmp_path: Path, option
 def test_a_data_parallel_state_dict_round_trips(tmp_path: Path) -> None:
     # DataParallel and DistributedDataParallel put "module." in front of every key of the model's state_dict.
     wrapped = nn.DataParallel(nn.Sequential(nn.Linear(4, 4), nn.BatchNorm1d(4)))
-    state = {"epoch": 1, "state_dict": wrapped.state_dict()}
+    state: dict[str, Any] = {"epoch": 1, "state_dict": wrapped.state_dict()}
     assert all(key.startswith("module.") for key in state["state_dict"])
     save_state(state, tmp_path / "c.jbr")
-    restored = load_state(tmp_path / "c.jbr")
+    restored: Any = load_state(tmp_path / "c.jbr")
     assert isinstance(restored, dict)
     assert same(restored, state)
     fresh = nn.DataParallel(nn.Sequential(nn.Linear(4, 4), nn.BatchNorm1d(4)))

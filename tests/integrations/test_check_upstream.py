@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import email.message
 import hashlib
 import http.client
 import io
 import json
 import subprocess
 import sys
+import time
 import traceback
 import urllib.error
 import urllib.request
@@ -144,15 +144,15 @@ def test_a_fence_inside_a_nested_f_string_fails(tmp_path: Path) -> None:
 
 # The fetch layer, with the HTTP layer replaced: no network.
 sys.path.insert(0, str(INTEGRATIONS))
-import check_upstream as cu
+import check_upstream as cu  # noqa: E402 - importable once INTEGRATIONS is on sys.path
 
 
 def http_error(code: int, headers: dict[str, str] | None = None, body: bytes = b"") -> urllib.error.HTTPError:
-    return urllib.error.HTTPError("https://api.github.com/x", code, "x", Message_from(headers or {}), io.BytesIO(body))
+    return urllib.error.HTTPError("https://api.github.com/x", code, "x", message_from(headers or {}), io.BytesIO(body))
 
 
-def Message_from(headers: dict[str, str]) -> email.message.Message:
-    message = email.message.Message()
+def message_from(headers: dict[str, str]) -> http.client.HTTPMessage:
+    message = http.client.HTTPMessage()
     for key, value in headers.items():
         message[key] = value
     return message
@@ -190,7 +190,7 @@ def test_a_redirect_to_another_host_drops_the_token() -> None:
     handler = cu._KeepTokenOnGitHub()
     request = urllib.request.Request("https://api.github.com/x", headers={"Authorization": "Bearer t0k"})
     for target, kept in [("https://raw.githubusercontent.com/y", True), ("https://objects.example.com/y", False)]:
-        new = handler.redirect_request(request, io.BytesIO(), 302, "Found", Message_from({}), target)
+        new = handler.redirect_request(request, io.BytesIO(), 302, "Found", message_from({}), target)
         assert new is not None
         assert (new.get_header("Authorization") == "Bearer t0k") is kept
 
@@ -221,7 +221,7 @@ def run_main_full(
         return effect if "raw." in request.full_url else api
 
     monkeypatch.setattr(cu, "_open", fake)
-    monkeypatch.setattr(cu.time, "sleep", lambda _: None)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
     out, err = io.StringIO(), io.StringIO()
     monkeypatch.setattr(sys, "stdout", out)
     monkeypatch.setattr(sys, "stderr", err)
@@ -493,7 +493,7 @@ SENTINEL = "ghp_LEAKCHECK_8d41c0aa77e2"
 def redirected_to_another_host(request: urllib.request.Request) -> bytes:
     assert request.get_header("Authorization") == f"Bearer {SENTINEL}"  # the redirect starts with the token set
     new = cu._KeepTokenOnGitHub().redirect_request(
-        request, io.BytesIO(), 302, "Found", Message_from({}), "https://objects.example.com/y"
+        request, io.BytesIO(), 302, "Found", message_from({}), "https://objects.example.com/y"
     )
     assert new is not None
     assert not any(SENTINEL in value for _, value in new.header_items())

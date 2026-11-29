@@ -99,14 +99,98 @@ packages = ["src/jabara"]
 line-length = 119
 
 [tool.ruff.lint]
-extend-select = ["I"]
+select = [
+    "E", "W", "F", "I", "N", "A", "B", "C4", "UP", "SIM", "RUF", "ANN", "PL", "PTH", "RET", "PIE", "PERF", "ARG",
+    "ERA", "T20", "TC", "FBT", "BLE", "ISC", "PT", "RSE", "SLF", "TID", "FURB", "PGH", "DTZ", "PYI", "TRY", "G",
+    "LOG", "NPY", "FLY", "EXE", "ICN", "YTT", "ASYNC", "INT", "FA",
+]
+ignore = [
+    # The formatter sets line length; it leaves long strings and URLs whole.
+    "E501",
+    # Size heuristics. Meeting them means splitting functions or changing signatures that DESIGN.md fixes.
+    "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR0917",
+    # Every unused method argument here is a parameter of an interface the method implements (Codec, StateSchema,
+    # CheckpointIO, TrainerCallback, LightningModule hooks, torch module hooks, argparse.Action). Ruff exempts those only under @override, which Python 3.10
+    # takes from typing-extensions at run time, a dependency the core does not declare (DESIGN.md, "Layers").
+    "ARG002",
+    # pydantic models and Tap parsers read annotations at run time, and first-party imports have side effects (a
+    # codec module registers its codec), so these imports stay where they are. TC004 and the rest stay on.
+    "TC001", "TC002", "TC003",
+    # Each message is written at its raise site, and tests and docs quote it.
+    "TRY003",
+    # The try guards one item: the loop names the item that failed, or goes on past it. Hoisting the try out of the
+    # loop would change which items run.
+    "PERF203",
+    # os.path.abspath only respells a path; Path.resolve follows symlinks and Path.absolute keeps "..", so neither
+    # names the same file in every case.
+    "PTH100",
+    # os.path.exists, isdir and isfile answer False for any OSError; Path.exists and its kin raise PermissionError
+    # and ENAMETOOLONG, so replacing them would turn a skipped branch into an error.
+    "PTH110", "PTH112", "PTH113",
+    # ReportRefused and UpstreamGone name what happened; renaming them is out of scope, and docs and tests use them.
+    "N818",
+]
+# The Japanese report text uses full-width parentheses, as Japanese prose does.
+allowed-confusables = ["（", "）"]
 
-# Integration scripts are upstream files plus fenced Jabara blocks (scripts/integrations/README.md): no rule may
-# force an edit outside a block, and the formatter must not touch them.
 [tool.ruff.lint.per-file-ignores]
-"scripts/integrations/transformers/run_clm.py" = ["I001", "RUF015"]
-"scripts/integrations/pytorch_imagenet/main.py" = ["I001", "PLR0402", "UP004", "UP031", "UP032"]
-"scripts/integrations/pytorch_lightning/imagenet.py" = ["I001", "PLR0402", "UP045"]
+# Integration scripts are upstream files plus fenced Jabara blocks (scripts/integrations/README.md): no rule may
+# force an edit outside a block, so only the pycodestyle (E) and Pyflakes (F) rules apply to them; I001 stays off.
+# Every other family selected above is listed here, so a family added to `select` is added here too.
+"scripts/integrations/{transformers/run_clm,pytorch_imagenet/main,pytorch_lightning/imagenet}.py" = [
+    "I001", "W", "N", "A", "B", "C4", "UP", "SIM", "RUF", "ANN", "PL", "PTH", "RET", "PIE", "PERF", "ARG", "ERA", "T20",
+    "TC", "FBT", "BLE", "ISC", "PT", "RSE", "SLF", "TID", "FURB", "PGH", "DTZ", "PYI", "TRY", "G", "LOG", "NPY", "FLY",
+    "EXE", "ICN", "YTT", "ASYNC", "INT", "FA",
+]
+"tests/jabara/test_archive_bytes.py" = [
+    # Kept byte for byte as main wrote it: its passing shows that the archives did not change.
+    "C420",
+]
+"tests/**" = [
+    # Expected values are written where they are checked.
+    "PLR2004",
+    # Tests reach the private helpers of the unit under test.
+    "SLF001",
+    # Fixtures requested for their side effect, and fakes and lambdas that must match the signature they replace.
+    "ARG001", "ARG005",
+    # Parametrized test arguments, and fakes that mirror the signature they replace (Path.unlink(missing_ok)).
+    "FBT001", "FBT002",
+    # A test imports a framework or a helper inside the test that needs it, so collecting the suite stays light.
+    "PLC0415",
+]
+# The pages include these files as they are, and a reader's own factory hands **kwargs to TrainingArguments untyped.
+"docs/_snippets/tiny_trainer.py" = ["ANN401"]
+# Modules that exist to drive a framework import it at module level; nothing in the core imports them.
+"src/jabara/lightning.py" = ["TID253"]
+"src/jabara_experiments/llm/frameworks.py" = ["TID253"]
+# Tests, the pages' snippets and the scripts import the frameworks they run.
+"{tests,docs,scripts,web/scripts}/**" = ["TID253"]
+# Command-line entry points: printing is their output.
+"src/jabara/cli.py" = ["T201"]
+"scripts/integrations/check_upstream.py" = ["T201"]
+"web/scripts/*.py" = ["T201"]
+"docs/_ext/jabara_reference.py" = ["T201"]
+"tests/jabara_experiments/smoke_diff.py" = ["T201"]
+"tests/integrations/run_lightning_hparams.py" = ["T201"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+# Imported inside the function that needs them (TID253), never at module level: the core never imports torch, and
+# importing an adapter or a stage costs nothing until it runs (DESIGN.md, "Layers"). PLC0415 accepts these lazy imports.
+banned-module-level-imports = [
+    "torch",
+    "transformers",
+    "lightning",
+    "torchvision",
+    "safetensors",
+    "zipnn",
+    "tokenizers",
+    "jabara.lightning",
+    "jabara_experiments.llm.frameworks",
+]
+
+[tool.ruff.lint.pep8-naming]
+# `import lightning as L` is the alias Lightning's documentation uses.
+extend-ignore-names = ["L"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["jabara", "jabara_experiments"]
@@ -127,18 +211,24 @@ exclude = [
     '^scripts/integrations/pytorch_imagenet/main\.py$',
     '^scripts/integrations/pytorch_lightning/imagenet\.py$',
 ]
-disallow_untyped_defs = true
-warn_unused_ignores = true
-warn_redundant_casts = true
-no_implicit_optional = true
-check_untyped_defs = true
+strict = true
+# torch, transformers and lightning ship their own types and are checked against them. Calls into the functions
+# of torch and transformers that carry no annotations (Tensor.backward, from_config) are allowed; nothing else is.
+untyped_calls_exclude = ["torch", "transformers"]
 
 [[tool.mypy.overrides]]
 module = ["fire", "zipnn"]
 ignore_missing_imports = true
 
+# web/public/demo/presets/presets.json records this script's SHA-256, so any edit means new presets; its one finding
+# under strict is a torch module call that returns Any (nn.Module.__call__).
 [[tool.mypy.overrides]]
-module = ["zstandard.*", "torch.*", "transformers.*", "lightning.*", "fsspec.*", "safetensors.*", "torchvision.*"]
+module = ["make_demo_presets"]
+warn_return_any = false
+
+# Installed, but without a py.typed marker or stubs.
+[[tool.mypy.overrides]]
+module = ["fsspec.*", "torchvision.*"]
 ignore_missing_imports = true
 follow_imports = "skip"
 

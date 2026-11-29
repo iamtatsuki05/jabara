@@ -84,7 +84,7 @@ def blob_id(path: Path) -> str:
 
 def first_difference(japanese_items: list[str], english_items: list[str]) -> str:
     """The first position where two lists differ, both sides labelled, for a failure message."""
-    for i, (ja, en) in enumerate(zip(japanese_items, english_items)):
+    for i, (ja, en) in enumerate(zip(japanese_items, english_items, strict=False)):
         if ja != en:
             diff = difflib.unified_diff(en.splitlines(), ja.splitlines(), "English", "Japanese", lineterm="")
             return f"item {i + 1} differs:\n" + "\n".join(diff)
@@ -137,7 +137,8 @@ def test_page_set_is_the_english_one() -> None:
     assert not missing, f"English pages with no Japanese page and not in NOT_YET_TRANSLATED: {missing}"
     assert not extra, f"Japanese pages with no English page: {extra}"
     # An entry that no longer names a missing page would hide a page that was translated.
-    assert NOT_YET_TRANSLATED <= set(page_ids()) and not NOT_YET_TRANSLATED & ja, sorted(NOT_YET_TRANSLATED & ja)
+    assert set(page_ids()) >= NOT_YET_TRANSLATED, sorted(NOT_YET_TRANSLATED - set(page_ids()))
+    assert not NOT_YET_TRANSLATED & ja, sorted(NOT_YET_TRANSLATED & ja)
 
 
 def test_toctrees_have_the_same_structure() -> None:

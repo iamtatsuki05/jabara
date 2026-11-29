@@ -182,7 +182,8 @@ def test_zipnn_first_import_from_two_threads_imports_once_and_keeps_user_filters
             t.start()
         for t in threads:
             t.join()
-        assert not errors and warnings.filters == before
+        assert not errors
+        assert warnings.filters == before
 
 
 ZIPNN = UniformAssigner(CodecChoice(codec_id="zipnn/1"))
@@ -208,10 +209,10 @@ def test_zipnn_codes_with_the_threads_the_caller_asked_for(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, threads: int
 ) -> None:
     zipnn = pytest.importorskip("zipnn")
-    built: list[int] = []
+    built: list[object] = []
     real = zipnn.ZipNN
 
-    def spy(**kwargs: Any) -> Any:
+    def spy(**kwargs: object) -> object:
         built.append(kwargs["threads"])
         return real(**kwargs)
 
@@ -222,7 +223,8 @@ def test_zipnn_codes_with_the_threads_the_caller_asked_for(
         ar.read("w", threads=threads)
         ar.verify(threads=threads)
     compare(recs, {"z": ZIPNN}, threads=threads)
-    assert len(built) > 3 * 13 and set(built) == {threads}
+    assert len(built) > 3 * 13
+    assert set(built) == {threads}
 
 
 def test_zipnn_with_threads_is_a_copy_of_the_same_class() -> None:
@@ -231,7 +233,8 @@ def test_zipnn_with_threads_is_a_copy_of_the_same_class() -> None:
 
     codec = Sub()
     threaded = codec.with_threads(4)
-    assert type(threaded) is Sub and threaded.params == codec.params
+    assert type(threaded) is Sub
+    assert threaded.params == codec.params
     assert (codec.threads, threaded.threads) == (1, 4)
 
 
@@ -242,7 +245,10 @@ def test_zipnn_bench_rows_agree_across_thread_counts() -> None:
     assert (one.environment.threads, four.environment.threads) == (1, 4)
     for report in (one, four):
         (row,) = report.rows
-        assert row.lossless and row.bit_exact and row.max_abs_err == 0.0 and row.decode_error is None
+        assert row.lossless
+        assert row.bit_exact
+        assert row.max_abs_err == 0.0
+        assert row.decode_error is None
         assert len(row.encode_seconds_all) == len(row.decode_seconds_all or []) == 2
     assert one.rows[0].stored_bytes == four.rows[0].stored_bytes
 

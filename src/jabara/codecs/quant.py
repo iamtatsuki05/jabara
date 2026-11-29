@@ -44,7 +44,7 @@ def _narrow(values: Array, dtype: str) -> bytes:
     bits = wide.view("<u4")
     bits = np.where(np.abs(wide.astype(np.float64)) > np.abs(values), bits - np.uint32(1), bits)
     bits = bits | (bits.view("<f4").astype(np.float64) != values).astype(np.uint32)
-    rounded = (bits + np.uint32(0x7FFF) + ((bits >> 16) & np.uint32(1))) >> 16
+    rounded: Array = (bits + np.uint32(0x7FFF) + ((bits >> 16) & np.uint32(1))) >> 16
     return rounded.astype("<u2").tobytes()
 
 
@@ -200,4 +200,5 @@ class Quant8LogCodec(_Quant8):
         (size,) = struct.unpack("<H", payload[:2])
         plane = np.frombuffer(payload[2 + size : 2 + size + (count + 7) // 8], dtype=np.uint8)
         negative = np.unpackbits(plane, count=count).astype(bits.dtype)
-        return (bits | (negative << (8 * meta.itemsize - 1))).view(np.uint8).data
+        out: Array = (bits | (negative << (8 * meta.itemsize - 1))).view(np.uint8)
+        return out.data

@@ -29,6 +29,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from importlib.metadata import version
+from pathlib import Path
 from typing import Literal, NamedTuple, TypeVar
 
 from pydantic import BaseModel, JsonValue, model_validator
@@ -230,7 +231,7 @@ def _jobs(records: list[TensorRecord], assigner: Assigner, base: Mapping[str, Te
         other = base.get(meta.name) if base is not None else None
         matches = other is not None and is_reference(other.meta, meta)
         choice = assigner.choose(meta)
-        _, codec = _resolve(meta, choice, matches)
+        _, codec = _resolve(meta, choice, has_base=matches)
         ref = as_memoryview(other.data) if codec.needs_ref and other is not None else None
         fell_back = get_codec(choice.codec_id, choice.params).needs_ref and not codec.needs_ref
         jobs.append(_Job(record, codec, data, _chunk_lengths(len(data), CHUNK_SIZE, meta.itemsize), ref, fell_back))
@@ -264,8 +265,10 @@ def _decode(
     """The decoded and checked chunks of every tensor of `jobs`, decoded as `Archive.read` decodes them."""
     tasks = (
         task
-        for k, (j, p, c) in enumerate(zip(jobs, payloads, crcs))
-        for task in _decode_tasks(k, j.codec, j.record.meta, zip(p, j.lengths, c), j.ref, workers, j.record.meta.name)
+        for k, (j, p, c) in enumerate(zip(jobs, payloads, crcs, strict=True))
+        for task in _decode_tasks(
+            k, j.codec, j.record.meta, zip(p, j.lengths, c, strict=True), j.ref, workers, j.record.meta.name
+        )
     )
     return _per_tensor(len(jobs), workers.ordered(tasks))
 
@@ -280,7 +283,7 @@ def _per_tensor(n: int, results: Iterator[tuple[int, list[T] | None]]) -> list[l
 def _seal(jobs: list[_Job], payloads: list[list[bytes]], workers: _Workers) -> list[list[int]]:
     return [
         [crc for crc, _ in seal_chunks(j.codec, j.record.meta, j.data, j.lengths, p, j.ref, workers.pool)]
-        for j, p in zip(jobs, payloads)
+        for j, p in zip(jobs, payloads, strict=True)
     ]
 
 
@@ -324,7 +327,7 @@ def _load_threads(pool: ThreadPoolExecutor | None) -> None:
     # The barrier holds each task on its own pool thread until every pool thread and the caller has one. It needs
     # every pool thread to exist: `compare` calls this first on its new, empty pool, where each submission starts a
     # thread, and a ThreadPoolExecutor never stops one.
-    start = threading.Barrier(pool._max_workers + 1)
+    start = threading.Barrier(pool._max_workers + 1)  # noqa: SLF001 - ThreadPoolExecutor gives its size only as _max_workers
 
     def spin(_: int) -> None:
         start.wait()
@@ -334,7 +337,7 @@ def _load_threads(pool: ThreadPoolExecutor | None) -> None:
     try:
         # Submitting is inside the `try`: a submission can raise (a refused thread, an interrupt) after earlier
         # tasks already wait on the barrier, and the pool's shutdown would then wait for them forever.
-        spinning.extend(pool.submit(spin, i) for i in range(pool._max_workers))
+        spinning.extend(pool.submit(spin, i) for i in range(pool._max_workers))  # noqa: SLF001 - ThreadPoolExecutor gives its size only as _max_workers
         start.wait()
     except BaseException:
         start.abort()  # frees every task that waits on the barrier now, and fails every one that reaches it later
@@ -357,7 +360,7 @@ def _cpu_model() -> str | None:
             )
             return out.stdout.strip() or None
         if system == "Linux":
-            with open("/proc/cpuinfo", encoding="utf-8") as f:
+            with Path("/proc/cpuinfo").open(encoding="utf-8") as f:
                 for line in f:
                     if line.startswith("model name"):
                         return line.split(":", 1)[1].strip()
@@ -417,9 +420,10 @@ class _Run:
 
     def judge(self, decoded: list[list[_Decoded]]) -> None:
         outputs = [b"".join(parts) for parts in decoded]
-        self.exact = all(out == j.data for out, j in zip(outputs, self.jobs))
+        self.exact = all(out == j.data for out, j in zip(outputs, self.jobs, strict=True))
         self.max_err = max(
-            (_max_abs_diff(j.data, out, j.record.meta.dtype) for out, j in zip(outputs, self.jobs)), default=0.0
+            (_max_abs_diff(j.data, out, j.record.meta.dtype) for out, j in zip(outputs, self.jobs, strict=True)),
+            default=0.0,
         )
 
 

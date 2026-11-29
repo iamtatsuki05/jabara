@@ -64,16 +64,18 @@ def test_file_is_on_disk_before_its_name_and_name_before_return(
     # and its directory entry must be on stable storage first.
     name = write(tmp_path)
     i = os_calls.index(f"rename {name}")
-    assert os_calls[i - 1] == "fsync file" and os_calls[i + 1] == "fsync dir"
+    assert os_calls[i - 1] == "fsync file"
+    assert os_calls[i + 1] == "fsync dir"
 
 
 def test_interrupted_write_leaves_the_old_file_and_no_temporary_file(tmp_path: Path) -> None:
     final = tmp_path / "a.bin"
     final.write_bytes(b"old")
-    with pytest.raises(KeyboardInterrupt), writing(final) as tmp:
+    with pytest.raises(KeyboardInterrupt), writing(final) as tmp:  # noqa: PT012 - interrupted inside the block, after a partial write
         tmp.write_bytes(b"half")
         raise KeyboardInterrupt
-    assert [p.name for p in tmp_path.iterdir()] == ["a.bin"] and final.read_bytes() == b"old"
+    assert [p.name for p in tmp_path.iterdir()] == ["a.bin"]
+    assert final.read_bytes() == b"old"
 
 
 def test_failed_rename_leaves_the_old_file_and_no_temporary_file(
@@ -87,7 +89,8 @@ def test_failed_rename_leaves_the_old_file_and_no_temporary_file(
     monkeypatch.setattr(os, "replace", refused)
     with pytest.raises(PermissionError), writing(final) as tmp:
         tmp.write_bytes(b"new")
-    assert [p.name for p in tmp_path.iterdir()] == ["a.bin"] and final.read_bytes() == b"old"
+    assert [p.name for p in tmp_path.iterdir()] == ["a.bin"]
+    assert final.read_bytes() == b"old"
 
 
 def test_written_file_gets_the_name_and_the_mode_of_a_new_file(tmp_path: Path) -> None:

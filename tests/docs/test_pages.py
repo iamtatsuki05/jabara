@@ -66,7 +66,7 @@ def lines_match(shown: list[str], actual: list[str]) -> bool:
     that is missing or extra fails. No shown line means that the command prints nothing."""
     checker = doctest.OutputChecker()
     return len(shown) == len(actual) and all(
-        checker.check_output(s + "\n", a + "\n", doctest.ELLIPSIS) for s, a in zip(shown, actual)
+        checker.check_output(s + "\n", a + "\n", doctest.ELLIPSIS) for s, a in zip(shown, actual, strict=True)
     )
 
 
@@ -268,7 +268,8 @@ def test_install_from_the_clone_needs_a_virtual_environment(page: Path) -> None:
     lines = _lines(page)
     for i, line in enumerate(lines):
         if line.startswith("pip install ") and re.search(r"\s\"?\.", line):
-            assert "python -m venv .venv" in lines[:i] and "source .venv/bin/activate" in lines[:i], line
+            assert "python -m venv .venv" in lines[:i], line
+            assert "source .venv/bin/activate" in lines[:i], line
         if line.startswith("uv sync "):
             assert "cd jabara" in lines[:i], line
 

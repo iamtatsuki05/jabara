@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any
 
 import fire
 
@@ -15,7 +14,7 @@ from jabara_experiments.common.config import load_cli_config
 from jabara_experiments.llm.train import TrainConfig, run_train
 
 
-def main(config_file_path: str | Path, **overrides: Any) -> None:
+def main(config_file_path: str | Path, **overrides: object) -> None:
     run_train(load_cli_config(TrainConfig, config_file_path, **overrides))
 
 

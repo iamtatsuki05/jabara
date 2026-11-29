@@ -19,7 +19,7 @@ from jabara_experiments.llm.report_format import (
     RowSpec,
     Value,
     Words,
-    _number,
+    as_number,
     format_value,
 )
 from jabara_experiments.llm.report_runs import (
@@ -28,7 +28,7 @@ from jabara_experiments.llm.report_runs import (
     ReportRefused,
     Run,
     VisionRun,
-    _by_model,
+    by_model,
     committed_file,
     measured_commit,
 )
@@ -144,7 +144,7 @@ def cell(runs: Sequence[Compared], row: RowSpec, column: ColumnSpec) -> Value:
 
 def _models_text(runs: list[Run], words: Words = ENGLISH) -> Value:
     parts = []
-    for of_model in _by_model(runs).values():
+    for of_model in by_model(runs).values():
         params = one(((r.train.parameters, str(r.files["train"].path)) for r in of_model), "parameters of one model")
         millions = format_value(Fraction(params, 10**6), "decimal1")
         init = words.random_init if of_model[0].train.config.random_init is not None else ""
@@ -252,7 +252,8 @@ def _num_checkpoints(runs: Sequence[Compared]) -> Value:
 
 
 def _diff(run: Run, framework: Literal["hf", "lightning"], name: str) -> LossDiff:
-    found = [d for d in getattr(run.resumed, framework).diffs if d.run == name]
+    resumed = run.resumed.hf if framework == "hf" else run.resumed.lightning
+    found = [d for d in resumed.diffs if d.run == name]
     if len(found) != 1:
         raise ReportRefused(f"{run.files['resume'].path}: {framework}.diffs has {len(found)} entries for run {name}")
     return found[0]
@@ -275,7 +276,7 @@ def _lossless(
 def _baseline(run: Run, field: Literal["max_abs", "final_abs"]) -> Value:
     values = [_lossless(run, fw, "original_b", field) for fw in ("hf", "lightning")]
     return Value(
-        max(Fraction(_number(v.exact)) for v in values),
+        max(Fraction(as_number(v.exact)) for v in values),
         f"max over hf and lightning of {field} of run original_b",
         sum((v.fields for v in values), ()),
     )
@@ -319,7 +320,7 @@ def _mean(run: Run, field: str, samples: list[float]) -> Value:
     )
 
 
-def _save(run: Run, arm: Literal["plain", "jabara"], durable: bool) -> Value:
+def _save(run: Run, arm: Literal["plain", "jabara"], *, durable: bool) -> Value:
     field = "save_durable_seconds" if durable else "save_blocking_seconds"
     return _mean(run, f"{field}.{arm}", getattr(run.measured, field)[arm].samples)
 
@@ -463,7 +464,7 @@ def _commit(ctx: Context) -> Value:
 
 def extension_lines(text: str) -> dict[str, int]:
     """The checked table of examples/extend/README.md: non-blank lines per example file."""
-    table = text.split("<!-- extension-lines -->")[1].split("<!-- /extension-lines -->")[0]
+    table = text.split("<!-- extension-lines -->")[1].split("<!-- /extension-lines -->", maxsplit=1)[0]
     return {m[1]: int(m[3]) for m in re.finditer(r"^\| `(\w+\.py)` \| (.+?) \| (\d+) \|$", table, re.MULTILINE)}
 
 

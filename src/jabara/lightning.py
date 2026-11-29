@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from fsspec.core import split_protocol
 from lightning.pytorch.plugins.io import CheckpointIO
@@ -15,6 +15,9 @@ from jabara.schemas import OptimizerSchema
 from jabara.torch import load_state, save_state
 from jabara.types import Role
 
+if TYPE_CHECKING:
+    import torch
+
 
 class _CheckpointSchema(OptimizerSchema):
     def role(self, path: tuple[object, ...]) -> Role:
@@ -23,7 +26,7 @@ class _CheckpointSchema(OptimizerSchema):
         return super().role(path)
 
 
-def _local(path: Any) -> Any:
+def _local(path: str | os.PathLike[str]) -> str | os.PathLike[str]:
     """Refuse anything fsspec reads as a URL (`s3://`, `memory://`, `file://`), which Lightning would route to a
     remote filesystem but `save_state` would treat as a relative local path.
     """
@@ -45,7 +48,9 @@ class JabaraCheckpointIO(CheckpointIO):
         self.threads = threads
         self.assign = assign
 
-    def save_checkpoint(self, checkpoint: dict[str, Any], path: Any, storage_options: Any | None = None) -> None:
+    def save_checkpoint(
+        self, checkpoint: dict[str, Any], path: str | os.PathLike[str], storage_options: object = None
+    ) -> None:
         """Write `checkpoint` to `path` as an archive, creating parent directories. Raises `ValueError` for a URL path,
         `TypeError` if `storage_options` is given, `UnsupportedStateError` for a value Jabara cannot store, and
         `LossyNotAllowedError` if `assign` picks a lossy codec.
@@ -62,15 +67,24 @@ class JabaraCheckpointIO(CheckpointIO):
             assign=self.assign,
         )
 
-    def load_checkpoint(self, path: Any, map_location: Any | None = None, weights_only: bool | None = None) -> Any:
+    def load_checkpoint(
+        self,
+        path: str | os.PathLike[str],
+        map_location: object = None,
+        weights_only: bool | None = None,  # noqa: FBT001 - CheckpointIO.load_checkpoint's signature
+    ) -> dict[str, Any]:
         """Return the checkpoint dict that was saved at `path`, with tensors on `map_location` (CPU if None).
         `weights_only` is ignored. Raises `ValueError` if `map_location` is not None, a `str`, or a `torch.device`,
         or names the meta device.
         """
-        return load_state(_local(path), map_location=map_location, threads=self.threads)
+        # load_state checks map_location at run time (DESIGN.md), and the archive holds the dict save_checkpoint got.
+        state = load_state(
+            _local(path), map_location=cast("str | torch.device | None", map_location), threads=self.threads
+        )
+        return cast("dict[str, Any]", state)
 
-    def remove_checkpoint(self, path: Any) -> None:
+    def remove_checkpoint(self, path: str | os.PathLike[str]) -> None:
         """Delete the file at `path` if it exists."""
-        path = _local(path)
-        if os.path.exists(path):
-            os.remove(path)
+        local = Path(_local(path))
+        if os.path.exists(local):
+            local.unlink()

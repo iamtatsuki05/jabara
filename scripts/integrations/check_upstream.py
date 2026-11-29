@@ -38,7 +38,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from http import HTTPStatus
 from pathlib import Path
+from typing import IO
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -144,7 +146,7 @@ def restore(text: str) -> tuple[str, list[Block]]:
 
 def first_difference(restored: str, upstream: str) -> str:
     want, got = upstream.splitlines(keepends=True), restored.splitlines(keepends=True)
-    for number, (a, b) in enumerate(zip(want, got), start=1):
+    for number, (a, b) in enumerate(zip(want, got, strict=False), start=1):
         if a != b:
             return f"line {number}: upstream {a!r}, restored {b!r}"
     shorter = "restored" if len(got) < len(want) else "upstream"
@@ -165,7 +167,15 @@ def sends_token(url: str) -> bool:
 
 
 class _KeepTokenOnGitHub(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: http.client.HTTPMessage,
+        newurl: str,
+    ) -> urllib.request.Request | None:
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         if new is not None and not sends_token(newurl):
             new.headers.pop("Authorization", None)
@@ -183,10 +193,12 @@ def _open(request: urllib.request.Request) -> bytes:
 
 
 def is_rate_limited(error: urllib.error.HTTPError) -> bool:
-    if error.code not in (403, 429):
+    if error.code not in (HTTPStatus.FORBIDDEN, HTTPStatus.TOO_MANY_REQUESTS):
         return False
     return (
-        error.headers.get("x-ratelimit-remaining") == "0" or error.code == 429 or b"rate limit" in error.read().lower()
+        error.headers.get("x-ratelimit-remaining") == "0"
+        or error.code == HTTPStatus.TOO_MANY_REQUESTS
+        or b"rate limit" in error.read().lower()
     )
 
 
@@ -207,7 +219,7 @@ def fetch(url: str) -> bytes:
                 raise FetchError(f"rate limit exceeded fetching {url} (HTTP {e.code})") from e
             if e.code in (404, 410):
                 raise UpstreamGone(f"HTTP {e.code} fetching {url}") from e
-            if e.code < 500:
+            if e.code < HTTPStatus.INTERNAL_SERVER_ERROR:
                 raise FetchError(f"HTTP {e.code} fetching {url}") from e
             reason = f"HTTP {e.code}"
         except http.client.InvalidURL as e:
@@ -247,7 +259,8 @@ def fetch_tag_commit(repository: str, tag: str) -> str:
     commit = fetch_json(url)
     if not isinstance(commit, dict) or not isinstance(commit.get("sha"), str):
         raise FetchError(f"response could not be read: {url} did not return a commit with a sha")
-    return commit["sha"]
+    sha: str = commit["sha"]
+    return sha
 
 
 def check(entry: UpstreamFile, root: Path, *, online: bool) -> list[str]:

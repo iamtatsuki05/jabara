@@ -37,11 +37,12 @@ import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal, ParamSpec, TypeVar
 
 from pydantic import Field, PositiveInt, field_validator, model_validator
 
 from jabara.files import load_records
+from jabara.hf import attach, detach
 from jabara_experiments.common.config import Frozen
 from jabara_experiments.common.environment import RunEnvironment
 from jabara_experiments.common.results import RunResult
@@ -237,7 +238,7 @@ def storage(path: Path) -> Storage:
 
 def _device(path: str) -> int | None:
     try:
-        return os.stat(path).st_dev
+        return Path(path).stat().st_dev
     except OSError:
         return None
 
@@ -305,10 +306,14 @@ def _sync_files(directory: Path) -> None:
         os.close(fd)
 
 
-def _timed(fn: Callable[..., Any], seconds: list[float], device: str) -> Callable[..., Any]:
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+
+
+def _timed(fn: Callable[_P, _R], seconds: list[float], device: str) -> Callable[_P, _R]:
     import torch
 
-    def call(*args: Any, **kwargs: Any) -> Any:
+    def call(*args: _P.args, **kwargs: _P.kwargs) -> _R:
         start = time.perf_counter()
         out = fn(*args, **kwargs)
         if device == "cuda":
@@ -324,9 +329,9 @@ def measure_saves(cfg: OverheadConfig, run: HFRun, root: Path, device: str) -> l
     `root / "checkpoints" / arm`."""
     import torch
 
-    from jabara.hf import attach, detach
-
     trainer = run.trainer
+    model = trainer.model
+    assert model is not None
     written = root / "trainer" / f"checkpoint-{cfg.train_steps}"
     samples = []
     for order, arm in [*WARMUP, *enumerate(alternating(cfg.saves))]:
@@ -336,7 +341,7 @@ def measure_saves(cfg: OverheadConfig, run: HFRun, root: Path, device: str) -> l
             detach(trainer)
         os.sync()
         start = time.perf_counter()
-        trainer._save_checkpoint(trainer.model, None)
+        trainer._save_checkpoint(model, None)  # noqa: SLF001 - the save that jabara.hf.attach wraps, as the Trainer calls it
         if device == "cuda":
             torch.cuda.synchronize()
         blocking = time.perf_counter() - start
@@ -360,7 +365,6 @@ def _load(
 ) -> tuple[float | None, float, float, str]:
     """One resume from the arm's checkpoint: the resident fraction before it, the seconds of the two loaders, and the
     SHA-256 of the state it loaded."""
-    from jabara.hf import attach
     from jabara_experiments.llm.frameworks import HFRun, free_memory
 
     checkpoint = root / "checkpoints" / arm

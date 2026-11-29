@@ -61,10 +61,12 @@ def test_duplicate_registration_is_rejected() -> None:
             id = "raw/1"
             lossless = True
 
-            def encode(self, data, meta, ref=None):  # type: ignore[no-untyped-def]
+            def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
                 return bytes(data)
 
-            def decode(self, payload, meta, raw_length, ref=None):  # type: ignore[no-untyped-def]
+            def decode(
+                self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None
+            ) -> bytes:
                 return bytes(payload)
 
 
@@ -83,10 +85,12 @@ def test_codec_ids_lists_builtins() -> None:
 
 def test_codec_base_is_abstract() -> None:
     with pytest.raises(TypeError):
-        Codec()  # type: ignore[abstract]
+        Codec()  # type: ignore[abstract]  # instantiating the abstract base is what is tested
 
 
 def test_codec_flags() -> None:
     for codec_id in CODECS:
         codec = get_codec(codec_id)
-        assert codec.lossless and not codec.needs_ref and codec.id == codec_id
+        assert codec.lossless
+        assert not codec.needs_ref
+        assert codec.id == codec_id

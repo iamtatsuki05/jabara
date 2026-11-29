@@ -41,6 +41,7 @@ from jabara.container import Archive, write_archive
 from jabara.errors import JabaraError
 from jabara.formats.safetensors import read_safetensors
 from jabara.schemas import MuonSchema, OptimizerSchema
+from jabara.torch import tensor_records
 from jabara.types import TensorMeta, TensorRecord, as_memoryview
 from jabara_experiments.common.checkpoints import MODEL_FILE, OPTIMIZER_FILE, checkpoint_dir
 from jabara_experiments.common.config import Frozen
@@ -49,7 +50,7 @@ from jabara_experiments.common.results import RunResult, sha256_file
 from jabara_experiments.common.stage import Stage, read_input, run_stage
 from jabara_experiments.llm.isolation import Isolation, compare_isolated, isolation, read_records, write_records
 from jabara_experiments.llm.train import TrainResult
-from jabara_experiments.vision.train import VisionTrainResult
+from jabara_experiments.vision.train import VisionTrainResult, build_model
 
 logger = logging.getLogger(__name__)
 
@@ -256,8 +257,6 @@ def checkpoint_records(src: Path, optimizer: str) -> list[TensorRecord]:
     Weights have the role `weight`; optimizer state takes its role from the optimizer's schema."""
     import torch
 
-    from jabara.torch import tensor_records
-
     def prefixed(file: str, records: list[TensorRecord]) -> list[TensorRecord]:
         return [TensorRecord(r.meta.model_copy(update={"name": f"{file}/{r.meta.name}"}), r.data) for r in records]
 
@@ -419,8 +418,6 @@ def trained_parameter_names(train: TrainRun) -> set[str] | None:
     `None` for a language-model run, whose weights are all parameters."""
     if not isinstance(train, VisionTrainResult):
         return None
-    from jabara_experiments.vision.train import build_model
-
     return {f"{MODEL_FILE}/{name}" for name, _ in build_model().named_parameters()}
 
 
@@ -543,7 +540,7 @@ def _signals_raise() -> Iterator[None]:
     unwinds like any error: `subprocess.run` kills the running isolated process and the temporary directories with
     the records files are removed. Without this, `SIGTERM` would end this process alone."""
 
-    def stop(signum: int, frame: object) -> None:
+    def stop(signum: int, _frame: object) -> None:
         raise KeyboardInterrupt if signum == signal.SIGINT else SystemExit(128 + signum)
 
     previous = {s: signal.signal(s, stop) for s in (signal.SIGINT, signal.SIGTERM)}

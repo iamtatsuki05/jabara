@@ -10,7 +10,7 @@ import warnings
 from argparse import SUPPRESS, Action, ArgumentParser, ArgumentTypeError
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn, TypedDict
 
 from pydantic import BaseModel, TypeAdapter
 from tap import Positional, Tap
@@ -31,7 +31,12 @@ from jabara.files import (
 )
 
 if TYPE_CHECKING:
-    from typing_extensions import Self
+    from typing_extensions import Self, Unpack
+
+    class _HelpOptions(TypedDict):
+        """What `add_argument` hands `_HelpSpelling` besides the option strings and dest."""
+
+        help: str
 
 
 class Listing(BaseModel, frozen=True, extra="forbid"):
@@ -137,7 +142,7 @@ class _HelpSpelling(Action):
     """`main` answers -h and --help before parsing, so argparse reaches this only for another spelling (-hx, -hh,
     --help=x), which argparse would otherwise treat differently across Python versions."""
 
-    def __init__(self, option_strings: list[str], dest: str, **kwargs: Any) -> None:
+    def __init__(self, option_strings: list[str], dest: str, **kwargs: Unpack[_HelpOptions]) -> None:
         super().__init__(option_strings, dest=SUPPRESS, default=SUPPRESS, nargs=0, **kwargs)
 
     def __call__(self, parser: ArgumentParser, *_: object) -> NoReturn:
@@ -153,7 +158,8 @@ class _Parser(Tap):
     unset, and `main` always hands `parse_args` a list, so `sys.argv` is never read.
     """
 
-    def __init__(self, **kwargs: Any) -> None:
+    # Tap builds its subparsers from this class with Tap.__init__'s own keyword arguments, so every one passes through.
+    def __init__(self, **kwargs: Any) -> None:  # noqa: ANN401 - forwarded to Tap.__init__, which types them
         super().__init__(allow_abbrev=False, add_help=False, **kwargs)
 
     def configure(self) -> None:
@@ -306,7 +312,7 @@ class ExportWeights(_Command):
     @_guard
     def run(self) -> None:
         if Path(self.out).exists():
-            if Path(self.archive).exists() and os.path.samefile(self.archive, self.out):
+            if Path(self.archive).exists() and Path(self.archive).samefile(self.out):
                 raise ValueError(f"{self.out}: is the archive itself")
             raise FileExistsError(f"{self.out}: already exists")
         export_weights(self.archive, self.out)
@@ -362,9 +368,13 @@ class Bench(_Command):
         _print_bench(report)
 
 
+# From this rate up, whole MB/s; below it, two significant digits.
+_WHOLE_MB_S = 10
+
+
 def _rate(nbytes: int, seconds: float) -> str:
     mb_s = nbytes / seconds / 1e6
-    return f"{mb_s:.0f} MB/s" if mb_s >= 10 else f"{mb_s:.2g} MB/s"
+    return f"{mb_s:.0f} MB/s" if mb_s >= _WHOLE_MB_S else f"{mb_s:.2g} MB/s"
 
 
 def _row_line(r: BenchRow) -> str:
