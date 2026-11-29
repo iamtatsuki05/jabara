@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { appendFileSync, mkdtempSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { expect, test, type Page } from '@playwright/test'
 
 interface Row {
@@ -19,29 +20,43 @@ const expected = JSON.parse(
   execFileSync('uv', ['run', '--no-sync', 'python', 'web/scripts/demo_expected.py'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 2 ** 26 }),
 ) as Row[]
 
-async function loadLibrary(page: Page): Promise<void> {
-  await page.goto('demo/')
-  await page.getByRole('button', { name: 'Load the library' }).click()
-  await expect(page.locator('#load-status')).toContainText('Ready.', { timeout: 150_000 })
+const DONE = 'Done. The result is below.'
+
+/** Press the one button and wait for the run to end: the library loads itself first when it is not loaded yet. */
+async function runDemo(page: Page): Promise<void> {
+  await page.getByRole('button', { name: /Run the demo|Run again/ }).click()
+  await expect(page.locator('#status')).toHaveText(DONE, { timeout: 150_000 })
 }
 
-test('a preset comparison in the browser matches the host library byte for byte', async ({ page }) => {
+async function openAdvanced(page: Page): Promise<void> {
+  const advanced = page.locator('#advanced')
+  if ((await advanced.getAttribute('open')) === null) await page.getByText('Your own file, the other checkpoint, or other codecs').click()
+  await expect(page.locator('#file')).toBeEnabled()
+}
+
+async function chooseOwnFile(page: Page): Promise<void> {
+  await page.goto('demo/')
+  await openAdvanced(page)
+  await page.getByLabel(/Your own file/).check()
+}
+
+const reportRows = async (page: Page) => JSON.parse((await page.locator('#results').getAttribute('data-report'))!) as Row[]
+
+test('one press runs the bundled checkpoint, and the browser matches the host library byte for byte', async ({ page }) => {
   const requested: string[] = []
   page.on('request', (r) => requested.push(r.url()))
   await page.goto('demo/')
-  // Nothing is downloaded before the visitor asks.
-  expect(requested.some((u) => u.includes('pyodide') || u.endsWith('.whl'))).toBe(false)
+  // Nothing is downloaded before the visitor asks, and the page says what will be.
+  await expect(page.locator('#consent')).toContainText(/about \d+ MB the first time.*cdn\.jsdelivr\.net.*Nothing is uploaded/)
+  expect(requested.some((u) => u.includes('pyodide') || u.endsWith('.whl') || u.endsWith('.jbr'))).toBe(false)
 
-  await page.getByRole('button', { name: 'Load the library' }).click()
-  await expect(page.locator('#load-status')).toContainText('Ready.', { timeout: 150_000 })
+  await page.getByRole('button', { name: 'Run the demo' }).click()
+  await expect(page.locator('#steps li[data-status="active"]')).toHaveCount(1)
+  await expect(page.locator('#status')).toHaveText(DONE, { timeout: 150_000 })
+  await expect(page.locator('#steps li[data-status="done"]')).toHaveCount(5)
 
-  // The default input is the later preset; tick the two quantizers as well. The delta codecs are on by default.
-  await page.getByRole('checkbox', { name: /quant8-linear/ }).check()
-  await page.getByRole('checkbox', { name: /quant8-log/ }).check()
-  await page.getByRole('button', { name: 'Run the comparison' }).click()
-  await expect(page.locator('#outcome')).toBeVisible({ timeout: 150_000 })
-
-  const rows = JSON.parse((await page.locator('#outcome').getAttribute('data-report'))!) as Row[]
+  // The default run compares every codec the browser can run, delta and lossy ones included.
+  const rows = await reportRows(page)
   expect(rows.length).toBe(expected.length)
   for (const want of expected) {
     const got = rows.find((r) => r.candidate === want.candidate && r.role === want.role)
@@ -53,7 +68,16 @@ test('a preset comparison in the browser matches the host library byte for byte'
     else if (want.role === 'weight') expect(got!.max_abs_err).toBeGreaterThan(0)
     else expect(got!.max_abs_err).not.toBeNull()
   }
-  expect(rows.filter((r) => r.lossless).length).toBeGreaterThanOrEqual(12)
+  // The chart shows, for each codec, the whole-checkpoint share the host library computes, and the proof beside it.
+  for (const candidate of new Set(expected.map((r) => r.candidate))) {
+    const mine = expected.filter((r) => r.candidate === candidate)
+    const share = `${((100 * mine.reduce((s, r) => s + r.stored_bytes, 0)) / mine.reduce((s, r) => s + r.raw_bytes, 0)).toFixed(1)}%`
+    const bar = page.locator(`#chart li[data-candidate="${candidate}"]`)
+    await expect(bar.locator('.bar-value strong'), `${candidate} share`).toHaveText(share)
+    await expect(bar.locator('.chip')).toContainText(mine.every((r) => r.lossless) ? 'Bit-exact' : 'Values changed')
+  }
+  await expect(page.locator('#verdict-title')).toHaveText('All 5 lossless codecs gave back the original, bit for bit')
+  await expect(page.locator('#parts')).toContainText('Weights')
   await expect(page.locator('#roles')).toContainText('bit-exact')
   await expect(page.locator('#roles')).toContainText('max abs error')
   // Emscripten's constants (a load average of 0.1, one CPU) are not shown as facts about the device.
@@ -66,9 +90,25 @@ test('a preset comparison in the browser matches the host library byte for byte'
   expect(requested.filter((u) => /pypi\.org|pythonhosted/.test(u))).toEqual([])
 })
 
-test('a file over the limit is refused before it is read', async ({ page }) => {
+test('the result moves nothing on the page when it arrives', async ({ page }) => {
+  await page.addInitScript(() => {
+    ;(window as unknown as { shifts: number[] }).shifts = []
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries() as (PerformanceEntry & { value: number; hadRecentInput: boolean })[]) {
+        if (!e.hadRecentInput) (window as unknown as { shifts: number[] }).shifts.push(e.value)
+      }
+    }).observe({ type: 'layout-shift', buffered: true })
+  })
   await page.goto('demo/')
-  await page.getByLabel('Your own file').check()
+  await expect(page.getByRole('button', { name: 'Run the demo' })).toBeEnabled()
+  await runDemo(page)
+  await page.waitForTimeout(2000) // the bars grow and the badges appear
+  const shifts = await page.evaluate(() => (window as unknown as { shifts: number[] }).shifts)
+  expect(shifts.reduce((a, b) => a + b, 0), `layout shifts ${JSON.stringify(shifts)}`).toBeLessThan(0.02)
+})
+
+test('a file over the limit is refused before it is read', async ({ page }) => {
+  await chooseOwnFile(page)
   const big = join(mkdtempSync(join(tmpdir(), 'jabara-e2e-')), 'big.safetensors')
   writeFileSync(big, '')
   truncateSync(big, 65 * 2 ** 20) // a sparse file: the page must refuse it by its size alone
@@ -77,8 +117,7 @@ test('a file over the limit is refused before it is read', async ({ page }) => {
 })
 
 test('a file with a tensor over the cap is refused from its header', async ({ page }) => {
-  await page.goto('demo/')
-  await page.getByLabel('Your own file').check()
+  await chooseOwnFile(page)
   const header = Buffer.from(JSON.stringify({ embed: { dtype: 'F16', shape: [32_000, 256], data_offsets: [0, 16_384_000] } }))
   const length = Buffer.alloc(8)
   length.writeBigUInt64LE(BigInt(header.length))
@@ -87,15 +126,13 @@ test('a file with a tensor over the cap is refused from its header', async ({ pa
 })
 
 test('a file that is not safetensors is named as such', async ({ page }) => {
-  await page.goto('demo/')
-  await page.getByLabel('Your own file').check()
+  await chooseOwnFile(page)
   await page.locator('#file').setInputFiles({ name: 'notes.safetensors', mimeType: 'text/plain', buffer: Buffer.from('this is just some text') })
   await expect(page.locator('#file-error')).toContainText('not a safetensors file')
 })
 
 test('a dropped folder is named as unreadable', async ({ page }) => {
-  await page.goto('demo/')
-  await page.getByLabel('Your own file').check()
+  await chooseOwnFile(page)
   // Playwright cannot drop a folder; Chromium's DevTools protocol drops one as the operating system would.
   const folder = mkdtempSync(join(tmpdir(), 'jabara-e2e-folder-'))
   const cdp = await page.context().newCDPSession(page)
@@ -109,7 +146,53 @@ test('a dropped folder is named as unreadable', async ({ page }) => {
   await expect(page.locator('#file-error')).toContainText('could not read this file')
 })
 
-test('a click on Load while the page is still starting is not lost', async ({ page }) => {
+test('a file dropped anywhere on the page is taken, not opened by the browser', async ({ page }) => {
+  await page.goto('demo/')
+  await expect(page.locator('#file')).toBeEnabled()
+  const transfer = await page.evaluateHandle((bytes) => {
+    const dt = new DataTransfer()
+    dt.items.add(new File([new Uint8Array(bytes)], 'dropped.safetensors'))
+    return dt
+  }, [...safetensors(['w', 'state.0.exp_avg'])])
+  await page.locator('h1').dispatchEvent('drop', { dataTransfer: transfer })
+  await expect(page.locator('#advanced')).toHaveAttribute('open', '')
+  await expect(page.getByLabel(/Your own file/)).toBeChecked()
+  await expect(page.locator('#file-hint')).toContainText('dropped.safetensors')
+  expect(page.url()).toMatch(/\/demo\/$/)
+})
+
+test('pressing Run with no file chosen says so and starts nothing', async ({ page }) => {
+  const requested: string[] = []
+  page.on('request', (r) => requested.push(r.url()))
+  await chooseOwnFile(page)
+  await expect(page.locator('#consent')).toContainText('Choose a .safetensors file first')
+  await page.getByRole('button', { name: 'Run the demo' }).click()
+  await expect(page.locator('#problem-title')).toHaveText('No file is chosen yet.')
+  await expect(page.locator('#file')).toBeFocused()
+  expect(requested.some((u) => u.includes('pyodide'))).toBe(false)
+})
+
+test('pressing Run with no codec ticked says so', async ({ page }) => {
+  await page.goto('demo/')
+  await openAdvanced(page)
+  const ticked = page.locator('#candidates input:checked')
+  while ((await ticked.count()) > 0) await ticked.first().uncheck()
+  await page.getByRole('button', { name: 'Run the demo' }).click()
+  await expect(page.locator('#problem-title')).toHaveText('No codec is ticked.')
+})
+
+test('a second press while the library loads is answered, not ignored', async ({ page }) => {
+  await page.goto('demo/')
+  const run = page.getByRole('button', { name: 'Run the demo' })
+  await run.click()
+  await expect(page.getByRole('button', { name: 'Running…' })).toHaveAttribute('aria-disabled', 'true')
+  // Playwright waits for an aria-disabled button to become enabled; a visitor's click reaches it at once.
+  await page.getByRole('button', { name: 'Running…' }).click({ force: true })
+  await expect(page.locator('#status')).toHaveText('The library is still loading. The run starts by itself when it is ready.')
+  await expect(page.locator('#status')).toHaveText(DONE, { timeout: 150_000 })
+})
+
+test('a click on Run while the page is still starting is not lost', async ({ page }) => {
   let release = () => {}
   const held = new Promise<void>((resolve) => (release = resolve))
   await page.route('**/presets/presets.json', async (route) => {
@@ -118,11 +201,11 @@ test('a click on Load while the page is still starting is not lost', async ({ pa
   })
   await page.route('**/cdn.jsdelivr.net/**', (route) => route.abort())
   await page.goto('demo/', { waitUntil: 'domcontentloaded' })
-  const load = page.getByRole('button', { name: 'Load the library' })
-  await expect(load).toBeDisabled()
+  const run = page.getByRole('button', { name: 'Run the demo' })
+  await expect(run).toBeDisabled()
   await expect(page.locator('#file')).toBeDisabled()
   release()
-  await load.click()
+  await run.click()
   // The blocked download proves the click started a load.
   await expect(page.locator('#problem-title')).toContainText('Python runtime did not load')
 })
@@ -130,9 +213,36 @@ test('a click on Load while the page is still starting is not lost', async ({ pa
 test('blocking the runtime download shows a message and a way to retry', async ({ page }) => {
   await page.route('**/cdn.jsdelivr.net/**', (route) => route.abort())
   await page.goto('demo/')
-  await page.getByRole('button', { name: 'Load the library' }).click()
+  await page.getByRole('button', { name: 'Run the demo' }).click()
   await expect(page.locator('#problem-title')).toContainText('Python runtime did not load')
-  await expect(page.getByRole('button', { name: 'Try again' }).first()).toBeFocused()
+  await expect(page.locator('#steps li[data-step="runtime"]')).toHaveAttribute('data-status', 'failed')
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeFocused()
+})
+
+test('a worker that cannot start is named, with what to do', async ({ page }) => {
+  await page.route('**/assets/worker-*.js', (route) => route.fulfill({ status: 404, body: 'not found' }))
+  await page.goto('demo/')
+  await page.getByRole('button', { name: 'Run the demo' }).click()
+  await expect(page.locator('#problem-title')).toHaveText('The background worker that runs the library stopped.')
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeFocused()
+})
+
+test('an offline device is told so before anything is downloaded', async ({ page, context }) => {
+  await page.goto('demo/')
+  await expect(page.getByRole('button', { name: 'Run the demo' })).toBeEnabled()
+  await context.setOffline(true)
+  await page.getByRole('button', { name: 'Run the demo' }).click()
+  await expect(page.locator('#problem-title')).toContainText('device is offline')
+  await context.setOffline(false)
+})
+
+test('opened from a file, the page says how to open it and its links lead to the published site', async ({ page }) => {
+  const dist = resolve(import.meta.dirname, '..', process.env.E2E_BASE ? 'dist-base' : 'dist')
+  await page.goto(pathToFileURL(join(dist, 'demo', 'index.html')).href)
+  await expect(page.locator('#from-file')).toBeVisible()
+  await expect(page.locator('#from-file')).toContainText('opened from a file, so the demo cannot run')
+  await expect(page.locator('main')).toBeHidden()
+  await expect(page.getByRole('link', { name: 'Docs', exact: true })).toHaveAttribute('href', 'https://iamtatsuki05.github.io/jabara/docs/')
 })
 
 /** A small float32 safetensors file whose tensors take the given names. */
@@ -148,32 +258,45 @@ function safetensors(names: string[]): Buffer {
 }
 
 test('a preset runs right after a file that could not be read', async ({ page }) => {
-  await loadLibrary(page)
-  await page.getByLabel('Your own file').check()
+  await chooseOwnFile(page)
   const path = join(mkdtempSync(join(tmpdir(), 'jabara-e2e-')), 'changed.safetensors')
   writeFileSync(path, safetensors(['w']))
   await page.locator('#file').setInputFiles(path)
   await expect(page.locator('#file-hint')).toContainText('1 tensors')
   // Chromium refuses to read a file that changed on disk after it was picked.
   appendFileSync(path, Buffer.alloc(16))
-  await page.getByRole('button', { name: 'Run the comparison' }).click()
+  await page.getByRole('button', { name: 'Run the demo' }).click()
+  await expect(page.locator('#problem-title')).toContainText('could not read this file', { timeout: 150_000 })
+  await page.getByRole('radio', { name: /Tiny GPT, step 100/ }).check()
+  await runDemo(page)
+  await expect(page.locator('#result-line')).toContainText('Tiny GPT, step 100')
+  // A failed run after a result leaves no number of the old result on the page.
+  const again = join(mkdtempSync(join(tmpdir(), 'jabara-e2e-')), 'again.safetensors')
+  writeFileSync(again, safetensors(['w']))
+  await page.getByLabel(/Your own file/).check()
+  await page.locator('#file').setInputFiles(again)
+  await expect(page.locator('#file-hint')).toContainText('1 tensors')
+  appendFileSync(again, Buffer.alloc(16))
+  await page.getByRole('button', { name: 'Run again' }).click()
   await expect(page.locator('#problem-title')).toContainText('could not read this file')
-  await page.getByLabel('Tiny GPT, step 100').check()
-  await page.getByRole('button', { name: 'Run the comparison' }).click()
-  await expect(page.locator('#outcome')).toBeVisible({ timeout: 60_000 })
+  await expect(page.locator('#result-line')).toBeEmpty()
+  await expect(page.locator('#roles')).toBeEmpty()
+  await expect(page.locator('#results')).not.toHaveAttribute('data-report')
+  await expect(page.locator('#verdict-title')).toHaveText('No result')
 })
 
 test('a dropped safetensors file runs with roles taken from its names', async ({ page }) => {
-  await loadLibrary(page)
-  await page.getByLabel('Your own file').check()
+  await chooseOwnFile(page)
   const names = ['w', 'state.0.exp_avg', 'state.0.exp_avg_sq']
   await page.locator('#file').setInputFiles({ name: 'tiny.safetensors', mimeType: 'application/octet-stream', buffer: safetensors(names) })
   await expect(page.locator('#file-hint')).toContainText('3 tensors')
-  await page.getByRole('button', { name: 'Run the comparison' }).click()
-  await expect(page.locator('#outcome')).toBeVisible({ timeout: 60_000 })
-  const rows = JSON.parse((await page.locator('#outcome').getAttribute('data-report'))!) as Row[]
+  // The delta codecs need an earlier checkpoint, which a file does not have.
+  await expect(page.getByRole('checkbox', { name: /Subtract the earlier step/ })).toBeDisabled()
+  await runDemo(page)
+  const rows = await reportRows(page)
   expect([...new Set(rows.map((r) => r.role))].sort()).toEqual(['adam_m', 'adam_v', 'weight'])
   expect(rows.filter((r) => r.lossless).every((r) => r.bit_exact)).toBe(true)
+  await expect(page.locator('#result-line')).toContainText('tiny.safetensors')
 })
 
 test('the limits do not present the rows of one run as independent timings', async ({ page }) => {
@@ -186,33 +309,33 @@ test('the limits do not present the rows of one run as independent timings', asy
 
 test('a long file name does not widen the page', async ({ page }) => {
   const wide = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
-  await page.setViewportSize({ width: 360, height: 800 })
-  await loadLibrary(page)
+  await page.setViewportSize({ width: 320, height: 800 })
+  await chooseOwnFile(page)
   expect(await wide()).toBe(0)
-  await page.getByLabel('Your own file').check()
   const name = `${'checkpoint'.repeat(22)}.safetensors` // no hyphen or space to break at
   await page.locator('#file').setInputFiles({ name, mimeType: 'application/octet-stream', buffer: safetensors(['w']) })
   await expect(page.locator('#file-hint')).toContainText(name)
   expect(await wide()).toBe(0)
-  await page.getByRole('button', { name: 'Run the comparison' }).click()
-  await expect(page.locator('#outcome-summary')).toContainText(name, { timeout: 60_000 })
+  await runDemo(page)
+  await expect(page.locator('#result-line')).toContainText(name)
   expect(await wide()).toBe(0)
   await page.setViewportSize({ width: 1280, height: 800 })
   expect(await wide()).toBe(0)
 })
 
-test('keyboard focus stays on the controls and the end of a run is announced', async ({ page }) => {
+test('keyboard focus stays on the button and the end of a run is announced', async ({ page }) => {
   const focused = () => page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName)
   await page.goto('demo/')
-  await page.getByRole('button', { name: 'Load the library' }).focus()
-  await page.keyboard.press('Enter')
-  expect(await focused()).toBe('load')
-  await expect(page.locator('#load-status')).toContainText('Ready.', { timeout: 150_000 })
-  await expect(page.getByLabel('Tiny GPT, step 100')).toBeFocused()
-  await page.getByRole('button', { name: 'Run the comparison' }).focus()
+  await page.getByRole('button', { name: 'Run the demo' }).focus()
   await page.keyboard.press('Enter')
   expect(await focused()).toBe('run')
-  await expect(page.locator('#outcome')).toBeVisible({ timeout: 60_000 })
-  await expect(page.getByRole('heading', { name: 'Results' })).toBeFocused()
-  await expect(page.getByRole('status').filter({ hasText: 'Done.' })).toHaveText('Done. The results are below.')
+  await expect(page.locator('#status')).toHaveText(DONE, { timeout: 150_000 })
+  await expect(page.getByRole('heading', { name: 'Result' })).toBeFocused()
+  await expect(page.getByRole('status').filter({ hasText: 'Done.' })).toHaveText(DONE)
+  // Every bar's track is reachable by keyboard and names its parts.
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab')
+  await expect(page.locator('#chart .bar-track').first()).toBeFocused()
+  await expect(page.locator('#chart .bar-track').first()).toHaveAttribute('aria-label', /Weights .* of .*KiB|MiB/)
+  await expect(page.locator('#tooltip')).toBeVisible()
 })

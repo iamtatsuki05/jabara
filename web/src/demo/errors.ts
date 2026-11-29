@@ -14,6 +14,10 @@ export type ErrorCode =
   | 'unsupported-dtype'
   | 'out-of-memory'
   | 'run-failed'
+  | 'worker-failed'
+  | 'no-file'
+  | 'no-codec'
+  | 'no-presets'
 
 export interface DemoError {
   code: ErrorCode
@@ -32,6 +36,7 @@ const FATAL: ReadonlySet<ErrorCode> = new Set([
   'library-install',
   'stalled',
   'out-of-memory',
+  'worker-failed',
 ])
 
 export const isFatal = (e: DemoError): boolean => FATAL.has(e.code)
@@ -98,10 +103,27 @@ export function messageFor(e: DemoError): Message {
     case 'out-of-memory':
       return {
         title: 'The browser ran out of memory.',
-        hint: 'The runtime was stopped. Load the library again and pick a smaller file or fewer codecs.',
+        hint: 'The runtime was stopped. Press Try again with a smaller file or fewer codecs.',
       }
     case 'run-failed':
       return { title: 'The comparison failed.', hint: 'The details are below. Change the choice and run again.' }
+    case 'worker-failed':
+      return {
+        title: 'The background worker that runs the library stopped.',
+        hint: 'Reload the page and try again. A content blocker or a strict privacy setting can stop workers on a site.',
+      }
+    case 'no-file':
+      return {
+        title: 'No file is chosen yet.',
+        hint: 'Choose a .safetensors file or drop one on the page, or pick one of the bundled checkpoints.',
+      }
+    case 'no-codec':
+      return { title: 'No codec is ticked.', hint: 'Tick at least one codec in the list under the button, then run again.' }
+    case 'no-presets':
+      return {
+        title: 'The bundled checkpoints could not be listed.',
+        hint: 'Reload the page. Your own .safetensors file still works: choose it under "Your own file".',
+      }
   }
 }
 

@@ -44,7 +44,7 @@ function percent(row: BenchRow): number | null {
 const UNITS: [string, number][] = [['MiB', 2 ** 20], ['KiB', 2 ** 10]]
 
 /** Bytes in the unit that suits `reference`, so that two numbers in one cell share a unit. */
-function fmtBytes(bytes: number, reference = bytes): string {
+export function fmtBytes(bytes: number, reference = bytes): string {
   const unit = UNITS.find(([, size]) => reference >= size)
   if (!unit) return `${bytes} B`
   const digits = bytes / unit[1] >= 10 ? 1 : 2
