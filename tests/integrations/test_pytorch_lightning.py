@@ -68,7 +68,7 @@ def wait(process: subprocess.Popen[bytes], out: Path, expected: int = 0) -> str:
 def run_all(*runs: tuple[Path, tuple[str, ...]]) -> list[str]:
     """Run `fit` in each directory at once; return the logs."""
     processes = [run(out, *extra) for out, extra in runs]
-    return [wait(process, out) for process, (out, _) in zip(processes, runs)]
+    return [wait(process, out) for process, (out, _) in zip(processes, runs, strict=True)]
 
 
 def read(path: Path, *, archive: bool) -> dict[str, object]:
@@ -107,7 +107,7 @@ def two_epochs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
         run(dirs["plain"], "--trainer.max_epochs", "2"),
         run(dirs["jabara"], "--trainer.max_epochs", "2", "--jabara"),
     ]
-    for process, out in zip(processes, dirs.values()):
+    for process, out in zip(processes, dirs.values(), strict=True):
         wait(process, out)
     return dirs
 

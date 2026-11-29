@@ -166,13 +166,13 @@ def test_the_model_is_resnet18_and_only_its_identity_pool_differs() -> None:
     stock = resnet18(weights=None, num_classes=10).eval()
     assert not any(isinstance(m, torch.nn.AdaptiveAvgPool2d) for m in ours.modules())
     assert list(ours.state_dict()) == list(stock.state_dict())
-    assert all(torch.equal(a, b) for a, b in zip(ours.state_dict().values(), stock.state_dict().values()))
+    assert all(torch.equal(a, b) for a, b in zip(ours.state_dict().values(), stock.state_dict().values(), strict=True))
     x = torch.randn(4, 3, 32, 32)
     assert torch.equal(ours(x), stock(x))
     ours.train()
     stock.train()
     assert torch.equal(ours(x), stock(x))
-    assert all(torch.equal(a, b) for a, b in zip(ours.state_dict().values(), stock.state_dict().values()))
+    assert all(torch.equal(a, b) for a, b in zip(ours.state_dict().values(), stock.state_dict().values(), strict=True))
 
 
 def test_checkpoint_tensors_have_the_documented_roles(trained: VisionTrainResult) -> None:
@@ -381,7 +381,7 @@ def test_the_bfloat16_cast_covers_the_float32_weights_and_not_the_counters(
 ) -> None:
     from safetensors.torch import load_file
 
-    for c, ckpt in zip(trained.checkpoints, compared.checkpoints):
+    for c, ckpt in zip(trained.checkpoints, compared.checkpoints, strict=True):
         weights = load_file(checkpoint_dir(trained.config.out_dir, c.step) / MODEL_FILE)
         floats = {n: w for n, w in weights.items() if w.dtype == torch.float32}
         assert len(floats) == STATE_TENSORS - BN_LAYERS
@@ -401,7 +401,7 @@ def test_the_lossy_weight_errors_are_also_recorded_over_the_trained_parameters_a
     statistics and counters, recomputed here from the files with `jabara.bench.compare` and torch."""
     names = {f"{MODEL_FILE}/{n}" for n, _ in build_model().named_parameters()}
     raw = json.loads((compared.config.out_dir / "compare.json").read_text())["checkpoints"]
-    for c, ckpt, in_json in zip(trained.checkpoints, compared.checkpoints, raw):
+    for c, ckpt, in_json in zip(trained.checkpoints, compared.checkpoints, raw, strict=True):
         records = load_records(checkpoint_dir(trained.config.out_dir, c.step))
         params = [r for r in records if r.meta.name in names]
         assert len(params) == PARAMETER_TENSORS
@@ -462,7 +462,7 @@ def test_compare_numbers_match_a_recomputation_from_the_files(
             assert {(r.candidate, r.role): r.stored_bytes for r in again.rows} == {
                 k: sizes[k] for k in sizes if k[0] in {"zstd/1", "bytegroup-zstd/1"}
             }
-        for name, base_index in zip(("delta_prev", "delta_first"), expected_bases[i]):
+        for name, base_index in zip(("delta_prev", "delta_first"), expected_bases[i], strict=True):
             if base_index is None:
                 assert name not in by_name
                 continue

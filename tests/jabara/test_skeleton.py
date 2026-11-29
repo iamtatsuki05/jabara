@@ -32,12 +32,12 @@ def same(a: object, b: object) -> bool:
         assert isinstance(b, dict)
         return (
             list(a) == list(b)
-            and all(type(k1) is type(k2) for k1, k2 in zip(a, b))
+            and all(type(k1) is type(k2) for k1, k2 in zip(a, b, strict=True))
             and all(same(a[k], b[k]) for k in a)
         )
     if isinstance(a, (list, tuple)):
         assert isinstance(b, (list, tuple))
-        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b, strict=True))
     if isinstance(a, float):
         assert isinstance(b, float)
         return (math.isnan(a) and math.isnan(b)) or (a == b and math.copysign(1, a) == math.copysign(1, b))

@@ -84,7 +84,7 @@ def blob_id(path: Path) -> str:
 
 def first_difference(japanese_items: list[str], english_items: list[str]) -> str:
     """The first position where two lists differ, both sides labelled, for a failure message."""
-    for i, (ja, en) in enumerate(zip(japanese_items, english_items)):
+    for i, (ja, en) in enumerate(zip(japanese_items, english_items, strict=False)):
         if ja != en:
             diff = difflib.unified_diff(en.splitlines(), ja.splitlines(), "English", "Japanese", lineterm="")
             return f"item {i + 1} differs:\n" + "\n".join(diff)

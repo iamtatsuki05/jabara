@@ -139,7 +139,7 @@ def test_resume_numbers_match_a_recomputation_from_the_files(
         reference = fw.run("original_a").loss
         for d in fw.diffs:
             if d.against == "original_a":
-                pairs = list(zip(fw.run(d.run).loss, reference))
+                pairs = list(zip(fw.run(d.run).loss, reference, strict=True))
                 assert d.max_abs == max(abs(a - b) for a, b in pairs)
                 assert d.final_abs == abs(pairs[-1][0] - pairs[-1][1])
         for ckpt in fw.checkpoints:
@@ -322,7 +322,9 @@ def test_a_diverged_lossy_run_records_where_it_diverged(
         assert check(loss[step - 3])
         d = diffs[codec]
         assert (d.diverged_at_step, d.max_abs, d.final_abs) == (step, None, None)
-        assert d.max_abs_before_divergence == max(abs(a - b) for a, b in zip(loss[: step - 3], reference))
+        assert d.max_abs_before_divergence == max(
+            abs(a - b) for a, b in zip(loss[: step - 3], reference, strict=False)
+        )
     assert failures(on_disk) == []
     assert all(diffs[n].diverged_at_step is None and diffs[n].max_abs == 0.0 for n in ("jabara", "original_b"))
     # A loss replaced by a finite number no longer gives the recorded differences.

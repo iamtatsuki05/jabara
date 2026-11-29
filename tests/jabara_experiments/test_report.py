@@ -388,11 +388,11 @@ def _loss_diff(runs: dict[str, Any], name: str, first_step: int) -> tuple[Any, A
     """(largest, last) absolute loss difference of run `name` against original_a; for a run whose loss is not finite
     at some step, (step, largest before it) twice."""
     a, b = runs[name]["loss"], runs["original_a"]["loss"]
-    for i, (x, y) in enumerate(zip(a, b)):
+    for i, (x, y) in enumerate(zip(a, b, strict=True)):
         if not (math.isfinite(x) and math.isfinite(y)):
-            diverged = (first_step + i, max(abs(p - q) for p, q in zip(a[:i], b[:i])) if i else None)
+            diverged = (first_step + i, max(abs(p - q) for p, q in zip(a[:i], b[:i], strict=True)) if i else None)
             return diverged, diverged
-    d = [abs(x - y) for x, y in zip(a, b)]
+    d = [abs(x - y) for x, y in zip(a, b, strict=True)]
     return max(d), d[-1]
 
 
@@ -415,7 +415,7 @@ def expected_run_keys(resumed: Any, measured: Any, quant_codec: str) -> dict[str
         value = max(_loss_diff(runs[fw], "original_b", first)[i] for fw in ("hf", "lightning"))
         out[key] = (value, fmt_sci(value))
     for codec, slug in (("quant8-linear/1", "linear"), ("quant8-log/1", "log")):
-        for value, kind in zip(_loss_diff(runs["hf"], codec, first), ("maxdiff", "finaldiff")):
+        for value, kind in zip(_loss_diff(runs["hf"], codec, first), ("maxdiff", "finaldiff"), strict=True):
             out[f"quant-resume-{kind}-{slug}"] = (value, fmt_loss(value))
         if codec == quant_codec:
             out["quant-resume-loss-diff"] = out[f"quant-resume-maxdiff-{slug}"]
@@ -452,7 +452,7 @@ def expected_keys(
 ) -> dict[str, tuple[Any, str]]:
     compares = [_json(dirs[v]["compare"] / "compare.json") for v in VARIANTS]
     out: dict[str, tuple[Any, str]] = expected_vision_keys(_json((vision or smoke.vision["compare"]) / "compare.json"))
-    for variant, suffix in zip(VARIANTS, ("", "-muon")):
+    for variant, suffix in zip(VARIANTS, ("", "-muon"), strict=True):
         resumed = _json(dirs[variant]["resume"] / "resume.json")
         measured = _json(dirs[variant]["overhead"] / "overhead.json")
         out.update(
@@ -713,7 +713,7 @@ def test_the_files_follow_the_paper_checker(smoke: Smoke) -> None:
     for name, rows in TABLE_ROWS.items():
         lines = [line for line in files[f"generated/table-{name}.tex"].splitlines() if line.strip()]
         assert len(lines) == len(rows)
-        for line, (candidate, _) in zip(lines, rows):
+        for line, (candidate, _) in zip(lines, rows, strict=True):
             assert line.rstrip().endswith("\\\\")
             assert line.count("&") == TABLE_COLUMNS[name]
             assert not re.search(r"\\(top|mid|bottom)rule", line)
@@ -755,7 +755,7 @@ def test_the_site_data_are_the_measured_bench_reports(smoke: Smoke) -> None:
         for s in ckpt["sections"]
     ]
     assert len(manifest["reports"]) == len(sections)
-    for entry, section in zip(manifest["reports"], sections):
+    for entry, section in zip(manifest["reports"], sections, strict=True):
         # What web/src/bench.ts parseManifest requires, and the label that turns the synthetic banner off.
         assert {k: type(v) for k, v in entry.items()} == {"file": str, "title": str, "synthetic": bool, "note": str}
         assert entry["synthetic"] is False
@@ -2115,7 +2115,9 @@ def perturb(path: Path) -> None:
     for fw, offsets in OFFSETS.items():
         f = getattr(result, fw)
         runs = [
-            r.model_copy(update={"loss": [x + d for x, d in zip(r.loss, offsets[r.name])]}) if r.name in offsets else r
+            r.model_copy(update={"loss": [x + d for x, d in zip(r.loss, offsets[r.name], strict=True)]})
+            if r.name in offsets
+            else r
             for r in f.runs
         ]
         diffs = loss_diffs(runs, f.loss_before, result.train.loss[:end])

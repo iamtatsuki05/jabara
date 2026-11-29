@@ -409,7 +409,7 @@ def seal_chunks(
     pool: ThreadPoolExecutor | None,
 ) -> list[_Seal]:
     """Per chunk, the CRC-32 of the bytes a reader must produce and the largest absolute error (0.0 if lossless)."""
-    items = list(zip(range(len(lengths)), _spans(lengths), payloads))
+    items = list(zip(range(len(lengths)), _spans(lengths), payloads, strict=True))
     return _map(partial(_seal_one, codec, meta, data, ref_all), items, pool)
 
 
@@ -431,7 +431,7 @@ def decode_chunks(
 
 
 def _decode_items(chunks: Sequence[tuple[bytes, int, int]]) -> list[_DecodeItem]:
-    return list(zip(range(len(chunks)), _spans([n for _, n, _ in chunks]), chunks))
+    return list(zip(range(len(chunks)), _spans([n for _, n, _ in chunks]), chunks, strict=True))
 
 
 def _decode_threaded(
@@ -445,7 +445,7 @@ def _decode_threaded(
     """Decode every chunk with the copy that has threads of its own, then check them all on the pool."""
     items = _decode_items(chunks)
     decoded = [_decode_one(threaded, meta, ref_all, where, item) for item in items]
-    return _map(lambda pair: _check_one(where, *pair), list(zip(items, decoded)), pool)
+    return _map(lambda pair: _check_one(where, *pair), list(zip(items, decoded, strict=True)), pool)
 
 
 def _decode_and_check(
@@ -512,7 +512,7 @@ def _encode_threaded(
     payloads = [_encode_one(threaded, meta, data, ref_all, span) for span in _spans(lengths)]
     if not seal:
         return payloads
-    return list(zip(payloads, seal_chunks(codec, meta, data, lengths, payloads, ref_all, pool)))
+    return list(zip(payloads, seal_chunks(codec, meta, data, lengths, payloads, ref_all, pool), strict=True))
 
 
 def _decode_tasks(
@@ -654,9 +654,7 @@ def _index(
         tensors=entries,
         skeleton=skeleton,
         source=source if source is not None else {"kind": "tensors"},
-        base=BaseRef(name=Path(base.path).name, index_crc=base.index_crc)
-        if uses_delta and base is not None
-        else None,
+        base=BaseRef(name=Path(base.path).name, index_crc=base.index_crc) if uses_delta and base is not None else None,
     )
 
 

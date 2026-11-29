@@ -144,7 +144,7 @@ def restore(text: str) -> tuple[str, list[Block]]:
 
 def first_difference(restored: str, upstream: str) -> str:
     want, got = upstream.splitlines(keepends=True), restored.splitlines(keepends=True)
-    for number, (a, b) in enumerate(zip(want, got), start=1):
+    for number, (a, b) in enumerate(zip(want, got, strict=False), start=1):
         if a != b:
             return f"line {number}: upstream {a!r}, restored {b!r}"
     shorter = "restored" if len(got) < len(want) else "upstream"

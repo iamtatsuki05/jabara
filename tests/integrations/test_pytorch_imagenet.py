@@ -55,14 +55,14 @@ def roles(path: Path) -> dict[str, str]:
 def test_a_jabara_run_matches_the_plain_run(tmp_path: Path) -> None:
     plain, packed = tmp_path / "plain", tmp_path / "jabara"
     processes = [run(plain, "--epochs", "2"), run(packed, "--epochs", "2", "--jabara")]
-    for process, out in zip(processes, (plain, packed)):
+    for process, out in zip(processes, (plain, packed), strict=True):
         wait(process, out)
 
     assert sorted(p.name for p in plain.iterdir()) == sorted(PLAIN)
     # The Jabara run leaves archives only: no checkpoint.pth.tar or model_best.pth.tar.
     assert sorted(p.name for p in packed.iterdir()) == sorted(PACKED)
 
-    for before, after in zip(PLAIN, PACKED):
+    for before, after in zip(PLAIN, PACKED, strict=True):
         expected, got = read(plain / before), read(packed / after)
         assert same(got, expected)
     checkpoint = read(packed / PACKED[0])
@@ -92,7 +92,7 @@ def test_a_run_resumed_from_a_jabara_checkpoint_matches_one_resumed_from_a_plain
         run(first["plain"], "--epochs", "2", arch=arch),
         run(first["jabara"], "--epochs", "2", "--jabara", arch=arch),
     ]
-    for process, out in zip(processes, first.values()):
+    for process, out in zip(processes, first.values(), strict=True):
         wait(process, out)
 
     # Resume from a directory that holds only the checkpoint, so a resume that reads model_best.pth.tar(.jbr), which
@@ -108,7 +108,7 @@ def test_a_run_resumed_from_a_jabara_checkpoint_matches_one_resumed_from_a_plain
         run(second["plain"], "--epochs", "3", "--resume", str(resume["plain"]), arch=arch),
         run(second["jabara"], "--epochs", "3", "--resume", str(resume["jabara"]), "--jabara", arch=arch),
     ]
-    logs = [wait(process, out) for process, out in zip(processes, second.values())]
+    logs = [wait(process, out) for process, out in zip(processes, second.values(), strict=True)]
     assert all("(epoch 2)" in log and "Epoch: [2]" in log and "Epoch: [1]" not in log for log in logs)
 
     # model_best is written only when validation accuracy beats the best one loaded from the checkpoint.

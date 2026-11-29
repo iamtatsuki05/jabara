@@ -224,7 +224,7 @@ def test_bf16_cast_rows_are_lossy_and_carry_the_cast_error(
     from safetensors.torch import load_file
 
     result = run_compare(compare_config(trained, tmp_path, zstd_cli, repeats=1))
-    for c, ckpt in zip(trained.checkpoints, result.checkpoints):
+    for c, ckpt in zip(trained.checkpoints, result.checkpoints, strict=True):
         weights = load_file(checkpoint_dir(trained.config.out_dir, c.step) / MODEL_FILE)
         error = max(float((w.to(torch.bfloat16).float() - w).abs().max()) for w in weights.values())
         assert error > 0
@@ -253,7 +253,7 @@ def test_compare_records_dtypes_and_archive_round_trips(
 ) -> None:
     result = run_compare(compare_config(trained, tmp_path, zstd_cli, repeats=1))
     roles = ["adam_m", "adam_v", "step", "weight"] + (["muon_momentum"] if trained.config.optimizer == "muon" else [])
-    for i, (c, ckpt) in enumerate(zip(trained.checkpoints, result.checkpoints)):
+    for i, (c, ckpt) in enumerate(zip(trained.checkpoints, result.checkpoints, strict=True)):
         assert ckpt.dtypes == {role: ["float32"] for role in sorted(roles)}
         tensors = len(load_records(checkpoint_dir(trained.config.out_dir, c.step)))
         expected: list[tuple[str, int | None]] = [(codec, None) for codec in LOSSLESS]
@@ -304,7 +304,7 @@ def test_compare_numbers_match_a_recomputation_from_the_files(
     expected_bases = [(None, None), (0, None), (1, 0)]
     for i, ckpt in enumerate(result.checkpoints):
         by_name: dict[str, Section] = {s.name: s for s in ckpt.sections}
-        for name, base_index in zip(("delta_prev", "delta_first"), expected_bases[i]):
+        for name, base_index in zip(("delta_prev", "delta_first"), expected_bases[i], strict=True):
             if base_index is None:
                 assert name not in by_name
                 continue
@@ -547,7 +547,7 @@ def test_the_environment_records_the_cuda_determinism_switches() -> None:
     assert before["deterministic_algorithms"] is False
     cuda = RunEnvironment.model_validate({**after, "device": "cuda"})
     assert expected_bit_reproducible(cuda)
-    for switch, off in [*zip(switches, [False, True, None, "high"]), ("cudnn_deterministic", False)]:
+    for switch, off in [*zip(switches, [False, True, None, "high"], strict=True), ("cudnn_deterministic", False)]:
         assert not expected_bit_reproducible(cuda.model_copy(update={switch: off})), switch
     assert not expected_bit_reproducible(cuda.model_copy(update={"device": "mps"}))
 

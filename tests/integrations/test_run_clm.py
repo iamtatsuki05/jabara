@@ -102,7 +102,7 @@ def test_run_clm_with_jabara_matches_the_plain_run_and_resumes(tmp_path: Path) -
         run(model_dir, text, plain, *evaluation),
         run(model_dir, text, packed, *evaluation, "--jabara", "--jabara_threads=2"),
     ]
-    for process, out in zip(processes, (plain, packed)):
+    for process, out in zip(processes, (plain, packed), strict=True):
         wait(process, out)
 
     checkpoints = [f"checkpoint-{step}" for step in range(SAVE_STEPS, STEPS + 1, SAVE_STEPS)]

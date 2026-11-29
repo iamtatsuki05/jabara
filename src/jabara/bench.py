@@ -265,8 +265,10 @@ def _decode(
     """The decoded and checked chunks of every tensor of `jobs`, decoded as `Archive.read` decodes them."""
     tasks = (
         task
-        for k, (j, p, c) in enumerate(zip(jobs, payloads, crcs))
-        for task in _decode_tasks(k, j.codec, j.record.meta, zip(p, j.lengths, c), j.ref, workers, j.record.meta.name)
+        for k, (j, p, c) in enumerate(zip(jobs, payloads, crcs, strict=True))
+        for task in _decode_tasks(
+            k, j.codec, j.record.meta, zip(p, j.lengths, c, strict=True), j.ref, workers, j.record.meta.name
+        )
     )
     return _per_tensor(len(jobs), workers.ordered(tasks))
 
@@ -281,7 +283,7 @@ def _per_tensor(n: int, results: Iterator[tuple[int, list[T] | None]]) -> list[l
 def _seal(jobs: list[_Job], payloads: list[list[bytes]], workers: _Workers) -> list[list[int]]:
     return [
         [crc for crc, _ in seal_chunks(j.codec, j.record.meta, j.data, j.lengths, p, j.ref, workers.pool)]
-        for j, p in zip(jobs, payloads)
+        for j, p in zip(jobs, payloads, strict=True)
     ]
 
 
@@ -418,9 +420,10 @@ class _Run:
 
     def judge(self, decoded: list[list[_Decoded]]) -> None:
         outputs = [b"".join(parts) for parts in decoded]
-        self.exact = all(out == j.data for out, j in zip(outputs, self.jobs))
+        self.exact = all(out == j.data for out, j in zip(outputs, self.jobs, strict=True))
         self.max_err = max(
-            (_max_abs_diff(j.data, out, j.record.meta.dtype) for out, j in zip(outputs, self.jobs)), default=0.0
+            (_max_abs_diff(j.data, out, j.record.meta.dtype) for out, j in zip(outputs, self.jobs, strict=True)),
+            default=0.0,
         )
 
 

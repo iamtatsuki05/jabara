@@ -41,12 +41,12 @@ class ToyXorDelta(Codec):
     def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
         if ref is None:
             raise MissingBaseError("ref required")
-        return bytes(a ^ b for a, b in zip(data, ref))
+        return bytes(a ^ b for a, b in zip(data, ref, strict=False))
 
     def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
         if ref is None:
             raise MissingBaseError("ref required")
-        return bytes(a ^ b for a, b in zip(payload, ref))
+        return bytes(a ^ b for a, b in zip(payload, ref, strict=False))
 
 
 @register_codec

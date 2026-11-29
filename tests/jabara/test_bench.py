@@ -348,7 +348,9 @@ def test_threads_that_code_a_timed_pass_spin_right_before_it_and_outside_its_clo
     report = compare([record], {"a": uniform(codec_id), "b": uniform(codec_id)}, threads=threads, repeats=2)
 
     clocks = [i for i, (kind, _) in enumerate(LOG) if kind == "clock"]
-    passes = list(zip(clocks[::2], clocks[1::2]))  # (start, stop) of every encode and decode pass, in order
+    passes = list(
+        zip(clocks[::2], clocks[1::2], strict=False)
+    )  # (start, stop) of every encode and decode pass, in order
     timed = 2 * 2 * 2  # candidates x repeats x (encode, decode), after one untimed round
     assert len(clocks) == 2 * len(passes)
     assert len(passes) == 2 * 2 * WARMUP_PASSES + timed

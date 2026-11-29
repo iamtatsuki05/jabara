@@ -30,7 +30,7 @@ def assert_same_state(a: Any, b: Any, path: str = "") -> None:
             assert_same_state(a[k], b[k], f"{path}/{k}")
     elif isinstance(a, (list, tuple)):
         assert len(a) == len(b), f"{path}: length differs"
-        for i, (x, y) in enumerate(zip(a, b)):
+        for i, (x, y) in enumerate(zip(a, b, strict=True)):
             assert_same_state(x, y, f"{path}/{i}")
     elif isinstance(a, float):
         assert struct.pack("<d", a) == struct.pack("<d", b), f"{path}: {a!r} != {b!r}"
@@ -52,5 +52,5 @@ def same(a: object, b: object) -> bool:
         )
     if isinstance(a, (list, tuple)):
         assert isinstance(b, (list, tuple))
-        return type(a) is type(b) and len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+        return type(a) is type(b) and len(a) == len(b) and all(same(x, y) for x, y in zip(a, b, strict=True))
     return type(a) is type(b) and a == b
