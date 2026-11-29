@@ -451,25 +451,29 @@ class ReportConfig(Frozen):
 
 
 @dataclass(frozen=True)
+class ResultFile:
+    """One validated result file of a run: its path as the report config gives it (for messages) and relative to the
+    report's output directory (`shown`, for the files the report writes), its SHA-256, its result, and the committed
+    config file the result's config equals (filled in by `load_runs` once the results agree on their commit)."""
+
+    path: Path
+    shown: str
+    sha256: str
+    result: RunResult
+    config_file: str | None = None
+
+
+@dataclass(frozen=True)
 class Run:
-    """The validated results of one training run: the result files of the stages it declares (`resume` and `overhead`
-    are `None` for a stage it does not), their paths as the report config gives them (for messages) and relative to
-    the report's output directory (`shown`, for the files it writes), their SHA-256, and the committed config file
-    each result's config equals (filled in by `load_runs` once the results agree on their commit)."""
+    """One training run: the result file of each stage it declares, and each result under its own type (`resume` and
+    `overhead` are `None` for a stage the run does not declare)."""
 
     name: str
-    paths: dict[Stage, Path]
-    shown: dict[Stage, str]
-    sha256: dict[Stage, str]
+    files: dict[Stage, ResultFile]
     train: TrainResult
     compare: CompareResult
     resume: ResumeResult | None
     overhead: OverheadResult | None
-    configs: dict[Stage, str] | None = None
-
-    def result(self, stage: Stage) -> RunResult:
-        result: RunResult = getattr(self, stage)
-        return result
 
     @property
     def resumed(self) -> ResumeResult:
@@ -509,15 +513,10 @@ class Compared(Protocol):
     def name(self) -> str: ...
 
     @property
-    def paths(self) -> dict[Stage, Path]: ...
-
-    @property
-    def shown(self) -> dict[Stage, str]: ...
+    def files(self) -> dict[Stage, ResultFile]: ...
 
     @property
     def compare(self) -> CompareResult: ...
-
-    def result(self, stage: Stage) -> RunResult: ...
 
 
 @dataclass(frozen=True)
@@ -526,16 +525,9 @@ class VisionRun:
     only."""
 
     name: str
-    paths: dict[Stage, Path]
-    shown: dict[Stage, str]
-    sha256: dict[Stage, str]
+    files: dict[Stage, ResultFile]
     train: VisionTrainResult
     compare: CompareResult
-    configs: dict[Stage, str] | None = None
-
-    def result(self, stage: Stage) -> RunResult:
-        result: RunResult = getattr(self, stage)
-        return result
 
 
 @dataclass(frozen=True)
@@ -572,9 +564,9 @@ VISION_CONFIGS: dict[Stage, type[BaseModel]] = {"train": VisionTrainConfig, "com
 
 
 def _read(
-    stage: Stage, directory: Path, problems: list[str], model: type[RunResult] | None = None
-) -> RunResult | None:
-    """The validated result of `stage` in `directory`, as `model` (the stage's model unless the caller names the
+    stage: Stage, directory: Path, cfg: ReportConfig, problems: list[str], model: type[RunResult] | None = None
+) -> ResultFile | None:
+    """The result file of `stage` in `directory`, validated as `model` (the stage's model unless the caller names the
     vision train result); `None`, with a problem, when it is missing, failed, invalid, or stale."""
     model = model or MODELS[stage]
     path, failed = directory / f"{stage}.json", directory / f"{stage}.failed.json"
@@ -597,24 +589,25 @@ def _read(
         problems.append(f"{path}: failed: " + "; ".join(bad))
     if result.environment.git_dirty:
         problems.append(f"{path}: measured on a dirty tree (environment.git_dirty) at {result.environment.git_commit}")
-    return result
+    return ResultFile(path, relative_to_output(path, cfg), sha256_file(path), result)
 
 
-def _reads_train(stage: Stage, directory: Path, result: RunResult, train_dir: Path, problems: list[str]) -> None:
-    """A problem when the result of `stage` read another train.json than the run's."""
+def _reads_train(file: ResultFile, train_dir: Path, problems: list[str]) -> None:
+    """A problem when the result in `file` read another train.json than the run's."""
+    result = file.result
     assert isinstance(result, (CompareResult, ResumeResult, OverheadResult))
     train_path = train_dir / "train.json"
     if result.config.train_result.resolve() != train_path.resolve():
-        problems.append(f"{directory / f'{stage}.json'}: reads {result.config.train_result}, not {train_path}")
+        problems.append(f"{file.path}: reads {result.config.train_result}, not {train_path}")
 
 
-def _chain(run_dirs: RunDirs, results: dict[Stage, RunResult], problems: list[str]) -> None:
+def _chain(run_dirs: RunDirs, files: dict[Stage, ResultFile], problems: list[str]) -> None:
     """Each declared stage read this run's train.json, as it is now, and the resume stage ran the configured codecs."""
     for stage in run_dirs.stages()[1:]:
-        _reads_train(stage, getattr(run_dirs, stage), results[stage], run_dirs.train, problems)
+        _reads_train(files[stage], run_dirs.train, problems)
     if run_dirs.resume is None:
         return
-    resumed = results["resume"]
+    resumed = files["resume"].result
     assert isinstance(resumed, ResumeResult)
     optimizer = resumed.train.config.optimizer
     cfg = resumed.config
@@ -655,20 +648,17 @@ def _load_vision(cfg: ReportConfig, problems: list[str]) -> VisionRun | None:
     dirs = cfg.vision
     if dirs is None:
         return None
-    train = _read("train", dirs.train, problems, VisionTrainResult)
-    compared = _read("compare", dirs.compare, problems)
+    train = _read("train", dirs.train, cfg, problems, VisionTrainResult)
+    compared = _read("compare", dirs.compare, cfg, problems)
     if train is None or compared is None:
         return None
-    assert isinstance(train, VisionTrainResult) and isinstance(compared, CompareResult)
-    _reads_train("compare", dirs.compare, compared, dirs.train, problems)
-    paths: dict[Stage, Path] = {"train": dirs.train / "train.json", "compare": dirs.compare / "compare.json"}
+    assert isinstance(train.result, VisionTrainResult) and isinstance(compared.result, CompareResult)
+    _reads_train(compared, dirs.train, problems)
     return VisionRun(
         name=f"vision/{dirs.train.name}",  # a language-model run may have the same directory name, as the smoke runs do
-        paths=paths,
-        shown={s: relative_to_output(p, cfg) for s, p in paths.items()},
-        sha256={s: sha256_file(p) for s, p in paths.items()},
-        train=train,
-        compare=compared,
+        files={"train": train, "compare": compared},
+        train=train.result,
+        compare=compared.result,
     )
 
 
@@ -678,30 +668,18 @@ def load_runs(cfg: ReportConfig) -> Loaded:
     problems = _location_problems(cfg)
     runs = []
     for run_dirs in cfg.runs:
-        stages = run_dirs.stages()
-        results = {stage: _read(stage, getattr(run_dirs, stage), problems) for stage in stages}
-        if any(r is None for r in results.values()):
+        read = {stage: _read(stage, getattr(run_dirs, stage), cfg, problems) for stage in run_dirs.stages()}
+        files = {stage: file for stage, file in read.items() if file is not None}
+        if len(files) != len(read):
             continue
-        done = {stage: r for stage, r in results.items() if r is not None}
-        _chain(run_dirs, done, problems)
-        paths: dict[Stage, Path] = {s: getattr(run_dirs, s) / f"{s}.json" for s in stages}
-        train, compared = done["train"], done["compare"]
-        resumed, measured = done.get("resume"), done.get("overhead")
+        _chain(run_dirs, files, problems)
+        train, compared = files["train"].result, files["compare"].result
+        resumed = files["resume"].result if "resume" in files else None
+        measured = files["overhead"].result if "overhead" in files else None
         assert isinstance(train, TrainResult) and isinstance(compared, CompareResult)
         assert resumed is None or isinstance(resumed, ResumeResult)
         assert measured is None or isinstance(measured, OverheadResult)
-        runs.append(
-            Run(
-                name=run_dirs.train.name,
-                paths=paths,
-                shown={s: relative_to_output(p, cfg) for s, p in paths.items()},
-                sha256={s: sha256_file(p) for s, p in paths.items()},
-                train=train,
-                compare=compared,
-                resume=resumed,
-                overhead=measured,
-            )
-        )
+        runs.append(Run(run_dirs.train.name, files, train, compared, resumed, measured))
     vision = _load_vision(cfg, problems)
     if not problems:
         problems += _run_list_problems(cfg, runs)
@@ -722,7 +700,7 @@ def _run_list_problems(cfg: ReportConfig, runs: list[Run]) -> list[str]:
     primary = runs[0].model
     for model, of_model in _by_model(runs).items():
         optimizers = sorted(r.optimizer for r in of_model)
-        paths = [str(r.paths["train"]) for r in of_model]
+        paths = [str(r.files["train"].path) for r in of_model]
         if model == primary and optimizers != ["adamw", "muon"]:
             problems.append(
                 f"report config: model {model} has runs {paths} with optimizers {optimizers}; the primary model (the "
@@ -735,11 +713,11 @@ def _run_list_problems(cfg: ReportConfig, runs: list[Run]) -> list[str]:
             )
         if model == primary:
             problems += [
-                f"report config: the run {r.paths['train']} of the primary model lists no {stage} directory; the "
+                f"report config: the run {r.files['train'].path} of the primary model lists no {stage} directory; the "
                 "primary model's runs need all four stages"
                 for r in of_model
                 for stage in ("resume", "overhead")
-                if stage not in r.paths
+                if stage not in r.files
             ]
     slugs = {r.model_slug: r.model for r in runs}
     if len(slugs) != len(_by_model(runs)):
@@ -748,7 +726,7 @@ def _run_list_problems(cfg: ReportConfig, runs: list[Run]) -> list[str]:
         states = sorted({s.page_cache for s in r.measured.loads})
         if states != sorted(cfg.page_cache):
             problems.append(
-                f"{r.paths['overhead']}: load samples in the page cache states {states}; the report config declares "
+                f"{r.files['overhead'].path}: load samples in the page cache states {states}; the report config declares "
                 f"{sorted(cfg.page_cache)}"
             )
     return problems
@@ -760,8 +738,8 @@ def _commit_problems(runs: list[Run], vision: VisionRun | None) -> list[str]:
     by_commit: dict[str, list[str]] = {}
     everyone: list[Run | VisionRun] = [*runs, *([vision] if vision else [])]
     for r in everyone:
-        for stage in r.paths:
-            by_commit.setdefault(r.result(stage).environment.git_commit, []).append(str(r.paths[stage]))
+        for file in r.files.values():
+            by_commit.setdefault(file.result.environment.git_commit, []).append(str(file.path))
     if len(by_commit) > 1:
         detail = "; ".join(f"{commit} in {', '.join(paths)}" for commit, paths in by_commit.items())
         message = (
@@ -808,20 +786,20 @@ def _matched_configs(
     committed: dict[Stage, dict[str, BaseModel | str]],
     pipeline: Pipeline,
     problems: list[str],
-) -> dict[Stage, str]:
-    """The committed config file each result of `r` equals; a problem for each result whose config equals none: the
-    paper's numbers must be reproducible from committed configs."""
-    matched: dict[Stage, str] = {}
-    for stage in r.paths:
-        result = r.result(stage)
+) -> dict[Stage, ResultFile]:
+    """The result files of `r`, each with the committed config file its result's config equals; a problem for each
+    result whose config equals none: the paper's numbers must be reproducible from committed configs."""
+    matched = dict(r.files)
+    for stage, file in r.files.items():
+        result = file.result
         assert isinstance(result, (TrainResult, VisionTrainResult, CompareResult, ResumeResult, OverheadResult))
         recorded = result.config.model_dump(mode="json")
         files = {p: c.model_dump(mode="json") for p, c in committed[stage].items() if isinstance(c, BaseModel)}
         same = sorted(p for p, c in files.items() if c == recorded)
         if same:
-            matched[stage] = same[0]
+            matched[stage] = replace(file, config_file=same[0])
             continue
-        message = f"{r.paths[stage]}: run {r.name}: its {stage} config matches no config committed at {commit} in "
+        message = f"{file.path}: run {r.name}: its {stage} config matches no config committed at {commit} in "
         message += config_dir(stage, pipeline)
         if files:
             closest = min(files, key=lambda p: (len(_differing(recorded, files[p])), p))
@@ -847,12 +825,11 @@ def _with_configs(
     results record (not at the checkout's commit): the paper's numbers must be reproducible from committed configs."""
     commit = measured_commit(runs)
     committed = {stage: committed_configs(stage, commit) for stage in MODELS}
-    out = [replace(r, configs=_matched_configs(r, commit, committed, "llm", problems)) for r in runs]
+    out = [replace(r, files=_matched_configs(r, commit, committed, "llm", problems)) for r in runs]
     if vision is None:
         return out, None
     committed_vision = {stage: committed_configs(stage, commit, "vision") for stage in VISION_CONFIGS}
-    matched = _matched_configs(vision, commit, committed_vision, "vision", problems)
-    return out, replace(vision, configs=matched)
+    return out, replace(vision, files=_matched_configs(vision, commit, committed_vision, "vision", problems))
 
 
 def _differing(a: dict[str, Any], b: dict[str, Any]) -> list[str]:
@@ -931,7 +908,7 @@ def _rows(runs: Sequence[Compared], section: str, candidate: str, role: str | No
         if row.candidate == candidate and (role is None or row.role == role)
     ]
     if not rows:
-        files = ", ".join(str(r.paths["compare"]) for r in runs)
+        files = ", ".join(str(r.files["compare"].path) for r in runs)
         raise ReportRefused(f"{files}: no {section} row of {candidate}{f' role {role}' if role else ''}")
     return rows
 
@@ -941,7 +918,8 @@ def _row_fields(
 ) -> tuple[str, ...]:
     where = f"candidate={candidate}" + (f",role={role}" if role else "")
     return tuple(
-        f"{r.shown['compare']}: checkpoints[*].sections[name={section}].report.rows[{where}].{names}" for r in runs
+        f"{r.files['compare'].shown}: checkpoints[*].sections[name={section}].report.rows[{where}].{names}"
+        for r in runs
     )
 
 
@@ -992,17 +970,17 @@ def cell(runs: Sequence[Compared], row: RowSpec, column: ColumnSpec) -> Value:
 def _models_text(runs: list[Run], words: Words = ENGLISH) -> Value:
     parts = []
     for of_model in _by_model(runs).values():
-        params = one(((r.train.parameters, str(r.paths["train"])) for r in of_model), "parameters of one model")
+        params = one(((r.train.parameters, str(r.files["train"].path)) for r in of_model), "parameters of one model")
         millions = format_value(Fraction(params, 10**6), "decimal1")
         init = words.random_init if of_model[0].train.config.random_init is not None else ""
         parts.append(words.model.format(name=of_model[0].model_name, millions=millions, init=init))
-    fields = tuple(f"{r.shown['train']}: config.model, config.random_init, parameters" for r in runs)
+    fields = tuple(f"{r.files['train'].shown}: config.model, config.random_init, parameters" for r in runs)
     return Value(words.join(parts), "model name (parameters / 1e6)", fields)
 
 
 def _optimizers_text(runs: list[Run], words: Words = ENGLISH) -> Value:
     names = list(dict.fromkeys(OPTIMIZER_NAMES[r.optimizer] for r in runs))
-    fields = tuple(f"{r.shown['train']}: config.optimizer" for r in runs)
+    fields = tuple(f"{r.files['train'].shown}: config.optimizer" for r in runs)
     return Value(words.join(names), "TrainConfig.optimizer", fields)
 
 
@@ -1012,7 +990,7 @@ def _dtypes_text(runs: list[Run], words: Words = ENGLISH) -> Value:
         for ckpt in r.compare.checkpoints:
             for role, dtypes in ckpt.dtypes.items():
                 if role not in words.roles:
-                    raise ReportRefused(f"{r.paths['compare']}: role {role} has no phrase in ROLE_PHRASES")
+                    raise ReportRefused(f"{r.files['compare'].path}: role {role} has no phrase in ROLE_PHRASES")
                 phrases.setdefault(words.roles[role], set()).update(dtypes)
     order = list(dict.fromkeys(words.roles.values()))
     parts = [
@@ -1020,7 +998,7 @@ def _dtypes_text(runs: list[Run], words: Words = ENGLISH) -> Value:
         for p in order
         if p in phrases
     ]
-    fields = tuple(f"{r.shown['compare']}: checkpoints[*].dtypes" for r in runs)
+    fields = tuple(f"{r.files['compare'].shown}: checkpoints[*].dtypes" for r in runs)
     return Value(words.join(parts), "dtypes per role, as stored", fields)
 
 
@@ -1031,7 +1009,7 @@ def _raw_gb(runs: list[Run]) -> Value:
             for role in {row.role for row in section.report.rows}:
                 one(
                     ((row.raw_bytes, row.candidate) for row in section.report.rows if row.role == role),
-                    f"{r.paths['compare']} step {ckpt.step} role {role}: raw_bytes of the lossless candidates",
+                    f"{r.files['compare'].path} step {ckpt.step} role {role}: raw_bytes of the lossless candidates",
                 )
     rows = _rows(runs, "lossless", "zstd/1")
     fields = _row_fields(runs, "lossless", "zstd/1", None, "raw_bytes")
@@ -1062,15 +1040,17 @@ _ALL_SIZE = ColumnSpec(label="all %", measure="size", role=None, unit="% of raw"
 
 def _delta_interval(runs: list[Run]) -> Value:
     intervals = [
-        (ckpt.step - s.base_step, f"{r.paths['compare']} step {ckpt.step}")
+        (ckpt.step - s.base_step, f"{r.files['compare'].path} step {ckpt.step}")
         for r in runs
         for ckpt in r.compare.checkpoints
         for s in ckpt.sections
         if s.name == "delta_prev" and s.base_step is not None
     ]
     if not intervals:
-        raise ReportRefused(f"{', '.join(str(r.paths['compare']) for r in runs)}: no delta_prev section")
-    fields = tuple(f"{r.shown['compare']}: checkpoints[*].{{step,sections[name=delta_prev].base_step}}" for r in runs)
+        raise ReportRefused(f"{', '.join(str(r.files['compare'].path) for r in runs)}: no delta_prev section")
+    fields = tuple(
+        f"{r.files['compare'].shown}: checkpoints[*].{{step,sections[name=delta_prev].base_step}}" for r in runs
+    )
     return Value(one(intervals, "delta intervals"), "step - base_step", fields)
 
 
@@ -1081,7 +1061,7 @@ def _weight_delta(runs: list[Run]) -> Value:
 
 def _archive_sum(runs: list[Run], field: Literal["identical", "tensors"]) -> Value:
     total = sum(getattr(a, field) for r in runs for ckpt in r.compare.checkpoints for a in ckpt.archive_checks)
-    fields = tuple(f"{r.shown['compare']}: checkpoints[*].archive_checks[*].{field}" for r in runs)
+    fields = tuple(f"{r.files['compare'].shown}: checkpoints[*].archive_checks[*].{field}" for r in runs)
     return Value(total, f"sum({field})", fields)
 
 
@@ -1089,7 +1069,7 @@ def _num_checkpoints(runs: Sequence[Compared]) -> Value:
     return Value(
         sum(len(r.compare.checkpoints) for r in runs),
         "sum(len(checkpoints))",
-        tuple(f"{r.shown['compare']}: checkpoints" for r in runs),
+        tuple(f"{r.files['compare'].shown}: checkpoints" for r in runs),
     )
 
 
@@ -1144,7 +1124,7 @@ VISION: dict[str, Callable[[VisionRun], Value]] = {key: _of_vision(twin) for key
 def _diff(run: Run, framework: Literal["hf", "lightning"], name: str) -> LossDiff:
     found = [d for d in getattr(run.resumed, framework).diffs if d.run == name]
     if len(found) != 1:
-        raise ReportRefused(f"{run.paths['resume']}: {framework}.diffs has {len(found)} entries for run {name}")
+        raise ReportRefused(f"{run.files['resume'].path}: {framework}.diffs has {len(found)} entries for run {name}")
     return found[0]
 
 
@@ -1155,10 +1135,10 @@ def _lossless(
     value = getattr(d, field)
     if value is None:
         raise ReportRefused(
-            f"{run.paths['resume']}: {framework} run {name} diverged at step {d.diverged_at_step}; a resume without a "
+            f"{run.files['resume'].path}: {framework} run {name} diverged at step {d.diverged_at_step}; a resume without a "
             "lossy codec must not"
         )
-    path = f"{run.shown['resume']}: {framework}.diffs[run={name}].{field}"
+    path = f"{run.files['resume'].shown}: {framework}.diffs[run={name}].{field}"
     return Value(Fraction(value), f"{field} of run {name} against {d.against}", (path,))
 
 
@@ -1173,7 +1153,7 @@ def _baseline(run: Run, field: Literal["max_abs", "final_abs"]) -> Value:
 
 def _lossy(run: Run, codec: str, field: Literal["max_abs", "final_abs"]) -> Value:
     d = _diff(run, "hf", codec)
-    path = f"{run.shown['resume']}: hf.diffs[run={codec}]"
+    path = f"{run.files['resume'].shown}: hf.diffs[run={codec}]"
     if d.diverged_at_step is not None:
         before = None if d.max_abs_before_divergence is None else Fraction(d.max_abs_before_divergence)
         fields = (f"{path}.diverged_at_step", f"{path}.max_abs_before_divergence")
@@ -1186,9 +1166,9 @@ def _lossy(run: Run, codec: str, field: Literal["max_abs", "final_abs"]) -> Valu
 def _restored(run: Run, framework: Literal["hf", "lightning"], field: Literal["identical", "tensors"]) -> Value:
     found = [r for r in getattr(run.resumed, framework).runs if r.name == "jabara"]
     if len(found) != 1:
-        raise ReportRefused(f"{run.paths['resume']}: {framework}.runs has {len(found)} runs named jabara")
+        raise ReportRefused(f"{run.files['resume'].path}: {framework}.runs has {len(found)} runs named jabara")
     restored = found[0].restored_state
-    path = f"{run.shown['resume']}: {framework}.runs[name=jabara].restored_state.{field}"
+    path = f"{run.files['resume'].shown}: {framework}.runs[name=jabara].restored_state.{field}"
     return Value(getattr(restored, field), f"restored_state.{field}", (path,))
 
 
@@ -1196,8 +1176,8 @@ def _archive_error(run: Run, codec: str, role: str) -> Value:
     (ckpt,) = (c for c in run.resumed.hf.checkpoints if c.arm == codec)
     errors = [a.max_abs_err for a in ckpt.archives if a.role == role]
     if len(errors) != 1 or errors[0] is None:
-        raise ReportRefused(f"{run.paths['resume']}: hf checkpoint {codec} records no error for role {role}")
-    path = f"{run.shown['resume']}: hf.checkpoints[arm={codec}].archives[role={role}].max_abs_err"
+        raise ReportRefused(f"{run.files['resume'].path}: hf checkpoint {codec} records no error for role {role}")
+    path = f"{run.files['resume'].shown}: hf.checkpoints[arm={codec}].archives[role={role}].max_abs_err"
     return Value(Fraction(errors[0]), "max_abs_err the archive recorded", (path,))
 
 
@@ -1205,7 +1185,7 @@ def _mean(run: Run, field: str, samples: list[float]) -> Value:
     return Value(
         Fraction(sum(Fraction(s) for s in samples), len(samples)),
         "mean of the samples",
-        (f"{run.shown['overhead']}: {field}.samples",),
+        (f"{run.files['overhead'].shown}: {field}.samples",),
     )
 
 
@@ -1224,7 +1204,7 @@ def _quant_codec(run: Run, field: Literal["max_abs", "final_abs"], cfg: ReportCo
 
 RUN: dict[str, Callable[..., Value]] = {
     "resume-steps": lambda run: Value(
-        run.resumed.config.resume_steps, "config.resume_steps", (f"{run.shown['resume']}: config.resume_steps",)
+        run.resumed.config.resume_steps, "config.resume_steps", (f"{run.files['resume'].shown}: config.resume_steps",)
     ),
     "resume-maxdiff-hf": partial(_lossless, framework="hf", name="jabara", field="max_abs"),
     "resume-maxdiff-lightning": partial(_lossless, framework="lightning", name="jabara", field="max_abs"),
@@ -1253,7 +1233,7 @@ RUN: dict[str, Callable[..., Value]] = {
     "save-checkpoint-gb": lambda run: Value(
         Fraction(run.measured.raw_tensor_bytes, 10**9),
         "raw_tensor_bytes / 1e9",
-        (f"{run.shown['overhead']}: raw_tensor_bytes",),
+        (f"{run.files['overhead'].shown}: raw_tensor_bytes",),
     ),
     "save-seconds-plain": partial(_save, arm="plain", durable=False),
     "save-seconds-jabara": partial(_save, arm="jabara", durable=False),
@@ -1285,7 +1265,7 @@ NEEDS_CONFIG = {"quant-resume-loss-diff", "quant-resume-loss-finaldiff"}
 
 def _sections(ctx: Context) -> list[tuple[Any, str]]:
     return [
-        (s.report.environment, f"{r.paths['compare']} step {ckpt.step} {s.name}")
+        (s.report.environment, f"{r.files['compare'].path} step {ckpt.step} {s.name}")
         for r in ctx.compared
         for ckpt in r.compare.checkpoints
         for s in ckpt.sections
@@ -1299,14 +1279,14 @@ def _with_overhead(ctx: Context) -> list[Run]:
 
 def _threads(ctx: Context) -> Value:
     values = [(env.threads, where) for env, where in _sections(ctx)]
-    values += [(r.compare.config.threads, f"{r.paths['compare']} config") for r in ctx.compared]
-    values += [(r.measured.config.threads, f"{r.paths['overhead']} config") for r in _with_overhead(ctx)]
+    values += [(r.compare.config.threads, f"{r.files['compare'].path} config") for r in ctx.compared]
+    values += [(r.measured.config.threads, f"{r.files['overhead'].path} config") for r in _with_overhead(ctx)]
     fields = sum(
         (
             (
-                f"{r.shown['compare']}: checkpoints[*].sections[*].report.environment.threads",
-                f"{r.shown['compare']}: config.threads",
-                *((f"{r.shown['overhead']}: config.threads",) if "overhead" in r.paths else ()),
+                f"{r.files['compare'].shown}: checkpoints[*].sections[*].report.environment.threads",
+                f"{r.files['compare'].shown}: config.threads",
+                *((f"{r.files['overhead'].shown}: config.threads",) if "overhead" in r.files else ()),
             )
             for r in ctx.compared
         ),
@@ -1318,7 +1298,7 @@ def _threads(ctx: Context) -> Value:
 def _repeats(ctx: Context) -> Value:
     values = [(env.repeats, where) for env, where in _sections(ctx)]
     fields = tuple(
-        f"{r.shown['compare']}: checkpoints[*].sections[*].report.environment.repeats" for r in ctx.compared
+        f"{r.files['compare'].shown}: checkpoints[*].sections[*].report.environment.repeats" for r in ctx.compared
     )
     return Value(one(values, "repeats"), "the one value of every repeats", fields)
 
@@ -1326,46 +1306,46 @@ def _repeats(ctx: Context) -> Value:
 def _spin(ctx: Context) -> Value:
     values = [(env.spin_seconds, where) for env, where in _sections(ctx)]
     fields = tuple(
-        f"{r.shown['compare']}: checkpoints[*].sections[*].report.environment.spin_seconds" for r in ctx.compared
+        f"{r.files['compare'].shown}: checkpoints[*].sections[*].report.environment.spin_seconds" for r in ctx.compared
     )
     return Value(Fraction(one(values, "spin lengths")) * 1000, "spin_seconds * 1000", fields)
 
 
 def _isolation(ctx: Context) -> Value:
-    values = [(r.compare.isolation.candidates_per_process, str(r.paths["compare"])) for r in ctx.compared]
-    fields = tuple(f"{r.shown['compare']}: isolation.candidates_per_process" for r in ctx.compared)
+    values = [(r.compare.isolation.candidates_per_process, str(r.files["compare"].path)) for r in ctx.compared]
+    fields = tuple(f"{r.files['compare'].shown}: isolation.candidates_per_process" for r in ctx.compared)
     return Value(one(values, "candidates per process"), "the one value of every candidates_per_process", fields)
 
 
 def _allocator(ctx: Context, words: Words = ENGLISH) -> Value:
     values = [
-        ((r.compare.isolation.allocator, r.compare.isolation.removed_variables), str(r.paths["compare"]))
+        ((r.compare.isolation.allocator, r.compare.isolation.removed_variables), str(r.files["compare"].path))
         for r in ctx.compared
     ]
     allocator, removed = one(values, "allocators")
     text = words.allocator[allocator.libc].format(version=allocator.version)
     if removed:
         text += words.removed.format(names=words.join(removed))
-    fields = tuple(f"{r.shown['compare']}: isolation.{{allocator,removed_variables}}" for r in ctx.compared)
+    fields = tuple(f"{r.files['compare'].shown}: isolation.{{allocator,removed_variables}}" for r in ctx.compared)
     return Value(text, "the allocator's words for isolation.allocator, and isolation.removed_variables", fields)
 
 
 def _cpu(ctx: Context, words: Words = ENGLISH) -> Value:
     values = [((env.cpu_model, env.cpu_count), where) for env, where in _sections(ctx)]
     values += [
-        ((r.compare.environment.cpu_model, r.compare.environment.cpu_count), str(r.paths["compare"]))
+        ((r.compare.environment.cpu_model, r.compare.environment.cpu_count), str(r.files["compare"].path))
         for r in ctx.compared
     ]
     model, count = one(values, "CPU models and counts")
     if model is None or count is None:
         raise ReportRefused(
-            f"{', '.join(str(r.paths['compare']) for r in ctx.compared)}: the CPU model or count is unknown"
+            f"{', '.join(str(r.files['compare'].path) for r in ctx.compared)}: the CPU model or count is unknown"
         )
     fields = sum(
         (
             (
-                f"{r.shown['compare']}: environment.{{cpu_model,cpu_count}}",
-                f"{r.shown['compare']}: checkpoints[*].sections[*].report.environment.{{cpu_model,cpu_count}}",
+                f"{r.files['compare'].shown}: environment.{{cpu_model,cpu_count}}",
+                f"{r.files['compare'].shown}: checkpoints[*].sections[*].report.environment.{{cpu_model,cpu_count}}",
             )
             for r in ctx.compared
         ),
@@ -1376,36 +1356,36 @@ def _cpu(ctx: Context, words: Words = ENGLISH) -> Value:
 
 def _overhead_cpu(ctx: Context) -> Value:
     values = [
-        ((r.measured.environment.cpu_model, r.measured.environment.cpu_count), str(r.paths["overhead"]))
+        ((r.measured.environment.cpu_model, r.measured.environment.cpu_count), str(r.files["overhead"].path))
         for r in _with_overhead(ctx)
     ]
     model, count = one(values, "CPU models and counts of the overhead measurements")
     if model is None or count is None:
         raise ReportRefused(
-            f"{', '.join(str(r.paths['overhead']) for r in _with_overhead(ctx))}: the CPU model or count is unknown"
+            f"{', '.join(str(r.files['overhead'].path) for r in _with_overhead(ctx))}: the CPU model or count is unknown"
         )
-    fields = tuple(f"{r.shown['overhead']}: environment.{{cpu_model,cpu_count}}" for r in _with_overhead(ctx))
-    return Value(f"{model} ({count} logical CPUs)", "cpu_model (cpu_count logical CPUs)", fields)
+    fields = tuple(f"{r.files['overhead'].shown}: environment.{{cpu_model,cpu_count}}" for r in _with_overhead(ctx))
+    return Value(ENGLISH.cpu.format(model=model, count=count), "cpu_model (cpu_count logical CPUs)", fields)
 
 
 def _overhead_device(ctx: Context) -> Value:
     values = [
-        ((r.measured.environment.device, r.measured.environment.device_name), str(r.paths["overhead"]))
+        ((r.measured.environment.device, r.measured.environment.device_name), str(r.files["overhead"].path))
         for r in _with_overhead(ctx)
     ]
     device, name = one(values, "devices of the overhead measurements")
-    fields = tuple(f"{r.shown['overhead']}: environment.{{device,device_name}}" for r in _with_overhead(ctx))
+    fields = tuple(f"{r.files['overhead'].shown}: environment.{{device,device_name}}" for r in _with_overhead(ctx))
     return Value(device if name is None else f"{device} ({name})", "device (device_name)", fields)
 
 
 def _overhead_filesystem(ctx: Context) -> Value:
-    values = [(r.measured.storage.filesystem, str(r.paths["overhead"])) for r in _with_overhead(ctx)]
-    fields = tuple(f"{r.shown['overhead']}: storage.filesystem" for r in _with_overhead(ctx))
+    values = [(r.measured.storage.filesystem, str(r.files["overhead"].path)) for r in _with_overhead(ctx)]
+    fields = tuple(f"{r.files['overhead'].shown}: storage.filesystem" for r in _with_overhead(ctx))
     return Value(one(values, "file systems of the overhead measurements"), "storage.filesystem", fields)
 
 
 def _commit(ctx: Context) -> Value:
-    fields = tuple(f"{r.shown[s]}: environment.git_commit" for r in ctx.compared for s in r.paths)
+    fields = tuple(f"{file.shown}: environment.git_commit" for r in ctx.compared for file in r.files.values())
     return Value(measured_commit(ctx.runs), "the one git commit of every result", fields)
 
 
@@ -1603,7 +1583,7 @@ def compute_keys(spec: ReportSpec, runs: list[Run], cfg: ReportConfig, vision: V
                 if several:
                     for of_model in models.values():
                         # A model without a run of this optimizer, or whose run lacks the key's stage, has no copy.
-                        found = [r for r in of_model if r.optimizer == optimizer and stage in r.paths]
+                        found = [r for r in of_model if r.optimizer == optimizer and stage in r.files]
                         if not found:
                             continue
                         (run,) = found
@@ -1655,16 +1635,15 @@ def _sources(runs: list[Run], vision: VisionRun | None) -> list[Source]:
     out = []
     everyone: list[Run | VisionRun] = [*runs, *([vision] if vision else [])]
     for r in everyone:
-        for stage in r.paths:
-            result = r.result(stage)
-            env = result.environment
+        for stage, file in r.files.items():
+            env = file.result.environment
             out.append(
                 Source(
-                    path=str(r.shown[stage]),
+                    path=file.shown,
                     stage=stage,
                     run=r.name,
-                    config_file=(r.configs or {}).get(stage),
-                    sha256=r.sha256[stage],
+                    config_file=file.config_file,
+                    sha256=file.sha256,
                     git_commit=env.git_commit,
                     git_dirty=env.git_dirty,
                     device=env.device,
@@ -1838,7 +1817,7 @@ def site_files(runs: list[Run]) -> dict[str, str]:
                         f"compare.json of run {r.name} ({model}{init}, {cfg.optimizer}, {cfg.steps} steps, "
                         f"seed {cfg.seed}, trained on {r.train.environment.device}). {b.cpu_model}, {b.threads} "
                         f"threads, best of {b.repeats}; jabara commit {env.git_commit}, clean tree; compare.json "
-                        f"SHA-256 {r.sha256['compare']}.",
+                        f"SHA-256 {r.files['compare'].sha256}.",
                     }
                 )
     files["manifest.json"] = json.dumps({"reports": entries}, indent=2) + "\n"

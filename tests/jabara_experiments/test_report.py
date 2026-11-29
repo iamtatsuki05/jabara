@@ -794,6 +794,36 @@ def test_the_report_is_the_same_when_run_again(smoke: Smoke, tmp_path: Path) -> 
     assert runs[0] == runs[1]
 
 
+def provenance(numbers: Any) -> dict[str, Any]:
+    """What numbers.json says each value comes from, in the order it lists them, with the commit left out."""
+    commit = numbers["sources"][0]["git_commit"]
+
+    def of(x: Any) -> list[Any]:
+        return [x["formula"], [f.replace(commit, "<commit>") for f in x["fields"]]]
+
+    return {
+        "keys": {k["key"]: of(k) for k in numbers["keys"]},
+        "cells": {
+            f"{t['name']} / {c['row']} / {c['column']}": of(c)
+            for t in numbers["tables"]
+            for row in t["rows"]
+            for c in row
+        },
+        "sources": {s["path"]: [s["stage"], s["run"], s["config_file"]] for s in numbers["sources"]},
+    }
+
+
+def test_the_provenance_of_the_smoke_report_is_the_recorded_one(smoke: Smoke) -> None:
+    """`report_provenance.json` is `provenance` of the smoke report as recorded once: the formula and the fields of
+    every key and cell and the files read, in order. The recomputation above checks the values, not these strings.
+    After a change that means to alter them, write `provenance` of the new numbers.json to the file."""
+    recorded = json.loads((Path(__file__).parent / "report_provenance.json").read_text(encoding="utf-8"))
+    found = provenance(json.loads(written(smoke.config.out_dir)["numbers.json"]))
+    assert [(name, list(part.items())) for name, part in found.items()] == [
+        (name, list(part.items())) for name, part in recorded.items()
+    ]
+
+
 def test_each_result_names_the_committed_config_it_matched(smoke: Smoke) -> None:
     sources = json.loads(written(smoke.config.out_dir)["numbers.json"])["sources"]
     matched = {(s["run"], s["stage"]): s["config_file"] for s in sources if s["stage"] != "examples"}

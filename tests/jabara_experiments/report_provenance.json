@@ -1,0 +1,969 @@
+{
+ "keys": {
+  "setup-models": [
+   "model name (parameters / 1e6)",
+   [
+    "../train/smoke_cpu/train.json: config.model, config.random_init, parameters",
+    "../train/smoke_cpu_muon/train.json: config.model, config.random_init, parameters"
+   ]
+  ],
+  "setup-optimizers": [
+   "TrainConfig.optimizer",
+   [
+    "../train/smoke_cpu/train.json: config.optimizer",
+    "../train/smoke_cpu_muon/train.json: config.optimizer"
+   ]
+  ],
+  "setup-num-runs": [
+   "number of runs",
+   [
+    "report config: runs"
+   ]
+  ],
+  "setup-num-checkpoints": [
+   "sum(len(checkpoints))",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints"
+   ]
+  ],
+  "setup-dtypes": [
+   "dtypes per role, as stored",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].dtypes",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].dtypes"
+   ]
+  ],
+  "setup-raw-gb": [
+   "sum(raw_bytes) / 1e9",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zstd/1].raw_bytes",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zstd/1].raw_bytes"
+   ]
+  ],
+  "setup-threads": [
+   "the one value of every thread count",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[*].report.environment.threads",
+    "../compare/smoke_cpu/compare.json: config.threads",
+    "../overhead/smoke_cpu/overhead.json: config.threads",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[*].report.environment.threads",
+    "../compare/smoke_cpu_muon/compare.json: config.threads",
+    "../overhead/smoke_cpu_muon/overhead.json: config.threads",
+    "../vision/compare/smoke_cpu/compare.json: checkpoints[*].sections[*].report.environment.threads",
+    "../vision/compare/smoke_cpu/compare.json: config.threads"
+   ]
+  ],
+  "setup-repeats": [
+   "the one value of every repeats",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[*].report.environment.repeats",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[*].report.environment.repeats",
+    "../vision/compare/smoke_cpu/compare.json: checkpoints[*].sections[*].report.environment.repeats"
+   ]
+  ],
+  "setup-cpu": [
+   "cpu_model (cpu_count logical CPUs)",
+   [
+    "../compare/smoke_cpu/compare.json: environment.{cpu_model,cpu_count}",
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[*].report.environment.{cpu_model,cpu_count}",
+    "../compare/smoke_cpu_muon/compare.json: environment.{cpu_model,cpu_count}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[*].report.environment.{cpu_model,cpu_count}",
+    "../vision/compare/smoke_cpu/compare.json: environment.{cpu_model,cpu_count}",
+    "../vision/compare/smoke_cpu/compare.json: checkpoints[*].sections[*].report.environment.{cpu_model,cpu_count}"
+   ]
+  ],
+  "setup-spin-ms": [
+   "spin_seconds * 1000",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[*].report.environment.spin_seconds",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[*].report.environment.spin_seconds",
+    "../vision/compare/smoke_cpu/compare.json: checkpoints[*].sections[*].report.environment.spin_seconds"
+   ]
+  ],
+  "setup-candidates-per-process": [
+   "the one value of every candidates_per_process",
+   [
+    "../compare/smoke_cpu/compare.json: isolation.candidates_per_process",
+    "../compare/smoke_cpu_muon/compare.json: isolation.candidates_per_process",
+    "../vision/compare/smoke_cpu/compare.json: isolation.candidates_per_process"
+   ]
+  ],
+  "setup-allocator": [
+   "the allocator's words for isolation.allocator, and isolation.removed_variables",
+   [
+    "../compare/smoke_cpu/compare.json: isolation.{allocator,removed_variables}",
+    "../compare/smoke_cpu_muon/compare.json: isolation.{allocator,removed_variables}",
+    "../vision/compare/smoke_cpu/compare.json: isolation.{allocator,removed_variables}"
+   ]
+  ],
+  "setup-commit": [
+   "the one git commit of every result",
+   [
+    "../train/smoke_cpu/train.json: environment.git_commit",
+    "../compare/smoke_cpu/compare.json: environment.git_commit",
+    "../resume/smoke_cpu/resume.json: environment.git_commit",
+    "../overhead/smoke_cpu/overhead.json: environment.git_commit",
+    "../train/smoke_cpu_muon/train.json: environment.git_commit",
+    "../compare/smoke_cpu_muon/compare.json: environment.git_commit",
+    "../resume/smoke_cpu_muon/resume.json: environment.git_commit",
+    "../overhead/smoke_cpu_muon/overhead.json: environment.git_commit",
+    "../vision/train/smoke_cpu/train.json: environment.git_commit",
+    "../vision/compare/smoke_cpu/compare.json: environment.git_commit"
+   ]
+  ],
+  "overhead-cpu": [
+   "cpu_model (cpu_count logical CPUs)",
+   [
+    "../overhead/smoke_cpu/overhead.json: environment.{cpu_model,cpu_count}",
+    "../overhead/smoke_cpu_muon/overhead.json: environment.{cpu_model,cpu_count}"
+   ]
+  ],
+  "overhead-device": [
+   "device (device_name)",
+   [
+    "../overhead/smoke_cpu/overhead.json: environment.{device,device_name}",
+    "../overhead/smoke_cpu_muon/overhead.json: environment.{device,device_name}"
+   ]
+  ],
+  "overhead-filesystem": [
+   "storage.filesystem",
+   [
+    "../overhead/smoke_cpu/overhead.json: storage.filesystem",
+    "../overhead/smoke_cpu_muon/overhead.json: storage.filesystem"
+   ]
+  ],
+  "ratio-whole-best-codec": [
+   "argmin over ['zstd/1', 'bytegroup-zstd/1', 'zipnn/1'] of sum(stored_bytes) / sum(raw_bytes)",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zstd/1].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zstd/1].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=bytegroup-zstd/1].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=bytegroup-zstd/1].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zipnn/1].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zipnn/1].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "ratio-whole-best": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), every role",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zipnn/1].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zipnn/1].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "ratio-whole-zstd": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), every role",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zstd/1].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zstd/1].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "delta-interval": [
+   "step - base_step",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].{step,sections[name=delta_prev].base_step}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].{step,sections[name=delta_prev].base_step}"
+   ]
+  ],
+  "ratio-weight-delta": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), role weight",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=xor-delta/1,role=weight].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=xor-delta/1,role=weight].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "vision-num-checkpoints": [
+   "sum(len(checkpoints))",
+   [
+    "../vision/compare/smoke_cpu/compare.json: checkpoints"
+   ]
+  ],
+  "vision-ratio-whole-best-codec": [
+   "argmin over ['zstd/1', 'bytegroup-zstd/1', 'zipnn/1'] of sum(stored_bytes) / sum(raw_bytes)",
+   [
+    "../vision/compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zstd/1].{stored_bytes,raw_bytes}",
+    "../vision/compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=bytegroup-zstd/1].{stored_bytes,raw_bytes}",
+    "../vision/compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zipnn/1].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "vision-ratio-whole-best": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), every role",
+   [
+    "../vision/compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zipnn/1].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "vision-ratio-whole-zstd": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), every role",
+   [
+    "../vision/compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zstd/1].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "exact-tensors": [
+   "sum(identical)",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].archive_checks[*].identical",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].archive_checks[*].identical"
+   ]
+  ],
+  "total-tensors": [
+   "sum(tensors)",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].archive_checks[*].tensors",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].archive_checks[*].tensors"
+   ]
+  ],
+  "resume-steps": [
+   "config.resume_steps",
+   [
+    "../resume/smoke_cpu/resume.json: config.resume_steps"
+   ]
+  ],
+  "resume-steps-muon": [
+   "config.resume_steps",
+   [
+    "../resume/smoke_cpu_muon/resume.json: config.resume_steps"
+   ]
+  ],
+  "resume-maxdiff-hf": [
+   "max_abs of run jabara against original_a",
+   [
+    "../resume/smoke_cpu/resume.json: hf.diffs[run=jabara].max_abs"
+   ]
+  ],
+  "resume-maxdiff-hf-muon": [
+   "max_abs of run jabara against original_a",
+   [
+    "../resume/smoke_cpu_muon/resume.json: hf.diffs[run=jabara].max_abs"
+   ]
+  ],
+  "resume-maxdiff-lightning": [
+   "max_abs of run jabara against original_a",
+   [
+    "../resume/smoke_cpu/resume.json: lightning.diffs[run=jabara].max_abs"
+   ]
+  ],
+  "resume-maxdiff-lightning-muon": [
+   "max_abs of run jabara against original_a",
+   [
+    "../resume/smoke_cpu_muon/resume.json: lightning.diffs[run=jabara].max_abs"
+   ]
+  ],
+  "resume-maxdiff-baseline": [
+   "max over hf and lightning of max_abs of run original_b",
+   [
+    "../resume/smoke_cpu/resume.json: hf.diffs[run=original_b].max_abs",
+    "../resume/smoke_cpu/resume.json: lightning.diffs[run=original_b].max_abs"
+   ]
+  ],
+  "resume-maxdiff-baseline-muon": [
+   "max over hf and lightning of max_abs of run original_b",
+   [
+    "../resume/smoke_cpu_muon/resume.json: hf.diffs[run=original_b].max_abs",
+    "../resume/smoke_cpu_muon/resume.json: lightning.diffs[run=original_b].max_abs"
+   ]
+  ],
+  "resume-maxdiff-baseline-hf": [
+   "max_abs of run original_b against original_a",
+   [
+    "../resume/smoke_cpu/resume.json: hf.diffs[run=original_b].max_abs"
+   ]
+  ],
+  "resume-maxdiff-baseline-hf-muon": [
+   "max_abs of run original_b against original_a",
+   [
+    "../resume/smoke_cpu_muon/resume.json: hf.diffs[run=original_b].max_abs"
+   ]
+  ],
+  "resume-maxdiff-baseline-lightning": [
+   "max_abs of run original_b against original_a",
+   [
+    "../resume/smoke_cpu/resume.json: lightning.diffs[run=original_b].max_abs"
+   ]
+  ],
+  "resume-maxdiff-baseline-lightning-muon": [
+   "max_abs of run original_b against original_a",
+   [
+    "../resume/smoke_cpu_muon/resume.json: lightning.diffs[run=original_b].max_abs"
+   ]
+  ],
+  "resume-finaldiff-hf": [
+   "final_abs of run jabara against original_a",
+   [
+    "../resume/smoke_cpu/resume.json: hf.diffs[run=jabara].final_abs"
+   ]
+  ],
+  "resume-finaldiff-hf-muon": [
+   "final_abs of run jabara against original_a",
+   [
+    "../resume/smoke_cpu_muon/resume.json: hf.diffs[run=jabara].final_abs"
+   ]
+  ],
+  "resume-finaldiff-lightning": [
+   "final_abs of run jabara against original_a",
+   [
+    "../resume/smoke_cpu/resume.json: lightning.diffs[run=jabara].final_abs"
+   ]
+  ],
+  "resume-finaldiff-lightning-muon": [
+   "final_abs of run jabara against original_a",
+   [
+    "../resume/smoke_cpu_muon/resume.json: lightning.diffs[run=jabara].final_abs"
+   ]
+  ],
+  "resume-finaldiff-baseline": [
+   "max over hf and lightning of final_abs of run original_b",
+   [
+    "../resume/smoke_cpu/resume.json: hf.diffs[run=original_b].final_abs",
+    "../resume/smoke_cpu/resume.json: lightning.diffs[run=original_b].final_abs"
+   ]
+  ],
+  "resume-finaldiff-baseline-muon": [
+   "max over hf and lightning of final_abs of run original_b",
+   [
+    "../resume/smoke_cpu_muon/resume.json: hf.diffs[run=original_b].final_abs",
+    "../resume/smoke_cpu_muon/resume.json: lightning.diffs[run=original_b].final_abs"
+   ]
+  ],
+  "resume-restored-identical-hf": [
+   "restored_state.identical",
+   [
+    "../resume/smoke_cpu/resume.json: hf.runs[name=jabara].restored_state.identical"
+   ]
+  ],
+  "resume-restored-identical-hf-muon": [
+   "restored_state.identical",
+   [
+    "../resume/smoke_cpu_muon/resume.json: hf.runs[name=jabara].restored_state.identical"
+   ]
+  ],
+  "resume-restored-identical-lightning": [
+   "restored_state.identical",
+   [
+    "../resume/smoke_cpu/resume.json: lightning.runs[name=jabara].restored_state.identical"
+   ]
+  ],
+  "resume-restored-identical-lightning-muon": [
+   "restored_state.identical",
+   [
+    "../resume/smoke_cpu_muon/resume.json: lightning.runs[name=jabara].restored_state.identical"
+   ]
+  ],
+  "resume-restored-tensors-hf": [
+   "restored_state.tensors",
+   [
+    "../resume/smoke_cpu/resume.json: hf.runs[name=jabara].restored_state.tensors"
+   ]
+  ],
+  "resume-restored-tensors-hf-muon": [
+   "restored_state.tensors",
+   [
+    "../resume/smoke_cpu_muon/resume.json: hf.runs[name=jabara].restored_state.tensors"
+   ]
+  ],
+  "resume-restored-tensors-lightning": [
+   "restored_state.tensors",
+   [
+    "../resume/smoke_cpu/resume.json: lightning.runs[name=jabara].restored_state.tensors"
+   ]
+  ],
+  "resume-restored-tensors-lightning-muon": [
+   "restored_state.tensors",
+   [
+    "../resume/smoke_cpu_muon/resume.json: lightning.runs[name=jabara].restored_state.tensors"
+   ]
+  ],
+  "quant-resume-codec": [
+   "report config",
+   [
+    "report config: quant_resume_codec"
+   ]
+  ],
+  "quant-resume-loss-diff": [
+   "max_abs of run quant8-log/1 against original_a",
+   [
+    "../resume/smoke_cpu/resume.json: hf.diffs[run=quant8-log/1].max_abs"
+   ]
+  ],
+  "quant-resume-loss-diff-muon": [
+   "max_abs of run quant8-log/1 against original_a",
+   [
+    "../resume/smoke_cpu_muon/resume.json: hf.diffs[run=quant8-log/1].max_abs"
+   ]
+  ],
+  "quant-resume-loss-finaldiff": [
+   "final_abs of run quant8-log/1 against original_a",
+   [
+    "../resume/smoke_cpu/resume.json: hf.diffs[run=quant8-log/1].final_abs"
+   ]
+  ],
+  "quant-resume-loss-finaldiff-muon": [
+   "final_abs of run quant8-log/1 against original_a",
+   [
+    "../resume/smoke_cpu_muon/resume.json: hf.diffs[run=quant8-log/1].final_abs"
+   ]
+  ],
+  "quant-resume-maxdiff-linear": [
+   "max_abs of run quant8-linear/1 against original_a",
+   [
+    "../resume/smoke_cpu/resume.json: hf.diffs[run=quant8-linear/1].max_abs"
+   ]
+  ],
+  "quant-resume-maxdiff-linear-muon": [
+   "max_abs of run quant8-linear/1 against original_a",
+   [
+    "../resume/smoke_cpu_muon/resume.json: hf.diffs[run=quant8-linear/1].max_abs"
+   ]
+  ],
+  "quant-resume-maxdiff-log": [
+   "max_abs of run quant8-log/1 against original_a",
+   [
+    "../resume/smoke_cpu/resume.json: hf.diffs[run=quant8-log/1].max_abs"
+   ]
+  ],
+  "quant-resume-maxdiff-log-muon": [
+   "max_abs of run quant8-log/1 against original_a",
+   [
+    "../resume/smoke_cpu_muon/resume.json: hf.diffs[run=quant8-log/1].max_abs"
+   ]
+  ],
+  "quant-resume-finaldiff-linear": [
+   "final_abs of run quant8-linear/1 against original_a",
+   [
+    "../resume/smoke_cpu/resume.json: hf.diffs[run=quant8-linear/1].final_abs"
+   ]
+  ],
+  "quant-resume-finaldiff-linear-muon": [
+   "final_abs of run quant8-linear/1 against original_a",
+   [
+    "../resume/smoke_cpu_muon/resume.json: hf.diffs[run=quant8-linear/1].final_abs"
+   ]
+  ],
+  "quant-resume-finaldiff-log": [
+   "final_abs of run quant8-log/1 against original_a",
+   [
+    "../resume/smoke_cpu/resume.json: hf.diffs[run=quant8-log/1].final_abs"
+   ]
+  ],
+  "quant-resume-finaldiff-log-muon": [
+   "final_abs of run quant8-log/1 against original_a",
+   [
+    "../resume/smoke_cpu_muon/resume.json: hf.diffs[run=quant8-log/1].final_abs"
+   ]
+  ],
+  "quant-resume-err-adam-m-linear": [
+   "max_abs_err the archive recorded",
+   [
+    "../resume/smoke_cpu/resume.json: hf.checkpoints[arm=quant8-linear/1].archives[role=adam_m].max_abs_err"
+   ]
+  ],
+  "quant-resume-err-adam-m-linear-muon": [
+   "max_abs_err the archive recorded",
+   [
+    "../resume/smoke_cpu_muon/resume.json: hf.checkpoints[arm=quant8-linear/1].archives[role=adam_m].max_abs_err"
+   ]
+  ],
+  "quant-resume-err-adam-v-linear": [
+   "max_abs_err the archive recorded",
+   [
+    "../resume/smoke_cpu/resume.json: hf.checkpoints[arm=quant8-linear/1].archives[role=adam_v].max_abs_err"
+   ]
+  ],
+  "quant-resume-err-adam-v-linear-muon": [
+   "max_abs_err the archive recorded",
+   [
+    "../resume/smoke_cpu_muon/resume.json: hf.checkpoints[arm=quant8-linear/1].archives[role=adam_v].max_abs_err"
+   ]
+  ],
+  "quant-resume-err-momentum-linear-muon": [
+   "max_abs_err the archive recorded",
+   [
+    "../resume/smoke_cpu_muon/resume.json: hf.checkpoints[arm=quant8-linear/1].archives[role=momentum].max_abs_err"
+   ]
+  ],
+  "quant-resume-err-adam-m-log": [
+   "max_abs_err the archive recorded",
+   [
+    "../resume/smoke_cpu/resume.json: hf.checkpoints[arm=quant8-log/1].archives[role=adam_m].max_abs_err"
+   ]
+  ],
+  "quant-resume-err-adam-m-log-muon": [
+   "max_abs_err the archive recorded",
+   [
+    "../resume/smoke_cpu_muon/resume.json: hf.checkpoints[arm=quant8-log/1].archives[role=adam_m].max_abs_err"
+   ]
+  ],
+  "quant-resume-err-adam-v-log": [
+   "max_abs_err the archive recorded",
+   [
+    "../resume/smoke_cpu/resume.json: hf.checkpoints[arm=quant8-log/1].archives[role=adam_v].max_abs_err"
+   ]
+  ],
+  "quant-resume-err-adam-v-log-muon": [
+   "max_abs_err the archive recorded",
+   [
+    "../resume/smoke_cpu_muon/resume.json: hf.checkpoints[arm=quant8-log/1].archives[role=adam_v].max_abs_err"
+   ]
+  ],
+  "quant-resume-err-momentum-log-muon": [
+   "max_abs_err the archive recorded",
+   [
+    "../resume/smoke_cpu_muon/resume.json: hf.checkpoints[arm=quant8-log/1].archives[role=momentum].max_abs_err"
+   ]
+  ],
+  "save-checkpoint-gb": [
+   "raw_tensor_bytes / 1e9",
+   [
+    "../overhead/smoke_cpu/overhead.json: raw_tensor_bytes"
+   ]
+  ],
+  "save-checkpoint-gb-muon": [
+   "raw_tensor_bytes / 1e9",
+   [
+    "../overhead/smoke_cpu_muon/overhead.json: raw_tensor_bytes"
+   ]
+  ],
+  "save-seconds-plain": [
+   "mean of the samples",
+   [
+    "../overhead/smoke_cpu/overhead.json: save_blocking_seconds.plain.samples"
+   ]
+  ],
+  "save-seconds-plain-muon": [
+   "mean of the samples",
+   [
+    "../overhead/smoke_cpu_muon/overhead.json: save_blocking_seconds.plain.samples"
+   ]
+  ],
+  "save-seconds-jabara": [
+   "mean of the samples",
+   [
+    "../overhead/smoke_cpu/overhead.json: save_blocking_seconds.jabara.samples"
+   ]
+  ],
+  "save-seconds-jabara-muon": [
+   "mean of the samples",
+   [
+    "../overhead/smoke_cpu_muon/overhead.json: save_blocking_seconds.jabara.samples"
+   ]
+  ],
+  "save-seconds-plain-durable": [
+   "mean of the samples",
+   [
+    "../overhead/smoke_cpu/overhead.json: save_durable_seconds.plain.samples"
+   ]
+  ],
+  "save-seconds-plain-durable-muon": [
+   "mean of the samples",
+   [
+    "../overhead/smoke_cpu_muon/overhead.json: save_durable_seconds.plain.samples"
+   ]
+  ],
+  "save-seconds-jabara-durable": [
+   "mean of the samples",
+   [
+    "../overhead/smoke_cpu/overhead.json: save_durable_seconds.jabara.samples"
+   ]
+  ],
+  "save-seconds-jabara-durable-muon": [
+   "mean of the samples",
+   [
+    "../overhead/smoke_cpu_muon/overhead.json: save_durable_seconds.jabara.samples"
+   ]
+  ],
+  "load-seconds-plain": [
+   "mean of the samples",
+   [
+    "../overhead/smoke_cpu/overhead.json: load_seconds.warm.plain.samples"
+   ]
+  ],
+  "load-seconds-plain-muon": [
+   "mean of the samples",
+   [
+    "../overhead/smoke_cpu_muon/overhead.json: load_seconds.warm.plain.samples"
+   ]
+  ],
+  "load-seconds-jabara": [
+   "mean of the samples",
+   [
+    "../overhead/smoke_cpu/overhead.json: load_seconds.warm.jabara.samples"
+   ]
+  ],
+  "load-seconds-jabara-muon": [
+   "mean of the samples",
+   [
+    "../overhead/smoke_cpu_muon/overhead.json: load_seconds.warm.jabara.samples"
+   ]
+  ],
+  "loc-codec": [
+   "the table's count",
+   [
+    "examples/extend/README.md: extension-lines table, row codec_with_params.py, column Non-blank lines, at <commit>"
+   ]
+  ],
+  "loc-schema": [
+   "the table's count",
+   [
+    "examples/extend/README.md: extension-lines table, row custom_schema.py, column Non-blank lines, at <commit>"
+   ]
+  ],
+  "loc-assigner": [
+   "the table's count",
+   [
+    "examples/extend/README.md: extension-lines table, row custom_assigner.py, column Non-blank lines, at <commit>"
+   ]
+  ]
+ },
+ "cells": {
+  "lossless / zstd/1 / weight %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), role weight",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zstd/1,role=weight].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zstd/1,role=weight].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossless / zstd/1 / adam_m %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), role adam_m",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zstd/1,role=adam_m].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zstd/1,role=adam_m].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossless / zstd/1 / adam_v %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), role adam_v",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zstd/1,role=adam_v].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zstd/1,role=adam_v].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossless / zstd/1 / all %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), every role",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zstd/1].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zstd/1].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossless / zstd/1 / encode MB/s": [
+   "sum(raw_bytes) / sum(encode_seconds) / 1e6, every role; encode_seconds is the best of the repeats",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zstd/1].{raw_bytes,encode_seconds}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zstd/1].{raw_bytes,encode_seconds}"
+   ]
+  ],
+  "lossless / zstd/1 / decode MB/s": [
+   "sum(raw_bytes) / sum(decode_seconds) / 1e6, every role; decode_seconds is the best of the repeats",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zstd/1].{raw_bytes,decode_seconds}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zstd/1].{raw_bytes,decode_seconds}"
+   ]
+  ],
+  "lossless / bytegroup-zstd/1 / weight %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), role weight",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=bytegroup-zstd/1,role=weight].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=bytegroup-zstd/1,role=weight].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossless / bytegroup-zstd/1 / adam_m %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), role adam_m",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=bytegroup-zstd/1,role=adam_m].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=bytegroup-zstd/1,role=adam_m].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossless / bytegroup-zstd/1 / adam_v %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), role adam_v",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=bytegroup-zstd/1,role=adam_v].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=bytegroup-zstd/1,role=adam_v].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossless / bytegroup-zstd/1 / all %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), every role",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=bytegroup-zstd/1].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=bytegroup-zstd/1].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossless / bytegroup-zstd/1 / encode MB/s": [
+   "sum(raw_bytes) / sum(encode_seconds) / 1e6, every role; encode_seconds is the best of the repeats",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=bytegroup-zstd/1].{raw_bytes,encode_seconds}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=bytegroup-zstd/1].{raw_bytes,encode_seconds}"
+   ]
+  ],
+  "lossless / bytegroup-zstd/1 / decode MB/s": [
+   "sum(raw_bytes) / sum(decode_seconds) / 1e6, every role; decode_seconds is the best of the repeats",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=bytegroup-zstd/1].{raw_bytes,decode_seconds}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=bytegroup-zstd/1].{raw_bytes,decode_seconds}"
+   ]
+  ],
+  "lossless / zipnn/1 / weight %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), role weight",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zipnn/1,role=weight].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zipnn/1,role=weight].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossless / zipnn/1 / adam_m %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), role adam_m",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zipnn/1,role=adam_m].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zipnn/1,role=adam_m].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossless / zipnn/1 / adam_v %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), role adam_v",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zipnn/1,role=adam_v].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zipnn/1,role=adam_v].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossless / zipnn/1 / all %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), every role",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zipnn/1].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zipnn/1].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossless / zipnn/1 / encode MB/s": [
+   "sum(raw_bytes) / sum(encode_seconds) / 1e6, every role; encode_seconds is the best of the repeats",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zipnn/1].{raw_bytes,encode_seconds}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zipnn/1].{raw_bytes,encode_seconds}"
+   ]
+  ],
+  "lossless / zipnn/1 / decode MB/s": [
+   "sum(raw_bytes) / sum(decode_seconds) / 1e6, every role; decode_seconds is the best of the repeats",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zipnn/1].{raw_bytes,decode_seconds}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zipnn/1].{raw_bytes,decode_seconds}"
+   ]
+  ],
+  "lossless / xor-delta/1 / weight %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), role weight",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=xor-delta/1,role=weight].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=xor-delta/1,role=weight].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossless / xor-delta/1 / adam_m %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), role adam_m",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=xor-delta/1,role=adam_m].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=xor-delta/1,role=adam_m].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossless / xor-delta/1 / adam_v %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), role adam_v",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=xor-delta/1,role=adam_v].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=xor-delta/1,role=adam_v].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossless / xor-delta/1 / all %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), every role",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=xor-delta/1].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=xor-delta/1].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossless / xor-delta/1 / encode MB/s": [
+   "sum(raw_bytes) / sum(encode_seconds) / 1e6, every role; encode_seconds is the best of the repeats",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=xor-delta/1].{raw_bytes,encode_seconds}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=xor-delta/1].{raw_bytes,encode_seconds}"
+   ]
+  ],
+  "lossless / xor-delta/1 / decode MB/s": [
+   "sum(raw_bytes) / sum(decode_seconds) / 1e6, every role; decode_seconds is the best of the repeats",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=xor-delta/1].{raw_bytes,decode_seconds}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=xor-delta/1].{raw_bytes,decode_seconds}"
+   ]
+  ],
+  "lossless / sub-delta/1 / weight %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), role weight",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=sub-delta/1,role=weight].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=sub-delta/1,role=weight].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossless / sub-delta/1 / adam_m %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), role adam_m",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=sub-delta/1,role=adam_m].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=sub-delta/1,role=adam_m].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossless / sub-delta/1 / adam_v %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), role adam_v",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=sub-delta/1,role=adam_v].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=sub-delta/1,role=adam_v].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossless / sub-delta/1 / all %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), every role",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=sub-delta/1].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=sub-delta/1].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossless / sub-delta/1 / encode MB/s": [
+   "sum(raw_bytes) / sum(encode_seconds) / 1e6, every role; encode_seconds is the best of the repeats",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=sub-delta/1].{raw_bytes,encode_seconds}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=sub-delta/1].{raw_bytes,encode_seconds}"
+   ]
+  ],
+  "lossless / sub-delta/1 / decode MB/s": [
+   "sum(raw_bytes) / sum(decode_seconds) / 1e6, every role; decode_seconds is the best of the repeats",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=sub-delta/1].{raw_bytes,decode_seconds}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=delta_prev].report.rows[candidate=sub-delta/1].{raw_bytes,decode_seconds}"
+   ]
+  ],
+  "lossy / quant8-linear/1 / weight %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), role weight",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-linear/1,role=weight].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-linear/1,role=weight].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossy / quant8-linear/1 / weight max err": [
+   "max(max_abs_err), role weight",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-linear/1,role=weight].max_abs_err",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-linear/1,role=weight].max_abs_err"
+   ]
+  ],
+  "lossy / quant8-linear/1 / adam_m %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), role adam_m",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-linear/1,role=adam_m].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-linear/1,role=adam_m].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossy / quant8-linear/1 / adam_m max err": [
+   "max(max_abs_err), role adam_m",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-linear/1,role=adam_m].max_abs_err",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-linear/1,role=adam_m].max_abs_err"
+   ]
+  ],
+  "lossy / quant8-linear/1 / adam_v %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), role adam_v",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-linear/1,role=adam_v].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-linear/1,role=adam_v].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossy / quant8-linear/1 / adam_v max err": [
+   "max(max_abs_err), role adam_v",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-linear/1,role=adam_v].max_abs_err",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-linear/1,role=adam_v].max_abs_err"
+   ]
+  ],
+  "lossy / quant8-log/1 / weight %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), role weight",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-log/1,role=weight].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-log/1,role=weight].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossy / quant8-log/1 / weight max err": [
+   "max(max_abs_err), role weight",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-log/1,role=weight].max_abs_err",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-log/1,role=weight].max_abs_err"
+   ]
+  ],
+  "lossy / quant8-log/1 / adam_m %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), role adam_m",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-log/1,role=adam_m].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-log/1,role=adam_m].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossy / quant8-log/1 / adam_m max err": [
+   "max(max_abs_err), role adam_m",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-log/1,role=adam_m].max_abs_err",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-log/1,role=adam_m].max_abs_err"
+   ]
+  ],
+  "lossy / quant8-log/1 / adam_v %": [
+   "100 * sum(stored_bytes) / sum(raw_bytes), role adam_v",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-log/1,role=adam_v].{stored_bytes,raw_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-log/1,role=adam_v].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "lossy / quant8-log/1 / adam_v max err": [
+   "max(max_abs_err), role adam_v",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-log/1,role=adam_v].max_abs_err",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=quant8].report.rows[candidate=quant8-log/1,role=adam_v].max_abs_err"
+   ]
+  ]
+ },
+ "sources": {
+  "../train/smoke_cpu/train.json": [
+   "train",
+   "smoke_cpu",
+   "tests: configs/train/smoke_cpu.json"
+  ],
+  "../compare/smoke_cpu/compare.json": [
+   "compare",
+   "smoke_cpu",
+   "tests: configs/compare/smoke_cpu.json"
+  ],
+  "../resume/smoke_cpu/resume.json": [
+   "resume",
+   "smoke_cpu",
+   "tests: configs/resume/smoke_cpu.json"
+  ],
+  "../overhead/smoke_cpu/overhead.json": [
+   "overhead",
+   "smoke_cpu",
+   "tests: configs/overhead/smoke_cpu.json"
+  ],
+  "../train/smoke_cpu_muon/train.json": [
+   "train",
+   "smoke_cpu_muon",
+   "tests: configs/train/smoke_cpu_muon.json"
+  ],
+  "../compare/smoke_cpu_muon/compare.json": [
+   "compare",
+   "smoke_cpu_muon",
+   "tests: configs/compare/smoke_cpu_muon.json"
+  ],
+  "../resume/smoke_cpu_muon/resume.json": [
+   "resume",
+   "smoke_cpu_muon",
+   "tests: configs/resume/smoke_cpu_muon.json"
+  ],
+  "../overhead/smoke_cpu_muon/overhead.json": [
+   "overhead",
+   "smoke_cpu_muon",
+   "tests: configs/overhead/smoke_cpu_muon.json"
+  ],
+  "../vision/train/smoke_cpu/train.json": [
+   "train",
+   "vision/smoke_cpu",
+   "tests: configs/vision/train/smoke_cpu.json"
+  ],
+  "../vision/compare/smoke_cpu/compare.json": [
+   "compare",
+   "vision/smoke_cpu",
+   "tests: configs/vision/compare/smoke_cpu.json"
+  ],
+  "examples/extend/README.md": [
+   "examples",
+   "",
+   null
+  ]
+ }
+}
