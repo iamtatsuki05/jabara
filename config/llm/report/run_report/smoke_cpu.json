@@ -13,6 +13,10 @@
       "overhead": "data/outputs/llm/overhead/smoke_cpu_muon"
     }
   ],
+  "vision": {
+    "train": "data/outputs/vision/train/smoke_cpu",
+    "compare": "data/outputs/vision/compare/smoke_cpu"
+  },
   "quant_resume_codec": "quant8-log/1",
   "page_cache": ["warm"],
   "out_dir": "data/outputs/llm/report/smoke_cpu"

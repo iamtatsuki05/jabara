@@ -23,6 +23,16 @@ uv run python scripts/llm/compare/run_compare.py config/vision/compare/run_compa
 
 比較段階には、LLM の README にあるとおり `zstd` コマンドラインツールが `PATH` に必要である。
 
+論文のレポートは、言語モデルの実行の各段階を終えた後でこの実行を読み、四つの `vision-*` のキー（`vision-num-checkpoints`、
+`vision-ratio-whole-best-codec`、`vision-ratio-whole-best`、`vision-ratio-whole-zstd`）にだけ使う。画像分類の実行は、どの表にも
+`pooled` のキーにも入らない。その `compare` は、言語モデルの `compare` と同じ `threads` と `repeats` で、同じマシンで、
+同じコミットから実行する必要がある。レポートの段階は最後に実行する
+（[`llm/README_JA.md`](../llm/README_JA.md#reportrun_reportpy)を参照）。
+
+```bash
+uv run python scripts/llm/report/run_report.py config/llm/report/run_report/paper.json
+```
+
 ## train/run_vision_train.py
 
 `torchvision.models.resnet18(weights=None, num_classes=10)` を FP32 で学習する。オプティマイザは `torch.optim.SGD`（モーメンタムは `momentum`、全パラメータに L2 の `weight_decay`）、学習率は一定の `lr` である。スケジュールはないので、チェックポイント間のすべての差分を同じ条件で測れる。言語モデルの実行も一定の学習率を使う。論文用の設定は `lr` 0.01、モーメンタム 0.9、バッチサイズ 128 である。0.01 は 3 つの学習率を短い確認で比べて選んだもので、精度のために調整した値ではない。論文用の設定で CPU 上の確認（300 ステップ、seed 0、`--device=cpu`）を 3 つの学習率で行い、ステップ 91〜100、191〜200、281〜300 の平均損失は次のとおりだった（初期化時の損失は 2.30、すなわち ln 10）。

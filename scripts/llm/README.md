@@ -6,8 +6,9 @@ Five stages. `train/run_train.py` fine-tunes a causal LM and saves checkpoints. 
 `compare/run_compare.py` runs every codec on those checkpoints, `resume/run_resume.py` resumes the run from Jabara
 archives and from the original checkpoint, and `overhead/run_overhead.py` times a `Trainer`'s checkpoint save and load
 with and without Jabara. Each of these four reads one JSON config, writes one JSON result file, and does nothing when
-that file already records the same run key. `report/run_report.py` reads the result files of several runs and writes
-every number the paper prints. Run them from the repository root.
+that file already records the same run key. `report/run_report.py` reads the result files of several runs, and of the
+vision run of [`vision/`](../vision/README.md) when its config names one, and writes every number the paper prints.
+Run them from the repository root.
 
 Configs, under `config/llm/<stage>/<script>/`:
 
@@ -17,8 +18,9 @@ Configs, under `config/llm/<stage>/<script>/`:
 | `smollm2_135m_adamw`, `smollm2_135m_muon` | CUDA | the paper's runs of SmolLM2-135M, through all four stages, on one GPU of the lab cluster (RTX 3090) |
 | `smollm2_360m_adamw`, `qwen2_5_0_5b_adamw` | CUDA | the paper's runs of the two larger models, through `train` and `compare` only (no `resume` or `overhead` config), on the same GPU |
 
-The report has one config per run list: `smoke_cpu` (both smoke runs), `smollm2_135m` (the two SmolLM2-135M runs),
-and `paper` (all four paper runs).
+The report has one config per run list: `smoke_cpu` (both smoke runs and the vision smoke run), `smollm2_135m` (the two
+SmolLM2-135M runs, no vision run, so it emits no `vision-*` key), and `paper` (all four paper runs and the vision run
+`resnet18_cifar10_sgd`).
 
 ```bash
 for v in smoke_cpu smoke_cpu_muon; do
@@ -27,6 +29,8 @@ for v in smoke_cpu smoke_cpu_muon; do
   uv run python scripts/llm/resume/run_resume.py config/llm/resume/run_resume/$v.json
   uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overhead/$v.json
 done
+uv run python scripts/vision/train/run_vision_train.py config/vision/train/run_vision_train/smoke_cpu.json
+uv run python scripts/llm/compare/run_compare.py config/vision/compare/run_compare/smoke_cpu.json
 uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smoke_cpu.json
 ```
 
@@ -42,6 +46,7 @@ file exists does not run again at a newer commit, so its result keeps the old co
 | `HuggingFaceTB/SmolLM2-135M` | 134.5 M | `93efa2f097d58c2a74874c7e644dbc9b0cee75a2` | Apache-2.0 | AdamW, Muon | train, compare, resume, overhead |
 | `HuggingFaceTB/SmolLM2-360M` | 361.8 M | `f8027fd0eaeea54caa13c31d31b9fdc459c38b49` | Apache-2.0 | AdamW | train, compare |
 | `Qwen/Qwen2.5-0.5B` | 494.0 M | `060db6499f32faf8b98477b0a26969ef7d8b9987` | Apache-2.0 | AdamW | train, compare |
+| torchvision `resnet18` (vision run `resnet18_cifar10_sgd`, [`scripts/vision/`](../vision/README.md)) | 11.2 M (11,181,642) | none: trained from random initialisation, no weights downloaded | none | SGD with momentum | train, compare |
 
 The 135M count is `parameters` of a trial run's `train.json`; the other two are `model.safetensors` bytes / 4 of the
 same trial run (the report prints the exact `parameters` of each `train.json`). The licenses are those of the model
@@ -62,8 +67,14 @@ for v in smollm2_135m_adamw smollm2_135m_muon; do
   uv run python scripts/llm/resume/run_resume.py config/llm/resume/run_resume/$v.json
   uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overhead/$v.json
 done
+uv run python scripts/vision/train/run_vision_train.py config/vision/train/run_vision_train/resnet18_cifar10_sgd.json
+uv run python scripts/llm/compare/run_compare.py config/vision/compare/run_compare/resnet18_cifar10_sgd.json
 uv run python scripts/llm/report/run_report.py config/llm/report/run_report/paper.json
 ```
+
+The vision run (CIFAR-10, 300 steps, 3 saves) runs at the same commit as the language-model runs and its `compare`
+with the same `threads` and `repeats`, on the same machine (see [report/run_report.py](#reportrun_reportpy)); the
+report reads it for the four `vision-*` keys and for nothing else.
 
 Paper runs use no command-line overrides: the report refuses a result whose config is not a committed config file.
 Overrides (`--field=value`, any field of the stage's config) are for exploration and smoke runs.
@@ -359,10 +370,14 @@ value beside them.
   cited together with that run's `restored_state.identical`: on a small model a changed tensor can leave every loss
   equal.
 - `resume-maxdiff-baseline` is `max_abs` of `original_b`, recorded per framework; the paper quotes the larger.
-- `quant-resume-codec` and `quant-resume-loss-diff`: both `lossy_codecs` run, and the paper states what the data
-  shows for each. The loss difference quoted is `max_abs` of the lossy run in `hf.diffs`, the largest over the
-  resumed steps; `final_abs` is recorded beside it. A run with `diverged_at_step` set has no difference to quote:
-  the paper says it diverged at that step.
+- `quant-resume-maxdiff-log` and `quant-resume-maxdiff-linear`: both `lossy_codecs` run, and the paper states what
+  the data shows for each. The loss difference quoted is `max_abs` of the lossy run in `hf.diffs`, the largest over
+  the resumed steps (weights lossless, the codec on `lossy_roles` only); `final_abs` is recorded beside it. A run
+  with `diverged_at_step` set has no difference to quote: the key then holds the divergence marker, and the paper's
+  sentence must be reworded.
+- `resume-restored-tensors-hf` is `restored_state.tensors` of `jabara` in `hf.runs`. The stage's checks refuse a
+  `resume.json` in which that run's `restored_state.identical` is false, so the paper's "all N restored tensors were
+  identical" holds whenever the key is emitted.
 
 The stage fails, writing `resume.failed.json` instead of `resume.json`, when a loss is NaN or infinite in
 `train.json`, before the checkpoint, or in `original_a`, `original_b`, or `jabara` (a lossy run may diverge, and
@@ -458,7 +473,13 @@ config:
   `train` and `compare` only. The keys that come from `resume` and `overhead` (`resume-*`, `quant-resume-*`,
   `save-*`, `load-*`, `overhead-*`) are computed from the runs that have those stages; the tables and the pooled
   keys (`setup-*`, `ratio-*`, ...) cover every listed run.
-- `quant_resume_codec`: the quantizer the paper's lossy resume sentence names. Both quantizers are reported.
+- `vision`: optional; the directories of the vision run's `train.json` and `compare.json` (the two stages the vision
+  pipeline has). Its results are read and checked like every other run's, but they enter no table and no pooled key:
+  only the four `vision-*` keys read them. The paper cites those four, so the `paper` config names the run; a config
+  that omits `vision` emits no `vision-*` key.
+- `quant_resume_codec`: the quantizer of `quant-resume-codec` and `quant-resume-loss-diff`, extra keys the paper no
+  longer cites. Both quantizers are reported, under `quant-resume-maxdiff-log` and `quant-resume-maxdiff-linear`,
+  which the paper cites.
 - `page_cache`: the page cache states every `overhead.json` must hold load samples of, no more and no fewer.
   It must list `warm`. `["warm", "cold"]` for the paper; `["warm"]` for the smoke runs, which cannot drop pages off
   Linux.
@@ -468,26 +489,33 @@ It writes, under `out_dir`:
 
 | file | what it holds |
 |---|---|
-| `generated/numbers.tex` | `\jbrset{<key>}{<value>}` for each key the paper cites (`in_paper`), the 30 keys of the paper's `NUMBERS-NEEDED.md` |
+| `generated/numbers.tex` | `\jbrset{<key>}{<value>}` for each key the paper cites (`in_paper`), the 35 keys of the paper's `NUMBERS-NEEDED.md` |
 | `generated/numbers-ja.tex` | the paper keys whose value is an English phrase (`setup-models`, `setup-optimizers`, `setup-dtypes`, `setup-cpu`) and `setup-allocator`, which `numbers-extra.tex` sets in English, with the same key names and Japanese values computed from the same data: phrases in Japanese, model, optimizer, dtype, CPU, C library, and variable names as they are |
 | `generated/numbers-extra.tex` | the same as `numbers.tex` for every other key |
 | `generated/table-lossless.tex`, `generated/table-lossy.tex` | the body rows of Tables 2 and 3: no rules, one row per line ending in `\\` |
 | `numbers.json` | every key and every table cell with its printed value, its unrounded `number`, unit, format, definition, `formula`, and `fields` (each result file and field it reads); the config, with the run directories relative to the output directory; every result file read, with its SHA-256, commit, device, start time, and the committed config file its config equals (`config_file`) |
-| `summary.md` | the runs, the keys, the tables, and the sources, as Markdown tables for a reader |
-| `site/data/` | every `BenchReport` of every `compare.json`, unchanged, one file per run, checkpoint, and section, and a `manifest.json` that lists each with `synthetic: false` and a note that says it was measured, on which CPU, with how many threads and repeats, from which run and commit; no path (see below) |
+| `summary.md` | the runs, the vision run, the keys, the tables, and the sources, as Markdown tables for a reader; a `Warnings` section first when a key's value is a divergence marker |
+| `site/data/` | every `BenchReport` of every language-model `compare.json`, unchanged, one file per run, checkpoint, and section, and a `manifest.json` that lists each with `synthetic: false` and a note that says it was measured, on which CPU, with how many threads and repeats, from which run and commit; no path (see below) |
 
 Every value is computed exactly, from the integers of the result files and the exact fractions of their floats, and
 rounded once, by `format_value`: one decimal place half up for percentages, GB, and seconds; a whole number with
-thousands separators for MB/s; two significant digits as `$3.1{\times}10^{-4}$` for losses and errors, or `0` for
-exactly zero; counts exactly, with thousands separators, which the paper's checker accepts (it reads only the key
+thousands separators for MB/s; two significant digits as `$3.1{\times}10^{-4}$` for errors and for losses below 1, or `0` for
+exactly zero; a loss difference of 1 or more (`loss` format) in positional notation with two significant digits, half up
+on the decimal value (59.0388 prints as `59`, 1.2 as `1.2`, 12345.6 as `12,000`, 9.95 as `10`, 0.999 as `1.0`); counts exactly, with thousands separators, which the paper's checker accepts (it reads only the key
 names, the `&`, and the `\\`). A diverged lossy resume prints `diverged at step N, after differing by at most X`,
-never a bare number, and its `number` in `numbers.json` is `null`. NaN or infinity stops the report.
+never a bare number, and its `number` in `numbers.json` is `null` and `diverged` is `true`. NaN or infinity stops the
+report.
+
+A diverged quantizer run makes the paper's sentence for `quant-resume-maxdiff-log` or `quant-resume-maxdiff-linear`
+ungrammatical ("differed by at most diverged at step 3"). The report still writes the marker and then says so: a
+`Warnings` section at the top of `summary.md` and a `WARNING` log line name each such key (stating whether the paper
+cites it), so that the sentence is reworded. In `numbers.tex` a cited marker is wrapped in `\textcolor{red}{\textbf{...}}`, so the PDF shows it in red, as it shows a missing key; `numbers.json` keeps the plain text. The report still exits 0. The report does not try to word the sentence for either case.
 
 A value that is not zero is never printed as zero. When one decimal place or a whole number would print it as `0.0`
 or `0`, it is printed with two significant digits, half up, instead: 0.0432 s prints as `0.043`, and 0.4 MB/s as
 `0.40`. Its entry in `numbers.json` then has `two_significant_digits: true`. Exactly zero still prints as `0.0` or
 `0`. Table cells follow the same rule: every column of Tables 2 and 3 is a plain right-aligned `r` column, so a cell
-such as `0.043` typesets as written. Losses and errors (`sci2`) never round a non-zero value to zero, so they need no
+such as `0.043` typesets as written. Losses and errors (`sci2`, `loss`) never round a non-zero value to zero, so they need no
 such rule.
 
 The report owns `out_dir`. It writes every file into a new directory beside `out_dir` and, once all are written,
@@ -502,23 +530,27 @@ The report writes nothing, removes `out_dir`, and exits with an error that names
 - a result file does not validate, or a file it covers (`train.json`, a checkpoint file) changed since it was written;
 - the stage's own `failures()` finds anything in it, such as a NaN loss of a lossless resume;
 - it was measured on a dirty tree (`environment.git_dirty`);
-- the results do not all record one commit (`environment.git_commit` of all four stages of every run), or the
-  repository does not have that commit. The message names each commit and its files, and says how to proceed: run
+- the results do not all record one commit (`environment.git_commit` of every stage of every run, the vision run's
+  `train.json` and `compare.json` included), or the repository does not have that commit. The message names each commit and its files, and says how to proceed: run
   every stage of every run at one commit into empty output directories. `setup-commit` is that commit, and the
   `loc-*` keys come from `examples/extend/README.md` as that commit holds it (`git show <commit>:<path>`), not from
   the working tree;
 - a result's config, as it records it, equals no config file committed at that commit under
-  `config/llm/<stage>/run_<stage>/`, compared as validated configs, not as file bytes. A run made with command-line
+  `config/llm/<stage>/run_<stage>/` (for the vision run, `config/vision/train/run_vision_train/` and
+  `config/vision/compare/run_compare/`), compared as validated configs, not as file bytes. A run made with command-line
   overrides or with an uncommitted config file is such a run. The message names the run, the closest committed file,
   and each field that differs. The report validates the committed configs as the stages do, so for the paper's
   overhead configs it needs `JABARA_LOCAL_SCRATCH` set to the value the overhead stage had;
-- a stage read another `train.json` than the run's, or the resume stage ran other codecs than `quant8-linear/1` and
+- a stage read another `train.json` than the run's (the vision run's `compare` included), or the resume stage ran other codecs than `quant8-linear/1` and
   `quant8-log/1` on other roles than `adam_m` and `adam_v` (and `momentum` for Muon);
 - the primary model lacks its AdamW or Muon run or lists a run without `resume` or `overhead`, a model has two runs
   of one optimizer, two runs share a directory name, or two models share a name;
 - an `overhead.json` holds load samples of other page cache states than `page_cache`;
-- the comparisons differ in thread count (`attach`'s in the overhead stage included), repeats, or CPU model or count,
-  so their seconds cannot be summed into one table;
+- the comparisons differ in thread count (`attach`'s in the overhead stage included), repeats, spin, CPU model or
+  count, allocator, or candidates per process, so their seconds cannot be summed into one table. The vision run's
+  comparison is one of these: the paper states one set of measurement conditions (`setup-threads`, `setup-repeats`,
+  `setup-cpu`), so a vision `compare.json` measured with other threads or repeats, or on another machine, is refused
+  instead of being reported beside the others under conditions the paper does not state;
 - the overhead results differ in CPU model or count, device, or file system. They need not match the comparisons:
   the overhead stage runs on the machine of the training device, a GPU node for the paper;
 - the delta intervals differ, the candidates of a section disagree on a role's raw bytes, a row a cell needs is
@@ -538,6 +570,10 @@ a definition that changes the meaning `NUMBERS-NEEDED.md` gives says so with "Am
 when a key of the spec has no function in `report.py` or a function has no key. It also writes copies of keys:
 
 - A `run` key is from the AdamW run of the primary model; `<key>-muon` is the same from its Muon run.
+- The four `vision-*` keys (`vision-num-checkpoints`, `vision-ratio-whole-best-codec`, `vision-ratio-whole-best`,
+  `vision-ratio-whole-zstd`) are the pooled keys `setup-num-checkpoints`, `ratio-whole-best-codec`, `ratio-whole-best`,
+  and `ratio-whole-zstd` computed by the same functions over the vision run alone. Their provenance in `numbers.json`
+  names the vision `compare.json`. The pooled keys and the tables never read it.
 - When the runs cover several models, every `pooled` and `run` key gets `<key>-<model>` (and `<key>-muon-<model>`) for
   each model, from that model's runs only, the model being the last part of its id in lower case. The tables pool
   every checkpoint of every run.
@@ -555,17 +591,17 @@ The table below is generated from the spec; a test fails when they differ.
 |---|---|---|---|---|---|
 | `setup-models` | `numbers.tex` | pooled | text | `text` | The models of the runs, in the order the report config lists them: the last path component of TrainConfig.model and TrainResult.parameters in millions, with 'random init' for a run that started from random weights (TrainConfig.random_init set). |
 | `setup-optimizers` | `numbers.tex` | pooled | text | `text` | The optimizers of the runs (TrainConfig.optimizer: AdamW, Muon), in the order the report config lists them. |
-| `setup-num-runs` | `numbers.tex` | pooled | count | `count` | Training runs the report config lists. |
+| `setup-num-runs` | `numbers.tex` | pooled | count | `count` | Language-model training runs the report config lists under runs; the vision run is not counted. |
 | `setup-num-checkpoints` | `numbers.tex` | pooled | count | `count` | Checkpoints measured: the entries of CompareResult.checkpoints, summed over the runs. |
 | `setup-dtypes` | `numbers.tex` | pooled | text | `text` | Dtypes of the tensors as stored in the checkpoint files, per role, from CheckpointComparison.dtypes of every checkpoint, e.g. 'FP32 weights, FP32 Adam moments and FP32 step counters'. |
 | `setup-raw-gb` | `numbers.tex` | pooled | GB | `decimal1` | Raw size of every tensor of every checkpoint: the sum of raw_bytes of the zstd/1 rows of the lossless sections, / 1e9. The report refuses when the candidates of a section disagree on a role's raw_bytes. |
-| `setup-threads` | `numbers.tex` | global | threads | `count` | Thread count of every jabara bench comparison (BenchReport.environment.threads of every section of every compare.json) and of attach in the save and load measurement (OverheadConfig.threads). The report refuses when they differ. |
-| `setup-repeats` | `numbers.tex` | global | count | `count` | Timed passes per row of every jabara bench comparison (BenchReport.environment.repeats of every section), each from a process of its own (see setup-candidates-per-process). The report refuses when they differ. |
-| `setup-cpu` | `numbers.tex` | global, comparison machine | text | `text` | CPU model and logical CPU count of the machine that ran the comparisons (RunEnvironment.cpu_model and cpu_count of every compare.json, and BenchEnvironment.cpu_model and cpu_count of every section). The report refuses when they differ or the model is unknown. Amended: os.cpu_count() counts logical CPUs, so the value says logical CPUs, not cores. |
-| `setup-spin-ms` | `numbers-extra.tex` | global | ms | `integer` | Added: how long the threads that code each timed pass of every jabara bench comparison were kept busy, untimed, right before it (BenchReport.environment.spin_seconds of every section, * 1000). The report refuses when they differ. |
-| `setup-candidates-per-process` | `numbers-extra.tex` | global | candidates | `count` | Added: candidates per process of every jabara bench comparison (CompareResult.isolation.candidates_per_process): each timed pass of a section ran in a fresh process of its own with one candidate, in rounds that reverse the candidate order every other round. A process runs one candidate on one checkpoint in one section, with one timed encode and one timed decode per role; before them it spins its pool threads as the pool starts, runs the warm-up on a 64 KiB slice, and runs one untimed encode and one untimed encode and decode round of the role, and each timed pass starts right after its threads spun. The seconds therefore describe a codec in a process that has just done one untimed pass of the same work, not the first save of a fresh process. The report refuses when they differ. |
-| `setup-allocator` | `numbers-extra.tex` | global | text | `text` | Added: the memory allocator of the comparison processes, as every process reported it (CompareResult.isolation.allocator): glibc malloc with the glibc version on Linux, the macOS system allocator with the macOS version, said to run with its default settings because the processes get no MALLOC_*, GLIBC_TUNABLES or Malloc* variable and no LD_PRELOAD or DYLD_INSERT_LIBRARIES; any of these that was set where the stage ran is named as removed (isolation.removed_variables). On another system it names no allocator and claims no setting. The compare stage refuses to run when ld.so.preload, the loader's system-wide preload list lists a library. numbers-ja.tex holds the same in Japanese. The report refuses when they differ. |
-| `setup-commit` | `numbers-extra.tex` | global | text | `text` | Git commit of the code that produced every result the report reads (RunEnvironment.git_commit of every stage that every run lists, each from a clean tree: train.json, compare.json, resume.json and overhead.json, and a run that lists train and compare only contributes those two). The report refuses when they disagree or the repository lacks the commit. |
+| `setup-threads` | `numbers.tex` | global | threads | `count` | Thread count of every jabara bench comparison (BenchReport.environment.threads of every section of every compare.json) and of attach in the save and load measurement (OverheadConfig.threads). The report refuses when they differ. The vision run's comparison is included when the report config names one. |
+| `setup-repeats` | `numbers.tex` | global | count | `count` | Timed passes per row of every jabara bench comparison (BenchReport.environment.repeats of every section), each from a process of its own (see setup-candidates-per-process). The report refuses when they differ. The vision run's comparison is included when the report config names one. |
+| `setup-cpu` | `numbers.tex` | global, comparison machine | text | `text` | CPU model and logical CPU count of the machine that ran the comparisons (RunEnvironment.cpu_model and cpu_count of every compare.json, and BenchEnvironment.cpu_model and cpu_count of every section). The report refuses when they differ or the model is unknown. Amended: os.cpu_count() counts logical CPUs, so the value says logical CPUs, not cores. The vision run's comparison is included when the report config names one. |
+| `setup-spin-ms` | `numbers-extra.tex` | global | ms | `integer` | Added: how long the threads that code each timed pass of every jabara bench comparison were kept busy, untimed, right before it (BenchReport.environment.spin_seconds of every section, * 1000). The report refuses when they differ. The vision run's comparison is included when the report config names one. |
+| `setup-candidates-per-process` | `numbers-extra.tex` | global | candidates | `count` | Added: candidates per process of every jabara bench comparison (CompareResult.isolation.candidates_per_process): each timed pass of a section ran in a fresh process of its own with one candidate, in rounds that reverse the candidate order every other round. A process runs one candidate on one checkpoint in one section, with one timed encode and one timed decode per role; before them it spins its pool threads as the pool starts, runs the warm-up on a 64 KiB slice, and runs one untimed encode and one untimed encode and decode round of the role, and each timed pass starts right after its threads spun. The seconds therefore describe a codec in a process that has just done one untimed pass of the same work, not the first save of a fresh process. The report refuses when they differ. The vision run's comparison is included when the report config names one. |
+| `setup-allocator` | `numbers-extra.tex` | global | text | `text` | Added: the memory allocator of the comparison processes, as every process reported it (CompareResult.isolation.allocator): glibc malloc with the glibc version on Linux, the macOS system allocator with the macOS version, said to run with its default settings because the processes get no MALLOC_*, GLIBC_TUNABLES or Malloc* variable and no LD_PRELOAD or DYLD_INSERT_LIBRARIES; any of these that was set where the stage ran is named as removed (isolation.removed_variables). On another system it names no allocator and claims no setting. The compare stage refuses to run when ld.so.preload, the loader's system-wide preload list lists a library. numbers-ja.tex holds the same in Japanese. The report refuses when they differ. The vision run's comparison is included when the report config names one. |
+| `setup-commit` | `numbers-extra.tex` | global | text | `text` | Git commit of the code that produced every result the report reads (RunEnvironment.git_commit of every stage that every run lists, each from a clean tree: train.json, compare.json, resume.json and overhead.json, and a run that lists train and compare only contributes those two; the vision run, when the config names one, contributes its train.json and compare.json). The report refuses when they disagree or the repository lacks the commit. |
 | `overhead-cpu` | `numbers-extra.tex` | global, overhead machine | text | `text` | CPU model and logical CPU count of the machine that ran the save and load measurement (RunEnvironment.cpu_model and cpu_count of every overhead.json). The report refuses when the overhead results differ or the model is unknown. It need not equal setup-cpu: the overhead stage runs on the machine of the training device. |
 | `overhead-device` | `numbers-extra.tex` | global, overhead machine | text | `text` | Device the overhead stage trained and restored on, with the GPU name for cuda (RunEnvironment.device and device_name of every overhead.json). The report refuses when the overhead results differ. |
 | `overhead-filesystem` | `numbers-extra.tex` | global, overhead machine | text | `text` | File system type of the storage the overhead stage saved to and loaded from (Storage.filesystem of every overhead.json). The report refuses when the overhead results differ. |
@@ -574,6 +610,10 @@ The table below is generated from the spec; a test fails when they differ.
 | `ratio-whole-zstd` | `numbers.tex` | pooled | % of raw | `decimal1` | Size of zstd/1 (level 3) over every role of every lossless section. |
 | `delta-interval` | `numbers.tex` | pooled | steps | `count` | Training steps between a checkpoint and its base: step - base_step of every delta_prev section. The report refuses when they differ. |
 | `ratio-weight-delta` | `numbers.tex` | pooled | % of raw | `decimal1` | Size of xor-delta/1 over the weight rows of every delta_prev section (base: the previous checkpoint of the same run, delta-interval steps earlier). |
+| `vision-num-checkpoints` | `numbers.tex` | vision | count | `count` | As setup-num-checkpoints for the vision run alone (ResNet-18, SGD with momentum, CIFAR-10): the entries of CompareResult.checkpoints of the report config's vision run. Emitted when the config names a vision run. |
+| `vision-ratio-whole-best-codec` | `numbers.tex` | vision | text | `text` | As ratio-whole-best-codec over the vision run's lossless sections alone: the codec id, among the lossless candidates without a base, with the lowest sum(stored_bytes) / sum(raw_bytes) over every role of every lossless section of its compare.json. The report refuses a tie. It may differ from ratio-whole-best-codec. Emitted when the config names a vision run. |
+| `vision-ratio-whole-best` | `numbers.tex` | vision | % of raw | `decimal1` | Size of vision-ratio-whole-best-codec over every role of every lossless section of the vision run's compare.json. Emitted when the config names a vision run. |
+| `vision-ratio-whole-zstd` | `numbers.tex` | vision | % of raw | `decimal1` | Size of zstd/1 (level 3) over every role of every lossless section of the vision run's compare.json. Emitted when the config names a vision run. |
 | `exact-tensors` | `numbers.tex` | pooled | count | `count` | (tensor, lossless codec) pairs whose bytes read back with Archive.read equal the original: the sum of ArchiveCheck.identical over every archive check (each lossless candidate without a base, and each delta candidate against the previous checkpoint) of every checkpoint. |
 | `total-tensors` | `numbers.tex` | pooled | count | `count` | (tensor, lossless codec) pairs checked for exact-tensors: the sum of ArchiveCheck.tensors. |
 | `resume-steps` | `numbers.tex` | run | steps | `count` | Training steps compared after each resume: ResumeConfig.resume_steps. |
@@ -587,13 +627,13 @@ The table below is generated from the spec; a test fails when they differ.
 | `resume-finaldiff-baseline` | `numbers-extra.tex` | run | loss units | `sci2` | The larger of final_abs of run original_b in hf.diffs and in lightning.diffs. |
 | `resume-restored-identical-hf` | `numbers-extra.tex` | run | yes/no | `yesno` | Whether every model and optimizer tensor the Trainer run jabara restored from the lossless archives equals the saved one in dtype, shape and bytes: restored_state.identical of run jabara in hf.runs. |
 | `resume-restored-identical-lightning` | `numbers-extra.tex` | run | yes/no | `yesno` | restored_state.identical of run jabara in lightning.runs. |
-| `resume-restored-tensors-hf` | `numbers-extra.tex` | run | count | `count` | Model and optimizer tensors compared for resume-restored-identical-hf: restored_state.tensors of run jabara in hf.runs. |
+| `resume-restored-tensors-hf` | `numbers.tex` | run | count | `count` | Model and optimizer tensors compared for resume-restored-identical-hf: restored_state.tensors of run jabara in hf.runs. The report refuses a resume.json whose lossless run jabara restored a tensor that differs from the saved one (restored_state.identical false is a failure of the resume stage's checks), so when this key is emitted all of its tensors are identical to the saved ones and the paper's phrase 'all N restored tensors ... were identical' holds. The tensors are those of the AdamW run of the primary model; the Muon run's count is resume-restored-tensors-hf-muon. |
 | `resume-restored-tensors-lightning` | `numbers-extra.tex` | run | count | `count` | restored_state.tensors of run jabara in lightning.runs. |
-| `quant-resume-codec` | `numbers.tex` | global | text | `text` | The lossy codec the paper's sentence names: quant_resume_codec of the report config, one of the resume stage's lossy_codecs, coding every role of lossy_roles (adam_m and adam_v; for Muon also momentum). Both quantizers are reported under quant-resume-maxdiff-linear and quant-resume-maxdiff-log. |
-| `quant-resume-loss-diff` | `numbers.tex` | run | loss units | `loss` | For the Trainer run resumed from the archive of quant-resume-codec: max_abs of that run in hf.diffs, the largest absolute loss difference over the resumed steps against the run resumed from the original checkpoint; for a run that diverged, 'diverged at step N' with the largest difference before it. Amended: the largest difference over the resumed steps, not the difference at the last step (that is quant-resume-loss-finaldiff). |
+| `quant-resume-codec` | `numbers-extra.tex` | global | text | `text` | The lossy codec that quant-resume-loss-diff and quant-resume-loss-finaldiff report (an extra key: the paper cites both quantizers, not one): quant_resume_codec of the report config, one of the resume stage's lossy_codecs, coding every role of lossy_roles (adam_m and adam_v; for Muon also momentum). Both quantizers are reported under quant-resume-maxdiff-linear and quant-resume-maxdiff-log. |
+| `quant-resume-loss-diff` | `numbers-extra.tex` | run | loss units | `loss` | For the Trainer run resumed from the archive of quant-resume-codec: max_abs of that run in hf.diffs, the largest absolute loss difference over the resumed steps against the run resumed from the original checkpoint; for a run that diverged, 'diverged at step N' with the largest difference before it. Amended: the largest difference over the resumed steps, not the difference at the last step (that is quant-resume-loss-finaldiff). |
 | `quant-resume-loss-finaldiff` | `numbers-extra.tex` | run | loss units | `loss` | final_abs of the run of quant-resume-codec in hf.diffs, or the divergence as for quant-resume-loss-diff. |
-| `quant-resume-maxdiff-linear` | `numbers-extra.tex` | run | loss units | `loss` | max_abs of run quant8-linear/1 in hf.diffs, or 'diverged at step N' with the largest difference before it. |
-| `quant-resume-maxdiff-log` | `numbers-extra.tex` | run | loss units | `loss` | max_abs of run quant8-log/1 in hf.diffs, or 'diverged at step N' with the largest difference before it. |
+| `quant-resume-maxdiff-linear` | `numbers.tex` | run | loss units | `loss` | max_abs of run quant8-linear/1 in hf.diffs, or 'diverged at step N' with the largest difference before it. The weights are coded losslessly: the resume stage's lossy arm applies the codec to lossy_roles only. When the value is a divergence marker the paper's sentence, which expects a number, must be reworded: the report keeps the marker (it never prints a number that hides a divergence) and says so in summary.md and in its log. |
+| `quant-resume-maxdiff-log` | `numbers.tex` | run | loss units | `loss` | max_abs of run quant8-log/1 in hf.diffs, or 'diverged at step N' with the largest difference before it. The weights are coded losslessly: the resume stage's lossy arm applies the codec to lossy_roles only. When the value is a divergence marker the paper's sentence, which expects a number, must be reworded: the report keeps the marker (it never prints a number that hides a divergence) and says so in summary.md and in its log. |
 | `quant-resume-finaldiff-linear` | `numbers-extra.tex` | run | loss units | `loss` | final_abs of run quant8-linear/1 in hf.diffs, or the divergence. |
 | `quant-resume-finaldiff-log` | `numbers-extra.tex` | run | loss units | `loss` | final_abs of run quant8-log/1 in hf.diffs, or the divergence. |
 | `quant-resume-err-adam-m-linear` | `numbers-extra.tex` | run | tensor units | `sci2` | Largest absolute error the quant8-linear/1 Trainer checkpoint's archives recorded for role adam_m: max_abs_err of role adam_m in the archives of hf.checkpoints arm quant8-linear/1. |
@@ -654,7 +694,8 @@ by the paper.
 The Japanese paper, `main_ja.tex`, reads `numbers-ja.tex` right after `numbers.tex`, so its `\jbrset` replaces the
 English text of the four paper keys (the paper cites no `setup-allocator`), with `\InputIfFileExists{generated/numbers-ja.tex}{}{}` after the line that reads
 `numbers.tex`. Every other key is the same in both papers. That includes the English marker `diverged at step N, ...`
-that `quant-resume-loss-diff` prints when the lossy resume diverged. The checker reads only `numbers.tex`.
+that `quant-resume-maxdiff-log` and `quant-resume-maxdiff-linear` print when the lossy resume diverged, and the codec
+ids `ratio-whole-best-codec` and `vision-ratio-whole-best-codec`, which stay as they are. The checker reads only `numbers.tex`.
 
 Into the site: copy `site/data/` into `web/public/data/`. Its `manifest.json` replaces the committed one, which
 lists the synthetic report, so the results page then shows the measured reports without the synthetic banner.

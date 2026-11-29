@@ -23,6 +23,16 @@ uv run python scripts/llm/compare/run_compare.py config/vision/compare/run_compa
 
 The compare stage needs the `zstd` command line tool on `PATH`, as described in the LLM README.
 
+The paper's report reads this run, after the language-model runs' stages, for the four `vision-*` keys
+(`vision-num-checkpoints`, `vision-ratio-whole-best-codec`, `vision-ratio-whole-best`, `vision-ratio-whole-zstd`) and for
+nothing else: the vision run is in no table and no pooled key. Its `compare` must use the same `threads` and `repeats`
+as the language-model compares and run on the same machine, at the same commit. The report step, run last
+(see [`llm/README.md`](../llm/README.md#reportrun_reportpy)):
+
+```bash
+uv run python scripts/llm/report/run_report.py config/llm/report/run_report/paper.json
+```
+
 ## train/run_vision_train.py
 
 It trains `torchvision.models.resnet18(weights=None, num_classes=10)` in FP32 with `torch.optim.SGD` (momentum `momentum`, L2 `weight_decay` on every parameter) at a constant learning rate `lr`. There is no schedule, so every delta between checkpoints is measured under the same conditions, as in the language-model runs, which also use a constant rate. The paper config uses `lr` 0.01, momentum 0.9, and batch size 128. 0.01 was chosen from three rates by a short check, not tuned for accuracy. A CPU check with the paper config (300 steps, seed 0, `--device=cpu`) at three rates gave these mean losses over steps 91 to 100, 191 to 200, and 281 to 300 (the loss at initialisation is 2.30, ln 10):
