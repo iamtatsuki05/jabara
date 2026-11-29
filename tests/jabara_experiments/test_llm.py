@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import itertools
 import json
 import math
@@ -7,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -717,6 +719,13 @@ DOCTORED: dict[str, tuple[Callable[[int, Any], None], str]] = {
         _in(1, lambda d: _rows(d).append({**_rows(d)[0], "role": "probe_role"})),
         r"quant8-log/1, round 0 \(process 2 of 4\): rows\[\*\]\.role is \['weight', 'adam_m', 'probe_role'\]",
     ),
+    "two candidates run": (
+        _in(0, lambda d: d.update(candidates=["quant8-linear/1", "raw/1"])),
+        (
+            r"quant8-linear/1, round 0 \(process 1 of 4\): candidates is \['quant8-linear/1', 'raw/1'\], expected "
+            r"\['quant8-linear/1'\]"
+        ),
+    ),
     "another round": (_in(0, lambda d: d["job"].update(round=1)), r"process 1 of 4\): job\.round is 1, expected 0"),
     "another candidate asked": (
         _in(0, lambda d: d["job"].update(candidate="zipnn/1")),
@@ -778,7 +787,7 @@ def test_merge_takes_one_timed_pass_per_round_of_every_candidate() -> None:
 
     def measured(k: int, report: BenchReport = report) -> Any:
         job = compare._Measurement(records=Path("r"), base=None, candidate="zstd/1", threads=1, round=k)
-        return compare._Measured(job=job, report=report)
+        return compare._Measured(job=job, candidates=["zstd/1"], report=report)
 
     merged = merge([measured(0), measured(1)], ["zstd/1"], repeats=2)
     assert merged.environment.repeats == 2
@@ -787,3 +796,51 @@ def test_merge_takes_one_timed_pass_per_round_of_every_candidate() -> None:
         merge([measured(0), measured(0)], ["zstd/1"], repeats=2)
     with pytest.raises(RuntimeError, match=r"zstd/1 weight: timed passes from rounds \[0\], expected one from each"):
         merge([measured(0)], ["zstd/1"], repeats=2)
+
+
+def measure_alone(job: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> Any:
+    """Run the body of an isolated process on `job` in this process, and return what it prints."""
+    monkeypatch.setattr(sys, "stdin", io.StringIO(job.model_dump_json()))
+    compare._measure_alone()
+    return compare._Measured.model_validate_json(capsys.readouterr().out)
+
+
+def test_a_process_runs_its_one_candidate_and_records_it(
+    builtin_codecs: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[list[str]] = []
+    real = compare.compare
+
+    def spy(tensors: Any, candidates: Any, **kwargs: Any) -> BenchReport:
+        calls.append(list(candidates))
+        return real(tensors, candidates, **kwargs)
+
+    monkeypatch.setattr(compare, "compare", spy)
+    records = write_records(tmp_path / "records", two_roles())
+    job = compare._Measurement(records=records, base=None, candidate="zstd/1", threads=2, round=0)
+    measured = measure_alone(job, monkeypatch, capsys)
+    assert calls == [["zstd/1"]]
+    assert measured.candidates == ["zstd/1"]
+    assert [r.candidate for r in measured.report.rows] == ["zstd/1", "zstd/1"]
+
+
+def test_reading_the_tensors_stays_out_of_the_timed_passes(
+    builtin_codecs: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The clock jumps by an hour while the process reads the checkpoint and the base: a timed pass that took in a
+    read, or a time added to it that spans one, holds the hour."""
+    offset = [0.0]
+    clock, read = time.perf_counter, compare.read_records
+    monkeypatch.setattr(time, "perf_counter", lambda: clock() + offset[0])
+
+    def slow_read(path: Path) -> list[TensorRecord]:
+        out = read(path)
+        offset[0] += 3600.0
+        return out
+
+    monkeypatch.setattr(compare, "read_records", slow_read)
+    records = write_records(tmp_path / "records", two_roles())
+    job = compare._Measurement(records=records, base=records, candidate="xor-delta/1", threads=2, round=0)
+    rows = measure_alone(job, monkeypatch, capsys).report.rows
+    assert offset[0] == 7200.0
+    assert all(s < 3600 for r in rows for s in [*r.encode_seconds_all, *(r.decode_seconds_all or [])])

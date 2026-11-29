@@ -493,9 +493,11 @@ class _Measurement(Frozen):
 
 
 class _Measured(Frozen):
-    """What an isolated process prints: the `_Measurement` it read and the report of its `compare` call."""
+    """What an isolated process prints: the `_Measurement` it read, the candidates its one `compare` call ran, and the
+    report of that call."""
 
     job: _Measurement
+    candidates: list[str]
     report: BenchReport
 
 
@@ -526,7 +528,7 @@ def _measure_alone() -> None:
     base = None if job.base is None else read_records(job.base)
     candidates = candidates_for([job.candidate])
     report = compare(read_records(job.records), candidates, base=base, threads=job.threads, repeats=1)
-    sys.stdout.write(_Measured(job=job, report=report).model_dump_json())
+    sys.stdout.write(_Measured(job=job, candidates=list(candidates), report=report).model_dump_json())
 
 
 def _allocator_defaults() -> dict[str, str]:
@@ -565,8 +567,8 @@ PER_PROCESS = {"load_average_1m", "optional_packages"}
 
 
 def check_measured(measured: _Measured, job: _Measurement, roles: dict[str, int], where: str) -> None:
-    """Refuse a process's report that is not what `job` asked for: another job, a candidate other than
-    `job.candidate`, roles other than those of `roles` in their order, raw bytes other than those `roles` maps them
+    """Refuse a process's report that is not what `job` asked for: another job, a `compare` call or rows of a candidate
+    other than `job.candidate` alone, roles other than those of `roles` in their order, raw bytes other than those `roles` maps them
     to, more or fewer than one timed pass per row, or an environment field other than `expected_environment` or an
     optional package of another version than the installed one. `where` names the process in the message."""
 
@@ -584,6 +586,8 @@ def check_measured(measured: _Measured, job: _Measurement, roles: dict[str, int]
         expected = metadata.version(package) if package in OPTIONAL_PACKAGES else None
         if got != expected:
             refuse(f"environment.optional_packages.{package}", got, expected)
+    if measured.candidates != [job.candidate]:
+        refuse("candidates", measured.candidates, [job.candidate])
     rows = measured.report.rows
     if (candidates := list(dict.fromkeys(r.candidate for r in rows))) != [job.candidate]:
         refuse("rows[*].candidate", candidates, [job.candidate])
