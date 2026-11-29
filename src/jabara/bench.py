@@ -127,9 +127,8 @@ class BenchRow(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="constan
     `decode_seconds` are the same for `Codec.decode` plus the length and CRC-32 check of each decoded chunk that
     `Archive.read` also does. When any decode pass fails that check, `decode_error` holds the reader's message and
     both decode fields are `None`, so a broken codec has no decode time to rank. Throughput is
-    `raw_bytes / seconds`. Each timed run starts right after the threads that code it have spun for
-    `BenchEnvironment.spin_seconds`, so the seconds describe the codec on processors that are already working, as in
-    the middle of a save or load of many chunks, not on the first chunks of an idle process.
+    `raw_bytes / seconds`. Each timed run starts right after the pool's threads and the calling thread have run a busy
+    loop for `BenchEnvironment.spin_seconds`; see DESIGN.md, "Comparison", for what that was observed to change.
 
     These seconds are the codec's share of a save or load, not its cost. A real save (`write_archive`) also
     computes the CRC-32 of the input, decodes the whole base tensor first when `needs_base`, decodes every chunk
@@ -483,8 +482,8 @@ def compare(
     `Archive.read` ask of the codec, without the file. See `BenchRow` for what the seconds include and exclude,
     and `BenchEnvironment` for what is recorded about the run.
     Before timing, each row does `WARMUP_PASSES` untimed passes, and the timed passes run round-robin across the
-    candidates of a role. Right before each timed encode and decode, the threads that code it spin for
-    `SPIN_SECONDS`, untimed. `bit_exact` and `max_abs_err` are
+    candidates of a role. Right before each timed encode and decode, the pool's threads and the calling thread
+    spin for `SPIN_SECONDS`, untimed. `bit_exact` and `max_abs_err` are
     recomputed from the decoded bytes, never taken from a codec's claim. Lossy candidates run without any
     opt-in; `base` holds the tensors that delta candidates refer to, and a delta tensor with no match in it
     uses the choice's `fallback` or raises `MissingBaseError`. A candidate that chose a delta codec for some

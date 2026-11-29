@@ -242,7 +242,7 @@ function environmentNote(e: BenchReport['environment']): string {
         'and less steady than on an idle machine.'
   return (
     `${load} Each timing is the best of ${e.repeats} repeats after ${e.warmup_passes} warm-up pass(es), on ${e.threads} thread(s). ` +
-    `Before each timed pass, its threads were kept busy for ${fmtSpin(e.spin_seconds)}, untimed, so a timing describes processors that are already working.`
+    `Before each timed pass, the threads of the run were kept busy for ${fmtSpin(e.spin_seconds)}, untimed. A timing is the codec's share of a save or load, not a prediction of how long one takes.`
   )
 }
 

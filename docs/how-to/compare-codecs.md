@@ -76,7 +76,7 @@ A save also computes the CRC-32 of the input and writes the file, and a load rea
 
 Before the first row, each distinct codec with its parameters codes a slice of at most 64 KiB of the first tensor it codes, so that no row pays for starting the pool's threads or for a codec's lazy imports. Then each role runs `warmup_passes` untimed rounds (one) and `repeats` timed rounds. In a round, every candidate in turn encodes and then decodes the payloads that it just encoded. The order of the candidates reverses on every other timed round, so a steady drift in the machine's speed does not favour one candidate in every round.
 
-Right before each timed encode and each timed decode, the threads that code it spin for 0.1 s, untimed. The report records the length in `spin_seconds`. The seconds therefore describe the codec on processors that are already working, as in the middle of a long save or load. They do not describe the first chunks of an idle process, so the first save in a fresh process can be slower than the rows suggest.
+Right before each timed encode and each timed decode, the pool's threads and the calling thread run a busy loop for 0.1 s, untimed. The report records the length in `spin_seconds`. On the machine where it was measured, this made the times of some candidates vary less from process to process, and not those of others. The seconds stay the codec's share of a save or load, as above, and are not a prediction of how long a save or load takes.
 
 `encode_seconds` and `decode_seconds` are the smallest of the timed runs, and `encode_seconds_all` and `decode_seconds_all` hold every run in order. Use them as follows:
 
