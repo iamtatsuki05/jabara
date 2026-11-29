@@ -48,7 +48,8 @@ def test_module_state_dict_keeps_its_type_and_order() -> None:
     skeleton, tensors = flatten({"model": state}, is_tensor)
     assert [n for n, _ in tensors] == ["model/weight", "model/bias"]
     out = unflatten(skeleton, dict(tensors))
-    assert type(out["model"]) is OrderedDict and list(out["model"]) == ["weight", "bias"]  # type: ignore[index]
+    assert type(out["model"]) is OrderedDict
+    assert list(out["model"]) == ["weight", "bias"]
 
 
 def test_adamw_paths_map_to_adam_roles() -> None:

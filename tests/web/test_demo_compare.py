@@ -70,7 +70,8 @@ def test_lossy_candidates_report_their_error(demo: Any) -> None:
     records = demo.load_archive(PRESETS / "tiny-gpt-step-100.jbr")
     report = json.loads(demo.run(records, ["quant8-linear/1"]))
     weights = next(r for r in report["rows"] if r["role"] == "weight")
-    assert not weights["lossless"] and weights["max_abs_err"] > 0
+    assert not weights["lossless"]
+    assert weights["max_abs_err"] > 0
 
 
 def test_a_safetensors_file_takes_the_roles_it_is_given(demo: Any, tmp_path: Path) -> None:

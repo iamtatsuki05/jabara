@@ -118,9 +118,15 @@ def test_one_row_per_candidate_and_role() -> None:
     assert by["raw", "adam_m"].raw_bytes == 2000
     assert by["default", "adam_m"].stored_bytes < 2000
     for r in report.rows:
-        assert r.lossless and r.bit_exact and r.max_abs_err == 0.0
-        assert r.encode_seconds > 0 and r.decode_seconds is not None and r.decode_seconds > 0
-    assert report.bench == 1 and report.environment.repeats == 2 and report.environment.threads == 2
+        assert r.lossless
+        assert r.bit_exact
+        assert r.max_abs_err == 0.0
+        assert r.encode_seconds > 0
+        assert r.decode_seconds is not None
+        assert r.decode_seconds > 0
+    assert report.bench == 1
+    assert report.environment.repeats == 2
+    assert report.environment.threads == 2
 
 
 def test_report_round_trips_through_json() -> None:
@@ -140,9 +146,12 @@ def test_broken_lossless_codec_is_not_trusted() -> None:
 def test_failed_decode_reports_no_decode_time() -> None:
     # A decode that stops at the first bad chunk is fast; a time for it would rank the broken codec first.
     row = compare(one_chunk(), {"bad": uniform("test-flip/1")}, repeats=2).rows[0]
-    assert row.decode_seconds is None and row.decode_seconds_all is None
-    assert row.decode_error is not None and "checksum mismatch" in row.decode_error
-    assert not row.bit_exact and row.max_abs_err is None
+    assert row.decode_seconds is None
+    assert row.decode_seconds_all is None
+    assert row.decode_error is not None
+    assert "checksum mismatch" in row.decode_error
+    assert not row.bit_exact
+    assert row.max_abs_err is None
     assert BenchRow.model_validate_json(row.model_dump_json()) == row
     with pytest.raises(ValidationError, match="decode_seconds exactly when"):
         BenchRow.model_validate({**row.model_dump(), "decode_seconds": 0.01})
@@ -154,7 +163,8 @@ def test_lossy_candidate_error_is_recomputed() -> None:
     original = np.frombuffer(bytes(recs[0].data), dtype="<f4")
     cleared = (np.frombuffer(bytes(recs[0].data), dtype=np.uint8) & 0xFE).tobytes()
     expected = float(np.abs(original.astype(np.float64) - np.frombuffer(cleared, dtype="<f4")).max())
-    assert not row.lossless and not row.bit_exact
+    assert not row.lossless
+    assert not row.bit_exact
     assert row.max_abs_err == expected > 0
 
 
@@ -162,8 +172,12 @@ def test_quant_candidates_report_their_error() -> None:
     recs = [make_record("w", "float32", (400,), seed=4, role="weight")]
     rows = compare(recs, {"q": uniform("quant8-linear/1"), "z": uniform("zipnn/1")}).rows
     q, z = rows
-    assert not q.lossless and not q.bit_exact and q.max_abs_err is not None and q.max_abs_err > 0
-    assert z.lossless and z.bit_exact
+    assert not q.lossless
+    assert not q.bit_exact
+    assert q.max_abs_err is not None
+    assert q.max_abs_err > 0
+    assert z.lossless
+    assert z.bit_exact
 
 
 def test_delta_candidates_use_the_base() -> None:
@@ -237,8 +251,10 @@ def test_seconds_are_the_codecs_share_and_nothing_else(codec_id: str, monkeypatc
     monkeypatch.setattr(zlib, "crc32", slow_crc32)
     row = compare(one_chunk(), {"m": uniform(codec_id)}, threads=1, repeats=3).rows[0]
     assert ENCODE <= row.encode_seconds < ENCODE + SLACK
-    assert row.decode_seconds is not None and DECODE + CHECKSUM <= row.decode_seconds < DECODE + CHECKSUM + SLACK
-    assert row.bit_exact and row.check_decode != row.lossless
+    assert row.decode_seconds is not None
+    assert DECODE + CHECKSUM <= row.decode_seconds < DECODE + CHECKSUM + SLACK
+    assert row.bit_exact
+    assert row.check_decode != row.lossless
 
 
 def test_bench_does_not_touch_the_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -334,20 +350,23 @@ def test_threads_that_code_a_timed_pass_spin_right_before_it_and_outside_its_clo
     clocks = [i for i, (kind, _) in enumerate(LOG) if kind == "clock"]
     passes = list(zip(clocks[::2], clocks[1::2]))  # (start, stop) of every encode and decode pass, in order
     timed = 2 * 2 * 2  # candidates x repeats x (encode, decode), after one untimed round
-    assert len(clocks) == 2 * len(passes) and len(passes) == 2 * 2 * WARMUP_PASSES + timed
+    assert len(clocks) == 2 * len(passes)
+    assert len(passes) == 2 * 2 * WARMUP_PASSES + timed
     previous_stop = clocks[0] - 1
     for k, (start, stop) in enumerate(passes):
         inside = LOG[start + 1 : stop]
         before = LOG[previous_stop + 1 : start]
         previous_stop = stop
-        assert inside and all(kind == "code" for kind, _ in inside)  # the clock times the codec and no spin
+        assert inside
+        assert all(kind == "code" for kind, _ in inside)  # the clock times the codec and no spin
         spinners = [who for kind, who in before if kind == "spin"]
         if k < len(passes) - timed:
             assert spinners == []  # the untimed round does not spin
             continue
         assert len(spinners) == len(set(spinners)) == (1 if threads == 1 else threads + 1)
         assert {who for _, who in inside} <= set(spinners)  # every thread that codes the pass has just spun
-    assert set(spun) == {0.25} and report.environment.spin_seconds == 0.25
+    assert set(spun) == {0.25}
+    assert report.environment.spin_seconds == 0.25
     assert all(t == 1.0 for r in report.rows for t in r.encode_seconds_all + (r.decode_seconds_all or []))
 
 
@@ -532,7 +551,8 @@ def test_data_length_must_match_the_metadata() -> None:
 def test_default_candidates_skip_a_codec_whose_package_is_missing() -> None:
     with pytest.warns(UserWarning, match=r"skipped zipnn/1: .*install the zipnn extra"):
         cands = candidates_for()
-    assert "zipnn/1" not in cands and {"raw/1", "zstd/1", "bytegroup-zstd/1"} <= set(cands)
+    assert "zipnn/1" not in cands
+    assert {"raw/1", "zstd/1", "bytegroup-zstd/1"} <= set(cands)
     compare(one_chunk(), {i: cands[i] for i in ("raw/1", "zstd/1")})
     with pytest.raises(MissingDependencyError, match="zipnn"):
         compare(one_chunk(), candidates_for(["zipnn/1"]))
@@ -553,11 +573,14 @@ def test_rows_and_environment_record_what_reproduces_them() -> None:
     ]
     assert [(c.codec_id, c.params, c.tensors) for c in moment.codecs] == [("zstd/1", {"level": 9}, 1)]
     for r in report.rows:
-        assert len(r.encode_seconds_all) == 3 and r.encode_seconds == min(r.encode_seconds_all)
-        assert r.decode_seconds_all is not None and len(r.decode_seconds_all) == 3
+        assert len(r.encode_seconds_all) == 3
+        assert r.encode_seconds == min(r.encode_seconds_all)
+        assert r.decode_seconds_all is not None
+        assert len(r.decode_seconds_all) == 3
         assert r.decode_seconds == min(r.decode_seconds_all)
     env = report.environment
-    assert env.machine == platform.machine() and env.cpu_model
+    assert env.machine == platform.machine()
+    assert env.cpu_model
     assert set(env.optional_packages) >= {"zipnn", "torch"}
     assert env.optional_packages["zipnn"] == version("zipnn")
 
@@ -711,15 +734,20 @@ def test_non_timing_fields_do_not_depend_on_what_else_runs() -> None:
         assert len(row.encode_seconds_all) == 3
         assert (row.decode_seconds_all is None) == (row.decode_error is not None)
     by = {(r.candidate, r.role): r for r in together.rows}
-    assert by["lossy", "weight"].check_decode and by["lossy", "weight"].max_abs_err
-    assert by["failing", "weight"].decode_error is not None and not by["failing", "weight"].bit_exact
-    assert by["delta", "adam_m"].fallback_tensors == 1 and by["lossless", "weight"].bit_exact
+    assert by["lossy", "weight"].check_decode
+    assert by["lossy", "weight"].max_abs_err
+    assert by["failing", "weight"].decode_error is not None
+    assert not by["failing", "weight"].bit_exact
+    assert by["delta", "adam_m"].fallback_tensors == 1
+    assert by["lossless", "weight"].bit_exact
 
 
 def test_one_failing_candidate_leaves_the_others_timed() -> None:
     row_good, row_bad = compare(one_chunk(), {"good": uniform("raw/1"), "bad": uniform("test-flip/1")}, repeats=3).rows
-    assert row_bad.decode_error is not None and row_bad.decode_seconds_all is None
-    assert row_good.decode_error is None and row_good.decode_seconds_all is not None
+    assert row_bad.decode_error is not None
+    assert row_bad.decode_seconds_all is None
+    assert row_good.decode_error is None
+    assert row_good.decode_seconds_all is not None
     assert len(row_good.decode_seconds_all) == len(row_good.encode_seconds_all) == 3
 
 
@@ -727,8 +755,10 @@ def test_one_failing_candidate_leaves_the_others_timed() -> None:
 def test_a_lossy_codec_with_a_random_encode_still_decodes(threads: int) -> None:
     (row,) = compare(one_chunk(), {"random": uniform("test-random-lowbit/1")}, threads=threads, repeats=3).rows
     assert row.decode_error is None
-    assert row.decode_seconds_all is not None and len(row.decode_seconds_all) == 3
-    assert row.max_abs_err is not None and row.max_abs_err > 0
+    assert row.decode_seconds_all is not None
+    assert len(row.decode_seconds_all) == 3
+    assert row.max_abs_err is not None
+    assert row.max_abs_err > 0
 
 
 @pytest.mark.parametrize("threads", [1, 2])

@@ -461,7 +461,8 @@ def test_deepspeed_and_fsdp_are_refused_before_anything_changes(tmp_path: Path, 
     setattr(trainer, flag, True)
     with pytest.raises(ValueError, match="DeepSpeed|FSDP"):
         attach(trainer)
-    assert "_jabara" not in trainer.__dict__ and "_save_checkpoint" not in trainer.__dict__
+    assert "_jabara" not in trainer.__dict__
+    assert "_save_checkpoint" not in trainer.__dict__
 
 
 def test_xla_fsdp_is_refused(tmp_path: Path) -> None:
@@ -478,7 +479,8 @@ def test_hub_strategies_that_upload_checkpoint_folders_are_refused(tmp_path: Pat
     trainer.args.hub_strategy = HubStrategy(strategy)
     with pytest.raises(ValueError, match="hub_strategy"):
         attach(trainer)
-    assert "_jabara" not in trainer.__dict__ and "_save_checkpoint" not in trainer.__dict__
+    assert "_jabara" not in trainer.__dict__
+    assert "_save_checkpoint" not in trainer.__dict__
 
 
 @pytest.mark.parametrize("threads", [0, -1])
@@ -486,7 +488,8 @@ def test_threads_below_one_are_refused_before_anything_changes(tmp_path: Path, t
     trainer = make_trainer(tmp_path, jabara=False)
     with pytest.raises(ValueError, match="threads"):
         attach(trainer, threads=threads)
-    assert "_jabara" not in trainer.__dict__ and "_save_checkpoint" not in trainer.__dict__
+    assert "_jabara" not in trainer.__dict__
+    assert "_save_checkpoint" not in trainer.__dict__
 
 
 def test_check_arguments_refuses_from_the_arguments_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -519,4 +522,5 @@ def test_more_than_one_process_is_refused(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setattr(type(trainer.args), "world_size", property(lambda self: 2))
     with pytest.raises(ValueError, match="single-process"):
         attach(trainer)
-    assert "_jabara" not in trainer.__dict__ and "_save_checkpoint" not in trainer.__dict__
+    assert "_jabara" not in trainer.__dict__
+    assert "_save_checkpoint" not in trainer.__dict__

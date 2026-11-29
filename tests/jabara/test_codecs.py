@@ -89,4 +89,6 @@ def test_codec_base_is_abstract() -> None:
 def test_codec_flags() -> None:
     for codec_id in CODECS:
         codec = get_codec(codec_id)
-        assert codec.lossless and not codec.needs_ref and codec.id == codec_id
+        assert codec.lossless
+        assert not codec.needs_ref
+        assert codec.id == codec_id

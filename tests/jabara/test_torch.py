@@ -107,7 +107,9 @@ def test_parameters_and_requires_grad_survive(tmp_path: Path) -> None:
     save_state(state, tmp_path / "p.jbr")
     back = load_state(tmp_path / "p.jbr")
     assert_same_state(back, state)
-    assert isinstance(back, dict) and type(back["param"]) is torch.nn.Parameter and back["param"].requires_grad
+    assert isinstance(back, dict)
+    assert type(back["param"]) is torch.nn.Parameter
+    assert back["param"].requires_grad
 
 
 def test_unsupported_dtype_names_the_path(tmp_path: Path) -> None:
@@ -239,7 +241,8 @@ def test_delta_state_round_trips_through_base(tmp_path: Path) -> None:
         assert_same_state(load_state(tmp_path / "new.jbr", base=base), new)
     with Archive.open(tmp_path / "new.jbr") as ar:
         codecs = {t.meta.name: t.codec for t in ar.stats()}
-        assert ar.index.base is not None and ar.index.base.name == "old.jbr"
+        assert ar.index.base is not None
+        assert ar.index.base.name == "old.jbr"
     assert set(codecs.values()) == {"xor-delta/1"}
 
 
@@ -344,8 +347,10 @@ def test_every_ordered_dict_comes_back_with_its_metadata(tmp_path: Path) -> None
     restored: Any = load_state(tmp_path / "c.jbr")
     assert_same_state(restored, checkpoint)  # compares `_metadata`: type, keys, order, values
     metadata = restored["state_dict"]._metadata
-    assert type(metadata) is OrderedDict and list(metadata) == ["", "body", "body.0", "body.1"]
-    assert metadata[""] == {"version": 2} and type(metadata[""]) is dict
+    assert type(metadata) is OrderedDict
+    assert list(metadata) == ["", "body", "body.0", "body.1"]
+    assert metadata[""] == {"version": 2}
+    assert type(metadata[""]) is dict
     assert not hasattr(restored["plain"], "_metadata")
     assert restored["nested"][0]["inner"]._metadata == checkpoint["nested"][0]["inner"]._metadata
 

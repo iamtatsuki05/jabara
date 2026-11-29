@@ -183,7 +183,8 @@ def test_a_delta_write_decodes_its_base_within_the_budget(tmp_path: Path) -> Non
         for threads in (2, 3):
             ThreadsInside.calls.clear()
             write_archive(tmp_path / "delta.jbr", recs, assign=delta, base=base, threads=threads)
-            assert ThreadsInside.calls and {budget for budget, _ in ThreadsInside.calls} == {threads}
+            assert ThreadsInside.calls
+            assert {budget for budget, _ in ThreadsInside.calls} == {threads}
 
 
 class CopyWithOtherParams(Codec):
@@ -295,7 +296,8 @@ def test_checksums_run_on_the_pool_and_never_add_to_the_codec_threads(
     with Archive.open(tmp_path / "a.jbr") as ar:
         crc_threads.clear()
         assert ar.read("a", threads=threads) == bytes(recs[0].data)
-        assert crc_threads and threading.get_ident() not in crc_threads  # 13 chunks, so every check is on the pool
+        assert crc_threads  # 13 chunks, so every check is on the pool
+        assert threading.get_ident() not in crc_threads
     compare(recs, {"c": assign}, threads=threads)
     assert in_flight.peak == threads
 
@@ -347,7 +349,8 @@ def test_stats_add_up_to_file_size(tmp_path: Path) -> None:
         assert index_len > 0
         assert sum(s.stored_bytes for s in stats) == info.stored_bytes
         assert sum(s.raw_bytes for s in stats) == info.raw_bytes
-        assert stats[0].codec == "bytegroup-zstd/1" and stats[2].codec == "zstd/1"
+        assert stats[0].codec == "bytegroup-zstd/1"
+        assert stats[2].codec == "zstd/1"
         assert stats[0].stored_bytes < stats[0].raw_bytes
         # Chunks are contiguous after the magic, so the index starts right after the last one.
         last = max(c.offset + c.length for t in ar.index.tensors for c in t.chunks)

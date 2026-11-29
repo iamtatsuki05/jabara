@@ -70,9 +70,11 @@ def compare_config(trained: TrainResult, out_dir: Path, zstd: str, repeats: int 
 def test_train_writes_a_complete_result(trained: TrainResult) -> None:
     cfg = trained.config
     assert read_result(cfg.out_dir / "train.json", TrainResult) == trained
-    assert len(trained.loss) == 6 and all(math.isfinite(x) for x in trained.loss)
+    assert len(trained.loss) == 6
+    assert all(math.isfinite(x) for x in trained.loss)
     assert [c.step for c in trained.checkpoints] == [2, 4, 6]
-    assert trained.environment.device == "cpu" and trained.expected_bit_reproducible
+    assert trained.environment.device == "cpu"
+    assert trained.expected_bit_reproducible
     assert len(trained.unsaved_names) == 1
     assert trained.unsaved_names[0] in {"model.embed_tokens.weight", "lm_head.weight"}
     expected = {"adamw": {"adamw"}, "muon": {"muon", "adamw"}}[cfg.optimizer]
@@ -91,7 +93,8 @@ def test_checkpoints_reload_into_the_model_and_optimizers(trained: TrainResult) 
         src = checkpoint_dir(cfg.out_dir, c.step)
         model = AutoModelForCausalLM.from_pretrained(cfg.model, dtype=torch.float32)
         missing, unexpected = load_model(model, src / MODEL_FILE)
-        assert not missing and not unexpected
+        assert not missing
+        assert not unexpected
         saved = load_file(src / MODEL_FILE)
         state = model.state_dict()
         assert all(torch.equal(state[name], tensor) for name, tensor in saved.items())
@@ -123,7 +126,8 @@ def test_train_skips_the_same_run_and_reruns_a_changed_one(
     assert run_train(train_config) == first
     assert result_file.stat().st_mtime_ns == stamp
     changed = run_train(train_config.model_copy(update={"lr": 2e-3}))
-    assert changed.run_key != first.run_key and changed.loss != first.loss
+    assert changed.run_key != first.run_key
+    assert changed.loss != first.loss
     assert read_result(result_file, TrainResult) == changed
     monkeypatch.setattr("jabara_experiments.common.environment.code_fingerprint", lambda: "edited code")
     edited = run_train(train_config.model_copy(update={"lr": 2e-3}))
@@ -153,7 +157,8 @@ def test_a_download_that_fails_the_pinned_hash_never_gets_the_dataset_name(
     cfg = train_config.model_copy(update={"dataset_path": tmp_path / "raw" / "text.txt"})
     with pytest.raises(ValueError, match="SHA-256"):
         run_train(cfg)
-    assert downloads == [cfg.dataset_url] and not list(cfg.dataset_path.parent.iterdir())
+    assert downloads == [cfg.dataset_url]
+    assert not list(cfg.dataset_path.parent.iterdir())
 
 
 def test_compare_rows_are_exact_and_totals_add_up(
@@ -161,7 +166,8 @@ def test_compare_rows_are_exact_and_totals_add_up(
 ) -> None:
     result = run_compare(compare_config(trained, tmp_path, zstd_cli))
     assert read_result(tmp_path / "compare.json", CompareResult) == result
-    assert result.isolation.candidates_per_process == 1 and result.isolation.allocator == isolation.allocator()
+    assert result.isolation.candidates_per_process == 1
+    assert result.isolation.allocator == isolation.allocator()
     # The parameter-only errors exist for vision runs: a language-model comparison has no such key in its JSON.
     assert all(
         "weight_parameters" not in c for c in json.loads((tmp_path / "compare.json").read_text())["checkpoints"]
@@ -275,7 +281,8 @@ def test_an_archive_read_that_raises_counts_as_not_identical(
     (check,) = compare.archive_checks(records, None, None, {"zstd/1": candidates_for(["zstd/1"])["zstd/1"]}, tmp_path)
     assert check.tensors == len(records)
     assert check.identical == len(records) - len(check.errors) > 0
-    assert check.errors and all("broken on purpose" in e for e in check.errors)
+    assert check.errors
+    assert all("broken on purpose" in e for e in check.errors)
 
 
 def _stored_by_candidate(report: BenchReport) -> dict[str, int]:
@@ -373,7 +380,8 @@ def test_compare_skips_the_same_run_and_reruns_a_changed_one(
     assert read_result(result_file, CompareResult) == changed
     retrained = run_train(train_config.model_copy(update={"lr": 2e-3}))
     rerun = run_compare(cfg.model_copy(update={"repeats": 2}))
-    assert rerun.run_key != changed.run_key and rerun.train == retrained
+    assert rerun.run_key != changed.run_key
+    assert rerun.train == retrained
 
 
 def test_compare_reruns_with_another_zstd(
@@ -467,7 +475,8 @@ def test_a_failed_compare_replaces_the_result_with_the_failure_file(
     assert not (tmp_path / "compare.json").exists()
     assert read_result(tmp_path / "compare.failed.json", CompareResult).config.repeats == 2
     run_compare(cfg)
-    assert (tmp_path / "compare.json").exists() and not (tmp_path / "compare.failed.json").exists()
+    assert (tmp_path / "compare.json").exists()
+    assert not (tmp_path / "compare.failed.json").exists()
 
 
 def test_the_smoke_configs_run_both_scripts(tiny_model: Path, text_file: Path, zstd_cli: str, tmp_path: Path) -> None:
@@ -511,7 +520,8 @@ def test_the_smoke_configs_run_both_scripts(tiny_model: Path, text_file: Path, z
         str(i) for i in range(arch["num_hidden_layers"])
     }
     result = read_result(tmp_path / "compare" / "compare.json", CompareResult)
-    assert result.config.zstd == zstd_cli and len(result.checkpoints) == trained.config.saves
+    assert result.config.zstd == zstd_cli
+    assert len(result.checkpoints) == trained.config.saves
     assert [s.name for s in result.checkpoints[-1].sections] == ["lossless", "quant8", "delta_prev", "delta_first"]
 
 
@@ -533,7 +543,8 @@ def test_the_environment_records_the_cuda_determinism_switches() -> None:
     before, after = (json.loads(line) for line in out.splitlines()[-2:])
     switches = ["deterministic_algorithms", "cudnn_benchmark", "cublas_workspace_config", "float32_matmul_precision"]
     assert [after[k] for k in switches] == [True, False, ":4096:8", "highest"]
-    assert after["cudnn_deterministic"] is True and before["deterministic_algorithms"] is False
+    assert after["cudnn_deterministic"] is True
+    assert before["deterministic_algorithms"] is False
     cuda = RunEnvironment.model_validate({**after, "device": "cuda"})
     assert expected_bit_reproducible(cuda)
     for switch, off in [*zip(switches, [False, True, None, "high"]), ("cudnn_deterministic", False)]:
@@ -590,7 +601,8 @@ def test_a_copy_inside_another_repository_is_refused_at_start(tmp_path: Path) ->
     done = _start_run_in(outer / "copy")
     assert done.returncode != 0
     assert "working tree of the git repository whose commit is recorded" in done.stderr
-    assert str((outer / "copy").resolve()) in done.stderr and str(outer.resolve()) in done.stderr
+    assert str((outer / "copy").resolve()) in done.stderr
+    assert str(outer.resolve()) in done.stderr
 
 
 def test_a_copy_that_its_own_repository_does_not_track_is_refused_at_start(tmp_path: Path) -> None:
@@ -949,7 +961,9 @@ def test_this_process_holds_no_tensor_while_a_process_measures(
     assert [s.name for s in ckpt.sections] == ["lossless", "quant8", "delta_prev", "delta_first"]
     # Each patch must see calls: a patch on a name `compare_checkpoint` no longer reads would track nothing.
     assert {"checkpoint_records", "read_records"} <= set(called)
-    assert arrays and held and set(held) == {0}
+    assert arrays
+    assert held
+    assert set(held) == {0}
 
 
 HANG = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(600)"
@@ -978,7 +992,9 @@ def test_a_process_gets_only_the_variables_it_needs(
     spawned = Spawned(monkeypatch)
     compare_isolated(write_records(tmp_path / "records", two_roles()), None, ["zstd/1"], threads=2, repeats=1)
     ((_, env),) = spawned.calls
-    assert env["OMP_NUM_THREADS"] == "3" and env["PATH"] == os.environ["PATH"] and env["PYTHONUTF8"] == "1"
+    assert env["OMP_NUM_THREADS"] == "3"
+    assert env["PATH"] == os.environ["PATH"]
+    assert env["PYTHONUTF8"] == "1"
     allowed = {"PATH", "TMPDIR", "PYTHONPATH", "LD_LIBRARY_PATH", "PYTHONUTF8"}
     assert {k for k in env if not k.startswith(isolation.THREAD_VARIABLES)} <= allowed
 

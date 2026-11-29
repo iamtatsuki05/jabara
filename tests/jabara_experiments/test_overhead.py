@@ -62,9 +62,8 @@ def test_samples_alternate_and_every_load_restores_the_saved_state(
     for s in result.saves:
         names = set(s.files)
         if s.arm == "plain":
-            assert {"model.safetensors", "optimizer.pt", "trainer_state.json"} <= names and not any(
-                n.endswith(".jbr") for n in names
-            )
+            assert {"model.safetensors", "optimizer.pt", "trainer_state.json"} <= names
+            assert not any(n.endswith(".jbr") for n in names)
         else:
             assert {"model.safetensors.jbr", "optimizer.pt.jbr", "trainer_state.json"} <= names
             assert not {"model.safetensors", "optimizer.pt"} & names
@@ -72,10 +71,13 @@ def test_samples_alternate_and_every_load_restores_the_saved_state(
     assert {s.page_cache: s.resident_fraction for s in result.loads if s.page_cache == "warm"} == {"warm": 1.0}
     if LINUX:
         cold = [s.resident_fraction for s in result.loads if s.page_cache == "cold"]
-        assert cold and all(f == 0.0 for f in cold)
+        assert cold
+        assert all(f == 0.0 for f in cold)
     # The checkpoints, and the storage recorded, are those of work_dir; overhead.json stays in out_dir.
     assert result.storage.path == result.config.work_dir.resolve() != result.config.out_dir.resolve()
-    assert result.storage.filesystem and result.storage.mount_point and result.storage.device
+    assert result.storage.filesystem
+    assert result.storage.mount_point
+    assert result.storage.device
     assert not (result.config.out_dir / "hf").exists()
 
 
@@ -145,7 +147,8 @@ def test_overhead_skips_the_same_run_and_reruns_a_changed_one(train_config: Trai
     with pytest.raises(StaleResultError, match="SHA-256 differs"):
         read_result(result_file, OverheadResult)
     again = run_overhead(cfg)
-    assert again.run_key != first.run_key and again.saved_state_sha256 != first.saved_state_sha256
+    assert again.run_key != first.run_key
+    assert again.saved_state_sha256 != first.saved_state_sha256
 
 
 def test_an_interrupted_overhead_run_leaves_no_older_result(

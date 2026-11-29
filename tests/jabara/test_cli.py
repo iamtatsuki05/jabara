@@ -47,7 +47,8 @@ def fails(capsys: Capture, *argv: str, code: int = 1) -> str:
 
 def fails_in_one_line(capsys: Capture, *argv: str) -> str:
     err = fails(capsys, *argv)
-    assert err.startswith("jabara: ") and len(err.splitlines()) == 1
+    assert err.startswith("jabara: ")
+    assert len(err.splitlines()) == 1
     return err
 
 
@@ -97,10 +98,12 @@ def test_safetensors_round_trip_is_byte_identical(model: Path, capsys: Capture) 
 
 def test_keep_leaves_the_input(model: Path) -> None:
     run("compress", str(model), "--keep", "--threads", "2")
-    assert model.exists() and Path(f"{model}.jbr").exists()
+    assert model.exists()
+    assert Path(f"{model}.jbr").exists()
     model.unlink()
     run("decompress", f"{model}.jbr", "--keep", "--threads", "2")
-    assert model.exists() and Path(f"{model}.jbr").exists()
+    assert model.exists()
+    assert Path(f"{model}.jbr").exists()
 
 
 def test_optimizer_round_trip_restores_an_equal_state(tmp_path: Path) -> None:
@@ -120,12 +123,14 @@ def test_directory_round_trip(tmp_path: Path, model: Path) -> None:
     run("compress", str(tmp_path))
     assert sorted(p.name for p in tmp_path.iterdir()) == ["config.json", "model.safetensors.jbr", "optimizer.pt.jbr"]
     run("decompress", str(tmp_path))
-    assert sha(model) == digest and (tmp_path / "optimizer.pt").exists()
+    assert sha(model) == digest
+    assert (tmp_path / "optimizer.pt").exists()
 
 
 def test_compress_directory_keep(model: Path) -> None:
     run("compress", str(model.parent), "--keep")
-    assert model.exists() and Path(f"{model}.jbr").exists()
+    assert model.exists()
+    assert Path(f"{model}.jbr").exists()
 
 
 def test_sizes_are_reported_as_stored_over_raw(model: Path, capsys: Capture) -> None:
@@ -157,7 +162,8 @@ def test_base_codecs_are_chosen_per_tensor(pair: tuple[Path, Path], capsys: Capt
     run("ls", f"{new}.jbr", "--json")
     (listing,) = LISTINGS.validate_json(capsys.readouterr().out)
     codecs = {t.meta.name: t.codec for t in listing.tensors}
-    assert codecs["w"] == "xor-delta/1" and codecs["x"] == "bytegroup-zstd/1"
+    assert codecs["w"] == "xor-delta/1"
+    assert codecs["x"] == "bytegroup-zstd/1"
 
 
 def test_optimizer_round_trip_with_base(tmp_path: Path) -> None:
@@ -179,7 +185,8 @@ def test_decompress_without_base_names_the_problem(pair: tuple[Path, Path], caps
     run("compress", str(new), "--base", str(base))
     err = fails_in_one_line(capsys, "decompress", f"{new}.jbr")
     assert "base" in err
-    assert not new.exists() and Path(f"{new}.jbr").exists()
+    assert not new.exists()
+    assert Path(f"{new}.jbr").exists()
 
 
 def test_decompress_with_the_wrong_base(pair: tuple[Path, Path], tmp_path: Path, capsys: Capture) -> None:
@@ -231,8 +238,10 @@ def test_ls_text(model: Path, capsys: Capture) -> None:
     capsys.readouterr()
     run("ls", f"{model}.jbr")
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0].startswith(f"{model}.jbr: 4 tensors, ") and "% of original)" in lines[0]
-    assert len(lines) == 5 and any(ln.startswith("  w float32 [64, 32] weight ") for ln in lines[1:])
+    assert lines[0].startswith(f"{model}.jbr: 4 tensors, ")
+    assert "% of original)" in lines[0]
+    assert len(lines) == 5
+    assert any(ln.startswith("  w float32 [64, 32] weight ") for ln in lines[1:])
 
 
 def test_ls_json_is_only_the_models(model: Path, capsys: Capture) -> None:
@@ -334,7 +343,8 @@ def test_compress_refuses_an_archive(model: Path, capsys: Capture) -> None:
     archive = Path(f"{model}.jbr")
     digest = sha(archive)
     fails_in_one_line(capsys, "compress", str(archive))
-    assert sha(archive) == digest and not Path(f"{archive}.jbr").exists()
+    assert sha(archive) == digest
+    assert not Path(f"{archive}.jbr").exists()
 
 
 def test_compress_refuses_an_unknown_file_type(tmp_path: Path, capsys: Capture) -> None:
@@ -349,7 +359,8 @@ def test_commands_refuse_a_non_archive(model: Path, tmp_path: Path, capsys: Capt
     fake = tmp_path / "fake.safetensors.jbr"
     fake.write_bytes(b"not an archive" * 10)
     fails_in_one_line(capsys, command, str(fake))
-    assert fake.exists() and not (tmp_path / "fake.safetensors").exists()
+    assert fake.exists()
+    assert not (tmp_path / "fake.safetensors").exists()
 
 
 def test_decompress_refuses_a_file_that_is_not_an_archive_name(model: Path, capsys: Capture) -> None:
@@ -415,7 +426,8 @@ def test_a_directory_with_nothing_to_do_is_an_error(tmp_path: Path, capsys: Capt
 @pytest.mark.parametrize("command", ["ls", "verify"])
 def test_directory_without_archives_is_an_error(model: Path, capsys: Capture, command: str) -> None:
     err = fails_in_one_line(capsys, command, str(model.parent))
-    assert str(model.parent) in err and ".jbr" in err
+    assert str(model.parent) in err
+    assert ".jbr" in err
 
 
 def test_a_failing_directory_compress_leaves_every_file(tmp_path: Path, model: Path, capsys: Capture) -> None:
@@ -456,7 +468,8 @@ def test_a_usage_error_runs_nothing(model: Path) -> None:
         with pytest.raises(SystemExit) as exc:
             run(*argv)
         assert exc.value.code == 2
-    assert sha(model) == digest and not Path(f"{model}.jbr").exists()
+    assert sha(model) == digest
+    assert not Path(f"{model}.jbr").exists()
 
 
 @pytest.mark.parametrize(
@@ -651,7 +664,8 @@ def test_top_level_help(capsys: Capture, argv: list[str]) -> None:
     with pytest.raises(SystemExit) as exc:
         run(*argv)
     out = capsys.readouterr().out
-    assert exc.value.code == 0 and out.startswith("usage: jabara ")
+    assert exc.value.code == 0
+    assert out.startswith("usage: jabara ")
     assert all(c in out for c in ("compress", "decompress", "ls", "verify", "export-weights", "bench", "codecs"))
 
 
@@ -712,7 +726,8 @@ def test_a_number_that_names_nothing_is_one_error_line(ckpt: Path, capsys: Captu
 @pytest.mark.parametrize(("flag", "kept"), [("--keep", True), ("--keep=true", True), ("--keep=false", False)])
 def test_keep_accepts_true_and_false(ckpt: Path, flag: str, kept: bool) -> None:
     run("compress", "ckpt", flag)
-    assert (ckpt / "model.safetensors").exists() == kept and (ckpt / "model.safetensors.jbr").exists()
+    assert (ckpt / "model.safetensors").exists() == kept
+    assert (ckpt / "model.safetensors.jbr").exists()
 
 
 @pytest.mark.parametrize(
@@ -752,7 +767,8 @@ def test_bench_json_is_only_the_report(model: Path, capsys: Capture) -> None:
     out = capsys.readouterr().out
     report = BenchReport.model_validate_json(out)
     assert out == report.model_dump_json() + "\n"
-    assert report.environment.repeats == 2 and report.environment.threads == 2
+    assert report.environment.repeats == 2
+    assert report.environment.threads == 2
     assert {r.candidate for r in report.rows} == {"raw/1", "zstd/1"}
     assert all(r.bit_exact for r in report.rows)
 
@@ -775,7 +791,8 @@ def test_bench_on_each_input_kind(tmp_path: Path, model: Path, capsys: Capture) 
     for path in inputs:
         run("bench", str(path), "--json", "--repeats", "1", "--candidates", "zstd/1")
         report = BenchReport.model_validate_json(capsys.readouterr().out)
-        assert [r.candidate for r in report.rows] == ["zstd/1"] * len(report.rows) and report.rows
+        assert [r.candidate for r in report.rows] == ["zstd/1"] * len(report.rows)
+        assert report.rows
         assert all(r.bit_exact for r in report.rows), path
     run("bench", str(opt), "--json", "--repeats", "1", "--candidates", "zstd/1")
     assert {r.role for r in BenchReport.model_validate_json(capsys.readouterr().out).rows} >= {"adam_m", "adam_v"}
@@ -793,7 +810,8 @@ def test_bench_with_base(pair: tuple[Path, Path], capsys: Capture) -> None:
     run("bench", str(new), "--json", "--repeats", "1", "--base", str(base))
     rows = {r.candidate: r for r in BenchReport.model_validate_json(capsys.readouterr().out).rows}
     assert {"xor-delta/1", "sub-delta/1"} <= set(rows)
-    assert rows["xor-delta/1"].needs_base and rows["xor-delta/1"].bit_exact
+    assert rows["xor-delta/1"].needs_base
+    assert rows["xor-delta/1"].bit_exact
     assert rows["xor-delta/1"].fallback_tensors == 1  # "x" has no reference in the base
 
 
@@ -808,7 +826,9 @@ def test_bench_base_can_be_a_safetensors_file(tmp_path: Path, capsys: Capture) -
 def test_bench_with_a_named_lossy_codec(model: Path, capsys: Capture) -> None:
     run("bench", str(model), "--repeats", "1", "--candidates", "quant8-linear/1")
     out = capsys.readouterr().out
-    assert "quant8-linear/1 weight:" in out and "max_abs_err=" in out and "NOT EXACT" in out
+    assert "quant8-linear/1 weight:" in out
+    assert "max_abs_err=" in out
+    assert "NOT EXACT" in out
 
 
 def test_bench_lossy_codecs_run_only_when_named(model: Path, capsys: Capture) -> None:
@@ -822,7 +842,8 @@ def test_bench_skips_a_candidate_whose_package_is_missing(model: Path, capsys: C
     captured = capsys.readouterr()
     assert captured.err.startswith("jabara: skipped zipnn/1: ")
     names = {r.candidate for r in BenchReport.model_validate_json(captured.out).rows}
-    assert "zipnn/1" not in names and {"raw/1", "zstd/1"} <= names
+    assert "zipnn/1" not in names
+    assert {"raw/1", "zstd/1"} <= names
 
 
 def test_bench_passes_on_a_warning_other_than_the_skip_notice(
@@ -850,7 +871,9 @@ def test_bench_text_is_faithful_to_the_report(model: Path, capsys: Capture) -> N
     run("bench", str(model), "--candidates", "raw/1", "--repeats", "1")
     lines = capsys.readouterr().out.splitlines()
     assert " threads, best of 1, 1 warm-up, chunk " in lines[0]
-    assert "(100.0% of original)" in lines[1] and "MB/s" in lines[1] and "peak" not in lines[1]
+    assert "(100.0% of original)" in lines[1]
+    assert "MB/s" in lines[1]
+    assert "peak" not in lines[1]
 
 
 def row(**overrides: object) -> BenchRow:
@@ -870,8 +893,10 @@ def test_a_failed_decode_shows_the_failure_not_a_time() -> None:
         bit_exact=False,
     )
     line = _row_line(failed)
-    assert "decode failed (chunk 0 of 'w': checksum mismatch)" in line and "NOT EXACT" in line
-    assert "decode 0" not in line and "\n" not in line
+    assert "decode failed (chunk 0 of 'w': checksum mismatch)" in line
+    assert "NOT EXACT" in line
+    assert "decode 0" not in line
+    assert "\n" not in line
     assert "(50.0% of original)" in line
     assert "used the fallback" not in line
     assert "2 tensors used the fallback" in _row_line(row(fallback_tensors=2))
@@ -885,7 +910,8 @@ def test_a_small_row_shows_its_rate_not_zero() -> None:
         "decode_seconds_all": [2e-4],
     }
     line = _row_line(row(raw_bytes=16, stored_bytes=16, **times))
-    assert "encode 0.16 MB/s" in line and "decode 0.08 MB/s" in line
+    assert "encode 0.16 MB/s" in line
+    assert "decode 0.08 MB/s" in line
     assert "encode 20 MB/s" in _row_line(row(raw_bytes=2000, **times))
 
 
@@ -897,11 +923,15 @@ def test_console_script_runs_in_a_subprocess(model: Path) -> None:
     assert script is not None, "the `jabara` console script is not installed in this environment"
     digest = sha(model)
     done = subprocess.run([script, "compress", str(model)], capture_output=True, text=True, check=False)
-    assert done.returncode == 0 and f"{model}.jbr: " in done.stdout, done.stderr
+    assert done.returncode == 0, done.stderr
+    assert f"{model}.jbr: " in done.stdout, done.stderr
     done = subprocess.run([script, "decompress", f"{model}.jbr"], capture_output=True, text=True, check=False)
-    assert done.returncode == 0 and sha(model) == digest, done.stderr
+    assert done.returncode == 0, done.stderr
+    assert sha(model) == digest, done.stderr
     done = subprocess.run([script, "ls", str(model)], capture_output=True, text=True, check=False)
-    assert done.returncode == 1 and done.stderr.startswith("jabara: ") and done.stdout == ""
+    assert done.returncode == 1
+    assert done.stderr.startswith("jabara: ")
+    assert done.stdout == ""
     done = subprocess.run([script, "nope"], capture_output=True, text=True, check=False)
     assert done.returncode == 2
 
@@ -924,7 +954,8 @@ def test_bench_without_zipnn_prints_one_notice_on_stderr(model: Path) -> None:
     )
     assert len(done.stdout.splitlines()) == 1
     names = {r.candidate for r in BenchReport.model_validate_json(done.stdout).rows}
-    assert "zipnn/1" not in names and {"raw/1", "zstd/1"} <= names
+    assert "zipnn/1" not in names
+    assert {"raw/1", "zstd/1"} <= names
 
 
 def test_bench_with_zipnn_prints_nothing_on_stderr(model: Path) -> None:
@@ -970,11 +1001,14 @@ def test_commands_on_a_zipnn_archive_print_nothing_raw(
     code = f"import sys; {block}from jabara.cli import main; main({args!r})"
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     if zipnn_importable or argv[0] == "ls":  # `ls` reads the index only and decodes nothing
-        assert done.returncode == 0 and done.stderr == "", done.stderr
+        assert done.returncode == 0, done.stderr
+        assert done.stderr == "", done.stderr
     else:
         # One `jabara:` line from the library's error, which names the extra; no traceback, no Python warning.
-        assert done.returncode == 1 and done.stdout == ""
-        assert done.stderr.startswith("jabara: ") and len(done.stderr.splitlines()) == 1
+        assert done.returncode == 1
+        assert done.stdout == ""
+        assert done.stderr.startswith("jabara: ")
+        assert len(done.stderr.splitlines()) == 1
         assert "install the zipnn extra" in done.stderr
 
 
@@ -1012,7 +1046,8 @@ def test_help_keeps_its_text_when_the_source_is_unavailable(name: str | None, mo
 
     monkeypatch.setattr(inspect, "getsource", no_source)
     assert parser().format_help() == with_source
-    assert "jabara" in with_source and len(with_source.splitlines()) > 3
+    assert "jabara" in with_source
+    assert len(with_source.splitlines()) > 3
 
 
 def test_every_argument_of_every_command_has_help_text_or_is_hidden() -> None:

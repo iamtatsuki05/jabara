@@ -65,7 +65,8 @@ def test_a_lossless_resume_reproduces_the_original_bit_for_bit_on_cpu(
             assert (diffs[name].max_abs, diffs[name].final_abs, diffs[name].identical_steps) == (0.0, 0.0, 4)
             assert fw.run(name).loss == fw.run("original_a").loss
         # The frameworks train the training stage's steps on its batches: the same losses, bit for bit.
-        assert diffs["original_a"].against == "train_stage" and diffs["original_a"].max_abs == 0.0
+        assert diffs["original_a"].against == "train_stage"
+        assert diffs["original_a"].max_abs == 0.0
         assert fw.loss_before + fw.run("original_a").loss == result.train.loss[:6]
         for run in fw.runs:
             assert run.batch_sha256 == result.pinned_batch_sha256[2:6]
@@ -101,15 +102,21 @@ def test_a_lossy_resume_records_the_tensor_error_and_its_losses(resumed: tuple[R
         assert set(roles) < set(archives)
         for role, a in archives.items():
             if role in roles:
-                assert a.codecs == [codec] and a.max_abs_err is not None and a.max_abs_err > 0
+                assert a.codecs == [codec]
+                assert a.max_abs_err is not None
+                assert a.max_abs_err > 0
             else:
-                assert a.max_abs_err is None and codec not in a.codecs
+                assert a.max_abs_err is None
+                assert codec not in a.codecs
         run = result.hf.run(codec)
-        assert len(run.loss) == RESUME_STEPS and all(math.isfinite(x) for x in run.loss)
+        assert len(run.loss) == RESUME_STEPS
+        assert all(math.isfinite(x) for x in run.loss)
         assert all(run.optimizer_max_abs_err[r] > 0 for r in roles)
         assert run.optimizer_max_abs_err["step"] == 0.0
         diff = next(d for d in result.hf.diffs if d.run == codec)
-        assert diff.against == "original_a" and diff.max_abs is not None and diff.max_abs > 0
+        assert diff.against == "original_a"
+        assert diff.max_abs is not None
+        assert diff.max_abs > 0
 
 
 def _max_abs_by_role(state: object, other: object) -> dict[str, float]:
@@ -207,7 +214,8 @@ def test_each_run_name_matches_what_its_resume_read(
         assert f"{fw} original_b: resumed from checkpoint jabara" in message
         assert f"{fw} jabara: resumed from checkpoint original" in message
     failed = read_result(tmp_path / "resume.failed.json", ResumeResult)
-    assert failed.hf.run("jabara").read_archives == [] and failed.lightning.run("jabara").read_archives == []
+    assert failed.hf.run("jabara").read_archives == []
+    assert failed.lightning.run("jabara").read_archives == []
     assert [p.name for p in failed.hf.run("original_b").read_archives] == ["model.safetensors.jbr", "optimizer.pt.jbr"]
 
 
@@ -258,7 +266,8 @@ def test_the_restored_state_is_compared_tensor_by_tensor(
             assert (state.identical, state.differing) == (True, [])
             assert state.tensors == flipped.tensors > len(fw.run(name).optimizer_max_abs_err)
     lossy = failed.hf.run(LOSSY[0]).restored_state
-    assert not lossy.identical and all(n.startswith("optimizer/") for n in lossy.differing)
+    assert not lossy.identical
+    assert all(n.startswith("optimizer/") for n in lossy.differing)
 
 
 def inject_losses(
@@ -302,13 +311,15 @@ def test_a_diverged_lossy_run_records_where_it_diverged(
     inject_losses(monkeypatch, {"quant8-linear_1": {4: math.nan}, "quant8-log_1": {5: math.inf}}, {})
     run_resume(cfg)
     text = (tmp_path / "resume.json").read_text(encoding="utf-8")
-    assert "NaN" in text and "Infinity" in text
+    assert "NaN" in text
+    assert "Infinity" in text
     on_disk = read_result(tmp_path / "resume.json", ResumeResult)
     reference = on_disk.hf.run("original_a").loss
     diffs = {d.run: d for d in on_disk.hf.diffs}
     for codec, step, check in (("quant8-linear/1", 4, math.isnan), ("quant8-log/1", 5, math.isinf)):
         loss = on_disk.hf.run(codec).loss
-        assert all(math.isfinite(x) for x in loss[: step - 3]) and check(loss[step - 3])
+        assert all(math.isfinite(x) for x in loss[: step - 3])
+        assert check(loss[step - 3])
         d = diffs[codec]
         assert (d.diverged_at_step, d.max_abs, d.final_abs) == (step, None, None)
         assert d.max_abs_before_divergence == max(abs(a - b) for a, b in zip(loss[: step - 3], reference))
@@ -342,10 +353,10 @@ def test_a_non_finite_loss_without_a_lossy_codec_fails_the_stage(
         assert f"{fw} {run}: loss not finite at step {step}" in message
     assert not (tmp_path / "resume.json").exists()
     failed = read_result(tmp_path / "resume.failed.json", ResumeResult)
-    assert math.isnan(failed.hf.run("jabara").loss[0]) and math.isinf(failed.hf.run("original_b").loss[2])
-    assert math.isnan(failed.lightning.run("jabara").loss[1]) and math.isinf(
-        failed.lightning.run("original_a").loss[3]
-    )
+    assert math.isnan(failed.hf.run("jabara").loss[0])
+    assert math.isinf(failed.hf.run("original_b").loss[2])
+    assert math.isnan(failed.lightning.run("jabara").loss[1])
+    assert math.isinf(failed.lightning.run("original_a").loss[3])
     lightning = {d.run: d.diverged_at_step for d in failed.lightning.diffs}
     assert lightning == {"original_b": 6, "jabara": 4, "original_a": 6}
 
@@ -362,7 +373,8 @@ def test_resume_skips_the_same_run_and_reruns_a_changed_one(train_config: TrainC
     with pytest.raises(StaleResultError, match="SHA-256 differs"):
         read_result(result_file, ResumeResult)
     again = run_resume(cfg)
-    assert again.run_key != first.run_key and again.train == retrained
+    assert again.run_key != first.run_key
+    assert again.train == retrained
     assert again.hf.run("original_a").loss != first.hf.run("original_a").loss
 
 

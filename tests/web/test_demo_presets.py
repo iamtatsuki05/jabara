@@ -55,7 +55,8 @@ def test_presets_are_two_steps_of_one_run_with_real_optimizer_state(manifest: di
         if role == "weight":
             assert not np.array_equal(values, early[name][3])  # the weights moved between the two steps
         if role == "adam_v":
-            assert (values >= 0).all() and values.any()  # second moments are nonnegative and not all zero
+            assert (values >= 0).all()  # second moments are nonnegative and not all zero
+            assert values.any()
         if role == "adam_m":
             assert values.any()
 

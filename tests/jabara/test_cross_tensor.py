@@ -187,7 +187,8 @@ def test_the_budget_holds_with_codecs_with_and_without_threads_of_their_own(tmp_
     compare(recs, {"m": ByName()}, threads=threads, repeats=1)
     assert in_flight.peak == threads
     # The codec with threads of its own always gets the whole budget, on the calling thread.
-    assert ThreadsInside.calls and set(ThreadsInside.calls) == {(threads, threading.get_ident())}
+    assert ThreadsInside.calls
+    assert set(ThreadsInside.calls) == {(threads, threading.get_ident())}
 
 
 @pytest.mark.usefixtures("counted_crc32")
@@ -288,7 +289,8 @@ def test_reading_a_tensor_of_one_chunk_by_itself_decodes_on_the_calling_thread(t
                     if i % 2 == 0:
                         assert NoThreadsInside.calls == [me] * decodes
                     else:
-                        assert len(NoThreadsInside.calls) == 2 * decodes and me not in NoThreadsInside.calls
+                        assert len(NoThreadsInside.calls) == 2 * decodes
+                        assert me not in NoThreadsInside.calls
 
 
 class Window:

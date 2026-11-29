@@ -113,7 +113,8 @@ def test_run_clm_with_jabara_matches_the_plain_run_and_resumes(tmp_path: Path) -
         assert {"model.safetensors.jbr", "optimizer.pt.jbr"} <= packed_files
         assert sorted(f for f in packed_files if f.endswith((".safetensors", "optimizer.pt"))) == []
     assert (packed / "model.safetensors").read_bytes() == (plain / "model.safetensors").read_bytes()
-    assert (plain / "eval_results.json").exists() and (packed / "eval_results.json").exists()
+    assert (plain / "eval_results.json").exists()
+    assert (packed / "eval_results.json").exists()
 
     middle = checkpoints[len(checkpoints) // 2]
     shutil.copytree(packed / middle, resumed / middle)

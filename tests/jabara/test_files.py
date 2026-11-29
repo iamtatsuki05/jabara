@@ -54,10 +54,13 @@ def test_safetensors_restores_identical_bytes(tmp_path: Path) -> None:
     digest = sha(src)
     info = compress_file(src)
     archive = tmp_path / "model.safetensors.jbr"
-    assert archive.exists() and not src.exists() and info.raw_bytes > 0
+    assert archive.exists()
+    assert not src.exists()
+    assert info.raw_bytes > 0
     assert info.path == str(archive)
     assert decompress_file(archive) == src
-    assert sha(src) == digest and not archive.exists()
+    assert sha(src) == digest
+    assert not archive.exists()
 
 
 def test_keep_leaves_the_source_in_place(tmp_path: Path) -> None:
@@ -65,10 +68,12 @@ def test_keep_leaves_the_source_in_place(tmp_path: Path) -> None:
     write_safetensors_file(src)
     compress_file(src, keep=True)
     archive = tmp_path / "model.safetensors.jbr"
-    assert src.exists() and archive.exists()
+    assert src.exists()
+    assert archive.exists()
     src.unlink()
     decompress_file(archive, keep=True)
-    assert src.exists() and archive.exists()
+    assert src.exists()
+    assert archive.exists()
 
 
 def test_optimizer_file_restores_an_equal_state(tmp_path: Path) -> None:
@@ -216,7 +221,8 @@ def test_unrecognised_file_is_refused_and_untouched(tmp_path: Path) -> None:
     f.write_text("hello")
     with pytest.raises(ValueError, match="notes.txt"):
         compress_file(f)
-    assert f.read_text() == "hello" and list(tmp_path.iterdir()) == [f]
+    assert f.read_text() == "hello"
+    assert list(tmp_path.iterdir()) == [f]
 
 
 def test_corrupted_archive_is_rejected_and_kept(tmp_path: Path) -> None:
@@ -334,7 +340,8 @@ def test_crafted_source_raises_archive_format_error_and_keeps_the_archive(tmp_pa
     archive_with_source(archive, source)
     with pytest.raises(ArchiveFormatError):
         decompress_file(archive)
-    assert archive.exists() and [p.name for p in tmp_path.iterdir()] == ["model.safetensors.jbr"]
+    assert archive.exists()
+    assert [p.name for p in tmp_path.iterdir()] == ["model.safetensors.jbr"]
 
 
 def test_garbage_archive_raises_archive_format_error(tmp_path: Path) -> None:
@@ -443,9 +450,11 @@ def test_safetensors_delta_round_trips_through_its_base(tmp_path: Path) -> None:
     digest = sha(src)
     compress_file(src, base=base)
     with Archive.open(src.parent / "model.safetensors.jbr") as archive:
-        assert archive.index.base is not None and archive.index.base.name == base.name
+        assert archive.index.base is not None
+        assert archive.index.base.name == base.name
     assert decompress_file(src.parent / "model.safetensors.jbr", base=base) == src
-    assert sha(src) == digest and base.exists()
+    assert sha(src) == digest
+    assert base.exists()
 
 
 def test_torch_delta_round_trips_through_its_base(tmp_path: Path) -> None:
@@ -485,7 +494,8 @@ def test_delta_archive_is_kept_when_its_base_is_missing_or_wrong(tmp_path: Path)
         decompress_file(archive, base=tmp_path / "other.safetensors.jbr")
     with pytest.raises(FileNotFoundError):
         decompress_file(archive, base=tmp_path / "absent.jbr")
-    assert sha(archive) == before and [p.name for p in src.parent.iterdir()] == ["model.safetensors.jbr"]
+    assert sha(archive) == before
+    assert [p.name for p in src.parent.iterdir()] == ["model.safetensors.jbr"]
 
 
 def test_source_is_kept_when_the_base_is_missing_or_a_delta_archive(tmp_path: Path) -> None:
@@ -500,7 +510,8 @@ def test_source_is_kept_when_the_base_is_missing_or_a_delta_archive(tmp_path: Pa
         compress_file(nxt, base=tmp_path / "absent.jbr")
     with pytest.raises(BaseMismatchError):
         compress_file(nxt, base=delta)  # a delta always refers to a full archive, never to another delta
-    assert sha(nxt) == before and [p.name for p in nxt.parent.iterdir()] == ["model.safetensors"]
+    assert sha(nxt) == before
+    assert [p.name for p in nxt.parent.iterdir()] == ["model.safetensors"]
 
 
 def restorable_archive(tmp_path: Path, name: str) -> Path:

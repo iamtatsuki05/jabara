@@ -30,7 +30,8 @@ def test_generated_file_is_current(gen: Any, name: str) -> None:
 def test_project_page_carries_its_content_in_static_html() -> None:
     page = (WEB / "index.html").read_text()
     assert "<script" not in page  # nothing is filled in after load, so the page reads without JavaScript
-    assert "git clone" in page and "pip install ." in page
+    assert "git clone" in page
+    assert "pip install ." in page
     assert page.count("<pre") == 4
     for name in ("custom_codec", "custom_assigner", "custom_schema"):
         assert f"examples/extend/{name}.py" in page
@@ -55,7 +56,8 @@ def test_install_section_is_from_source_until_the_package_is_published(
     assert gen.PUBLISHED_ON_PYPI is False
     assert "pip install git+" not in (WEB / "index.html").read_text()
     monkeypatch.setattr(gen, "PUBLISHED_ON_PYPI", True)
-    assert "pip install jabara" in gen.install_html() and "git clone" not in gen.install_html()
+    assert "pip install jabara" in gen.install_html()
+    assert "git clone" not in gen.install_html()
 
 
 def test_every_manifest_report_validates_as_bench_report() -> None:

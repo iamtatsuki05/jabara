@@ -78,7 +78,8 @@ def test_a_changed_key_deletes_the_old_result_before_computing(cfg: Config, out:
     run(cfg, out, found)
     with pytest.raises(KeyboardInterrupt):
         run(cfg.model_copy(update={"value": 2}), out, found, during=interrupted)
-    assert found == [[], []] and not list(out.iterdir())
+    assert found == [[], []]
+    assert not list(out.iterdir())
 
 
 def test_a_failure_writes_only_the_failure_file_and_names_the_stage(cfg: Config, out: Path) -> None:
@@ -90,7 +91,8 @@ def test_a_failure_writes_only_the_failure_file_and_names_the_stage(cfg: Config,
     assert [p.name for p in out.iterdir()] == ["fake.failed.json"]
     assert read_result(out / "fake.failed.json", Result).config == negative
     run(cfg, out, found)
-    assert [p.name for p in out.iterdir()] == ["fake.json"] and found == [[], [], []]
+    assert [p.name for p in out.iterdir()] == ["fake.json"]
+    assert found == [[], [], []]
 
 
 def test_an_input_that_changes_during_the_run_is_refused_and_nothing_is_written(cfg: Config, out: Path) -> None:

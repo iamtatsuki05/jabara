@@ -18,7 +18,8 @@ def test_a_download_gets_its_name_only_when_it_has_the_pinned_hash(tmp_path: Pat
         fetch_pinned(source.as_uri(), target, "0" * 64)
     assert not list(target.parent.iterdir())
     fetch_pinned(source.as_uri(), target, hashlib.sha256(b"the bytes").hexdigest())
-    assert [p.name for p in target.parent.iterdir()] == ["data.bin"] and target.read_bytes() == b"the bytes"
+    assert [p.name for p in target.parent.iterdir()] == ["data.bin"]
+    assert target.read_bytes() == b"the bytes"
 
 
 def test_saves_are_evenly_spaced_and_must_divide_the_steps() -> None:

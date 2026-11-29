@@ -237,4 +237,5 @@ def test_a_mutated_command_line_does_what_it_reads_as_or_nothing(
                 assert out == want_out, where
             shutil.rmtree(want_root)
         shutil.rmtree(got_root)
-    assert sha(template / BASE) and tree(template) == original
+    assert sha(template / BASE)
+    assert tree(template) == original

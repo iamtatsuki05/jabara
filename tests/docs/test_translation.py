@@ -137,7 +137,8 @@ def test_page_set_is_the_english_one() -> None:
     assert not missing, f"English pages with no Japanese page and not in NOT_YET_TRANSLATED: {missing}"
     assert not extra, f"Japanese pages with no English page: {extra}"
     # An entry that no longer names a missing page would hide a page that was translated.
-    assert set(page_ids()) >= NOT_YET_TRANSLATED and not NOT_YET_TRANSLATED & ja, sorted(NOT_YET_TRANSLATED & ja)
+    assert set(page_ids()) >= NOT_YET_TRANSLATED, sorted(NOT_YET_TRANSLATED - set(page_ids()))
+    assert not NOT_YET_TRANSLATED & ja, sorted(NOT_YET_TRANSLATED & ja)
 
 
 def test_toctrees_have_the_same_structure() -> None:

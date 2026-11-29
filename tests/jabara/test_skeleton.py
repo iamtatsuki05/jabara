@@ -96,7 +96,8 @@ def test_tensors_are_named_by_path_and_restored_by_identity() -> None:
     skeleton, tensors = flatten({"w": [a, (b,)]}, is_tensor)
     assert skeleton == {"w": [{"$t": "w/0"}, {"$tuple": [{"$t": "w/1/0"}]}]}
     out = unflatten(skeleton, dict(tensors))
-    assert out["w"][0] is a and out["w"][1][0] is b  # type: ignore[index]
+    assert out["w"][0] is a
+    assert out["w"][1][0] is b
 
 
 @pytest.mark.parametrize(
@@ -126,7 +127,8 @@ def test_ordered_dict_holds_tensors_and_keeps_its_type() -> None:
     skeleton, tensors = flatten({"model": state}, is_tensor)
     assert [n for n, _ in tensors] == ["model/weight", "model/bias"]
     out = unflatten(skeleton, dict(tensors))
-    assert type(out["model"]) is OrderedDict and list(out["model"]) == ["weight", "bias"]  # type: ignore[index]
+    assert type(out["model"]) is OrderedDict
+    assert list(out["model"]) == ["weight", "bias"]
 
 
 def test_ordered_dict_subclass_is_unsupported() -> None:
@@ -199,7 +201,8 @@ def test_ordered_dict_metadata_is_stored_beside_its_items() -> None:
 
 def test_ordered_dict_without_metadata_comes_back_without_it() -> None:
     out = roundtrip({"a": OrderedDict(w=1)})
-    assert isinstance(out, dict) and not hasattr(out["a"], "_metadata")
+    assert isinstance(out, dict)
+    assert not hasattr(out["a"], "_metadata")
 
 
 def test_other_ordered_dict_attributes_are_not_stored() -> None:
@@ -253,7 +256,9 @@ def test_tensor_attributes_reach_rebuild_and_are_required() -> None:
     skeleton, tensors = flatten([a, b], is_tensor, lambda t: {"tag": "x"} if t is b else {})
     assert skeleton == [{"$t": "0"}, {"$t": ["1", {"tag": "x"}]}]
     out = unflatten(skeleton, dict(tensors), lambda t, attrs: (t, attrs))
-    assert isinstance(out, list) and out[0] is a
-    assert out[1][0] is b and out[1][1] == {"tag": "x"}
+    assert isinstance(out, list)
+    assert out[0] is a
+    assert out[1][0] is b
+    assert out[1][1] == {"tag": "x"}
     with pytest.raises(ArchiveFormatError, match="rebuild"):
         unflatten(skeleton, dict(tensors))

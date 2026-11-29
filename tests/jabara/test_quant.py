@@ -123,7 +123,8 @@ def test_error_is_recorded_and_within_bound(tmp_path: Path, codec_id: str, dtype
         assert (err[start : start + per] <= bound(codec_id, dtype, x[start : start + per])).all()
     # No code wraps around and no reconstruction leaves the chunk's range (linear) or magnitude range (log).
     if codec_id == "quant8-linear/1":
-        assert x_hat.min() >= x.min() and x_hat.max() <= x.max()
+        assert x_hat.min() >= x.min()
+        assert x_hat.max() <= x.max()
     else:
         assert np.abs(x_hat).max() <= np.abs(x).max()
         assert (np.signbit(x_hat) == np.signbit(x)).all()
@@ -137,7 +138,8 @@ def test_error_is_recorded_and_within_bound(tmp_path: Path, codec_id: str, dtype
 def test_constant_chunk_decodes_closely(tmp_path: Path, codec_id: str) -> None:
     raw = float_bytes("float32", [0.5] * 20)
     out, recorded = roundtrip(tmp_path, codec_id, "float32", raw)
-    assert recorded is not None and recorded <= 1e-7
+    assert recorded is not None
+    assert recorded <= 1e-7
     if codec_id == "quant8-linear/1":
         assert out == raw
 
@@ -162,7 +164,8 @@ def test_linear_sign_of_zeros(tmp_path: Path, dtype: str, values: list[float], z
     if zero_bits == "-":
         assert negative_zero[x == 0].all()
     elif zero_bits == "+":
-        assert (x_hat[x == 0] == 0).all() and not negative_zero.any()
+        assert (x_hat[x == 0] == 0).all()
+        assert not negative_zero.any()
     else:
         assert not negative_zero.any()
 
@@ -184,7 +187,8 @@ def test_max_abs_err_is_the_largest_over_chunks(tmp_path: Path, codec_id: str, d
         out, entry = ar.read("t"), ar.index.tensors[0]
     assert len(entry.chunks) == 4
     per_chunk = np.abs(widen(raw, dtype) - widen(out, dtype)).reshape(4, per).max(axis=1)
-    assert per_chunk.argmax() == 1 and (per_chunk[[0, 2, 3]] > 0).all()
+    assert per_chunk.argmax() == 1
+    assert (per_chunk[[0, 2, 3]] > 0).all()
     assert entry.max_abs_err == per_chunk.max()
 
 
@@ -283,7 +287,9 @@ def test_error_is_finite_at_the_extremes(tmp_path: Path, codec_id: str, dtype: s
     out, recorded = roundtrip(tmp_path, codec_id, dtype, raw)
     x, x_hat = widen(raw, dtype), widen(out, dtype)
     err = np.abs(x - x_hat)
-    assert recorded is not None and math.isfinite(recorded) and recorded == err.max()
+    assert recorded is not None
+    assert math.isfinite(recorded)
+    assert recorded == err.max()
     assert (err <= bound(codec_id, dtype, x)).all()
 
 

@@ -173,7 +173,8 @@ def test_a_run_resumed_from_a_jabara_checkpoint_matches_one_resumed_from_a_plain
 
     got = read(packed / "checkpoints" / RESUMED, archive=True)
     want = read(plain / "checkpoints" / RESUMED, archive=False)
-    assert got["epoch"] == 2 and got["global_step"] == 6
+    assert got["epoch"] == 2
+    assert got["global_step"] == 6
     assert same_checkpoint(got, packed, want, plain)
     # Not asserted: that these equal a run that never stopped. Lightning keeps the random state out of the checkpoint, so
     # the resumed script seeds again and its last epoch draws the shuffle and crops that epoch 1 drew; that holds for the
@@ -251,7 +252,8 @@ def test_a_jabara_resume_from_an_archive_that_holds_hyperparameters_is_refused(t
     archive = only_checkpoint(tmp_path / "saved")
     # The archive holds the hyperparameters; only LightningCLI's own read of them cannot open it.
     hparams = read(archive, archive=True)["hyper_parameters"]
-    assert isinstance(hparams, dict) and {"batch_size": 4, "lr": 0.1}.items() <= hparams.items()
+    assert isinstance(hparams, dict)
+    assert {"batch_size": 4, "lr": 0.1}.items() <= hparams.items()
 
     code, log = run_tiny(
         tmp_path / "resumed",
@@ -280,7 +282,8 @@ def test_a_lightning_without_the_private_hook_is_refused_with_a_message(tmp_path
     code, log = run_tiny(tmp_path / simulate, "--jabara", simulate=simulate)
     assert code == 1
     assert "--jabara needs Lightning 2.5.5 to 2.6.6" in log
-    assert "AttributeError" not in log and "TypeError" not in log
+    assert "AttributeError" not in log
+    assert "TypeError" not in log
     assert "TRAINING" not in log
 
 

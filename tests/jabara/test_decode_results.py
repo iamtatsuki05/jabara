@@ -131,7 +131,8 @@ def test_linear_quantizer_decode_writes_the_chunk_once(dtype: str) -> None:
     payload = codec.encode(memoryview(bytes(rec.data)), rec.meta)
     n = len(rec.data)
     out, peak = traced_peak(lambda: codec.decode(memoryview(payload), rec.meta, n))
-    assert isinstance(out, memoryview) and len(out) == n
+    assert isinstance(out, memoryview)
+    assert len(out) == n
     assert peak <= n + n // rec.meta.itemsize + (128 << 10), (peak, n)
 
 

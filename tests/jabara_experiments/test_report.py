@@ -652,13 +652,17 @@ def test_the_report_of_the_smoke_runs_matches_a_recomputation_from_the_result_fi
     for key in ("resume-maxdiff-hf", "resume-maxdiff-lightning", "resume-maxdiff-baseline"):
         assert numbers[key] == "0"
     assert numbers["exact-tensors"] == numbers["total-tensors"]
-    assert numbers["setup-num-runs"] == "2" and numbers["setup-optimizers"] == "AdamW and Muon"
+    assert numbers["setup-num-runs"] == "2"
+    assert numbers["setup-optimizers"] == "AdamW and Muon"
     assert numbers["delta-interval"] == "2"
     assert parse_numbers(files["generated/numbers-extra.tex"])["quant-resume-codec"] == "quant8-log/1"
-    assert numbers["setup-threads"] == "2" and numbers["setup-repeats"] == "2"
+    assert numbers["setup-threads"] == "2"
+    assert numbers["setup-repeats"] == "2"
     params = _json(smoke.dirs["smoke_cpu"]["train"] / "train.json")["parameters"]
     assert re.fullmatch(rf"tiny-llama\d* \({fmt1(params / 1e6)}M parameters, random init\)", numbers["setup-models"])
-    assert numbers["loc-codec"] == "11" and numbers["loc-schema"] == "4" and numbers["loc-assigner"] == "5"
+    assert numbers["loc-codec"] == "11"
+    assert numbers["loc-schema"] == "4"
+    assert numbers["loc-assigner"] == "5"
 
 
 def test_the_japanese_fragment_puts_the_text_keys_into_japanese(smoke: Smoke) -> None:
@@ -695,7 +699,8 @@ def test_a_value_that_would_print_as_zero_is_printed_with_two_significant_digits
         assert e["two_significant_digits"] is would_be_zero, e
         if would_be_zero:
             fallbacks.append(e.get("key"))
-            assert float(e["value"]) != 0 and len(e["value"].lstrip("0.")) == 2, e
+            assert float(e["value"]) != 0, e
+            assert len(e["value"].lstrip("0.")) == 2, e
     assert "save-checkpoint-gb" in fallbacks
 
 
@@ -719,15 +724,19 @@ def test_every_key_has_a_definition_unit_and_provenance(smoke: Smoke) -> None:
     data = json.loads((smoke.config.out_dir / "numbers.json").read_text(encoding="utf-8"))
     sources = {s["path"] for s in data["sources"]}
     for entry in [*data["keys"], *(c for t in data["tables"] for row in t["rows"] for c in row)]:
-        assert entry["unit"] and entry["formula"] and entry["fields"]
+        assert entry["unit"]
+        assert entry["formula"]
+        assert entry["fields"]
         for field in entry["fields"]:
             path = field.split(": ", 1)[0]
             assert path in sources or path.startswith("report config"), field
     keys = {k["key"]: k for k in data["keys"]}
     assert all(keys[k]["definition"] for k in keys)
     # Single-valued keys are the AdamW run's, with the Muon run's beside them; the cold page cache is not measured.
-    assert "resume-maxdiff-hf-muon" in keys and "quant-resume-err-momentum-log-muon" in keys
-    assert "quant-resume-err-momentum-log" not in keys and "load-seconds-plain-cold" not in keys
+    assert "resume-maxdiff-hf-muon" in keys
+    assert "quant-resume-err-momentum-log-muon" in keys
+    assert "quant-resume-err-momentum-log" not in keys
+    assert "load-seconds-plain-cold" not in keys
     assert {s["sha256"] for s in data["sources"] if s["stage"] == "compare"} == {
         sha256_file(d / "compare.json")
         for d in [*(smoke.dirs[v]["compare"] for v in VARIANTS), smoke.vision["compare"]]
@@ -749,7 +758,8 @@ def test_the_site_data_are_the_measured_bench_reports(smoke: Smoke) -> None:
     for entry, section in zip(manifest["reports"], sections):
         # What web/src/bench.ts parseManifest requires, and the label that turns the synthetic banner off.
         assert {k: type(v) for k, v in entry.items()} == {"file": str, "title": str, "synthetic": bool, "note": str}
-        assert entry["synthetic"] is False and entry["note"].startswith("Measured, not synthetic")
+        assert entry["synthetic"] is False
+        assert entry["note"].startswith("Measured, not synthetic")
         text = (data / entry["file"]).read_text(encoding="utf-8")
         assert BenchReport.model_validate_json(text).model_dump(mode="json") == section["report"]
 
@@ -840,7 +850,8 @@ def test_the_committed_configs_are_read_at_the_commit(smoke_runs: Smoke, monkeyp
             text=True,
             check=True,
         ).stdout.split()
-        assert sorted(configs) == sorted(listed) and all(isinstance(c, BaseModel) for c in configs.values())
+        assert sorted(configs) == sorted(listed)
+        assert all(isinstance(c, BaseModel) for c in configs.values())
 
 
 def test_the_committed_vision_configs_are_read_at_the_commit(smoke_runs: Smoke) -> None:
@@ -855,7 +866,8 @@ def test_the_committed_vision_configs_are_read_at_the_commit(smoke_runs: Smoke) 
             text=True,
             check=True,
         ).stdout.split()
-        assert listed and sorted(configs) == sorted(listed)
+        assert listed
+        assert sorted(configs) == sorted(listed)
         assert all(isinstance(c, BaseModel) for c in configs.values())
 
 
@@ -866,7 +878,8 @@ def test_a_committed_config_that_is_not_json_is_named_not_raised(
     broken = "config/llm/compare/run_compare/smoke_cpu.json"
     monkeypatch.setattr(report_runs, "committed_file", lambda c, p: b"{not json" if p == broken else real(c, p))
     configs = report_runs.committed_configs("compare", smoke_commit(smoke_runs))
-    assert isinstance(configs[broken], str) and "Expecting property name" in configs[broken]
+    assert isinstance(configs[broken], str)
+    assert "Expecting property name" in configs[broken]
 
 
 def test_the_script_refuses_runs_no_committed_config_describes(smoke: Smoke, tmp_path: Path) -> None:
@@ -1009,7 +1022,8 @@ def test_an_output_directory_that_is_a_link_is_left_alone(smoke: Smoke, tmp_path
     link.symlink_to(target, target_is_directory=True)
     with pytest.raises(ReportRefused, match=r"or is a symbolic link"):
         report.run_report(smoke.config.model_copy(update={"out_dir": link}))
-    assert link.is_symlink() and (target / "numbers.json").is_file()
+    assert link.is_symlink()
+    assert (target / "numbers.json").is_file()
 
 
 def test_a_missing_result_is_refused(smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path) -> None:
@@ -1252,7 +1266,8 @@ def test_a_run_may_list_train_and_compare_only_when_its_model_is_not_the_primary
     assert not [k for k in three if k.startswith(from_stages) and k.endswith(other)]
     assert all(three[k + first] == v for k, v in two.items() if k.startswith(from_stages) and k + first in three)
     assert three[f"resume-steps{first}"] == two["resume-steps"]
-    assert three["setup-threads"] == two["setup-threads"] and three["setup-optimizers"] == "AdamW and Muon"
+    assert three["setup-threads"] == two["setup-threads"]
+    assert three["setup-optimizers"] == "AdamW and Muon"
     assert [s.stage for s in report_.sources if s.run == OTHER] == ["train", "compare"]
     assert [r.name for r in runs] == [*VARIANTS, OTHER]
     assert set(report_.config.runs[2]) == {"train", "compare"}
@@ -1300,7 +1315,8 @@ def test_the_tables_and_pooled_keys_cover_every_listed_run(smoke: Smoke, tmp_pat
         assert keys[key].value == text, key
         number = keys[key].number
         if isinstance(value, float):
-            assert number is not None and math.isclose(number, value, rel_tol=1e-9), key
+            assert number is not None, key
+            assert math.isclose(number, value, rel_tol=1e-9), key
     checkpoints = sum(len(c["checkpoints"]) for c in compares)
     assert keys["setup-num-checkpoints"].value == str(checkpoints)
     assert keys["setup-num-runs"].value == str(len(dirs))
@@ -1351,11 +1367,11 @@ def test_each_run_specific_key_comes_from_its_own_run(smoke: Smoke, tmp_path: Pa
             found = keys[name]
             assert found.value == text, name
             if isinstance(value, float):
-                assert found.number is not None and math.isclose(found.number, value, rel_tol=1e-9, abs_tol=1e-300), (
-                    name
-                )
+                assert found.number is not None, name
+                assert math.isclose(found.number, value, rel_tol=1e-9, abs_tol=1e-300), name
             sources = {f.split(": ")[0] for f in found.fields}  # the result files the provenance names
-            assert sources and sources <= own, (name, sources - own)
+            assert sources, (name, sources - own)
+            assert sources <= own, (name, sources - own)
     # No key of the primary model's runs names another run's files, and no key has a copy for the model that lists
     # train and compare only.
     other_slug = "-other-model"
@@ -1457,7 +1473,8 @@ def test_the_overhead_machine_has_keys_of_its_own(
     compared = _json(smoke.dirs["smoke_cpu"]["compare"] / "compare.json")["environment"]
     assert keys["setup-cpu"]["value"] == f"{compared['cpu_model']} ({compared['cpu_count']} logical CPUs)"
     assert keys["overhead-cpu"]["value"] == "Other CPU (128 logical CPUs)"
-    assert keys["overhead-device"]["value"] == "cpu" and keys["overhead-filesystem"]["value"] == "ext4"
+    assert keys["overhead-device"]["value"] == "cpu"
+    assert keys["overhead-filesystem"]["value"] == "ext4"
     machines = {
         k: keys[k]["machine"] for k in ("setup-cpu", "overhead-cpu", "save-seconds-jabara", "ratio-whole-zstd")
     }
@@ -1468,7 +1485,8 @@ def test_the_overhead_machine_has_keys_of_its_own(
         "ratio-whole-zstd": None,
     }
     cells = {c["column"]: c["machine"] for c in data["tables"][0]["rows"][0]}
-    assert cells["encode MB/s"] == "comparison" and cells["all %"] is None
+    assert cells["encode MB/s"] == "comparison"
+    assert cells["all %"] is None
 
 
 @pytest.mark.parametrize(
@@ -1586,7 +1604,8 @@ def test_the_vision_keys_come_from_the_vision_comparison_alone(smoke: Smoke) -> 
     assert raw([vision]) != raw(language)
     assert len(vision["checkpoints"]) != sum(len(c["checkpoints"]) for c in language)
     for key, twin in VISION_TWINS.items():
-        assert keys[key]["in_paper"] and keys[key]["file"] == "numbers.tex", key
+        assert keys[key]["in_paper"], key
+        assert keys[key]["file"] == "numbers.tex", key
         if keys[key]["number"] is not None:
             assert not math.isclose(keys[key]["number"], keys[twin]["number"], rel_tol=1e-9), key
         # The provenance names the vision compare.json and no language-model file.
@@ -1607,8 +1626,10 @@ def test_a_vision_run_changes_no_other_key(smoke: Smoke, tmp_path: Path) -> None
         k.key: (k.value, k.number) for k in without.keys
     }
     assert with_.tables == without.tables
-    assert with_.config.vision is not None and without.config.vision is None
-    assert any(s.run == VISION for s in with_.sources) and not any(s.run == VISION for s in without.sources)
+    assert with_.config.vision is not None
+    assert without.config.vision is None
+    assert any(s.run == VISION for s in with_.sources)
+    assert not any(s.run == VISION for s in without.sources)
 
 
 @pytest.mark.parametrize("key", list(VISION_TWINS))
@@ -1632,7 +1653,8 @@ def test_pooling_the_vision_run_into_a_table_is_caught(smoke: Smoke, monkeypatch
     with monkeypatch.context() as m:
         m.setattr(report, "compute_tables", lambda spec, runs: pooled(spec, [*runs, vision]))
         bad = mismatches(produced(smoke.config), smoke)
-    assert any(b.startswith("table-lossless") for b in bad) and any(b.startswith("table-lossy") for b in bad), bad
+    assert any(b.startswith("table-lossless") for b in bad), bad
+    assert any(b.startswith("table-lossy") for b in bad), bad
     assert mismatches(produced(smoke.config), smoke) == []
 
 
@@ -1784,7 +1806,8 @@ def test_a_vision_comparison_measured_under_other_conditions_is_refused(
         assert produced(cfg)["generated/numbers.tex"]
     with pytest.raises(ReportRefused, match=what) as e:
         produced(cfg)
-    assert re.search(shown, str(e.value)) and str(path) in str(e.value), str(e.value)
+    assert re.search(shown, str(e.value)), str(e.value)
+    assert str(path) in str(e.value), str(e.value)
 
 
 def test_the_vision_run_has_to_be_measured_at_the_commit_of_every_other_result(
@@ -1800,7 +1823,8 @@ def test_a_report_config_without_a_vision_run_emits_no_vision_key(smoke: Smoke, 
     assert not [k for k in parse_numbers(files["generated/numbers.tex"]) if k.startswith("vision-")]
     assert not [k for k in parse_numbers(files["generated/numbers-extra.tex"]) if k.startswith("vision-")]
     data = json.loads(files["numbers.json"])
-    assert data["config"]["vision"] is None and not any(s["run"].startswith("vision") for s in data["sources"])
+    assert data["config"]["vision"] is None
+    assert not any(s["run"].startswith("vision") for s in data["sources"])
     assert "## Vision run" not in files["summary.md"]
 
 
@@ -1874,18 +1898,21 @@ def test_the_cited_set_is_the_papers_and_the_keys_it_no_longer_cites_stay_as_ext
         "quant-resume-maxdiff-linear",
         *VISION_TWINS,
     } | {"quant-resume-codec", "quant-resume-loss-diff"}
-    assert len(PAPER_KEYS) == 35 and len(on_main) == 30
+    assert len(PAPER_KEYS) == 35
+    assert len(on_main) == 30
     files = written(smoke.config.out_dir)
     cited, extra = parse_numbers(files["generated/numbers.tex"]), parse_numbers(files["generated/numbers-extra.tex"])
     assert set(cited) == PAPER_KEYS
-    assert {"quant-resume-codec", "quant-resume-loss-diff"} <= set(extra) and not set(extra) & PAPER_KEYS
+    assert {"quant-resume-codec", "quant-resume-loss-diff"} <= set(extra)
+    assert not set(extra) & PAPER_KEYS
     assert smoke.config.quant_resume_codec == "quant8-log/1"
     assert extra["quant-resume-loss-diff"] == cited["quant-resume-maxdiff-log"]
     # Every newly cited key, from the raw result JSON.
     resumed = _json(smoke.dirs["smoke_cpu"]["resume"] / "resume.json")
     (jabara,) = (r for r in resumed["hf"]["runs"] if r["name"] == "jabara")
     assert cited["resume-restored-tensors-hf"] == f"{jabara['restored_state']['tensors']:,}"
-    assert jabara["restored_state"]["identical"] is True and jabara["restored_state"]["differing"] == []
+    assert jabara["restored_state"]["identical"] is True
+    assert jabara["restored_state"]["differing"] == []
     runs = {r["name"]: r for r in resumed["hf"]["runs"]}
     first = resumed["config"]["from_step"] + 1
     assert cited["quant-resume-maxdiff-log"] == fmt_loss(_loss_diff(runs, "quant8-log/1", first)[0])
@@ -1948,8 +1975,10 @@ def test_a_diverged_quantizer_run_keeps_its_marker_and_the_report_says_so(
     assert f"\\jbrset{{quant-resume-maxdiff-log}}{{\\textcolor{{red}}{{\\textbf{{{marker}}}}}}}" in lines
     assert [line for line in lines if "\\textcolor" in line] == [line for line in lines if "maxdiff-log}" in line]
     assert "\\textcolor" not in files["generated/numbers-extra.tex"]
-    assert keys["quant-resume-maxdiff-log"]["diverged"] is True and keys["quant-resume-maxdiff-log"]["number"] is None
-    assert keys["quant-resume-maxdiff-linear"]["diverged"] is False and keys["resume-maxdiff-hf"]["diverged"] is False
+    assert keys["quant-resume-maxdiff-log"]["diverged"] is True
+    assert keys["quant-resume-maxdiff-log"]["number"] is None
+    assert keys["quant-resume-maxdiff-linear"]["diverged"] is False
+    assert keys["resume-maxdiff-hf"]["diverged"] is False
     summary = files["summary.md"]
     assert summary.index("## Warnings") < summary.index("## Runs")
     assert "THE PAPER CITES `quant-resume-maxdiff-log` AND ITS VALUE IS NOT A NUMBER" in summary
@@ -2011,7 +2040,8 @@ def test_a_mean_of_per_row_ratios_is_caught(smoke: Smoke, monkeypatch: pytest.Mo
             lambda rows: sum(Fraction(100 * r.stored_bytes, r.raw_bytes) for r in rows) / len(rows),
         )
         bad = mismatches(produced(smoke.config), smoke)
-    assert any(b.startswith("ratio-whole-zstd") for b in bad) and any("table-lossy" in b for b in bad)
+    assert any(b.startswith("ratio-whole-zstd") for b in bad)
+    assert any("table-lossy" in b for b in bad)
     assert mismatches(produced(smoke.config), smoke) == []
 
 
@@ -2053,7 +2083,8 @@ def test_the_role_other_counts_in_every_role_and_is_named(
     with monkeypatch.context() as m:
         m.setattr(report_keys, "_rows", without_other)
         bad = mismatches(produced(cfg), smoke, copied)
-    assert any(b.startswith("ratio-whole-zstd") for b in bad) and any("column 5" in b for b in bad), bad
+    assert any(b.startswith("ratio-whole-zstd") for b in bad), bad
+    assert any("column 5" in b for b in bad), bad
 
 
 def test_pooling_runs_with_other_thread_counts_is_caught(
@@ -2145,9 +2176,8 @@ def test_several_models_get_keys_of_their_own(smoke: Smoke) -> None:
 
     keys = {k.key: k.value for k in report.compute_keys(load_spec(), runs + renamed("org/Other-Model"), smoke.config)}
     first = runs[0].model_slug
-    assert (
-        keys["setup-num-runs"] == "4" and keys[f"setup-num-runs-{first}"] == keys["setup-num-runs-other-model"] == "2"
-    )
+    assert keys["setup-num-runs"] == "4"
+    assert keys[f"setup-num-runs-{first}"] == keys["setup-num-runs-other-model"] == "2"
     assert re.search(r" and Other-Model \(0\.0\d+M parameters, random init\)$", keys["setup-models"])
     assert keys["ratio-whole-zstd"] == keys[f"ratio-whole-zstd-{first}"] == keys["ratio-whole-zstd-other-model"]
     assert keys["resume-maxdiff-hf-muon-other-model"] == keys["resume-maxdiff-hf-muon"]
@@ -2194,7 +2224,8 @@ def test_a_run_key_reads_the_stage_its_name_starts_with() -> None:
     """A run without that stage gets no copy of the key, so a key filed under the wrong stage would vanish or fail."""
     prefixes = {"resume": ("resume-", "quant-resume-"), "overhead": ("save-", "load-")}
     run_keys = [k.key for k in load_spec().keys if k.scope == "run"]
-    assert run_keys and all(k.startswith(prefixes[report_keys.KEYS[k].reads]) for k in run_keys)
+    assert run_keys
+    assert all(k.startswith(prefixes[report_keys.KEYS[k].reads]) for k in run_keys)
 
 
 @pytest.mark.parametrize(
@@ -2290,11 +2321,13 @@ def test_report_configs_read_the_runs_of_the_stage_configs(variant: str, monkeyp
         assert run.compare == load_cli_config(CompareConfig, _config("compare", name)).out_dir
         if name in PAPER_RUNS[2:]:  # the larger models: train and compare only
             assert (run.resume, run.overhead) == (None, None)
-            assert not _config("resume", name).exists() and not _config("overhead", name).exists()
+            assert not _config("resume", name).exists()
+            assert not _config("overhead", name).exists()
             continue
         assert run.resume == load_cli_config(ResumeConfig, _config("resume", name)).out_dir
         overhead = load_cli_config(OverheadConfig, _config("overhead", name))
-        assert run.overhead == overhead.out_dir and sorted(cfg.page_cache) == sorted(overhead.page_cache)
+        assert run.overhead == overhead.out_dir
+        assert sorted(cfg.page_cache) == sorted(overhead.page_cache)
     # The vision run: the paper cites the vision keys, so its report config and the smoke one name the run; the partial
     # smollm2_135m report names none.
     if variant == "smollm2_135m":
@@ -2338,9 +2371,10 @@ def test_the_readmes_and_the_definitions_say_what_one_process_measures() -> None
     japanese = (REPO / "scripts" / "llm" / "README_JA.md").read_text(encoding="utf-8")
     spec = {k.key: k.definition for k in load_spec().keys}
     claim = "a process that has just done one untimed pass of the same work, not the first save of a fresh process"
-    assert claim in english and claim in spec["setup-candidates-per-process"]
-    assert (
-        "同じ処理を計測せずに一回行った直後のプロセス" in japanese and "新しいプロセスの最初の保存ではない" in japanese
-    )
+    assert claim in english
+    assert claim in spec["setup-candidates-per-process"]
+    assert "同じ処理を計測せずに一回行った直後のプロセス" in japanese
+    assert "新しいプロセスの最初の保存ではない" in japanese
     assert "each from a process of its own" in spec["setup-repeats"]
-    assert "first timed decode after an encode" not in english and "エンコード直後の最初の計測デコード" not in japanese
+    assert "first timed decode after an encode" not in english
+    assert "エンコード直後の最初の計測デコード" not in japanese

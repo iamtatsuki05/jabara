@@ -296,7 +296,8 @@ def _load_vision(cfg: ReportConfig, problems: list[str]) -> VisionRun | None:
     compared = _read("compare", dirs.compare, cfg, problems)
     if train is None or compared is None:
         return None
-    assert isinstance(train.result, VisionTrainResult) and isinstance(compared.result, CompareResult)
+    assert isinstance(train.result, VisionTrainResult)
+    assert isinstance(compared.result, CompareResult)
     _reads_train(compared, dirs.train, problems)
     return VisionRun(
         name=f"vision/{dirs.train.name}",  # a language-model run may have the same directory name, as the smoke runs do
@@ -320,7 +321,8 @@ def load_runs(cfg: ReportConfig) -> Loaded:
         train, compared = files["train"].result, files["compare"].result
         resumed = files["resume"].result if "resume" in files else None
         measured = files["overhead"].result if "overhead" in files else None
-        assert isinstance(train, TrainResult) and isinstance(compared, CompareResult)
+        assert isinstance(train, TrainResult)
+        assert isinstance(compared, CompareResult)
         assert resumed is None or isinstance(resumed, ResumeResult)
         assert measured is None or isinstance(measured, OverheadResult)
         runs.append(Run(run_dirs.train.name, files, train, compared, resumed, measured))

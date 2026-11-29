@@ -112,12 +112,12 @@ def test_a_run_resumed_from_a_jabara_checkpoint_matches_one_resumed_from_a_plain
     assert all("(epoch 2)" in log and "Epoch: [2]" in log and "Epoch: [1]" not in log for log in logs)
 
     # model_best is written only when validation accuracy beats the best one loaded from the checkpoint.
-    assert {p.name for p in second["jabara"].iterdir()} <= set(PACKED) and PACKED[0] in {
-        p.name for p in second["jabara"].iterdir()
-    }
+    assert {p.name for p in second["jabara"].iterdir()} <= set(PACKED)
+    assert PACKED[0] in {p.name for p in second["jabara"].iterdir()}
     checkpoint = read(second["jabara"] / PACKED[0])
     assert same(checkpoint, read(second["plain"] / PLAIN[0]))
-    assert isinstance(checkpoint, dict) and checkpoint["epoch"] == 3
+    assert isinstance(checkpoint, dict)
+    assert checkpoint["epoch"] == 3
     # Not asserted: that these equal a run that never stopped. main.py keeps the random state out of the checkpoint, so
     # a resumed run reshuffles epoch 2 with the shuffle epoch 1 used; that holds for the plain run just the same.
 
