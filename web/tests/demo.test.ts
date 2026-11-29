@@ -151,6 +151,11 @@ describe('state machine', () => {
       expect(at).toMatchObject({ kind: 'broken', at: 'compare' })
     }
   })
+  it('breaks on a dead worker after a run, and loads again on the next press', () => {
+    const broken = run(ready, { type: 'error', error: { code: 'worker-failed', detail: '' } }).state
+    expect(broken).toMatchObject({ kind: 'broken', error: { code: 'worker-failed' } })
+    expect(run(broken, { type: 'press' })).toMatchObject({ state: { kind: 'loading' }, effects: ['load'] })
+  })
 })
 
 describe('progress list', () => {
@@ -170,7 +175,7 @@ describe('progress list', () => {
 })
 
 describe('messages', () => {
-  const codes: ErrorCode[] = ['unsupported-browser', 'offline', 'runtime-load', 'library-install', 'stalled', 'file-too-large', 'tensor-too-large', 'unreadable-file', 'not-safetensors', 'unsupported-dtype', 'out-of-memory', 'run-failed', 'worker-failed', 'no-file', 'no-codec', 'no-presets']
+  const codes: ErrorCode[] = ['unsupported-browser', 'offline', 'runtime-load', 'library-install', 'stalled', 'file-too-large', 'tensor-too-large', 'unreadable-file', 'not-safetensors', 'unsupported-dtype', 'checkpoint-download', 'out-of-memory', 'run-failed', 'worker-failed', 'no-file', 'no-codec', 'no-presets']
   it('has a title and something to do for every code', () => {
     for (const code of codes) {
       const m = messageFor({ code, detail: '' })
@@ -194,6 +199,9 @@ describe('messages', () => {
     expect(classify(py('MemoryError'), 'run', true).code).toBe('out-of-memory')
     expect(classify(new RangeError('WebAssembly.Memory(): could not allocate memory'), 'run', true).code).toBe('out-of-memory')
     expect(classify(py('ValueError: bad'), 'run', true)).toEqual({ code: 'run-failed', detail: 'ValueError: bad' })
+    expect(classify(new TypeError('Failed to fetch'), 'download', true).code).toBe('checkpoint-download')
+    expect(classify(new Error('HTTP 404 for https://example.test/presets/step-100.jbr'), 'download', true).code).toBe('checkpoint-download')
+    expect(classify(new TypeError('Failed to fetch'), 'download', false).code).toBe('offline')
   })
 })
 
