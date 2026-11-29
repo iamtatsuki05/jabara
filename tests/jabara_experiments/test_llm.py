@@ -146,6 +146,22 @@ def test_train_reruns_when_a_checkpoint_changed(train_config: TrainConfig) -> No
     assert target.read_bytes() == original
 
 
+def test_a_download_that_fails_the_pinned_hash_never_gets_the_dataset_name(
+    train_config: TrainConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    downloads: list[str] = []
+
+    def fetch(url: str, path: Path) -> None:
+        downloads.append(url)
+        Path(path).write_bytes(b"not the text")
+
+    monkeypatch.setattr("urllib.request.urlretrieve", fetch)
+    cfg = train_config.model_copy(update={"dataset_path": tmp_path / "raw" / "text.txt"})
+    with pytest.raises(ValueError, match="SHA-256"):
+        run_train(cfg)
+    assert downloads == [cfg.dataset_url] and not list(cfg.dataset_path.parent.iterdir())
+
+
 def test_compare_rows_are_exact_and_totals_add_up(
     trained: TrainResult, zstd_cli: str, builtin_codecs: None, tmp_path: Path
 ) -> None:

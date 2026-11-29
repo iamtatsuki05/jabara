@@ -131,6 +131,9 @@ def _load_text(cfg: TrainConfig) -> bytes:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".download")
         urllib.request.urlretrieve(cfg.dataset_url, tmp)
+        if sha256_file(tmp) != cfg.dataset_sha256:  # a download that fails the check never gets the dataset's name
+            tmp.unlink()
+            raise ValueError(f"{tmp}: SHA-256 differs from dataset_sha256 {cfg.dataset_sha256}")
         tmp.replace(path)
     raw = path.read_bytes()
     if hashlib.sha256(raw).hexdigest() != cfg.dataset_sha256:
