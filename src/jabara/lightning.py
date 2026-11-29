@@ -71,7 +71,7 @@ class JabaraCheckpointIO(CheckpointIO):
         self,
         path: str | os.PathLike[str],
         map_location: object = None,
-        weights_only: bool | None = None,  # noqa: FBT001 - CheckpointIO.load_checkpoint's signature
+        weights_only: bool | None = None,  # noqa: ARG002, FBT001 - CheckpointIO.load_checkpoint's signature
     ) -> dict[str, Any]:
         """Return the checkpoint dict that was saved at `path`, with tensors on `map_location` (CPU if None).
         `weights_only` is ignored. Raises `ValueError` if `map_location` is not None, a `str`, or a `torch.device`,

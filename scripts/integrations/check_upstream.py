@@ -157,7 +157,7 @@ class FetchError(RuntimeError):
     """The upstream could not be fetched, so nothing was compared."""
 
 
-class UpstreamGone(FetchError):
+class UpstreamGone(FetchError):  # noqa: N818 - names what happened; the docs and tests use the name
     """The file, tag or repository the manifest pins does not exist (HTTP 404 or 410): not transient, not a mismatch."""
 
 
