@@ -257,9 +257,11 @@ class _Workers:
                 if run is None and not task.alone:
                     pending.append((task.key, None))
                 elif run is None or task.alone or pool is None:
-                    yield from self._take(pending, 0)
+                    if pending:
+                        yield from self._take(pending, 0)
                     if run is not None:
                         yield task.key, run()
+                    continue
                 else:
                     pending.append((task.key, pool.submit(run)))
                 yield from self._take(pending, self.window - 1)
