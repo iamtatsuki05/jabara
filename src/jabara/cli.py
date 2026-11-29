@@ -368,9 +368,13 @@ class Bench(_Command):
         _print_bench(report)
 
 
+# From this rate up, whole MB/s; below it, two significant digits.
+_WHOLE_MB_S = 10
+
+
 def _rate(nbytes: int, seconds: float) -> str:
     mb_s = nbytes / seconds / 1e6
-    return f"{mb_s:.0f} MB/s" if mb_s >= 10 else f"{mb_s:.2g} MB/s"
+    return f"{mb_s:.0f} MB/s" if mb_s >= _WHOLE_MB_S else f"{mb_s:.2g} MB/s"
 
 
 def _row_line(r: BenchRow) -> str:

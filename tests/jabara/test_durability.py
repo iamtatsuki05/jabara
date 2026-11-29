@@ -71,7 +71,7 @@ def test_file_is_on_disk_before_its_name_and_name_before_return(
 def test_interrupted_write_leaves_the_old_file_and_no_temporary_file(tmp_path: Path) -> None:
     final = tmp_path / "a.bin"
     final.write_bytes(b"old")
-    with pytest.raises(KeyboardInterrupt), writing(final) as tmp:
+    with pytest.raises(KeyboardInterrupt), writing(final) as tmp:  # noqa: PT012 - interrupted inside the block, after a partial write
         tmp.write_bytes(b"half")
         raise KeyboardInterrupt
     assert [p.name for p in tmp_path.iterdir()] == ["a.bin"]

@@ -219,7 +219,7 @@ def test_directory_interrupted_once_an_archive_has_its_name_removes_only_the_arc
 def test_unrecognised_file_is_refused_and_untouched(tmp_path: Path) -> None:
     f = tmp_path / "notes.txt"
     f.write_text("hello")
-    with pytest.raises(ValueError, match="notes.txt"):
+    with pytest.raises(ValueError, match=r"notes\.txt"):
         compress_file(f)
     assert f.read_text() == "hello"
     assert list(tmp_path.iterdir()) == [f]
@@ -271,7 +271,7 @@ def test_load_records_names_an_archive_after_the_file_it_restores(tmp_path: Path
 def test_load_records_refuses_a_file_next_to_its_archive(tmp_path: Path) -> None:
     write_safetensors_file(tmp_path / "model.safetensors")
     compress_file(tmp_path / "model.safetensors", keep=True)
-    with pytest.raises(ValueError, match="model.safetensors"):
+    with pytest.raises(ValueError, match=r"model\.safetensors"):
         load_records(tmp_path)
 
 
@@ -294,7 +294,7 @@ def bad_torch_file(request: pytest.FixtureRequest, tmp_path: Path) -> Path:
 
 def test_malformed_torch_file_raises_archive_format_error_and_stays(bad_torch_file: Path) -> None:
     before = bad_torch_file.read_bytes()
-    with pytest.raises(ArchiveFormatError, match="optimizer.pt"):
+    with pytest.raises(ArchiveFormatError, match=r"optimizer\.pt"):
         compress_file(bad_torch_file)
     assert bad_torch_file.read_bytes() == before
     assert [p.name for p in bad_torch_file.parent.iterdir()] == ["optimizer.pt"]

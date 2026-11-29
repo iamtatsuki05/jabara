@@ -21,6 +21,8 @@ import lightning as L
 import torch
 from transformers import Trainer, TrainerCallback, TrainerControl, TrainerState, TrainingArguments
 
+import jabara.hf
+import jabara.lightning
 from jabara.torch import tensor_records
 from jabara.types import as_memoryview
 from jabara_experiments.llm.train import TrainConfig, _batch, _init_model, build_optimizers
@@ -109,9 +111,6 @@ class BatchLog:
 def archive_reads() -> Iterator[list[Path]]:
     """Every archive the Jabara loaders read while the block runs, in call order: each archive `jabara.hf` restores
     for a `Trainer` and each checkpoint `JabaraCheckpointIO` loads. A load of the original files adds nothing."""
-    import jabara.hf
-    import jabara.lightning
-
     paths: list[Path] = []
     # Patched where the adapters look them up, as module globals; that is a seam, not an export of either module.
     hf, lightning = vars(jabara.hf), vars(jabara.lightning)

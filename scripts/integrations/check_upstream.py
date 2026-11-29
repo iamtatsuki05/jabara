@@ -38,6 +38,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from http import HTTPStatus
 from pathlib import Path
 from typing import IO
 
@@ -192,10 +193,12 @@ def _open(request: urllib.request.Request) -> bytes:
 
 
 def is_rate_limited(error: urllib.error.HTTPError) -> bool:
-    if error.code not in (403, 429):
+    if error.code not in (HTTPStatus.FORBIDDEN, HTTPStatus.TOO_MANY_REQUESTS):
         return False
     return (
-        error.headers.get("x-ratelimit-remaining") == "0" or error.code == 429 or b"rate limit" in error.read().lower()
+        error.headers.get("x-ratelimit-remaining") == "0"
+        or error.code == HTTPStatus.TOO_MANY_REQUESTS
+        or b"rate limit" in error.read().lower()
     )
 
 
@@ -216,7 +219,7 @@ def fetch(url: str) -> bytes:
                 raise FetchError(f"rate limit exceeded fetching {url} (HTTP {e.code})") from e
             if e.code in (404, 410):
                 raise UpstreamGone(f"HTTP {e.code} fetching {url}") from e
-            if e.code < 500:
+            if e.code < HTTPStatus.INTERNAL_SERVER_ERROR:
                 raise FetchError(f"HTTP {e.code} fetching {url}") from e
             reason = f"HTTP {e.code}"
         except http.client.InvalidURL as e:

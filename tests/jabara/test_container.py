@@ -662,7 +662,7 @@ def test_lossy_error_that_is_not_finite_is_refused_at_write(
     tmp_path: Path, codec_id: str, values: list[float]
 ) -> None:
     rec = TensorRecord(TensorMeta(name="e", dtype="float32", shape=(2,)), np.array(values, "<f4"))
-    with pytest.raises(ValueError, match="'e'.*max_abs_err"):
+    with pytest.raises(ValueError, match=r"'e'.*max_abs_err"):
         write_archive(tmp_path / "a.jbr", [rec], assign=Fixed(CodecChoice(codec_id=codec_id)), allow_lossy=True)
     assert list(tmp_path.iterdir()) == []
 

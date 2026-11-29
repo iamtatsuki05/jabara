@@ -13,6 +13,8 @@ from jabara.errors import MissingBaseError, UnsupportedDtypeError
 from jabara.types import TensorMeta
 
 Array = np.ndarray[Any, Any]
+# numpy's widest unsigned integer, uint64.
+_MAX_ITEMSIZE = 8
 
 
 class DeltaParams(BaseModel, frozen=True, extra="forbid"):
@@ -88,7 +90,7 @@ class SubDeltaCodec(_DeltaCodec):
     id = "sub-delta/1"
 
     def _view(self, buf: memoryview | bytes | bytearray, meta: TensorMeta) -> Array:
-        if meta.itemsize > 8:
+        if meta.itemsize > _MAX_ITEMSIZE:
             raise UnsupportedDtypeError(f"{self.id}: no unsigned integer of {meta.itemsize} bytes for {meta.dtype}")
         return np.frombuffer(buf, dtype=f"<u{meta.itemsize}")
 

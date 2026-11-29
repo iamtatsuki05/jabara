@@ -16,6 +16,8 @@ from jabara import _durable
 from jabara.errors import ArchiveFormatError
 from jabara.types import TensorMeta, TensorRecord
 
+# The header length that starts the file: a little-endian uint64.
+_LENGTH_BYTES = 8
 _DTYPES = {
     "BOOL": "bool",
     "U8": "uint8",
@@ -55,10 +57,10 @@ def read_safetensors(path: str | os.PathLike[str]) -> tuple[bytes, list[TensorRe
 
     with Path(path).open("rb") as f:
         size = os.fstat(f.fileno()).st_size
-        if size < 8:
+        if size < _LENGTH_BYTES:
             raise bad("shorter than the 8-byte header length")
-        (n,) = struct.unpack("<Q", f.read(8))
-        if 8 + n > size:
+        (n,) = struct.unpack("<Q", f.read(_LENGTH_BYTES))
+        if _LENGTH_BYTES + n > size:
             raise bad("header length exceeds the file size")
         header = f.read(n)
         mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)

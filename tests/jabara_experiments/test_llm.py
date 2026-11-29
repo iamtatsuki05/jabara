@@ -937,7 +937,7 @@ def test_a_library_in_ld_so_preload_is_refused_before_any_process_starts(
     records = write_records(tmp_path / "records", two_roles())
     with pytest.raises(RuntimeError, match=r"ld\.so\.preload lists /usr/lib/x86_64-linux-gnu/libjemalloc\.so\.2"):
         compare_isolated(records, None, ["zstd/1"], threads=2, repeats=1)
-    with pytest.raises(RuntimeError, match="ld.so.preload"):
+    with pytest.raises(RuntimeError, match=r"ld\.so\.preload"):
         isolation.isolation()
     assert spawned.calls == []
 

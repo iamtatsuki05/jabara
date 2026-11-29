@@ -127,16 +127,16 @@ def attach(
     if trainer.is_fsdp_enabled or trainer.is_fsdp_xla_enabled:
         raise ValueError("jabara.hf does not support FSDP: it saves and loads sharded checkpoints itself")
     detach(trainer)
-    save_checkpoint = trainer._save_checkpoint
-    load_from_checkpoint = trainer._load_from_checkpoint
-    load_optimizer_and_scheduler = trainer._load_optimizer_and_scheduler
-    load_best_model = trainer._load_best_model
+    save_checkpoint = trainer._save_checkpoint  # noqa: SLF001 - the hooks this adapter wraps (module docstring)
+    load_from_checkpoint = trainer._load_from_checkpoint  # noqa: SLF001 - the hooks this adapter wraps (module docstring)
+    load_optimizer_and_scheduler = trainer._load_optimizer_and_scheduler  # noqa: SLF001 - the hooks this adapter wraps (module docstring)
+    load_best_model = trainer._load_best_model  # noqa: SLF001 - the hooks this adapter wraps (module docstring)
 
     def _save_checkpoint(model: torch.nn.Module, trial: object) -> None:
         save_checkpoint(model, trial)
-        run_dir = trainer._get_output_dir(trial=trial)
-        # Joined as Trainer._save_checkpoint joins it, so the directory is spelled as Trainer spelled it.
-        directory = os.path.join(run_dir, f"{PREFIX_CHECKPOINT_DIR}-{trainer.state.global_step}")  # noqa: PTH118
+        run_dir = trainer._get_output_dir(trial=trial)  # noqa: SLF001 - where Trainer._save_checkpoint saves
+        # Joined as Trainer._save_checkpoint joins it, so the path is spelled as the Trainer spelled it.
+        directory = os.path.join(run_dir, f"{PREFIX_CHECKPOINT_DIR}-{trainer.state.global_step}")  # noqa: PTH118 - see above
         with _keep_mtime(directory):
             compress_dir(directory, threads=threads, assign=assign, allow_lossy=allow_lossy)
 

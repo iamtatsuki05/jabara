@@ -38,6 +38,8 @@ ROLE_PHRASES_JA = {
 }
 # Significant digits of a Fraction turned into a Decimal before it is rounded: far more than any format keeps.
 PRECISION = 80
+# Scientific notation is base 10: a mantissa that rounds up to it carries into the exponent.
+_BASE = 10
 
 Optimizer = Literal["adamw", "muon"]
 Format = Literal["text", "count", "decimal1", "integer", "sci2", "loss", "yesno"]
@@ -158,7 +160,7 @@ def _sci2(x: Fraction | float) -> str:
     with localcontext() as ctx:
         ctx.prec = PRECISION  # scaleb rounds to the context's precision; this keeps it exact
         mantissa = d.scaleb(-exponent).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
-    if abs(mantissa) >= 10:  # 9.96e-5 rounds to 10.0e-5, which is 1.0e-4
+    if abs(mantissa) >= _BASE:  # 9.96e-5 rounds to 10.0e-5, which is 1.0e-4
         mantissa, exponent = Decimal("1.0") * (1 if mantissa > 0 else -1), exponent + 1
     return f"${mantissa}{{\\times}}10^{{{exponent}}}$"
 

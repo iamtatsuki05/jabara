@@ -212,7 +212,7 @@ def test_each_run_name_matches_what_its_resume_read(
     plan = resume._resume_plan
 
     def swapped(arms: list[str]) -> list[tuple[str, str]]:
-        named = {name: arm for name, arm in plan(arms)}
+        named = dict(plan(arms))
         named["original_b"], named["jabara"] = named["jabara"], named["original_b"]
         return list(named.items())
 

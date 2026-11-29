@@ -64,7 +64,7 @@ def test_truncated_file_is_rejected(tmp_path: Path) -> None:
     src = tmp_path / "in.safetensors"
     make(src)
     src.write_bytes(src.read_bytes()[:-1])
-    with pytest.raises(ArchiveFormatError, match="in.safetensors"):
+    with pytest.raises(ArchiveFormatError, match=r"in\.safetensors"):
         read_safetensors(src)
 
 
@@ -104,14 +104,14 @@ def f32(shape: object, offsets: object) -> dict[str, object]:
 def test_invalid_file_is_rejected(tmp_path: Path, header: dict[str, object] | bytes, data: bytes) -> None:
     p = tmp_path / "bad.safetensors"
     write_raw(p, header if isinstance(header, bytes) else json.dumps(header).encode(), data)
-    with pytest.raises(ArchiveFormatError, match="bad.safetensors"):
+    with pytest.raises(ArchiveFormatError, match=r"bad\.safetensors"):
         read_safetensors(p)
 
 
 def test_header_length_past_the_end_is_rejected(tmp_path: Path) -> None:
     p = tmp_path / "bad.safetensors"
     write_raw(p, b"{}", length=2**64 - 1)
-    with pytest.raises(ArchiveFormatError, match="bad.safetensors"):
+    with pytest.raises(ArchiveFormatError, match=r"bad\.safetensors"):
         read_safetensors(p)
 
 

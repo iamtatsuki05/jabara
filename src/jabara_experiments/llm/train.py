@@ -129,6 +129,10 @@ def _batch(tokens: torch.Tensor, cfg: TrainConfig, step: int) -> torch.Tensor:
     return torch.stack([tokens[s : s + cfg.seq_len] for s in starts])
 
 
+# Muon updates the hidden weight matrices; AdamW the rest (embeddings, norms, biases).
+_MATRIX = 2
+
+
 def build_optimizers(model: torch.nn.Module, cfg: TrainConfig) -> dict[str, torch.optim.Optimizer]:
     import torch
 
@@ -137,8 +141,8 @@ def build_optimizers(model: torch.nn.Module, cfg: TrainConfig) -> dict[str, torc
         return {"adamw": torch.optim.AdamW(params, lr=cfg.lr, weight_decay=cfg.weight_decay)}
     lm = cast("PreTrainedModel", model)  # _init_model builds a transformers model
     embeddings = {id(lm.get_input_embeddings().weight), id(lm.get_output_embeddings().weight)}
-    hidden = [p for p in params if p.ndim == 2 and id(p) not in embeddings]
-    rest = [p for p in params if p.ndim != 2 or id(p) in embeddings]
+    hidden = [p for p in params if p.ndim == _MATRIX and id(p) not in embeddings]
+    rest = [p for p in params if p.ndim != _MATRIX or id(p) in embeddings]
     return {
         "muon": torch.optim.Muon(hidden, lr=cfg.lr, weight_decay=cfg.weight_decay, adjust_lr_fn="match_rms_adamw"),
         "adamw": torch.optim.AdamW(rest, lr=cfg.lr, weight_decay=cfg.weight_decay),

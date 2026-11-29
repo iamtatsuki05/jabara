@@ -231,7 +231,7 @@ def _jobs(records: list[TensorRecord], assigner: Assigner, base: Mapping[str, Te
         other = base.get(meta.name) if base is not None else None
         matches = other is not None and is_reference(other.meta, meta)
         choice = assigner.choose(meta)
-        _, codec = _resolve(meta, choice, matches)
+        _, codec = _resolve(meta, choice, has_base=matches)
         ref = as_memoryview(other.data) if codec.needs_ref and other is not None else None
         fell_back = get_codec(choice.codec_id, choice.params).needs_ref and not codec.needs_ref
         jobs.append(_Job(record, codec, data, _chunk_lengths(len(data), CHUNK_SIZE, meta.itemsize), ref, fell_back))
@@ -327,7 +327,7 @@ def _load_threads(pool: ThreadPoolExecutor | None) -> None:
     # The barrier holds each task on its own pool thread until every pool thread and the caller has one. It needs
     # every pool thread to exist: `compare` calls this first on its new, empty pool, where each submission starts a
     # thread, and a ThreadPoolExecutor never stops one.
-    start = threading.Barrier(pool._max_workers + 1)
+    start = threading.Barrier(pool._max_workers + 1)  # noqa: SLF001 - ThreadPoolExecutor gives its size only as _max_workers
 
     def spin(_: int) -> None:
         start.wait()
@@ -337,7 +337,7 @@ def _load_threads(pool: ThreadPoolExecutor | None) -> None:
     try:
         # Submitting is inside the `try`: a submission can raise (a refused thread, an interrupt) after earlier
         # tasks already wait on the barrier, and the pool's shutdown would then wait for them forever.
-        spinning.extend(pool.submit(spin, i) for i in range(pool._max_workers))
+        spinning.extend(pool.submit(spin, i) for i in range(pool._max_workers))  # noqa: SLF001 - ThreadPoolExecutor gives its size only as _max_workers
         start.wait()
     except BaseException:
         start.abort()  # frees every task that waits on the barrier now, and fails every one that reaches it later

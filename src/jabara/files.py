@@ -111,7 +111,7 @@ def _restore_safetensors(archive: Archive, out: Path, threads: int | None) -> No
     if not isinstance(header, str):
         raise ArchiveFormatError(f"{archive.path}: safetensors source has no header text")
     try:
-        with closing(archive._read_many(archive.names(), threads=threads)) as decoded:
+        with closing(archive._read_many(archive.names(), threads=threads)) as decoded:  # noqa: SLF001 - package-internal: Archive keeps its batched read out of the public API
             write_safetensors(out, header.encode("utf-8"), (b"".join(parts) for _, parts in decoded))
     except (ValueError, TypeError, KeyError, IndexError, AttributeError) as e:
         raise ArchiveFormatError(f"{archive.path}: stored safetensors header does not fit its tensors ({e})") from e
@@ -230,7 +230,8 @@ def export_weights(archive_path: str | os.PathLike[str], out: str | os.PathLike[
     out = Path(out)
     with Archive.open(archive_path) as archive:
         if _kind(archive) == "safetensors":
-            return _restore_safetensors(archive, out, None)
+            _restore_safetensors(archive, out, None)
+            return
         names = [n for n in archive.names() if archive.meta(n).role == "weight"]
         if not names:
             raise ArchiveFormatError(f"{archive_path}: no tensors with role 'weight'")
@@ -247,13 +248,13 @@ def export_weights(archive_path: str | os.PathLike[str], out: str | os.PathLike[
             }
             offset += meta.nbytes
         blob = json.dumps(header, separators=(",", ":")).encode("utf-8")
-        with closing(archive._read_many(names, threads=None)) as decoded:
+        with closing(archive._read_many(names, threads=None)) as decoded:  # noqa: SLF001 - package-internal: Archive keeps its batched read out of the public API
             write_safetensors(out, blob + b" " * (-len(blob) % 8), (b"".join(parts) for _, parts in decoded))
 
 
 def _file_records(p: Path, threads: int | None) -> list[TensorRecord]:
     if p.suffix == SUFFIX:
-        with Archive.open(p) as archive, closing(archive._read_many(archive.names(), threads=threads)) as decoded:
+        with Archive.open(p) as archive, closing(archive._read_many(archive.names(), threads=threads)) as decoded:  # noqa: SLF001 - package-internal: Archive keeps its batched read out of the public API
             return [TensorRecord(archive.meta(n), b"".join(parts)) for n, parts in decoded]
     if p.suffix == ".safetensors":
         return read_safetensors(p)[1]
@@ -279,7 +280,7 @@ def load_records(path: str | os.PathLike[str], *, threads: int | None = None) ->
     seen: set[str] = set()
     for f in sorted(p.iterdir()):
         name = f.name.removesuffix(SUFFIX)
-        if f.is_file() and (f.suffix == SUFFIX or f.suffix == ".safetensors" or f.name == "optimizer.pt"):
+        if f.is_file() and (f.suffix in (SUFFIX, ".safetensors") or f.name == "optimizer.pt"):
             if name in seen:
                 raise ValueError(f"{p}: holds both {name} and {name}{SUFFIX}; remove one")
             seen.add(name)

@@ -470,7 +470,7 @@ def test_deepspeed_and_fsdp_are_refused_before_anything_changes(tmp_path: Path, 
     # Trainer.__init__ sets these from the accelerator's plugins; neither engine runs on a CPU test machine.
     trainer = make_trainer(tmp_path, jabara=False)
     setattr(trainer, flag, True)
-    with pytest.raises(ValueError, match="DeepSpeed|FSDP"):
+    with pytest.raises(ValueError, match=r"DeepSpeed|FSDP"):
         attach(trainer)
     assert "_jabara" not in trainer.__dict__
     assert "_save_checkpoint" not in trainer.__dict__

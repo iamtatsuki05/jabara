@@ -153,7 +153,7 @@ def load_state(
             raise ArchiveFormatError(f"{path}: not an archive written by save_state")
         metas = [archive.meta(name) for name in archive.names()]
         tensors = {}
-        with closing(archive._read_many([m.name for m in metas if m.nbytes], threads=threads)) as decoded:
+        with closing(archive._read_many([m.name for m in metas if m.nbytes], threads=threads)) as decoded:  # noqa: SLF001 - package-internal: Archive keeps its batched read out of the public API
             for meta in metas:
                 dtype = getattr(torch, meta.dtype)
                 if meta.nbytes:

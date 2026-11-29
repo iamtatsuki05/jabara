@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from pydantic import ValidationError
 
 from jabara.assign import CodecChoice, DefaultAssigner, RoleAssigner, UniformAssigner
 from jabara.types import TensorMeta
@@ -39,5 +40,5 @@ def test_role_assigner_picks_per_role_and_defaults_the_rest() -> None:
 
 
 def test_choice_rejects_unknown_fields() -> None:
-    with pytest.raises(ValueError):
-        CodecChoice(codec_id="raw/1", level=3)  # type: ignore[call-arg]
+    with pytest.raises(ValidationError):
+        CodecChoice(codec_id="raw/1", level=3)  # type: ignore[call-arg]  # the unknown field under test

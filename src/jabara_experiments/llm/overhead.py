@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Literal, ParamSpec, TypeVar
 from pydantic import Field, PositiveInt, field_validator, model_validator
 
 from jabara.files import load_records
+from jabara.hf import attach, detach
 from jabara_experiments.common.config import Frozen
 from jabara_experiments.common.environment import RunEnvironment
 from jabara_experiments.common.results import RunResult
@@ -328,8 +329,6 @@ def measure_saves(cfg: OverheadConfig, run: HFRun, root: Path, device: str) -> l
     `root / "checkpoints" / arm`."""
     import torch
 
-    from jabara.hf import attach, detach
-
     trainer = run.trainer
     model = trainer.model
     assert model is not None
@@ -342,7 +341,7 @@ def measure_saves(cfg: OverheadConfig, run: HFRun, root: Path, device: str) -> l
             detach(trainer)
         os.sync()
         start = time.perf_counter()
-        trainer._save_checkpoint(model, None)
+        trainer._save_checkpoint(model, None)  # noqa: SLF001 - the save that jabara.hf.attach wraps, as the Trainer calls it
         if device == "cuda":
             torch.cuda.synchronize()
         blocking = time.perf_counter() - start
@@ -366,7 +365,6 @@ def _load(
 ) -> tuple[float | None, float, float, str]:
     """One resume from the arm's checkpoint: the resident fraction before it, the seconds of the two loaders, and the
     SHA-256 of the state it loaded."""
-    from jabara.hf import attach
     from jabara_experiments.llm.frameworks import HFRun, free_memory
 
     checkpoint = root / "checkpoints" / arm

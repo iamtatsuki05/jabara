@@ -44,7 +44,7 @@ def _flag(action: argparse.Action) -> str:
 
 def _synopsis(name: str, parser: argparse.ArgumentParser) -> str:
     words = [f"jabara {name}"]
-    for action in parser._actions:
+    for action in parser._actions:  # noqa: SLF001 - argparse lists a parser's arguments only in _actions
         if action.help == argparse.SUPPRESS or "-h" in action.option_strings:
             continue
         words.append(f"{action.metavar}" if not action.option_strings else f"[{_flag(action)}]")
@@ -59,7 +59,7 @@ def cli_markdown() -> str:
         out += [f"### `jabara {name}`\n", f"```text\n{_synopsis(name, parser)}\n```\n"]
         out.append(inspect.cleandoc(parser.description or "") + "\n")
         out += ["| Argument | Description |", "| --- | --- |"]
-        for action in parser._actions:
+        for action in parser._actions:  # noqa: SLF001 - argparse lists a parser's arguments only in _actions
             if action.help == argparse.SUPPRESS:
                 continue
             arg = f"`{action.metavar}`" if not action.option_strings else f"`{_flag(action)}`"

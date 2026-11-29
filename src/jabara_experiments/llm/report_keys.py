@@ -320,7 +320,7 @@ def _mean(run: Run, field: str, samples: list[float]) -> Value:
     )
 
 
-def _save(run: Run, arm: Literal["plain", "jabara"], durable: bool) -> Value:
+def _save(run: Run, arm: Literal["plain", "jabara"], *, durable: bool) -> Value:
     field = "save_durable_seconds" if durable else "save_blocking_seconds"
     return _mean(run, f"{field}.{arm}", getattr(run.measured, field)[arm].samples)
 

@@ -144,7 +144,7 @@ def test_a_fence_inside_a_nested_f_string_fails(tmp_path: Path) -> None:
 
 # The fetch layer, with the HTTP layer replaced: no network.
 sys.path.insert(0, str(INTEGRATIONS))
-import check_upstream as cu
+import check_upstream as cu  # noqa: E402 - importable once INTEGRATIONS is on sys.path
 
 
 def http_error(code: int, headers: dict[str, str] | None = None, body: bytes = b"") -> urllib.error.HTTPError:

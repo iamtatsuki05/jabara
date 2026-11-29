@@ -168,8 +168,12 @@ def _thread_count(threads: int | None) -> int:
     return min(8, os.cpu_count() or 1) if threads is None else threads
 
 
+# A pool pays off from two items up: one item runs on the calling thread.
+_POOLED = 2
+
+
 def _map(fn: Callable[[T], R], items: Sequence[T], pool: ThreadPoolExecutor | None) -> list[R]:
-    if pool is None or len(items) < 2:
+    if pool is None or len(items) < _POOLED:
         return [fn(item) for item in items]
     return list(pool.map(fn, items))
 
@@ -190,7 +194,7 @@ def _threaded_copy(codec: Codec, threads: int) -> Codec | None:
 
 def _threads_inside(codec: Codec, pool: ThreadPoolExecutor | None) -> tuple[Codec, ThreadPoolExecutor | None]:
     """A codec with threads of its own gets the pool's thread budget and codes the chunks one after another."""
-    threaded = _threaded_copy(codec, pool._max_workers) if pool is not None else None
+    threaded = _threaded_copy(codec, pool._max_workers) if pool is not None else None  # noqa: SLF001 - ThreadPoolExecutor gives its size only as _max_workers
     return (codec, pool) if threaded is None else (threaded, None)
 
 
@@ -482,7 +486,7 @@ def _encode_tasks(
     threaded = workers.threaded(codec)
     if threaded is not None:
         if lengths:
-            run = partial(_encode_threaded, codec, threaded, meta, data, lengths, ref_all, workers.pool, seal)
+            run = partial(_encode_threaded, codec, threaded, meta, data, lengths, ref_all, workers.pool, seal=seal)
             yield _Task(key, run, alone=True)
         return
     for i, span in enumerate(_spans(lengths)):
@@ -506,6 +510,7 @@ def _encode_threaded(
     lengths: Sequence[int],
     ref_all: memoryview | None,
     pool: ThreadPoolExecutor | None,
+    *,
     seal: bool,
 ) -> list[Any]:
     """`encode_chunks` and, with `seal`, `seal_chunks` of one tensor, given the copy `threaded` of `codec`."""
@@ -561,7 +566,7 @@ def _has_reference(base: Archive | None, meta: TensorMeta) -> bool:
     return base is not None and meta.name in base.index_by_name and is_reference(base.meta(meta.name), meta)
 
 
-def _resolve(meta: TensorMeta, choice: CodecChoice, has_base: bool) -> tuple[CodecChoice, Codec]:
+def _resolve(meta: TensorMeta, choice: CodecChoice, *, has_base: bool) -> tuple[CodecChoice, Codec]:
     """The codec for `meta`; `has_base` says whether the base holds a tensor with the same name, dtype, and shape."""
     codec = get_codec(choice.codec_id, choice.params)
     if codec.needs_ref and not has_base:
@@ -620,12 +625,12 @@ def write_archive(
     if base is not None and base.index.base is not None:
         raise BaseMismatchError(f"{base.path}: a delta archive cannot be used as a base")
     # Compared by inode, not by name, so neither a symlink nor another spelling of the path gets past it.
-    if base is not None and Path(final).exists() and os.path.samestat(Path(final).stat(), os.fstat(base._f.fileno())):
+    if base is not None and Path(final).exists() and os.path.samestat(Path(final).stat(), os.fstat(base._f.fileno())):  # noqa: SLF001 - Archive and write_archive share this module
         raise ValueError(f"{final}: is the base archive {base.path}; the new archive would replace the base it needs")
     entries: list[TensorEntry] = []
     with _Workers(n_threads) as workers, _durable.writing(final) as tmp, tmp.open("wb") as f:
         f.write(MAGIC)
-        tasks = _write_tasks(tensors, assign, base, chunk_size, allow_lossy, workers)
+        tasks = _write_tasks(tensors, assign, base, chunk_size, workers, allow_lossy=allow_lossy)
         # Payloads arrive in tensor and chunk order, whichever chunk finished first, so the layout is fixed.
         uses_delta = False
         for state, results in workers.ordered(tasks):
@@ -634,7 +639,7 @@ def write_archive(
                 uses_delta |= state.codec.needs_ref
             else:
                 state.write(f, results)
-        index = _index(entries, skeleton, source, base, uses_delta)
+        index = _index(entries, skeleton, source, base, uses_delta=uses_delta)
         blob = index.model_dump_json().encode("utf-8")
         f.write(blob + struct.pack("<QI", len(blob), zlib.crc32(blob)) + MAGIC_END)
     return ArchiveInfo(
@@ -646,7 +651,7 @@ def write_archive(
 
 
 def _index(
-    entries: list[TensorEntry], skeleton: JsonValue, source: JsonValue, base: Archive | None, uses_delta: bool
+    entries: list[TensorEntry], skeleton: JsonValue, source: JsonValue, base: Archive | None, *, uses_delta: bool
 ) -> ArchiveIndex:
     return ArchiveIndex(
         format=FORMAT,
@@ -708,8 +713,9 @@ def _write_tasks(
     assign: Assigner,
     base: Archive | None,
     chunk_size: int,
-    allow_lossy: bool,
     workers: _Workers,
+    *,
+    allow_lossy: bool,
 ) -> Iterator[_Task[_Writing, Any]]:
     """For each tensor, taken from `tensors` only when the window has room: the checks that refuse it, then the tasks
     that encode and seal its chunks, then a task that marks its end.
@@ -723,7 +729,7 @@ def _write_tasks(
         data = as_memoryview(record.data)
         if len(data) != meta.nbytes:
             raise ValueError(f"tensor {meta.name!r}: got {len(data)} bytes, expected {meta.nbytes}")
-        choice, codec = _resolve(meta, assign.choose(meta), _has_reference(base, meta))
+        choice, codec = _resolve(meta, assign.choose(meta), has_base=_has_reference(base, meta))
         if not codec.lossless and not allow_lossy:
             raise LossyNotAllowedError(f"tensor {meta.name!r}: codec {choice.codec_id} is lossy")
         ref_all: memoryview | None = None
@@ -732,7 +738,7 @@ def _write_tasks(
             state = _Writing(meta, choice, codec, base.chunk_lengths(meta.name))  # the base's chunk boundaries
             # The base is decoded on these threads once the window is empty, so its chunks fit in the window too.
             yield _Task(state, None, alone=True)
-            ref_all = memoryview(base._read_with(meta.name, workers))
+            ref_all = memoryview(base._read_with(meta.name, workers))  # noqa: SLF001 - Archive and its readers share this module
         else:
             state = _Writing(meta, choice, codec, _chunk_lengths(len(data), chunk_size, meta.itemsize))
         lengths = state.lengths
@@ -773,7 +779,7 @@ class Archive:
             index, crc = cls._parse(p, f)
             wanted = index.base
             if wanted is not None and base is not None and base.index_crc != wanted.index_crc:
-                raise BaseMismatchError(
+                raise BaseMismatchError(  # noqa: TRY301 - the handler only closes the file and re-raises
                     f"{p}: written against base {wanted.name!r} (index crc {wanted.index_crc}), "
                     f"got {base.path!r} (index crc {base.index_crc})"
                 )
@@ -885,7 +891,7 @@ class Archive:
     def _read_with(self, name: str, workers: _Workers) -> bytes:
         # A tensor read by itself (a `read`, or a base behind its barrier) has nothing to share the pool with, so one
         # chunk is decoded on the calling thread: handing it to a pool thread would only add the cost of the handoff.
-        alone = len(self._entry(name).chunks) < 2
+        alone = len(self._entry(name).chunks) < _POOLED
         ((_, parts),) = self._decoded([name], workers, alone=alone)
         return b"".join(parts)
 
@@ -917,7 +923,7 @@ class Archive:
                     raise BaseMismatchError(f"{self.path}: base has no tensor {name!r} with the same dtype and shape")
                 # The base is decoded on these threads once the window is empty, so its chunks fit in the window too.
                 yield _Task(key, None, alone=True)
-                ref_all = memoryview(self._base._read_with(name, workers))
+                ref_all = memoryview(self._base._read_with(name, workers))  # noqa: SLF001 - Archive and its readers share this module
             chunks = ((self._read_at(c.offset, c.length), c.raw_length, c.crc32) for c in entry.chunks)
             where = f"{self.path}: tensor {name!r}"
             yield from _decode_tasks(key, codec, meta, chunks, ref_all, workers, where, alone=alone)
