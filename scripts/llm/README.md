@@ -187,17 +187,26 @@ order in even rounds and reversed in odd rounds, as `compare` orders its own rou
 speed spreads over the candidates. Each process reads the tensors into memory of its own and runs `compare` with
 one candidate and `repeats=1`. The processes' allocator keeps its default settings, because a user's save and load
 run with them: the processes get none of the variables glibc's allocator (`MALLOC_*`, `GLIBC_TUNABLES`) or the macOS
-allocator (`Malloc*`) reads. The stage refuses to run under a preloaded library (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`,
-or a library listed in `/etc/ld.so.preload`), which can replace the allocator. `compare.json` records this in
+allocator (`Malloc*`) reads, nor a preload variable (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`), whose library could replace
+the allocator. The stage refuses to run when `/etc/ld.so.preload` lists a library, which the loader would preload into
+every process. `compare.json` records this in
 `isolation`: `candidates_per_process` (1), `allocator` as every process reported it (`glibc` with the version
 `platform.libc_ver()` gives on Linux, `macOS` with the macOS version for the macOS system allocator, `unknown` on any
-other system), and `removed_variables`, the allocator variables that were set where the stage ran. Sizes, `bit_exact`, `max_abs_err`, `decode_error`, and `fallback_tensors` are the same as with one
+other system), and `removed_variables`, the allocator and preload variables that were set where the stage ran. Sizes, `bit_exact`, `max_abs_err`, `decode_error`, and `fallback_tensors` are the same as with one
 call for all candidates; the merge refuses processes that disagree on them. The cost is one process start, one read
 of the tensors, one untimed encode, and one untimed round per timed pass. A process reads the checkpoint (and, in a
 delta section, the base) into memory of its own with plain reads, not a memory map, so its timed passes read resident
 memory and take no page fault of the input. While a process runs, the stage holds no tensor: it frees the checkpoint
 once the file is written and reads the file back for the archive checks, the bfloat16 cast, and the parameter
 errors.
+
+A process gets only these variables of the stage's environment: `PATH` (`jabara.bench` runs `sysctl` to name the CPU
+on macOS), `TMPDIR`, `PYTHONPATH` and `LD_LIBRARY_PATH` (so it imports the same code and shared libraries), and the
+thread settings `OMP_*`, `KMP_*`, `MKL_*`, `OPENBLAS_*`, `VECLIB_MAXIMUM_THREADS`, and `NUMEXPR_*`, plus
+`PYTHONUTF8=1`. No token, allocator or preload variable, or other variable reaches it, and the result records no variable's value. A process that
+runs longer than 600 s plus 2 s per MB of the tensors it reads is killed, and the stage stops with an error that names
+the candidate, the round, and the limit. On `SIGINT` or `SIGTERM` the stage kills the running process and removes the
+temporary directory with the records files before it exits.
 
 Apart from the sections, each checkpoint also gets:
 
@@ -550,7 +559,7 @@ The table below is generated from the spec; a test fails when they differ.
 | `setup-cpu` | `numbers.tex` | global, comparison machine | text | `text` | CPU model and logical CPU count of the machine that ran the comparisons (RunEnvironment.cpu_model and cpu_count of every compare.json, and BenchEnvironment.cpu_model and cpu_count of every section). The report refuses when they differ or the model is unknown. Amended: os.cpu_count() counts logical CPUs, so the value says logical CPUs, not cores. |
 | `setup-spin-ms` | `numbers-extra.tex` | global | ms | `integer` | Added: how long the threads that code each timed pass of every jabara bench comparison were kept busy, untimed, right before it (BenchReport.environment.spin_seconds of every section, * 1000). The report refuses when they differ. |
 | `setup-candidates-per-process` | `numbers-extra.tex` | global | candidates | `count` | Added: candidates per process of every jabara bench comparison (CompareResult.isolation.candidates_per_process): each timed pass of a section ran in a fresh process of its own with one candidate, in rounds that reverse the candidate order every other round. The report refuses when they differ. |
-| `setup-allocator` | `numbers-extra.tex` | global | text | `text` | Added: the memory allocator of the comparison processes, as every process reported it (CompareResult.isolation.allocator): glibc malloc with the glibc version on Linux, the macOS system allocator with the macOS version, said to run with its default settings because the processes get no MALLOC_*, GLIBC_TUNABLES or Malloc* variable; any of these that was set where the stage ran is named as removed (isolation.removed_variables). On another system it names no allocator and claims no setting. The compare stage refuses to run under a preloaded library (LD_PRELOAD, DYLD_INSERT_LIBRARIES, ld.so.preload, the loader's system-wide preload list). numbers-ja.tex holds the same in Japanese. The report refuses when they differ. |
+| `setup-allocator` | `numbers-extra.tex` | global | text | `text` | Added: the memory allocator of the comparison processes, as every process reported it (CompareResult.isolation.allocator): glibc malloc with the glibc version on Linux, the macOS system allocator with the macOS version, said to run with its default settings because the processes get no MALLOC_*, GLIBC_TUNABLES or Malloc* variable and no LD_PRELOAD or DYLD_INSERT_LIBRARIES; any of these that was set where the stage ran is named as removed (isolation.removed_variables). On another system it names no allocator and claims no setting. The compare stage refuses to run when ld.so.preload, the loader's system-wide preload list lists a library. numbers-ja.tex holds the same in Japanese. The report refuses when they differ. |
 | `setup-commit` | `numbers-extra.tex` | global | text | `text` | Git commit of the code that produced every result the report reads (RunEnvironment.git_commit of every stage that every run lists, each from a clean tree: train.json, compare.json, resume.json and overhead.json, and a run that lists train and compare only contributes those two). The report refuses when they disagree or the repository lacks the commit. |
 | `overhead-cpu` | `numbers-extra.tex` | global, overhead machine | text | `text` | CPU model and logical CPU count of the machine that ran the save and load measurement (RunEnvironment.cpu_model and cpu_count of every overhead.json). The report refuses when the overhead results differ or the model is unknown. It need not equal setup-cpu: the overhead stage runs on the machine of the training device. |
 | `overhead-device` | `numbers-extra.tex` | global, overhead machine | text | `text` | Device the overhead stage trained and restored on, with the GPU name for cuda (RunEnvironment.device and device_name of every overhead.json). The report refuses when the overhead results differ. |

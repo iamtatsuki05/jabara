@@ -183,10 +183,11 @@ uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/
 各プロセスはテンソルを自分のメモリに読み込み、候補を一つ、`repeats=1` として `compare` を実行する。
 ユーザーの保存と読み込みは既定の設定で動くので、プロセスのアロケータは既定の設定のままにする。
 プロセスには、glibc のアロケータが読む変数（`MALLOC_*`、`GLIBC_TUNABLES`）も macOS のアロケータが読む変数（`Malloc*`）も渡さない。
-アロケータを置き換えうるライブラリのプリロード（`LD_PRELOAD`、`DYLD_INSERT_LIBRARIES`、`/etc/ld.so.preload` に書かれたライブラリ）があれば、このステージは実行を拒否する。
+アロケータを置き換えうるライブラリを指すプリロードの変数（`LD_PRELOAD`、`DYLD_INSERT_LIBRARIES`）も渡さない。
+`/etc/ld.so.preload` にライブラリが書かれていれば、ローダがすべてのプロセスに読み込むので、このステージは実行を拒否する。
 `compare.json` は、これを `isolation` に記録する。`candidates_per_process`（1）、各プロセスが報告した `allocator`
 （Linux では `glibc` と `platform.libc_ver()` の返すバージョン、macOS ではシステムのアロケータを指す `macOS` と macOS のバージョン、ほかのシステムでは `unknown`）、
-ステージを実行した環境で設定されていたアロケータの変数 `removed_variables` である。
+ステージを実行した環境で設定されていたアロケータとプリロードの変数 `removed_variables` である。
 サイズ、`bit_exact`、`max_abs_err`、`decode_error`、`fallback_tensors` は、すべての候補を一回の呼び出しで測ったときと同じである。
 まとめる処理は、これらが一致しないプロセスを拒否する。
 計測するパス一回ごとに、プロセスの起動、テンソルの読み込み、計測しない符号化一回、計測しないラウンド一回の時間がかかる。
@@ -194,6 +195,13 @@ uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/
 そのため計測するパスはメモリ上の入力を読み、入力のページフォールトを含まない。
 プロセスの実行中、ステージ自身はテンソルを持たない。ファイルを書いたらチェックポイントを解放し、
 アーカイブの確認、bfloat16 へのキャスト、パラメータの誤差のためにファイルを読み戻す。
+
+プロセスには、ステージの環境のうち次の変数だけを渡す。`PATH`（macOS では `jabara.bench` が CPU の名前を得るために `sysctl` を実行する）、
+`TMPDIR`、`PYTHONPATH` と `LD_LIBRARY_PATH`（同じコードと共有ライブラリを読み込むため）、スレッドの設定
+`OMP_*`、`KMP_*`、`MKL_*`、`OPENBLAS_*`、`VECLIB_MAXIMUM_THREADS`、`NUMEXPR_*` と、`PYTHONUTF8=1` である。
+トークン、アロケータやプリロードの変数など、ほかの変数は渡さず、結果にはどの変数の値も記録しない。
+600 秒に、読み込むテンソル 1 MB あたり 2 秒を足した時間を超えて動いたプロセスは強制終了し、ステージは候補、ラウンド、制限時間を示すエラーで止まる。
+`SIGINT` または `SIGTERM` を受けると、ステージは実行中のプロセスを終了させ、記録ファイルを置いた一時ディレクトリを消してから終わる。
 
 セクションとは別に、各チェックポイントは次のものも持つ。
 
@@ -522,7 +530,7 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/pape
 | `setup-cpu` | `numbers.tex` | global, comparison machine | text | `text` | CPU model and logical CPU count of the machine that ran the comparisons (RunEnvironment.cpu_model and cpu_count of every compare.json, and BenchEnvironment.cpu_model and cpu_count of every section). The report refuses when they differ or the model is unknown. Amended: os.cpu_count() counts logical CPUs, so the value says logical CPUs, not cores. |
 | `setup-spin-ms` | `numbers-extra.tex` | global | ms | `integer` | Added: how long the threads that code each timed pass of every jabara bench comparison were kept busy, untimed, right before it (BenchReport.environment.spin_seconds of every section, * 1000). The report refuses when they differ. |
 | `setup-candidates-per-process` | `numbers-extra.tex` | global | candidates | `count` | Added: candidates per process of every jabara bench comparison (CompareResult.isolation.candidates_per_process): each timed pass of a section ran in a fresh process of its own with one candidate, in rounds that reverse the candidate order every other round. The report refuses when they differ. |
-| `setup-allocator` | `numbers-extra.tex` | global | text | `text` | Added: the memory allocator of the comparison processes, as every process reported it (CompareResult.isolation.allocator): glibc malloc with the glibc version on Linux, the macOS system allocator with the macOS version, said to run with its default settings because the processes get no MALLOC_*, GLIBC_TUNABLES or Malloc* variable; any of these that was set where the stage ran is named as removed (isolation.removed_variables). On another system it names no allocator and claims no setting. The compare stage refuses to run under a preloaded library (LD_PRELOAD, DYLD_INSERT_LIBRARIES, ld.so.preload, the loader's system-wide preload list). numbers-ja.tex holds the same in Japanese. The report refuses when they differ. |
+| `setup-allocator` | `numbers-extra.tex` | global | text | `text` | Added: the memory allocator of the comparison processes, as every process reported it (CompareResult.isolation.allocator): glibc malloc with the glibc version on Linux, the macOS system allocator with the macOS version, said to run with its default settings because the processes get no MALLOC_*, GLIBC_TUNABLES or Malloc* variable and no LD_PRELOAD or DYLD_INSERT_LIBRARIES; any of these that was set where the stage ran is named as removed (isolation.removed_variables). On another system it names no allocator and claims no setting. The compare stage refuses to run when ld.so.preload, the loader's system-wide preload list lists a library. numbers-ja.tex holds the same in Japanese. The report refuses when they differ. |
 | `setup-commit` | `numbers-extra.tex` | global | text | `text` | Git commit of the code that produced every result the report reads (RunEnvironment.git_commit of every stage that every run lists, each from a clean tree: train.json, compare.json, resume.json and overhead.json, and a run that lists train and compare only contributes those two). The report refuses when they disagree or the repository lacks the commit. |
 | `overhead-cpu` | `numbers-extra.tex` | global, overhead machine | text | `text` | CPU model and logical CPU count of the machine that ran the save and load measurement (RunEnvironment.cpu_model and cpu_count of every overhead.json). The report refuses when the overhead results differ or the model is unknown. It need not equal setup-cpu: the overhead stage runs on the machine of the training device. |
 | `overhead-device` | `numbers-extra.tex` | global, overhead machine | text | `text` | Device the overhead stage trained and restored on, with the GPU name for cuda (RunEnvironment.device and device_name of every overhead.json). The report refuses when the overhead results differ. |

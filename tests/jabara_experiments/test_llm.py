@@ -7,6 +7,7 @@ import json
 import math
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -617,11 +618,7 @@ class Spawned:
         real = subprocess.run
 
         def run(*args: object, **kwargs: object) -> object:
-            if args and args[0] == [
-                sys.executable,
-                "-m",
-                compare.__name__,
-            ]:  # subprocess.run is shared by every caller
+            if args and args[0] == compare.CHILD:  # subprocess.run is shared by every caller
                 self.calls.append((json.loads(str(kwargs["input"]))["candidate"], dict(kwargs["env"])))  # type: ignore[call-overload]
             return real(*args, **kwargs)  # type: ignore[call-overload]
 
@@ -670,7 +667,7 @@ def doctor(monkeypatch: pytest.MonkeyPatch, change: Callable[[int, Any], None]) 
 
     def run(*args: Any, **kwargs: Any) -> Any:
         done = real(*args, **kwargs)
-        if args and args[0] == [sys.executable, "-m", compare.__name__] and done.returncode == 0:
+        if args and args[0] == compare.CHILD and done.returncode == 0:
             data = json.loads(done.stdout)
             change(next(count), data)
             done.stdout = json.dumps(data)
@@ -881,16 +878,30 @@ def test_the_allocator_variables_the_processes_ran_without_are_recorded(monkeypa
 
 
 @pytest.mark.parametrize("variable", ["LD_PRELOAD", "DYLD_INSERT_LIBRARIES"])
-def test_a_preloaded_library_is_refused_before_any_process_starts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str
+def test_a_preload_variable_stays_out_of_the_processes_and_is_recorded(
+    builtin_codecs: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str
 ) -> None:
-    """A preloaded allocator would replace the one the result names, so the stage refuses to measure under it."""
+    """A preloaded allocator would replace the one the result names: the processes run without the variable, and the
+    result names it as removed."""
     monkeypatch.setenv(variable, "/usr/lib/x86_64-linux-gnu/libjemalloc.so.2")
     spawned = Spawned(monkeypatch)
+    compare_isolated(write_records(tmp_path / "records", two_roles()), None, ["zstd/1"], threads=2, repeats=1)
+    assert [variable in env for _, env in spawned.calls] == [False]
+    assert variable in compare.isolation().removed_variables
+
+
+def test_a_library_in_ld_so_preload_is_refused_before_any_process_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The loader preloads what /etc/ld.so.preload lists into every process, whatever its environment."""
+    listing = tmp_path / "ld.so.preload"
+    listing.write_text("/usr/lib/x86_64-linux-gnu/libjemalloc.so.2\n")
+    monkeypatch.setattr(compare, "LD_SO_PRELOAD", listing)
+    spawned = Spawned(monkeypatch)
     records = write_records(tmp_path / "records", two_roles())
-    with pytest.raises(RuntimeError, match=rf"{variable}=/usr/lib/x86_64-linux-gnu/libjemalloc\.so\.2"):
+    with pytest.raises(RuntimeError, match=r"ld\.so\.preload lists /usr/lib/x86_64-linux-gnu/libjemalloc\.so\.2"):
         compare_isolated(records, None, ["zstd/1"], threads=2, repeats=1)
-    with pytest.raises(RuntimeError, match=variable):
+    with pytest.raises(RuntimeError, match="ld.so.preload"):
         compare.isolation()
     assert spawned.calls == []
 
@@ -925,3 +936,90 @@ def test_this_process_holds_no_tensor_while_a_process_measures(
     ckpt = compare.compare_checkpoint(trained, 2, cfg)
     assert [s.name for s in ckpt.sections] == ["lossless", "quant8", "delta_prev", "delta_first"]
     assert arrays and held and set(held) == {0}
+
+
+HANG = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(600)"
+
+
+def gone(pid: int) -> bool:
+    """Whether no process `pid` runs, after up to ten seconds for the system to reap it."""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def test_a_process_gets_only_the_variables_it_needs(
+    builtin_codecs: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No token or other variable of the stage reaches a process: only what Python, the thread pools, and the library
+    need, and PYTHONUTF8."""
+    monkeypatch.setenv("GITHUB_TOKEN", "secret")
+    monkeypatch.setenv("OMP_NUM_THREADS", "3")
+    monkeypatch.setenv("LANG", "C")
+    spawned = Spawned(monkeypatch)
+    compare_isolated(write_records(tmp_path / "records", two_roles()), None, ["zstd/1"], threads=2, repeats=1)
+    ((_, env),) = spawned.calls
+    assert env["OMP_NUM_THREADS"] == "3" and env["PATH"] == os.environ["PATH"] and env["PYTHONUTF8"] == "1"
+    allowed = {"PATH", "TMPDIR", "PYTHONPATH", "LD_LIBRARY_PATH", "PYTHONUTF8"}
+    assert {k for k in env if not k.startswith(compare.THREAD_VARIABLES)} <= allowed
+
+
+def test_a_process_that_does_not_finish_in_time_is_killed_and_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid_file = tmp_path / "pid"
+    monkeypatch.setattr(compare, "CHILD", [sys.executable, "-c", HANG, str(pid_file)])
+    monkeypatch.setattr(compare, "TIMEOUT_START_SECONDS", 2.0)
+    monkeypatch.setattr(compare, "TIMEOUT_SECONDS_PER_BYTE", 0.0)
+    records = write_records(tmp_path / "records", two_roles())
+    with pytest.raises(RuntimeError, match=r"zstd/1, round 0 \(process 1 of 1\): no report after 2 s, the limit for "):
+        compare_isolated(records, None, ["zstd/1"], threads=2, repeats=1)
+    assert gone(int(pid_file.read_text()))
+
+
+def test_the_timeout_grows_with_the_tensors_a_process_reads() -> None:
+    assert compare.child_timeout(0) == compare.TIMEOUT_START_SECONDS
+    assert compare.child_timeout(5_900_000_000) > 2 * 3600
+
+
+PARENT = """
+import sys
+from pathlib import Path
+from jabara_experiments.llm import compare
+compare.CHILD = [sys.executable, "-c", sys.argv[3], sys.argv[2]]
+compare.run_compare(compare.CompareConfig.model_validate_json(Path(sys.argv[1]).read_text()))
+"""
+
+
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT])
+def test_a_signal_to_the_stage_ends_its_process_and_removes_its_files(
+    trained: TrainResult, zstd_cli: str, tmp_path: Path, signum: int
+) -> None:
+    out_dir, pid_file = tmp_path / "out", tmp_path / "pid"
+    cfg_file = tmp_path / "compare.json"
+    cfg_file.write_text(compare_config(trained, out_dir, zstd_cli).model_dump_json())
+    parent = subprocess.Popen(
+        [sys.executable, "-c", PARENT, str(cfg_file), str(pid_file), HANG], cwd=REPO, stderr=subprocess.PIPE, text=True
+    )
+    child = None
+    try:
+        deadline = time.monotonic() + 120
+        while not (pid_file.exists() and pid_file.read_text()) and time.monotonic() < deadline:
+            assert parent.poll() is None, parent.communicate()[1]
+            time.sleep(0.1)
+        child = int(pid_file.read_text())
+        assert list(out_dir.glob(".archives-*")), "the records file exists while the process runs"
+        parent.send_signal(signum)
+        parent.wait(timeout=60)
+        assert gone(child), "the isolated process outlived the stage"
+        assert not list(out_dir.glob(".archives-*")), "the records file outlived the stage"
+        assert parent.returncode != 0
+    finally:
+        parent.kill()
+        if child is not None and not gone(child):
+            os.kill(child, signal.SIGKILL)

@@ -24,12 +24,14 @@ import math
 import os
 import platform
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
-from contextlib import ExitStack
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from importlib import metadata
 from pathlib import Path
 from typing import Literal, NoReturn
@@ -271,9 +273,10 @@ class Isolation(Frozen):
     time in `repeats` rounds; a round runs every candidate once, in the section's order in even rounds and reversed in
     odd rounds, as `jabara.bench.compare` orders its timed rounds, so a drift in the machine's speed spreads over the
     candidates. `allocator` is the allocator every process reported. It runs with its default settings: the processes
-    get no variable that glibc's or the macOS allocator reads (`MALLOC_*`, `GLIBC_TUNABLES`, `Malloc*`), and
-    `removed_variables` names those that were set where the stage ran. The stage refuses to run under a preloaded
-    library (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `/etc/ld.so.preload`), which can replace the allocator."""
+    get no variable that glibc's or the macOS allocator reads (`MALLOC_*`, `GLIBC_TUNABLES`, `Malloc*`) and no preload
+    variable (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`), whose library could replace the allocator; `removed_variables`
+    names those that were set where the stage ran. The stage refuses to run when `/etc/ld.so.preload` lists a library,
+    which the loader would preload into every process."""
 
     candidates_per_process: Literal[1]
     allocator: Allocator
@@ -561,25 +564,34 @@ def allocator() -> Allocator:
     return Allocator(libc="unknown", version="")
 
 
-def _refuse_preloads() -> None:
-    preloads = [f"{k}={os.environ[k]}" for k in PRELOAD_VARIABLES if os.environ.get(k)]
+def _refuse_ld_so_preload() -> None:
     if LD_SO_PRELOAD.is_file() and (listed := LD_SO_PRELOAD.read_text().split()):
-        preloads.append(f"{LD_SO_PRELOAD} lists {' '.join(listed)}")
-    if preloads:
         raise RuntimeError(
-            f"{'; '.join(preloads)}: a preloaded library can replace the memory allocator the isolated processes are "
-            "timed with, and the result would name the C library's allocator; remove the preload and run again"
+            f"{LD_SO_PRELOAD} lists {' '.join(listed)}: the loader preloads it into every isolated process, where it "
+            "can replace the memory allocator they are timed with, and the result would name the C library's "
+            "allocator; remove it and run again"
         )
 
 
-def _allocator_defaults() -> dict[str, str]:
-    _refuse_preloads()
-    return {k: v for k, v in os.environ.items() if not k.startswith(ALLOCATOR_VARIABLES)}
+# What an isolated process gets of this process's environment, nothing else (no token, no allocator or preload
+# variable): PATH
+# (`jabara.bench` runs `sysctl` to name the CPU on macOS), TMPDIR (Python's temporary directory), PYTHONPATH and
+# LD_LIBRARY_PATH (where this interpreter finds its modules and shared libraries, so the process runs the same code),
+# and the variables that size and place the thread pools of OpenMP, MKL, OpenBLAS, Accelerate, and numexpr. It also
+# gets PYTHONUTF8=1, so what it prints is UTF-8 whatever the locale.
+CHILD_VARIABLES = ("PATH", "TMPDIR", "PYTHONPATH", "LD_LIBRARY_PATH")
+THREAD_VARIABLES = ("OMP_", "KMP_", "MKL_", "OPENBLAS_", "VECLIB_MAXIMUM_THREADS", "NUMEXPR_")
+
+
+def child_environment() -> dict[str, str]:
+    _refuse_ld_so_preload()
+    passed = {k: v for k, v in os.environ.items() if k in CHILD_VARIABLES or k.startswith(THREAD_VARIABLES)}
+    return {**passed, "PYTHONUTF8": "1"}
 
 
 def isolation() -> Isolation:
-    _refuse_preloads()
-    removed = sorted(k for k in os.environ if k.startswith(ALLOCATOR_VARIABLES))
+    _refuse_ld_so_preload()
+    removed = sorted(k for k in os.environ if k.startswith(ALLOCATOR_VARIABLES) or k in PRELOAD_VARIABLES)
     return Isolation(candidates_per_process=1, allocator=allocator(), removed_variables=removed)
 
 
@@ -648,16 +660,39 @@ def check_measured(measured: _Measured, job: _Measurement, roles: dict[str, int]
                 raise RuntimeError(f"{where}: rows[{row.role}].{field} has {len(samples)} entries, expected 1")
 
 
+CHILD = [sys.executable, "-m", __name__]
+# A process reads its tensors once and codes them about five times. Ten minutes for its start, plus two seconds per MB
+# (0.5 MB/s, far below any codec), is long enough on a loaded machine; a process that takes longer has hung.
+TIMEOUT_START_SECONDS = 600.0
+TIMEOUT_SECONDS_PER_BYTE = 2e-6
+
+
+def child_timeout(nbytes: int) -> float:
+    """How long a process that reads `nbytes` of tensors may run."""
+    return TIMEOUT_START_SECONDS + nbytes * TIMEOUT_SECONDS_PER_BYTE
+
+
 def _run_child(job: _Measurement, where: str) -> str:
-    """What the isolated process that measures `job` prints."""
-    done = subprocess.run(
-        [sys.executable, "-m", __name__],
-        input=job.model_dump_json(),
-        capture_output=True,
-        text=True,
-        env=_allocator_defaults(),
-        check=False,
-    )
+    """What the isolated process that measures `job` prints. It is killed when it runs longer than `child_timeout`
+    allows, and when this process stops on an exception, `SIGINT` and `SIGTERM` included (`run_compare`)."""
+    nbytes = sum(p.stat().st_size for p in (job.records, job.base) if p is not None)
+    timeout = child_timeout(nbytes)
+    try:
+        done = subprocess.run(
+            CHILD,
+            input=job.model_dump_json(),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=child_environment(),
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError(
+            f"{where}: no report after {timeout:.0f} s, the limit for {nbytes} bytes of tensors "
+            f"({TIMEOUT_START_SECONDS:.0f} s + {TIMEOUT_SECONDS_PER_BYTE} s per byte); the process was killed"
+        ) from e
     if done.returncode:
         raise RuntimeError(f"{where}: the isolated process exited with {done.returncode}:\n{done.stderr}")
     return done.stdout
@@ -837,6 +872,23 @@ def _which(command: str) -> Path:
     return Path(found).resolve()
 
 
+@contextmanager
+def _signals_raise() -> Iterator[None]:
+    """`SIGINT` raises `KeyboardInterrupt` and `SIGTERM` raises `SystemExit(143)` in this process, so that a signal
+    unwinds like any error: `subprocess.run` kills the running isolated process and the temporary directories with
+    the records files are removed. Without this, `SIGTERM` would end this process alone."""
+
+    def stop(signum: int, frame: object) -> None:
+        raise KeyboardInterrupt if signum == signal.SIGINT else SystemExit(128 + signum)
+
+    previous = {s: signal.signal(s, stop) for s in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        yield
+    finally:
+        for s, handler in previous.items():
+            signal.signal(s, handler)
+
+
 def run_compare(cfg: CompareConfig) -> CompareResult:
     """Compare every checkpoint of `cfg.train_result` and write `compare.json` in `cfg.out_dir`. Skipped when that file
     records the same run key (config, environment identity, the SHA-256 of `train.json`, and the zstd tool) and its
@@ -855,7 +907,8 @@ def run_compare(cfg: CompareConfig) -> CompareResult:
         return done
     failed.unlink(missing_ok=True)
     isolated = isolation()
-    checkpoints = [compare_checkpoint(train, i, cfg) for i in range(len(train.checkpoints))]
+    with _signals_raise():
+        checkpoints = [compare_checkpoint(train, i, cfg) for i in range(len(train.checkpoints))]
     result = CompareResult(
         run_key=key,
         environment=environment,
