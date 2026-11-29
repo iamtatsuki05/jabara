@@ -922,9 +922,11 @@ def test_this_process_holds_no_tensor_while_a_process_measures(
     """The isolated processes read their own copy of the checkpoint and the base, so this process keeps neither in
     memory while one runs: every array it read from the checkpoint, the base, or the records file is freed by then."""
     arrays: list[weakref.ref[np.ndarray]] = []
+    called: list[str] = []
 
     def tracked(read: Callable[..., list[TensorRecord]]) -> Callable[..., list[TensorRecord]]:
         def run(*args: Any) -> list[TensorRecord]:
+            called.append(read.__name__)
             records = read(*args)
             arrays.extend(weakref.ref(r.data) for r in records if isinstance(r.data, np.ndarray))
             return records
@@ -945,6 +947,8 @@ def test_this_process_holds_no_tensor_while_a_process_measures(
     cfg = compare_config(trained, tmp_path, zstd_cli, repeats=1)
     ckpt = compare.compare_checkpoint(trained, 2, cfg)
     assert [s.name for s in ckpt.sections] == ["lossless", "quant8", "delta_prev", "delta_first"]
+    # Each patch must see calls: a patch on a name `compare_checkpoint` no longer reads would track nothing.
+    assert {"checkpoint_records", "read_records"} <= set(called)
     assert arrays and held and set(held) == {0}
 
 
