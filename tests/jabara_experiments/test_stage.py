@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
@@ -136,3 +137,10 @@ def test_on_cuda_the_determinism_switches_are_set_before_the_environment_is_reco
 
     run_stage(STAGE, cfg, out, "cuda", 3, [], compute)
     assert calls == ["switches", "environment cuda 3", "compute"]
+
+
+def test_a_failed_git_command_is_reported_even_when_its_message_is_not_utf8(monkeypatch: pytest.MonkeyPatch) -> None:
+    failed = subprocess.CompletedProcess(["git"], 128, stdout=b"", stderr=b"fatal: \xff not a repository")
+    monkeypatch.setattr(environment, "git", lambda *args: failed)
+    with pytest.raises(RuntimeError, match="fatal: \ufffd not a repository"):
+        environment._git("rev-parse", "HEAD")

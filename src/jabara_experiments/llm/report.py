@@ -47,7 +47,7 @@ from jabara_experiments.llm.report_format import (
     Machine,
     ReportSpec,
     Value,
-    _number,
+    as_number,
     format_value,
     two_significant_digits,
 )
@@ -64,7 +64,7 @@ from jabara_experiments.llm.report_runs import (
     ReportRefused,
     Run,
     VisionRun,
-    _by_model,
+    by_model,
     committed_file,
     load_runs,
     measured_commit,
@@ -213,7 +213,7 @@ def compute_keys(spec: ReportSpec, runs: list[Run], cfg: ReportConfig, vision: V
     several models, `-<model>` for each model's runs. The `vision-*` keys are computed from `vision` alone, and exist
     only when there is one."""
     ctx = Context(runs=runs, config=cfg, vision=vision)
-    models = _by_model(runs)
+    models = by_model(runs)
     primary = models[runs[0].model]
     several = len(models) > 1
     out = []
@@ -272,7 +272,7 @@ def compute_tables(spec: ReportSpec, runs: list[Run]) -> list[Table]:
                         row=row.candidate,
                         column=column.label,
                         value=format_value(value.exact, column.format),
-                        number=float(_number(value.exact)),
+                        number=float(as_number(value.exact)),
                         unit=column.unit,
                         format=column.format,
                         machine="comparison" if column.measure.endswith("_mb_per_s") else None,

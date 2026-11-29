@@ -344,7 +344,7 @@ def _run_list_problems(cfg: ReportConfig, runs: list[Run]) -> list[str]:
     if len(set(names)) != len(names):
         problems.append(f"report config: two runs share a train directory name: {names}")
     primary = runs[0].model
-    for model, of_model in _by_model(runs).items():
+    for model, of_model in by_model(runs).items():
         optimizers = sorted(r.optimizer for r in of_model)
         paths = [str(r.files["train"].path) for r in of_model]
         if model == primary and optimizers != ["adamw", "muon"]:
@@ -366,7 +366,7 @@ def _run_list_problems(cfg: ReportConfig, runs: list[Run]) -> list[str]:
                 if stage not in r.files
             ]
     slugs = {r.model_slug: r.model for r in runs}
-    if len(slugs) != len(_by_model(runs)):
+    if len(slugs) != len(by_model(runs)):
         problems.append(f"report config: two models share a name: {sorted(slugs)}")
     for r in (r for r in runs if r.overhead is not None):
         states = sorted({s.page_cache for s in r.measured.loads})
@@ -495,7 +495,8 @@ def committed_file(commit: str, path: str) -> bytes:
     return shown.stdout
 
 
-def _by_model(runs: Sequence[Run]) -> dict[str, list[Run]]:
+def by_model(runs: Sequence[Run]) -> dict[str, list[Run]]:
+    """The runs of each model, by model name, in the order `runs` lists them."""
     out: dict[str, list[Run]] = {}
     for r in runs:
         out.setdefault(r.model, []).append(r)

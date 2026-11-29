@@ -92,7 +92,7 @@ def _git(*args: str) -> str:
     done = git(*args)
     if done.returncode != 0:
         raise RuntimeError(
-            f"{REPO}: `git {' '.join(args)}` failed ({done.stderr.decode().strip()}). A stage records the git commit "
+            f"{REPO}: `git {' '.join(args)}` failed ({done.stderr.decode(errors='replace').strip()}). A stage records the git commit "
             "of the code it ran and refuses to run without one, so run it from a git checkout of the repository at "
             "one commit, not from a copy or an archive of the files"
         )

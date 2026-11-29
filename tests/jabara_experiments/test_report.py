@@ -33,7 +33,7 @@ from jabara_experiments.common.results import sha256_file
 from jabara_experiments.llm import compare as compare_stage
 from jabara_experiments.llm import report, report_format, report_keys, report_runs
 from jabara_experiments.llm.compare import CompareConfig, Section, run_compare
-from jabara_experiments.llm.overhead import OverheadConfig, run_overhead
+from jabara_experiments.llm.overhead import LoadSample, OverheadConfig, load_summary, run_overhead
 from jabara_experiments.llm.report import build, key_table_markdown, load_spec, outputs
 from jabara_experiments.llm.report_format import ColumnSpec, Diverged, Exact, Format, ReportSpec, RowSpec, format_value
 from jabara_experiments.llm.report_runs import ReportConfig, ReportRefused
@@ -826,9 +826,15 @@ def provenance(numbers: dict[str, Any]) -> dict[str, Any]:
 def test_the_provenance_of_the_smoke_report_is_the_recorded_one(smoke: Smoke) -> None:
     """`report_provenance.json` is `provenance` of the smoke report as recorded once: the formula and the fields of
     every key and cell and the files read, in order. The recomputation above checks the values, not these strings.
-    After a change that means to alter them, write `provenance` of the new numbers.json to the file."""
-    recorded = json.loads((Path(__file__).parent / "report_provenance.json").read_text(encoding="utf-8"))
+    After a change that means to alter them, rewrite the file from the new report and review its diff:
+
+        JABARA_RECORD_PROVENANCE=1 uv run pytest tests/jabara_experiments/test_report.py -k recorded_one
+    """
+    path = Path(__file__).parent / "report_provenance.json"
     found = provenance(json.loads(written(smoke.config.out_dir)["numbers.json"]))
+    if os.environ.get("JABARA_RECORD_PROVENANCE") == "1":
+        path.write_text(json.dumps(found, indent=1) + "\n", encoding="utf-8")
+    recorded = json.loads(path.read_text(encoding="utf-8"))
     assert [(name, list(part.items())) for name, part in found.items()] == [
         (name, list(part.items())) for name, part in recorded.items()
     ]
@@ -1205,6 +1211,57 @@ def test_runs_measured_with_other_thread_counts_are_refused(
     refused(
         config_for(smoke, copied, tmp_path), r"thread counts differ", rf"3 in {re.escape(str(path))} step 4 lossless"
     )
+
+
+COLD_KEYS = [
+    "load-seconds-plain-cold",
+    "load-seconds-jabara-cold",
+    "load-seconds-plain-cold-muon",
+    "load-seconds-jabara-cold-muon",
+]
+
+
+def with_cold_loads(data: dict[str, Any]) -> None:
+    """Give an overhead result one cold load sample per warm one, three times as slow, and the summary they make. The
+    smoke runs load from the warm page cache only: dropping a file's pages needs Linux and a local disk."""
+    warm = [s for s in data["loads"] if s["page_cache"] == "warm"]
+    start = len(data["loads"])
+    for i, s in enumerate(warm):
+        model, optimizer = 3 * s["model_seconds"], 3 * s["optimizer_seconds"]
+        data["loads"].append(
+            {
+                **s,
+                "order": start + i,
+                "page_cache": "cold",
+                "resident_fraction": 0.0,
+                "model_seconds": model,
+                "optimizer_seconds": optimizer,
+                "seconds": model + optimizer,
+            }
+        )
+    summary = load_summary([LoadSample.model_validate(s) for s in data["loads"]])
+    data["load_seconds"] = {
+        mode: {arm: s.model_dump(mode="json") for arm, s in arms.items()} for mode, arms in summary.items()
+    }
+
+
+def test_the_cold_page_cache_keys_are_the_means_of_the_cold_samples(
+    smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path
+) -> None:
+    """No smoke run computes the four cold keys, so the overhead results get cold samples here; the report emits the
+    keys to numbers-extra.tex, and each is the mean of its run's and arm's cold samples."""
+    for variant in VARIANTS:
+        edit(copied[variant]["overhead"] / "overhead.json", with_cold_loads)
+    files = produced(config_for(smoke, copied, tmp_path, page_cache=["warm", "cold"]))
+    extra = parse_numbers(files["generated/numbers-extra.tex"])
+    assert sorted(k for k in extra if "-cold" in k) == sorted(COLD_KEYS)
+    unrounded = {k["key"]: k["number"] for k in json.loads(files["numbers.json"])["keys"]}
+    for variant, suffix in zip(VARIANTS, ("", "-muon"), strict=True):
+        loads = _json(copied[variant]["overhead"] / "overhead.json")["loads"]
+        for arm in ("plain", "jabara"):
+            cold = [s["seconds"] for s in loads if s["arm"] == arm and s["page_cache"] == "cold"]
+            assert math.isclose(unrounded[f"load-seconds-{arm}-cold{suffix}"], statistics.fmean(cold), rel_tol=1e-9)
+    assert mismatches(files, smoke, copied) == []
 
 
 def test_other_conditions_and_run_lists_are_refused(
@@ -1627,6 +1684,19 @@ def test_the_vision_keys_come_from_the_vision_comparison_alone(smoke: Smoke) -> 
         assert not {f.split(": ")[0] for f in keys[twin]["fields"]} & sources, twin
     numbers = _vision_numbers(files)
     assert numbers["vision-num-checkpoints"] == str(len(vision["checkpoints"]))
+
+
+def test_each_vision_key_is_its_twin_computed_over_the_vision_run() -> None:
+    """Each vision key runs its language-model twin's function, the same object, over the vision run: a key mapped to
+    the wrong twin computes another quantity, which the recomputation misses wherever the two values happen to agree
+    (zstd/1 being the best codec makes ratio-whole-best equal ratio-whole-zstd)."""
+    assert report_keys.VISION_TWINS == VISION_TWINS
+    for key, twin in VISION_TWINS.items():
+        vision, language = report_keys.KEYS[key], report_keys.KEYS[twin]
+        assert (vision.reads, language.reads) == ("vision", "pooled"), key
+        assert vision.compute is language.compute, key
+        assert vision.japanese is language.japanese, key
+        assert vision.config == language.config, key
 
 
 def test_a_vision_run_changes_no_other_key(smoke: Smoke, tmp_path: Path) -> None:
