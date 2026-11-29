@@ -1,4 +1,6 @@
-// Check that the external links of the site's own pages (the repository and the design document) answer 200.
+// Check that the external links of the site's own pages (the repository and the design document) are not dead.
+// A link fails the check when the server says the page is gone (404 or 410). A server error, a rate limit, or a
+// timeout after the retries is reported as a warning: it says nothing about the link.
 // Offline, the check is skipped; in CI (CI=true) an unreachable network fails it, so the check cannot silently not run.
 // Usage: node scripts/check-external.mjs <dir>
 import { readFileSync } from 'node:fs'
@@ -44,7 +46,8 @@ for (const url of [...links].sort()) {
     }
   }
   console.log(`${status} ${url}`)
-  if (status !== 200) problems.push(`${url} answered ${status}`)
+  if (status === 404 || status === 410) problems.push(`${url} answered ${status}`)
+  else if (status !== 200) console.log(`::warning::${url} could not be verified: it answered ${status} after 4 tries`)
 }
 if (!links.size) problems.push('no external links found; the check looks at the wrong files')
 if (problems.length) {
