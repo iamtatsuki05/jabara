@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import argparse
 import hashlib
+import inspect
 import shutil
 import subprocess
 import sys
@@ -974,3 +976,56 @@ def test_commands_on_a_zipnn_archive_print_nothing_raw(
         assert done.returncode == 1 and done.stdout == ""
         assert done.stderr.startswith("jabara: ") and len(done.stderr.splitlines()) == 1
         assert "install the zipnn extra" in done.stderr
+
+
+# --- the typed-argument-parser layer: nothing it can read on its own is reachable ---
+
+
+def test_an_argument_starting_with_at_is_a_path_not_an_argument_file(ckpt: Path, capsys: Capture) -> None:
+    """argparse would expand `@file` into the arguments written in it if `fromfile_prefix_chars` were set."""
+    (ckpt.parent / "@flags").write_text("--bogus\n")
+    err = fails_in_one_line(capsys, "compress", "@flags")
+    assert "--bogus" not in err
+    ckpt.rename(ckpt.parent / "@ckpt")
+    run("compress", "@ckpt", "--keep")
+    assert (ckpt.parent / "@ckpt" / "model.safetensors.jbr").is_file()
+
+
+def test_the_arguments_come_from_the_list_not_from_sys_argv(capsys: Capture, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "argv", ["jabara", "compress", "--bogus"])
+    run("codecs")
+    assert "raw/1" in capsys.readouterr().out.split()
+    assert fails(capsys, code=2).startswith("usage: jabara ")
+
+
+@pytest.mark.parametrize("name", [*cli.COMMANDS, None])
+def test_help_keeps_its_text_when_the_source_is_unavailable(name: str | None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tap reads help comments with inspect.getsource and, when that fails, drops them without a word."""
+
+    def parser() -> Any:
+        return cli.Overview(prog="jabara") if name is None else cli.COMMANDS[name](prog=f"jabara {name}")
+
+    with_source = parser().format_help()
+
+    def no_source(_: object) -> str:
+        raise OSError("source code not available")
+
+    monkeypatch.setattr(inspect, "getsource", no_source)
+    assert parser().format_help() == with_source
+    assert "jabara" in with_source and len(with_source.splitlines()) > 3
+
+
+def test_every_argument_of_every_command_has_help_text_or_is_hidden() -> None:
+    for name, command in cli.COMMANDS.items():
+        for action in command(prog=f"jabara {name}")._actions:
+            assert action.help is not None, (name, action.dest)
+            assert action.help == argparse.SUPPRESS or not action.help.startswith("("), (name, action.dest)
+
+
+def test_the_library_imports_neither_the_command_line_nor_tap() -> None:
+    code = (
+        "import sys, jabara, jabara.assign, jabara.bench, jabara.codecs, jabara.container, jabara.files; "
+        "assert 'jabara.cli' not in sys.modules and 'tap' not in sys.modules, sorted(m for m in sys.modules if 'tap' in m)"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr

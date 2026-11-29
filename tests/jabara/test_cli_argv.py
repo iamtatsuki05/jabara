@@ -41,6 +41,8 @@ SEEDS = [
     ["compress", "ckpt", "--keep"],
     ["compress", "--keep=false", "run#2"],
     ["compress", "123", "--keep=true", "--threads", "2"],
+    ["compress", "@run", "--keep"],
+    ["ls", "arch", "--json=true"],
     ["compress", "./-1", "--keep"],
     ["compress", "ckpt/model.safetensors", "--base", BASE, "--keep"],
     ["decompress", "arch"],
@@ -59,7 +61,8 @@ POOL = [
     "--keep=true", "--keep=false", "--keep=0", "--keep=FALSE", "--json=false", "--json=1",
     "--threads=0", "--threads=2", "--repeats=1", "--candidates=raw/1", f"--base={BASE}",
     "-h", "--help", "-hx", "-hh", "--help=x", "-k", "-t", "-b", "--kepp", "--nokeep", "--kepp now", "--thr", "--bas",
-    "--", "-", "-1", "-1e3", "-1k", "./-1", "", "0", "1", "2", "123", "1e3", "1_0", "\u0662", "--threads=\u0662",
+    "@run", "@args", "@", "--keep=True", "--json=TRUE", "--repeats=", "--threads=+1", "--threads= 1", "--no-keep",
+    "--keep_", "--", "-", "-1", "-1e3", "-1k", "./-1", "", "0", "1", "2", "123", "1e3", "1_0", "\u0662", "--threads=\u0662",
     "True", "None", "a,b", "x=y", "run#2", "ckpt", "arch", BASE, "out.safetensors", "raw/1",
 ]  # fmt: skip
 
@@ -149,14 +152,16 @@ def mutate(rng: random.Random, argv: list[str]) -> list[str]:
 @pytest.fixture(scope="module")
 def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     root = tmp_path_factory.mktemp("template")
-    for d in ("ckpt", "arch", "delta", "run#2", "123", "-1"):
+    for d in ("ckpt", "arch", "delta", "run#2", "123", "-1", "@run"):
         (root / d).mkdir()
-    for d in ("ckpt", "run#2", "123", "-1"):
+    for d in ("ckpt", "run#2", "123", "-1", "@run"):
         write_safetensors_file(root / d / "model.safetensors")
     (root / "ckpt" / "config.json").write_text("{}")
     write_safetensors_file(root / "arch" / "model.safetensors")
     changed_copy(root / "arch" / "model.safetensors", root / "delta" / "model.safetensors")
     write_safetensors_file(root / "out.safetensors")
+    # Would be read as arguments if the parser expanded `@file`; as a path it is refused or compresses nothing.
+    (root / "@args").write_text("--keep\n--bogus\n")
     main(["compress", str(root / "arch")])
     main(["compress", str(root / "delta" / "model.safetensors"), "--base", str(root / BASE)])
     return root
@@ -191,6 +196,9 @@ def test_reading_matches_the_documented_examples() -> None:
         ["compress", "x", "--keep", "false"],
         ["compress", "x", "--"],
         ["compress", "x", "-k"],
+        ["compress", "x", "--keep_"],
+        ["compress", "x", "--no-keep"],
+        ["compress", "x", "--keep=True"],
         ["compress", "x", "-hx"],
         ["compress", "--kepp now"],
         [],
@@ -200,7 +208,7 @@ def test_reading_matches_the_documented_examples() -> None:
     assert reading(["compress", "--", "--kepp", "-h"]) == HELP
 
 
-@pytest.mark.parametrize("seed", range(8))
+@pytest.mark.parametrize("seed", range(12))
 def test_a_mutated_command_line_does_what_it_reads_as_or_nothing(
     template: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seed: int
 ) -> None:

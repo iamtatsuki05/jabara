@@ -16,7 +16,7 @@ Jabara is a unified library for compressing training checkpoints: model weights 
 
 - Extension points are abstract base classes (`abc.ABC`): `Codec`, `Assigner`, `StateSchema`. A user extends Jabara by subclassing one of them; nothing else changes.
 - Every value that crosses a boundary (archive index, codec parameters, codec choice, bench report, CLI output) is a pydantic v2 model with `frozen=True` and `extra="forbid"`. Reading a file means `Model.model_validate_json(...)`; a malformed file fails there, not deep in the code. `TensorRecord` stays a plain dataclass because it carries a buffer, not data to validate.
-- Prefer a library over hand-written code: `pydantic` for schemas and JSON, `zstandard` for entropy coding, `argparse` from the standard library for the CLI, `numpy` for byte plane and arithmetic transforms.
+- Prefer a library over hand-written code: `pydantic` for schemas and JSON, `zstandard` for entropy coding, `typed-argument-parser` (over `argparse`) for the CLI, `numpy` for byte plane and arithmetic transforms.
 
 ## Layers
 
@@ -26,7 +26,7 @@ torch      jabara.torch                         nested state <-> archive (import
 core       jabara.container, codecs, assign,    bytes + dtype names + shapes only; depends on
            skeleton, schemas, formats, bench    numpy and zstandard, never on torch
 files      jabara.files                         checkpoint files and directories <-> archives (imports torch lazily)
-cli        jabara.cli                           `argparse` front end over the layers above
+cli        jabara.cli                           `typed-argument-parser` front end over the layers above
 ```
 
 The core modules never import torch. (The optional `zipnn/1` codec is the one exception at run time: see its entry under the codecs.) The core depends on numpy, zstandard, and pydantic. It handles a tensor as raw little-endian bytes plus a `TensorMeta`. `bfloat16`, which numpy lacks, is carried as 2-byte items with the dtype name `"bfloat16"`.
@@ -382,14 +382,14 @@ def check_arguments(args: TrainingArguments, *, threads: int | None = None) -> N
 
 ## CLI (`jabara.cli`)
 
-Built with `argparse`; the command is `jabara`. `PATH` is a file or a checkpoint directory.
+Built with `typed-argument-parser`; the command is `jabara`. Each command is a `Tap` class whose typed attributes are its arguments and whose help text is written in code, not as source comments that an install without source would lose; `main` parses the arguments of the command named first with its class and runs it. Only `jabara.cli` imports the package. `PATH` is a file or a checkpoint directory.
 
 Parsing. The whole argument list is parsed and checked before any command runs, by one parser, so an argument list the command refuses or answers with help changes no file. `fire` is not used: it calls the command as soon as it has bound arguments and reports leftover arguments only afterwards, reads `--` as the start of its own flags, and fills a flag from a surplus positional argument.
 
 The rules apply in this order; the first that matches decides.
 
 1. `-h` or `--help`, exactly and anywhere (after `--` and after an error included), prints the help of the command named first (the overview if the first argument is not a command), exits 0, and runs nothing. Another spelling (`-hx`, `-hh`, `--help=x`) is a usage error. No other short flag exists.
-2. `--` is a usage error wherever it stands; argparse reads it differently across Python versions and positions.
+2. `--` is a usage error wherever it stands; `argparse` reads it differently across Python versions and positions.
 3. Every other argument that starts with `-` is a flag of the command, or a usage error. It is never a path or a value, on any Python version: a path that starts with `-` is written `./-1e3`, and `--base -1` is an error. So are an unknown flag, a misspelled one, a prefix of one (`--kee`, `--thr`), a flag of another command, and a token such as `"--kepp now"`.
 4. Every other argument is a string; nothing is read as a Python literal. `run#2`, `123`, `a,b`, `True`, and `x=y` are paths, and `--base 123` names the file `123`. An empty path (`""`, which an unset `"$CKPT"` gives) is a usage error. A surplus positional argument, or a missing one, is a usage error.
 5. `--keep` and `--json` are switches: `--keep`, `--keep=true`, and `--keep=false` are accepted, and any other value (`--keep=0`, `--keep=FALSE`) is a usage error. A switch takes no separate value, so `--keep false` is a surplus argument.
