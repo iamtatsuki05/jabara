@@ -30,15 +30,25 @@ import tarfile
 import tempfile
 import time
 from contextlib import ExitStack
+from importlib import metadata
 from pathlib import Path
-from typing import Literal
+from typing import Literal, NoReturn
 
 import numpy as np
-from pydantic import Field, PositiveInt, SerializerFunctionWrapHandler, TypeAdapter, model_serializer, model_validator
+from pydantic import (
+    Field,
+    PositiveInt,
+    SerializerFunctionWrapHandler,
+    TypeAdapter,
+    ValidationError,
+    model_serializer,
+    model_validator,
+)
 
+import jabara
 from jabara.assign import Assigner
-from jabara.bench import BenchReport, BenchRow, candidates_for, compare
-from jabara.container import Archive, write_archive
+from jabara.bench import OPTIONAL_PACKAGES, SPIN_SECONDS, WARMUP_PASSES, BenchReport, BenchRow, candidates_for, compare
+from jabara.container import CHUNK_SIZE, Archive, write_archive
 from jabara.errors import JabaraError
 from jabara.formats.safetensors import read_safetensors
 from jabara.schemas import MuonSchema, OptimizerSchema
@@ -472,12 +482,21 @@ METAS: TypeAdapter[list[TensorMeta]] = TypeAdapter(list[TensorMeta])
 
 
 class _Measurement(Frozen):
-    """What one isolated process measures: `candidate` alone on the tensors in `records`, against those in `base`."""
+    """What one isolated process measures: `candidate` alone on the tensors in `records`, against those in `base`, as
+    the timed pass of round `round`."""
 
     records: Path
     base: Path | None
     candidate: str
     threads: int
+    round: int
+
+
+class _Measured(Frozen):
+    """What an isolated process prints: the `_Measurement` it read and the report of its `compare` call."""
+
+    job: _Measurement
+    report: BenchReport
 
 
 def write_records(path: Path, records: list[TensorRecord]) -> Path:
@@ -502,12 +521,12 @@ def read_records(path: Path) -> list[TensorRecord]:
 
 
 def _measure_alone() -> None:
-    """The body of an isolated process: read a `_Measurement` on stdin, print the `BenchReport` on stdout."""
+    """The body of an isolated process: read a `_Measurement` on stdin, print a `_Measured` on stdout."""
     job = _Measurement.model_validate_json(sys.stdin.read())
     base = None if job.base is None else read_records(job.base)
     candidates = candidates_for([job.candidate])
     report = compare(read_records(job.records), candidates, base=base, threads=job.threads, repeats=1)
-    sys.stdout.write(report.model_dump_json())
+    sys.stdout.write(_Measured(job=job, report=report).model_dump_json())
 
 
 def _allocator_defaults() -> dict[str, str]:
@@ -519,50 +538,147 @@ def isolation() -> Isolation:
     return Isolation(candidates_per_process=1, libc=f"{lib} {version}" if lib else "unknown")
 
 
+def expected_environment(threads: int) -> dict[str, object]:
+    """The `BenchEnvironment` fields every process must report as this process computes them: the same code, the same
+    interpreter and packages, one timed pass after the warm-up, and the spin and chunks of this `jabara.bench`."""
+    return {
+        "jabara": jabara.__version__,
+        "python": platform.python_version(),
+        "platform": platform.platform(),
+        "machine": platform.machine(),
+        "cpu_count": os.cpu_count(),
+        "threads": threads,
+        "repeats": 1,
+        "warmup_passes": WARMUP_PASSES,
+        "spin_seconds": SPIN_SECONDS,
+        "chunk_size": CHUNK_SIZE,
+        "numpy": metadata.version("numpy"),
+        "zstandard": metadata.version("zstandard"),
+    }
+
+
+# The other fields: `cpu_model` must be the same in every process (the OS reports it, so this process does not compute
+# it); each process reads its own `load_average_1m`, and loads the optional packages its candidate needs, whose
+# versions must be the installed ones.
+SAME_IN_EVERY_PROCESS = {"cpu_model"}
+PER_PROCESS = {"load_average_1m", "optional_packages"}
+
+
+def check_measured(measured: _Measured, job: _Measurement, roles: dict[str, int], where: str) -> None:
+    """Refuse a process's report that is not what `job` asked for: another job, a candidate other than
+    `job.candidate`, roles other than those of `roles` in their order, raw bytes other than those `roles` maps them
+    to, more or fewer than one timed pass per row, or an environment field other than `expected_environment` or an
+    optional package of another version than the installed one. `where` names the process in the message."""
+
+    def refuse(field: str, got: object, expected: object) -> NoReturn:
+        raise RuntimeError(f"{where}: {field} is {got!r}, expected {expected!r}")
+
+    for field, expected in job.model_dump().items():
+        if getattr(measured.job, field) != getattr(job, field):
+            refuse(f"job.{field}", getattr(measured.job, field), expected)
+    env = measured.report.environment.model_dump()
+    for field, expected in expected_environment(job.threads).items():
+        if env[field] != expected:
+            refuse(f"environment.{field}", env[field], expected)
+    for package, got in env["optional_packages"].items():
+        expected = metadata.version(package) if package in OPTIONAL_PACKAGES else None
+        if got != expected:
+            refuse(f"environment.optional_packages.{package}", got, expected)
+    rows = measured.report.rows
+    if (candidates := list(dict.fromkeys(r.candidate for r in rows))) != [job.candidate]:
+        refuse("rows[*].candidate", candidates, [job.candidate])
+    if (got_roles := [r.role for r in rows]) != list(roles):
+        refuse("rows[*].role", got_roles, list(roles))
+    for row in rows:
+        if row.raw_bytes != roles[row.role]:
+            refuse(f"rows[{row.role}].raw_bytes", row.raw_bytes, roles[row.role])
+        for field in ("encode_seconds_all", "decode_seconds_all"):
+            samples = getattr(row, field)
+            if samples is not None and len(samples) != 1:
+                raise RuntimeError(f"{where}: rows[{row.role}].{field} has {len(samples)} entries, expected 1")
+
+
+def _run_child(job: _Measurement, where: str) -> str:
+    """What the isolated process that measures `job` prints."""
+    done = subprocess.run(
+        [sys.executable, "-m", __name__],
+        input=job.model_dump_json(),
+        capture_output=True,
+        text=True,
+        env=_allocator_defaults(),
+        check=False,
+    )
+    if done.returncode:
+        raise RuntimeError(f"{where}: the isolated process exited with {done.returncode}:\n{done.stderr}")
+    return done.stdout
+
+
 def compare_isolated(
     records: Path, base: Path | None, candidates: list[str], threads: int, repeats: int
 ) -> BenchReport:
     """`candidates` on the records in the file `records` (written by `write_records`), each timed pass in a fresh
-    process of its own, in the rounds `Isolation` describes, merged into one report."""
-    reports = []
-    for k in range(repeats):
-        for candidate in candidates[::-1] if k % 2 else candidates:
-            job = _Measurement(records=records, base=base, candidate=candidate, threads=threads)
-            done = subprocess.run(
-                [sys.executable, "-m", __name__],
-                input=job.model_dump_json(),
-                capture_output=True,
-                text=True,
-                env=_allocator_defaults(),
-                check=False,
-            )
-            if done.returncode:
-                raise RuntimeError(f"{candidate}: the isolated process exited with {done.returncode}:\n{done.stderr}")
-            reports.append(BenchReport.model_validate_json(done.stdout))
-    return merge(reports, candidates)
+    process of its own, in the rounds `Isolation` describes, merged into one report. Each process's report is checked
+    against what it was asked for (`check_measured`) before the merge."""
+    roles: dict[str, int] = {}
+    for meta in METAS.validate_json(records.with_suffix(".json").read_bytes()):
+        roles[meta.role] = roles.get(meta.role, 0) + meta.nbytes
+    jobs = [
+        _Measurement(records=records, base=base, candidate=candidate, threads=threads, round=k)
+        for k in range(repeats)
+        for candidate in (candidates[::-1] if k % 2 else candidates)
+    ]
+    children = []
+    for i, job in enumerate(jobs, 1):
+        where = f"{job.candidate}, round {job.round} (process {i} of {len(jobs)})"
+        out = _run_child(job, where)
+        try:
+            measured = _Measured.model_validate_json(out)
+        except ValidationError as e:
+            raise RuntimeError(f"{where}: the isolated process printed no valid report: {e}") from e
+        check_measured(measured, job, roles, where)
+        children.append(measured)
+    return merge(children, candidates, repeats)
 
 
-def merge(reports: list[BenchReport], candidates: list[str]) -> BenchReport:
-    """One report from the one-candidate, one-repeat `reports` of the processes, in run order, as `Section` says."""
-    first = reports[0].environment
-    varying = {"load_average_1m", "optional_packages"}
-    for r in reports:
-        if r.environment.repeats != 1 or r.environment.model_dump(exclude=varying) != first.model_dump(
-            exclude=varying
-        ):
-            raise RuntimeError(f"the isolated processes ran in different environments: {first} and {r.environment}")
-    runs: dict[tuple[str, str], list[BenchRow]] = {}
-    for r in reports:
-        for row in r.rows:
-            runs.setdefault((row.candidate, row.role), []).append(row)
-    roles = list(dict.fromkeys(row.role for row in reports[0].rows))
+def merge(children: list[_Measured], candidates: list[str], repeats: int) -> BenchReport:
+    """One report from the checked reports of the processes, in run order, as `Section` says. Refuses processes that
+    disagree on a field other than the timings and the per-process environment fields, and a row that does not hold
+    exactly one timed pass from each of the `repeats` rounds of its candidate."""
+    first = children[0].report.environment
+    for i, child in enumerate(children[1:], 2):
+        env = child.report.environment
+        for field in sorted(SAME_IN_EVERY_PROCESS):
+            if getattr(env, field) != getattr(first, field):
+                raise RuntimeError(
+                    f"{child.job.candidate}, round {child.job.round} (process {i} of {len(children)}): "
+                    f"environment.{field} is {getattr(env, field)!r}, expected {getattr(first, field)!r} as in "
+                    "process 1"
+                )
+    runs: dict[tuple[str, str], list[tuple[int, int, BenchRow]]] = {}
+    for i, child in enumerate(children, 1):
+        for row in child.report.rows:
+            runs.setdefault((row.candidate, row.role), []).append((i, child.job.round, row))
+    roles = [row.role for row in children[0].report.rows]
     rows = []
-    for key in ((c, role) for c in candidates for role in roles):
-        same = runs[key][0]
-        if any(row.model_dump(exclude=TIMINGS) != same.model_dump(exclude=TIMINGS) for row in runs[key]):
-            raise RuntimeError(f"{key}: the isolated processes disagree on more than the timings")
-        encode = [row.encode_seconds for row in runs[key]]
-        decode = None if same.decode_seconds is None else [row.decode_seconds for row in runs[key]]
+    for candidate, role in ((c, role) for c in candidates for role in roles):
+        samples = runs.pop((candidate, role), [])
+        rounds = sorted(k for _, k, _ in samples)
+        if rounds != list(range(repeats)):
+            raise RuntimeError(
+                f"{candidate} {role}: timed passes from rounds {rounds}, expected one from each of rounds 0 to "
+                f"{repeats - 1}"
+            )
+        i0, _, same = samples[0]
+        expected = same.model_dump(exclude=TIMINGS)
+        for i, k, row in samples[1:]:
+            got = row.model_dump(exclude=TIMINGS)
+            for field in (f for f in expected if got[f] != expected[f]):
+                raise RuntimeError(
+                    f"{candidate}, round {k} (process {i} of {len(children)}): rows[{role}].{field} is {got[field]!r}, "
+                    f"expected {expected[field]!r} as in process {i0}"
+                )
+        encode = [row.encode_seconds for _, _, row in samples]
+        decode = None if same.decode_seconds is None else [row.decode_seconds for _, _, row in samples]
         timings = {
             "encode_seconds": min(encode),
             "encode_seconds_all": encode,
@@ -570,10 +686,10 @@ def merge(reports: list[BenchReport], candidates: list[str]) -> BenchReport:
             "decode_seconds_all": decode,
         }
         rows.append(BenchRow.model_validate({**same.model_dump(), **timings}))
-    packages = {k: v for r in reports for k, v in r.environment.optional_packages.items()}
-    environment = first.model_copy(
-        update={"repeats": len(runs[rows[0].candidate, roles[0]]), "optional_packages": packages}
-    )
+    if runs:
+        raise RuntimeError(f"rows of no requested candidate and role: {sorted(runs)}")
+    packages = {k: v for child in children for k, v in child.report.environment.optional_packages.items()}
+    environment = first.model_copy(update={"repeats": repeats, "optional_packages": packages})
     return BenchReport.model_validate({"bench": 1, "environment": environment.model_dump(), "rows": rows})
 
 

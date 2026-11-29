@@ -1,18 +1,21 @@
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
 import torch
 
-from jabara.bench import BenchReport, candidates_for
+from jabara.bench import BenchEnvironment, BenchReport, candidates_for
 from jabara.bench import compare as bench_compare
 from jabara.files import load_records
 from jabara.types import TensorMeta, TensorRecord
@@ -648,13 +651,139 @@ def test_isolated_sections_equal_one_call_for_everything_but_the_timings(
     assert all(not any(k.startswith("MALLOC_") or k == "GLIBC_TUNABLES" for k in env) for _, env in spawned.calls)
 
 
-def test_merge_refuses_processes_that_disagree_on_more_than_timings(tmp_path: Path) -> None:
-    records = [TensorRecord(TensorMeta(name="w", dtype="float32", shape=(64,), role="weight"), np.ones(64, "<f4"))]
-    one = bench_compare(records, candidates_for(["zstd/1"]), threads=1)
-    assert merge([one, one], ["zstd/1"]).rows[0].encode_seconds_all == one.rows[0].encode_seconds_all * 2
-    other = one.model_copy(update={"rows": [one.rows[0].model_copy(update={"stored_bytes": 1})]})
-    with pytest.raises(RuntimeError, match="disagree on more than the timings"):
-        merge([one, other], ["zstd/1"])
-    threads = one.model_copy(update={"environment": one.environment.model_copy(update={"threads": 3})})
-    with pytest.raises(RuntimeError, match="different environments"):
-        merge([one, threads], ["zstd/1"])
+def two_roles() -> list[TensorRecord]:
+    """Two roles of two float32 tensors each: enough for every check of a process's report, quick to measure."""
+    data = np.random.default_rng(0).standard_normal(4096).astype("<f4")
+    return [
+        TensorRecord(TensorMeta(name=f"{role}/{i}", dtype="float32", shape=(1024,), role=role), data[k << 10 :][:1024])
+        for k, (role, i) in enumerate((r, i) for r in ("weight", "adam_m") for i in range(2))
+    ]
+
+
+def doctor(monkeypatch: pytest.MonkeyPatch, change: Callable[[int, Any], None]) -> None:
+    """Pass what the `i`-th isolated process prints, as JSON, through `change(i, data)` before the parent reads it."""
+    real, count = subprocess.run, itertools.count()
+
+    def run(*args: Any, **kwargs: Any) -> Any:
+        done = real(*args, **kwargs)
+        if args and args[0] == [sys.executable, "-m", compare.__name__] and done.returncode == 0:
+            data = json.loads(done.stdout)
+            change(next(count), data)
+            done.stdout = json.dumps(data)
+        return done
+
+    monkeypatch.setattr(compare.subprocess, "run", run)
+
+
+def _report(data: Any) -> Any:
+    return data.get("report", data)
+
+
+def _rows(data: Any) -> list[Any]:
+    rows: list[Any] = _report(data)["rows"]
+    return rows
+
+
+def _env(data: Any) -> Any:
+    return _report(data)["environment"]
+
+
+def _in(process: int, change: Callable[[Any], object]) -> Callable[[int, Any], None]:
+    def apply(i: int, data: Any) -> None:
+        if i == process:
+            change(data)
+
+    return apply
+
+
+def _two_passes(data: Any) -> None:
+    row = _rows(data)[0]
+    row["encode_seconds_all"] *= 2
+
+
+DOCTORED: dict[str, tuple[Callable[[int, Any], None], str]] = {
+    "another candidate measured": (
+        _in(0, lambda d: [r.update(candidate="zipnn/1") for r in _rows(d)]),
+        (
+            r"quant8-linear/1, round 0 \(process 1 of 4\): rows\[\*\]\.candidate is \['zipnn/1'\], expected "
+            r"\['quant8-linear/1'\]"
+        ),
+    ),
+    "a role dropped": (
+        _in(0, lambda d: _report(d).update(rows=_rows(d)[1:])),
+        r"process 1 of 4\): rows\[\*\]\.role is \['adam_m'\], expected \['weight', 'adam_m'\]",
+    ),
+    "a role added": (
+        _in(1, lambda d: _rows(d).append({**_rows(d)[0], "role": "probe_role"})),
+        r"quant8-log/1, round 0 \(process 2 of 4\): rows\[\*\]\.role is \['weight', 'adam_m', 'probe_role'\]",
+    ),
+    "another round": (_in(0, lambda d: d["job"].update(round=1)), r"process 1 of 4\): job\.round is 1, expected 0"),
+    "another candidate asked": (
+        _in(0, lambda d: d["job"].update(candidate="zipnn/1")),
+        r"job\.candidate is 'zipnn/1', expected 'quant8-linear/1'",
+    ),
+    "other threads": (_in(0, lambda d: _env(d).update(threads=3)), r"environment\.threads is 3, expected 2"),
+    "two timed passes": (_in(0, lambda d: _env(d).update(repeats=2)), r"environment\.repeats is 2, expected 1"),
+    "two samples": (
+        _in(0, _two_passes),
+        r"quant8-linear/1, round 0 \(process 1 of 4\): rows\[weight\]\.encode_seconds_all has 2 entries, expected 1",
+    ),
+    "another spin": (_in(0, lambda d: _env(d).update(spin_seconds=0.2)), r"environment\.spin_seconds is 0\.2"),
+    "another numpy": (_in(0, lambda d: _env(d).update(numpy="0.0")), r"environment\.numpy is '0\.0', expected '"),
+    "another torch": (
+        _in(1, lambda d: _env(d).update(optional_packages={"torch": "0.0"})),
+        r"quant8-log/1, round 0 \(process 2 of 4\): environment\.optional_packages\.torch is '0\.0', expected '",
+    ),
+    "other raw bytes": (
+        _in(0, lambda d: _rows(d)[1].update(raw_bytes=4)),
+        r"rows\[adam_m\]\.raw_bytes is 4, expected 8192",
+    ),
+    "another cpu": (
+        _in(1, lambda d: _env(d).update(cpu_model="other cpu")),
+        r"quant8-log/1, round 0 \(process 2 of 4\): environment\.cpu_model is 'other cpu', expected ",
+    ),
+    "other sizes": (
+        _in(3, lambda d: _rows(d)[0].update(stored_bytes=1)),
+        (
+            r"quant8-linear/1, round 1 \(process 4 of 4\): rows\[weight\]\.stored_bytes is 1, expected \d+ as in "
+            r"process 1"
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", DOCTORED)
+def test_the_parent_refuses_a_process_report_that_is_not_what_it_asked_for(
+    builtin_codecs: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Each process's report must hold the one candidate, the round, the roles and sizes, and the environment the
+    parent asked for; the message names the candidate, the process, and the field."""
+    change, message = DOCTORED[case]
+    records = write_records(tmp_path / "records", two_roles())
+    assert compare_isolated(records, None, list(QUANTIZERS), threads=2, repeats=2).environment.repeats == 2
+    doctor(monkeypatch, change)
+    with pytest.raises(RuntimeError, match=message):
+        compare_isolated(records, None, list(QUANTIZERS), threads=2, repeats=2)
+
+
+def test_every_environment_field_is_checked() -> None:
+    """A field added to BenchEnvironment must be checked against what the parent expects or between processes."""
+    checked = set(compare.expected_environment(2)) | compare.SAME_IN_EVERY_PROCESS | compare.PER_PROCESS
+    assert checked == set(BenchEnvironment.model_fields)
+
+
+def test_merge_takes_one_timed_pass_per_round_of_every_candidate() -> None:
+    records = two_roles()
+    report = bench_compare(records, candidates_for(["zstd/1"]), threads=1)
+
+    def measured(k: int, report: BenchReport = report) -> Any:
+        job = compare._Measurement(records=Path("r"), base=None, candidate="zstd/1", threads=1, round=k)
+        return compare._Measured(job=job, report=report)
+
+    merged = merge([measured(0), measured(1)], ["zstd/1"], repeats=2)
+    assert merged.environment.repeats == 2
+    assert all(r.encode_seconds_all == r.encode_seconds_all[:1] * 2 for r in merged.rows)
+    with pytest.raises(RuntimeError, match=r"zstd/1 weight: timed passes from rounds \[0, 0\], expected one from "):
+        merge([measured(0), measured(0)], ["zstd/1"], repeats=2)
+    with pytest.raises(RuntimeError, match=r"zstd/1 weight: timed passes from rounds \[0\], expected one from each"):
+        merge([measured(0)], ["zstd/1"], repeats=2)
