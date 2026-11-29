@@ -16,10 +16,11 @@ npm run e2e          # builds, then runs the demo test at / and again under /jab
 `.github/workflows/pages.yml` runs on every push to `main` and on manual dispatch. It first calls `ci.yml` (the
 test suite and the documentation build), so a failing `main` does not deploy, and `ci.yml` itself no longer runs on
 a push to `main`. The `build` job then builds the wheel and the site with `JABARA_BASE=/<repository>/`, assembles
-`_site/` (the web build at the root, the Sphinx html under `docs/`, and an empty `.nojekyll`), checks the links,
-serves `_site/` under the base path and fetches the documentation, and uploads `_site/` as the Pages artifact. Pull
-requests never deploy. The site is served at `https://iamtatsuki05.github.io/jabara/`, the documentation at
-`https://iamtatsuki05.github.io/jabara/docs/`.
+`_site/` (the web build at the root, the Sphinx html under `docs/` with the Japanese site in `docs/ja/`, and an
+empty `.nojekyll`), checks the links, serves `_site/` under the base path and fetches both documentation sites, and
+uploads `_site/` as the Pages artifact. Pull requests never deploy. The site is served at
+`https://iamtatsuki05.github.io/jabara/`, the documentation at `https://iamtatsuki05.github.io/jabara/docs/` and
+its Japanese version at `https://iamtatsuki05.github.io/jabara/docs/ja/`.
 
 `JABARA_BASE` is read by `vite.config.js`. Unset, it is `./` and every page is relative, which is how local
 development and the default tests run. With it set, Vite rewrites the asset URLs of every page to
@@ -34,8 +35,7 @@ The Pages source is GitHub Actions. Apply it once, before the first run of the w
 gh api -X POST repos/iamtatsuki05/jabara/pages -f build_type=workflow
 ```
 
-The site is public even when the repository is private. Pages for a private repository needs a paid GitHub plan
-(GitHub Pro on a personal account); on GitHub Free the request fails.
+The site is public even when the repository is private, and Pages for a private repository needs a paid GitHub plan.
 
 ## Preview the base-path build
 
@@ -46,5 +46,8 @@ node scripts/serve-subpath.mjs dist-base /jabara/ 4173   # open http://127.0.0.1
 npm run e2e:base     # builds, checks links, and runs the demo test against that server
 
 # With the documentation built (uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html):
-npm run assemble:site && npm run check:site   # adds docs/ and .nojekyll, then checks /jabara/docs/ over HTTP
+# (and, for the Japanese site: uv run --group docs sphinx-build -W --keep-going -b html docs/ja docs/_build/html/ja)
+npm run assemble:site && npm run check:site   # adds docs/ and .nojekyll, then checks both documentation sites and
+                                              # the README links over HTTP under /jabara/
+npm run check:external   # fetches the Repository and Design links; skipped offline, a failure when CI=true
 ```

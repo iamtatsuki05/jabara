@@ -177,7 +177,7 @@ test('a dropped safetensors file runs with roles taken from its names', async ({
 })
 
 test('the limits do not present the rows of one run as independent timings', async ({ page }) => {
-  await page.goto('/demo/')
+  await page.goto('demo/')
   const limits = page.locator('#limits')
   await expect(limits).toContainText('the rows of a run are not independent measurements')
   await expect(limits).toContainText('only with times from the same browser and device')

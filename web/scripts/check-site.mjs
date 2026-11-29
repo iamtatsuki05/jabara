@@ -67,6 +67,38 @@ try {
   expect(deepHtml.includes('furo'), `${deep} does not use the furo theme`)
   // The documentation links back to the project page: from reference/cli.html that is ../../index.html.
   expect(new URL('../../index.html', `${origin}${deep}`).pathname === `${base}index.html` && deepHtml.includes('href="../../index.html"'), `${deep} has no link to the project page`)
+  // Both languages: each page links to the same page of the other one, and the Japanese site links back to the project page.
+  const docsJa = `${docs}ja/`
+  const deepJa = `${docsJa}reference/cli.html`
+  expect(/<html[^>]*lang="ja"/.test(await loadPage(docsJa)), `${docsJa} is not the Japanese site`)
+  const deepJaHtml = await loadPage(deepJa)
+  expect(/<html[^>]*lang="ja"/.test(deepJaHtml) && deepJaHtml.includes('furo'), `${deepJa} is not a Japanese furo page`)
+  const target = (html, from, hreflang) => {
+    const m = html.match(new RegExp(`href="([^"]+)"[^>]*hreflang="${hreflang}"`))
+    return m ? new URL(m[1], `${origin}${from}`).pathname.replace(/index\.html$/, '') : null
+  }
+  expect(target(deepHtml, deep, 'ja') === deepJa, `${deep} does not link to ${deepJa} (${target(deepHtml, deep, 'ja')})`)
+  expect(target(deepJaHtml, deepJa, 'en') === deep, `${deepJa} does not link to ${deep} (${target(deepJaHtml, deepJa, 'en')})`)
+  expect(target(await loadPage(docs), docs, 'ja') === docsJa, `${docs} does not link to ${docsJa}`)
+  expect(target(await loadPage(docsJa), docsJa, 'en') === docs, `${docsJa} does not link to ${docs}`)
+  expect(deepJaHtml.includes('href="../../../index.html"'), `${deepJa} has no link to the project page`)
+  for (const path of [`${docsJa}search.html`, `${docsJa}searchindex.js`]) {
+    expect((await get(path)).status === 200, `${path} is not served`)
+  }
+  expect((await get(docsJa.slice(0, -1))).headers.get('location') === docsJa, `${docsJa.slice(0, -1)} does not redirect to ${docsJa}`)
+
+  // The top-level READMEs link the documentation relative to the address that serves them; served at the site root,
+  // every such link must name a page of the deployed site (docs/README.md, "Links from the top-level README").
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
+  let readmeLinks = 0
+  for (const name of ['README.md', 'README_JA.md']) {
+    for (const [, link] of readFileSync(join(repoRoot, name), 'utf8').matchAll(/\]\((docs\/[^)#]*\.html)(?:#[^)]*)?\)/g)) {
+      readmeLinks++
+      expect((await get(`${base}${link}`)).status === 200, `${name} links ${link}, which the site does not serve`)
+    }
+  }
+  expect(readmeLinks >= 20, `only ${readmeLinks} documentation links found in the READMEs`)
+
   for (const path of [base, `${base}demo/`, `${base}results/`, `${docs}search.html`, `${docs}genindex.html`, `${docs}_static/documentation_options.js`, `${docs}_static/searchtools.js`, `${docs}searchindex.js`, `${docs}objects.inv`]) {
     expect((await get(path)).status === 200, `${path} is not served`)
   }
@@ -79,7 +111,7 @@ try {
   expect((await get(`${base}docs/_sources/index.md.txt`)).status === 200, 'docs/_sources is not served')
   expect((await get(`${docs}.doctrees/`)).status === 404, 'docs/.doctrees is in the artifact')
   expect((await get(`${docs}.buildinfo`)).status === 404, 'docs/.buildinfo is in the artifact')
-  console.log(`${loaded.size} stylesheets and scripts served with 200 across the documentation pages`)
+  console.log(`${readmeLinks} README links served; ${loaded.size} stylesheets and scripts served with 200 across the documentation pages`)
 } finally {
   server.kill()
 }

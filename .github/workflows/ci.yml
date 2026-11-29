@@ -81,3 +81,8 @@ jobs:
 
       - name: Build, assemble and check the site under a sub-path
         run: npm run build:base && npm run assemble:site && npm run check:site
+
+      # The Repository and Design links resolve because the repository is public. Offline the check is skipped; here
+      # (CI=true) an unreachable network fails it.
+      - name: Check the external links of the site
+        run: npm run check:external
