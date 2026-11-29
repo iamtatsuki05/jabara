@@ -229,6 +229,40 @@ def test_a_write_and_a_verify_hold_a_bounded_number_of_chunks(tmp_path: Path, th
     assert peak < bound, (peak, bound)
 
 
+def calls_on_this_thread(run: Callable[[], object]) -> int:
+    """How many Python and C calls and returns the calling thread makes in `run`: its work, whatever the load."""
+    count = 0
+
+    def tick(*_: object) -> None:
+        nonlocal count
+        count += 1
+
+    sys.setprofile(tick)
+    try:
+        run()
+    finally:
+        sys.setprofile(None)
+    return count
+
+
+@pytest.mark.parametrize("threads", [2, 8])
+def test_the_work_for_empty_tensors_after_a_chunk_grows_in_proportion_to_their_number(
+    tmp_path: Path, threads: int
+) -> None:
+    # An empty tensor sends nothing to the pool, so the window never fills and its results wait behind the chunk.
+    def work(n: int) -> tuple[int, int]:
+        recs = [make_record("first", "float32", (250,))] + [make_record(f"e{i}", "float32", (0,)) for i in range(n)]
+        path = tmp_path / f"{n}.jbr"
+        write = calls_on_this_thread(lambda: write_archive(path, recs, threads=threads))
+        with Archive.open(path) as ar:
+            return write, calls_on_this_thread(lambda: ar.verify(threads=threads))
+
+    few, many = work(300), work(1200)
+    # Four times the tensors: about 4 times the calls. Work per tensor that grows with their number gives about 16.
+    assert many[0] < 6 * few[0], (few, many)
+    assert many[1] < 6 * few[1], (few, many)
+
+
 class Window:
     """Pool tasks submitted and not yet taken back, and the most at once. Until `want` are, every call of `Held`
     waits for that (at most 10 s), so a window that fills reaches `want` and one that stops short cannot.

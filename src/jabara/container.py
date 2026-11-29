@@ -242,6 +242,21 @@ class _Workers:
         while it runs and no earlier chunk is held while it goes on.
         """
         pending: deque[tuple[K, Future[list[R]] | None]] = deque()
+        on_pool = 0  # the entries of `pending` that are not markers; counted here, since markers can pile up
+
+        def take(keep: int) -> Iterator[tuple[K, list[R] | None]]:
+            """Yield from the front of `pending` until at most `keep` of its tasks are on the pool. Markers take no
+            room in the window, and one at the front is yielded at once.
+            """
+            nonlocal on_pool
+            while pending and (pending[0][1] is None or on_pool > keep):
+                key, future = pending.popleft()
+                if future is None:
+                    yield key, None
+                else:
+                    on_pool -= 1
+                    yield key, future.result()
+
         source = iter(tasks)
         refusal: Exception | None = None
         try:
@@ -258,34 +273,21 @@ class _Workers:
                     pending.append((task.key, None))
                 elif run is None or task.alone or pool is None:
                     if pending:
-                        yield from self._take(pending, 0)
+                        yield from take(0)
                     if run is not None:
                         yield task.key, run()
                     continue
                 else:
                     pending.append((task.key, pool.submit(run)))
-                yield from self._take(pending, self.window - 1)
-            yield from self._take(pending, 0)
+                    on_pool += 1
+                yield from take(self.window - 1)
+            yield from take(0)
             if refusal is not None:
                 raise refusal
         finally:
             for _, future in pending:
                 if future is not None:
                     future.cancel()
-
-    @staticmethod
-    def _take(pending: deque[tuple[K, Future[list[R]] | None]], keep: int) -> Iterator[tuple[K, list[R] | None]]:
-        """Yield from the front of `pending` until at most `keep` of its tasks are on the pool. Markers take no room
-        in the window, and one at the front is yielded at once.
-        """
-        on_pool = sum(future is not None for _, future in pending) if pending else 0
-        while pending and (pending[0][1] is None or on_pool > keep):
-            key, future = pending.popleft()
-            if future is None:
-                yield key, None
-            else:
-                on_pool -= 1
-                yield key, future.result()
 
 
 def _chunk_lengths(nbytes: int, chunk_size: int, itemsize: int) -> list[int]:
