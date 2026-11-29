@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <style>
+    .tile { fill: #ad411c; }
+    .board { fill: #fefdfb; }
+    .fold { fill: none; stroke: #fefdfb; }
+    @media (prefers-color-scheme: dark) {
+      .tile { fill: #e67e54; }
+      .board { fill: #0d0b09; }
+      .fold { stroke: #0d0b09; }
+    }
+  </style>
+  <rect class="tile" width="32" height="32" />
+  <path class="board" d="M4 10l4-4v20l-4-4zM28 10l-4-4v20l4-4z" />
+  <path class="fold" d="M8 7l4 4 4-4 4 4 4-4M8 25l4-4 4 4 4-4 4 4M12 11v10M20 11v10" stroke-width="2.4" stroke-linejoin="miter" />
+</svg>

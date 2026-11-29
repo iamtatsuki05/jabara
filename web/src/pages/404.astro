@@ -1,0 +1,20 @@
+---
+import Base from '../layouts/Base.astro'
+
+// GitHub Pages serves this file for a missing path at any depth, so its links start from the base, not from here.
+const root = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`
+---
+
+<Base title="Page not found on the Jabara site" description="There is no page at this address on the Jabara site." path={null} root={root}>
+  <main id="main">
+    <div class="container lost">
+      <h1>Page not found</h1>
+      <p class="lead">
+        There is no page at this address. Start from the <a href={root}>project page</a>, try the <a href={`${root}demo/`}>live demo</a>, or open the <a href={`${root}results/`}>results viewer</a>.
+      </p>
+      <div class="actions">
+        <a class="btn" href={root}>Go to the project page</a>
+      </div>
+    </div>
+  </main>
+</Base>

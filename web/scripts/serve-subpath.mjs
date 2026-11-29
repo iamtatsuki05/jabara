@@ -10,7 +10,18 @@ if (!dir || !base?.startsWith('/') || !base.endsWith('/') || !port) {
   process.exit(2)
 }
 const root = resolve(dir)
-const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.whl': 'application/octet-stream', '.jabara': 'application/octet-stream' }
+const types = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
+  '.whl': 'application/octet-stream',
+}
 
 function send404(res) {
   const page = join(root, '404.html')

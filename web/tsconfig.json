@@ -9,7 +9,7 @@
       "DOM.Iterable"
     ],
     "types": [
-      "vite/client"
+      "astro/client"
     ],
     "strict": true,
     "resolveJsonModule": true,

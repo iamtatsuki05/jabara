@@ -1,0 +1,51 @@
+---
+import Base from '../../layouts/Base.astro'
+---
+
+<Base
+  title="Jabara results viewer"
+  description="Compare Jabara codecs on the same tensors: stored size over raw size, encode and decode throughput, bit-exactness."
+  path="results/"
+  root="../"
+  current="results"
+  bodyClass="app"
+>
+  <main id="main">
+    <div class="container">
+      <header class="app-head">
+        <h1>Results</h1>
+        <p class="lead">
+          Each report comes from <code>jabara.bench.compare</code>. For every tensor role it lists each codec with its
+          stored size as a percentage of the original, and its encode and decode throughput. Lossless and lossy codecs
+          are listed apart.
+        </p>
+
+        <div class="notes">
+          <p>Stored is the sum of the chunk payloads over the raw tensor bytes; smaller is better, and 100% means no saving. A role under 1 KiB is listed in a note and not charted.</p>
+          <p>Throughput is raw bytes over the codec's own encode or decode time, in memory, without reading or writing a file. A role under 64 KiB is too short to time. <code>raw/1</code> copies memory; it is shown as a reference value and not charted. A row marked <em>needs base</em> also decodes the whole base tensor in a real save and load; a row marked <em>check decode</em> also decodes every chunk once more in a real save; a row marked <em>coded losslessly</em> belongs to a lossy candidate but was coded by a lossless fallback. Those costs are not in these numbers.</p>
+        </div>
+      </header>
+
+      <noscript><p class="error">The results viewer needs JavaScript to load its report.</p></noscript>
+      <div class="controls" id="picker" hidden>
+        <label>Report <select id="report"></select></label>
+      </div>
+      <div id="banner" class="banner" hidden><p id="banner-text"></p></div>
+      <div id="caution" class="banner caution" role="note" hidden><p id="caution-text"></p></div>
+      <p id="error" class="error" role="alert"></p>
+      <p id="throughput-note" class="notes-line"></p>
+
+      <div id="roles"></div>
+
+      <section id="environment" hidden>
+        <h2>Environment</h2>
+        <dl id="env" class="env"></dl>
+        <p id="env-note" class="notes-line"></p>
+      </section>
+    </div>
+  </main>
+</Base>
+
+<script>
+  import '../../results-main'
+</script>

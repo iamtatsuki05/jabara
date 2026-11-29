@@ -3,17 +3,21 @@
   "private": true,
   "version": "0.0.1",
   "type": "module",
+  "engines": {
+    "node": ">=22.23.4"
+  },
   "scripts": {
-    "dev": "vite",
-    "build": "vite build && node scripts/copy-wheel.mjs",
-    "preview": "vite preview",
+    "dev": "ASTRO_TELEMETRY_DISABLED=1 astro dev",
+    "build": "ASTRO_TELEMETRY_DISABLED=1 astro build && node scripts/copy-wheel.mjs",
+    "preview": "ASTRO_TELEMETRY_DISABLED=1 astro preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "generate": "cd .. && uv run python web/scripts/gen_site_data.py",
     "sample": "cd .. && uv run python web/scripts/make_synthetic_report.py",
     "wheel": "node scripts/copy-wheel.mjs",
-    "build:base": "JABARA_BASE=/jabara/ vite build --outDir dist-base && node scripts/copy-wheel.mjs dist-base/demo",
-    "check:links": "node scripts/check-links.mjs dist-base /jabara/ docs/",
+    "icons": "node scripts/make-icons.mjs",
+    "build:base": "JABARA_BASE=/jabara/ JABARA_OUT=dist-base ASTRO_TELEMETRY_DISABLED=1 astro build && node scripts/copy-wheel.mjs dist-base/demo",
+    "check:links": "node scripts/check-links.mjs dist-base /jabara/ docs/ && node scripts/check-head.mjs dist-base /jabara/",
     "assemble:site": "node scripts/assemble-site.mjs dist-base ../docs/_build/html dist-site",
     "check:site": "node scripts/check-links.mjs dist-site /jabara/ && node scripts/check-site.mjs dist-site /jabara/",
     "check:external": "node scripts/check-external.mjs dist-site",
@@ -24,9 +28,10 @@
   "devDependencies": {
     "@playwright/test": "^1.65.1",
     "@types/node": "^22.20.7",
+    "astro": "7.4.12",
     "jsdom": "^29.1.1",
     "typescript": "^7.0.2",
-    "vite": "^6.3.0",
+    "vite": "~8.3.8",
     "vitest": "^5.1.2"
   }
 }

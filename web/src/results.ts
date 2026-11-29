@@ -71,19 +71,28 @@ function nameCell(row: BenchRow, lossy: Set<string>): HTMLElement {
   return th
 }
 
-function sizeCell(row: BenchRow, kind: Kind, max: number): HTMLElement {
+/**
+ * A cell that names its column inside itself as well, as text a phone shows when it stacks the row, so the label is
+ * translated with the page and read by a screen reader that no longer sees the table.
+ */
+function labelledCell(label: string): HTMLTableCellElement {
   const td = el('td')
-  td.dataset.label = 'Stored / raw'
+  td.dataset.label = label
+  td.append(el('span', 'cell-label', label))
+  return td
+}
+
+function sizeCell(row: BenchRow, kind: Kind, max: number): HTMLElement {
+  const td = labelledCell('Stored / raw')
   const p = percent(row)
   if (p === null) {
     td.append(el('span', 'val', 'n/a'))
     return td
   }
   const text = `${p.toFixed(1)}%`
-  td.append(el('span', 'val', text), bar(p / 100, max, kind, `Stored is ${text} of ${fmtBytes(row.raw_bytes)}`))
-  td.firstElementChild!.append(
-    el('small', '', `${fmtBytes(row.stored_bytes, row.raw_bytes)} of ${fmtBytes(row.raw_bytes)}`),
-  )
+  const val = el('span', 'val', text)
+  val.append(el('small', '', `${fmtBytes(row.stored_bytes, row.raw_bytes)} of ${fmtBytes(row.raw_bytes)}`))
+  td.append(val, bar(p / 100, max, kind, `Stored is ${text} of ${fmtBytes(row.raw_bytes)}`))
   return td
 }
 
@@ -114,8 +123,7 @@ export function fmtSpin(s: number): string {
 }
 
 function speedCell(label: string, speed: Speed, kind: Kind, max: number, identity: boolean, seconds: number | null, timing?: Timing): HTMLElement {
-  const td = el('td')
-  td.dataset.label = label
+  const td = labelledCell(label)
   if (speed.kind === 'failed') {
     const box = el('span', 'fail', 'failed')
     box.append(el('small', '', speed.error))
@@ -140,8 +148,7 @@ function speedCell(label: string, speed: Speed, kind: Kind, max: number, identit
 }
 
 function roundTripCell(row: BenchRow): HTMLElement {
-  const td = el('td')
-  td.dataset.label = 'Round trip'
+  const td = labelledCell('Round trip')
   if (row.decode_error !== null) {
     td.append(el('span', 'fail', 'decode failed, not bit-exact'))
   } else if (row.lossless) {
