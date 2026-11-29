@@ -82,15 +82,20 @@ class RunEnvironment(Frozen):
 VOLATILE = ("started_at", "load_average_1m", "git_commit", "git_dirty")
 
 
+def git(*args: str) -> subprocess.CompletedProcess[bytes]:
+    """`git *args` run in the repository. It does not raise when git fails: the caller reads `returncode`."""
+    return subprocess.run(["git", *args], cwd=REPO, capture_output=True, check=False)
+
+
 def _git(*args: str) -> str:
-    try:
-        return subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True, check=True).stdout.strip()
-    except subprocess.CalledProcessError as e:
+    done = git(*args)
+    if done.returncode != 0:
         raise RuntimeError(
-            f"{REPO}: `git {' '.join(args)}` failed ({e.stderr.strip()}). A stage records the git commit of the code "
-            "it ran and refuses to run without one, so run it from a git checkout of the repository at one commit, "
-            "not from a copy or an archive of the files"
-        ) from e
+            f"{REPO}: `git {' '.join(args)}` failed ({done.stderr.decode().strip()}). A stage records the git commit "
+            "of the code it ran and refuses to run without one, so run it from a git checkout of the repository at "
+            "one commit, not from a copy or an archive of the files"
+        )
+    return done.stdout.decode().strip()
 
 
 def _require_recorded_repository() -> None:
@@ -112,13 +117,7 @@ def _require_recorded_repository() -> None:
     if toplevel != REPO or not all(toplevel in p.parents for p in paths):
         raise RuntimeError(f"{required}. `git rev-parse --show-toplevel` reports {toplevel}")
     for path in paths:
-        tracked = subprocess.run(
-            ["git", "cat-file", "-e", f"HEAD:{path.relative_to(toplevel).as_posix()}"],
-            cwd=REPO,
-            capture_output=True,
-            check=False,
-        )
-        if tracked.returncode != 0:
+        if git("cat-file", "-e", f"HEAD:{path.relative_to(toplevel).as_posix()}").returncode != 0:
             raise RuntimeError(
                 f"{required}. {path.relative_to(toplevel)} is not tracked at that commit (it is untracked or ignored)"
             )

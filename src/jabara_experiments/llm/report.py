@@ -35,7 +35,6 @@ import math
 import os
 import re
 import shutil
-import subprocess
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from decimal import ROUND_HALF_UP, Decimal, localcontext
@@ -48,7 +47,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from jabara.bench import BenchRow
 from jabara_experiments.common.config import Frozen
-from jabara_experiments.common.environment import REPO
+from jabara_experiments.common.environment import REPO, git
 from jabara_experiments.common.results import RunResult, StaleResultError, read_result, sha256_file
 from jabara_experiments.llm import compare, overhead, resume
 from jabara_experiments.llm.compare import QUANTIZERS, CompareConfig, CompareResult, SectionName
@@ -745,7 +744,7 @@ def _commit_problems(runs: list[Run], vision: VisionRun | None) -> list[str]:
         )
         return [message]
     (commit,) = by_commit
-    if _git("cat-file", "-e", f"{commit}^{{commit}}") is None:
+    if git("cat-file", "-e", f"{commit}^{{commit}}").returncode != 0:
         message = (
             f"{REPO}: the repository has no commit {commit}, the commit of every result; fetch it, or run the report "
             "in the clone that ran the stages"
@@ -765,7 +764,7 @@ def committed_configs(stage: Stage, commit: str, pipeline: Pipeline = "llm") -> 
     validate."""
     models = STAGE_CONFIGS if pipeline == "llm" else VISION_CONFIGS
     out: dict[str, BaseModel | str] = {}
-    for path in (_git("ls-tree", "--name-only", commit, config_dir(stage, pipeline)) or b"").decode().splitlines():
+    for path in git("ls-tree", "--name-only", commit, config_dir(stage, pipeline)).stdout.decode().splitlines():
         try:
             out[path] = models[stage].model_validate(json.loads(committed_file(commit, path)))
         except ValidationError as e:
@@ -836,18 +835,12 @@ def measured_commit(runs: Sequence[Run]) -> str:
     return runs[0].train.environment.git_commit
 
 
-def _git(*args: str) -> bytes | None:
-    """The output of `git *args` in the repository, `None` when git fails."""
-    done = subprocess.run(["git", *args], cwd=REPO, capture_output=True, check=False)
-    return done.stdout if done.returncode == 0 else None
-
-
 def committed_file(commit: str, path: str) -> bytes:
     """The bytes of `path` (relative to the repository root) at `commit`."""
-    content = _git("show", f"{commit}:{path}")
-    if content is None:
+    shown = git("show", f"{commit}:{path}")
+    if shown.returncode != 0:
         raise ReportRefused(f"{REPO}: commit {commit} has no file {path}")
-    return content
+    return shown.stdout
 
 
 def _by_model(runs: Sequence[Run]) -> dict[str, list[Run]]:
