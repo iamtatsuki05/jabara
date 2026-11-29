@@ -12,6 +12,7 @@ export type ErrorCode =
   | 'unreadable-file'
   | 'not-safetensors'
   | 'unsupported-dtype'
+  | 'checkpoint-download'
   | 'out-of-memory'
   | 'run-failed'
   | 'worker-failed'
@@ -100,6 +101,11 @@ export function messageFor(e: DemoError): Message {
         title: 'This file holds a tensor type Jabara does not carry.',
         hint: 'Jabara reads the integer, float, bfloat16, and complex types of safetensors. Pick another file, or use a preset.',
       }
+    case 'checkpoint-download':
+      return {
+        title: 'The checkpoint could not be downloaded.',
+        hint: 'It comes from this site. Check the connection and run again, or choose your own file under "Your own file".',
+      }
     case 'out-of-memory':
       return {
         title: 'The browser ran out of memory.',
@@ -135,7 +141,7 @@ const lastLine = (text: string): string => text.trim().split('\n').at(-1) ?? ''
  * same `TypeError: Failed to fetch` means a failed runtime download in one step and a failed preset download in
  * another.
  */
-export function classify(err: unknown, step: 'runtime' | 'library' | 'run', online: boolean): DemoError {
+export function classify(err: unknown, step: 'runtime' | 'library' | 'download' | 'run', online: boolean): DemoError {
   const text = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
   const detail = lastLine(text)
   if (/out of memory|MemoryError|Cannot enlarge memory|memory access out of bounds|Array buffer allocation failed|Invalid array length|could not allocate/i.test(text)) {
@@ -148,6 +154,6 @@ export function classify(err: unknown, step: 'runtime' | 'library' | 'run', onli
   if (step !== 'run' && !online) return { code: 'offline', detail }
   if (step === 'runtime') return { code: 'runtime-load', detail }
   if (step === 'library') return { code: 'library-install', detail }
-  if (/Failed to fetch|NetworkError|Load failed/i.test(text)) return { code: online ? 'run-failed' : 'offline', detail }
+  if (step === 'download') return { code: 'checkpoint-download', detail }
   return { code: 'run-failed', detail }
 }

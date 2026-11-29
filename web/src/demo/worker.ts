@@ -62,8 +62,8 @@ async function input(source: Source): Promise<Uint8Array> {
 
 async function run(source: Source, baseUrl: string | null, codecs: string[]): Promise<void> {
   const started = performance.now()
-  const dc = py.pyimport('demo_compare')
-  const owned: PyProxy[] = [dc]
+  let step: 'download' | 'run' = 'download'
+  const owned: PyProxy[] = []
   const files: string[] = []
   const put = (path: string, data: Uint8Array) => {
     py.FS.writeFile(path, data)
@@ -71,15 +71,16 @@ async function run(source: Source, baseUrl: string | null, codecs: string[]): Pr
   }
   try {
     put('/tmp/input', await input(source))
-    const loader = source.kind === 'preset' ? dc.load_archive('/tmp/input') : dc.load_safetensors('/tmp/input', py.toPy(source.roles))
-    owned.push(loader)
-    const records = loader
+    if (baseUrl !== null) put('/tmp/base', await input({ kind: 'preset', url: baseUrl }))
+    step = 'run'
+    const dc = py.pyimport('demo_compare')
+    owned.push(dc)
+    const records: PyProxy = source.kind === 'preset' ? dc.load_archive('/tmp/input') : dc.load_safetensors('/tmp/input', py.toPy(source.roles))
+    owned.push(records)
     let base: PyProxy | null = null
     if (baseUrl !== null) {
-      put('/tmp/base', await input({ kind: 'preset', url: baseUrl }))
-      const loaded: PyProxy = dc.load_archive('/tmp/base')
-      owned.push(loaded)
-      base = loaded
+      base = dc.load_archive('/tmp/base') as PyProxy
+      owned.push(base)
     }
     const rawBytes = Number(dc.raw_bytes(records))
     const repeats = rawBytes <= REPEAT_BELOW_BYTES ? REPEATS_SMALL : 1
@@ -98,18 +99,15 @@ async function run(source: Source, baseUrl: string | null, codecs: string[]): Pr
       report,
       stats: { heapBytes: py._module.HEAPU8.length, rawBytes, seconds: (performance.now() - started) / 1000, timerResolution },
     })
+  } catch (e) {
+    post({ type: 'error', error: classify(e, step, navigator.onLine) })
   } finally {
     owned.forEach((p) => p.destroy())
     files.forEach((f) => py.FS.unlink(f))
   }
 }
 
-self.onmessage = async (event: MessageEvent<Request>) => {
+self.onmessage = (event: MessageEvent<Request>) => {
   const m = event.data
-  if (m.type === 'init') return init(m.baseUrl)
-  try {
-    await run(m.source, m.baseUrl, m.codecs)
-  } catch (e) {
-    post({ type: 'error', error: classify(e, 'run', navigator.onLine) })
-  }
+  return m.type === 'init' ? init(m.baseUrl) : run(m.source, m.baseUrl, m.codecs)
 }
