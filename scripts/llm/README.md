@@ -185,10 +185,13 @@ the base checkpoint's, for a delta section) to a file in a temporary directory u
 rounds of processes, `python -m jabara_experiments.llm.compare`. A round runs each candidate once, in the section's
 order in even rounds and reversed in odd rounds, as `compare` orders its own rounds, so a drift in the machine's
 speed spreads over the candidates. Each process reads the tensors into memory of its own and runs `compare` with
-one candidate and `repeats=1`. The processes' allocator keeps glibc's defaults: the stage removes every `MALLOC_*`
-and `GLIBC_TUNABLES` variable from their environment, because a user's save and load run with the defaults.
-`compare.json` records this in `isolation`: `candidates_per_process` (1) and `libc` (`platform.libc_ver()`, such as
-`glibc 2.39`). Sizes, `bit_exact`, `max_abs_err`, `decode_error`, and `fallback_tensors` are the same as with one
+one candidate and `repeats=1`. The processes' allocator keeps its default settings, because a user's save and load
+run with them: the processes get none of the variables glibc's allocator (`MALLOC_*`, `GLIBC_TUNABLES`) or the macOS
+allocator (`Malloc*`) reads. The stage refuses to run under a preloaded library (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`,
+or a library listed in `/etc/ld.so.preload`), which can replace the allocator. `compare.json` records this in
+`isolation`: `candidates_per_process` (1), `allocator` as every process reported it (`glibc` with the version
+`platform.libc_ver()` gives on Linux, `macOS` with the macOS version for the macOS system allocator, `unknown` on any
+other system), and `removed_variables`, the allocator variables that were set where the stage ran. Sizes, `bit_exact`, `max_abs_err`, `decode_error`, and `fallback_tensors` are the same as with one
 call for all candidates; the merge refuses processes that disagree on them. The cost is one process start, one read
 of the tensors, one untimed encode, and one untimed round per timed pass. A process holds a second copy of the
 checkpoint (and of the base) in memory while it runs.
@@ -449,7 +452,7 @@ It writes, under `out_dir`:
 | file | what it holds |
 |---|---|
 | `generated/numbers.tex` | `\jbrset{<key>}{<value>}` for each key the paper cites (`in_paper`), the 30 keys of the paper's `NUMBERS-NEEDED.md` |
-| `generated/numbers-ja.tex` | the paper keys whose value is an English phrase (`setup-models`, `setup-optimizers`, `setup-dtypes`, `setup-cpu`), with the same key names and Japanese values computed from the same data: phrases in Japanese, model, optimizer, dtype, and CPU names as they are |
+| `generated/numbers-ja.tex` | the paper keys whose value is an English phrase (`setup-models`, `setup-optimizers`, `setup-dtypes`, `setup-cpu`) and `setup-allocator`, which `numbers-extra.tex` sets in English, with the same key names and Japanese values computed from the same data: phrases in Japanese, model, optimizer, dtype, CPU, C library, and variable names as they are |
 | `generated/numbers-extra.tex` | the same as `numbers.tex` for every other key |
 | `generated/table-lossless.tex`, `generated/table-lossy.tex` | the body rows of Tables 2 and 3: no rules, one row per line ending in `\\` |
 | `numbers.json` | every key and every table cell with its printed value, its unrounded `number`, unit, format, definition, `formula`, and `fields` (each result file and field it reads); the config, with the run directories relative to the output directory; every result file read, with its SHA-256, commit, device, start time, and the committed config file its config equals (`config_file`) |
@@ -544,7 +547,7 @@ The table below is generated from the spec; a test fails when they differ.
 | `setup-cpu` | `numbers.tex` | global, comparison machine | text | `text` | CPU model and logical CPU count of the machine that ran the comparisons (RunEnvironment.cpu_model and cpu_count of every compare.json, and BenchEnvironment.cpu_model and cpu_count of every section). The report refuses when they differ or the model is unknown. Amended: os.cpu_count() counts logical CPUs, so the value says logical CPUs, not cores. |
 | `setup-spin-ms` | `numbers-extra.tex` | global | ms | `integer` | Added: how long the threads that code each timed pass of every jabara bench comparison were kept busy, untimed, right before it (BenchReport.environment.spin_seconds of every section, * 1000). The report refuses when they differ. |
 | `setup-candidates-per-process` | `numbers-extra.tex` | global | candidates | `count` | Added: candidates per process of every jabara bench comparison (CompareResult.isolation.candidates_per_process): each timed pass of a section ran in a fresh process of its own with one candidate, in rounds that reverse the candidate order every other round. The report refuses when they differ. |
-| `setup-allocator` | `numbers-extra.tex` | global | text | `text` | Added: the C library of the comparison processes (CompareResult.isolation.libc), whose memory allocator ran with its default settings, no MALLOC_* or GLIBC_TUNABLES variable set. The report refuses when they differ. |
+| `setup-allocator` | `numbers-extra.tex` | global | text | `text` | Added: the memory allocator of the comparison processes, as every process reported it (CompareResult.isolation.allocator): glibc malloc with the glibc version on Linux, the macOS system allocator with the macOS version, said to run with its default settings because the processes get no MALLOC_*, GLIBC_TUNABLES or Malloc* variable; any of these that was set where the stage ran is named as removed (isolation.removed_variables). On another system it names no allocator and claims no setting. The compare stage refuses to run under a preloaded library (LD_PRELOAD, DYLD_INSERT_LIBRARIES, ld.so.preload, the loader's system-wide preload list). numbers-ja.tex holds the same in Japanese. The report refuses when they differ. |
 | `setup-commit` | `numbers-extra.tex` | global | text | `text` | Git commit of the code that produced every result the report reads (RunEnvironment.git_commit of every stage that every run lists, each from a clean tree: train.json, compare.json, resume.json and overhead.json, and a run that lists train and compare only contributes those two). The report refuses when they disagree or the repository lacks the commit. |
 | `overhead-cpu` | `numbers-extra.tex` | global, overhead machine | text | `text` | CPU model and logical CPU count of the machine that ran the save and load measurement (RunEnvironment.cpu_model and cpu_count of every overhead.json). The report refuses when the overhead results differ or the model is unknown. It need not equal setup-cpu: the overhead stage runs on the machine of the training device. |
 | `overhead-device` | `numbers-extra.tex` | global, overhead machine | text | `text` | Device the overhead stage trained and restored on, with the GPU name for cuda (RunEnvironment.device and device_name of every overhead.json). The report refuses when the overhead results differ. |
@@ -632,7 +635,7 @@ the spec and add the key to the paper's `NUMBERS-NEEDED.md` and `main.tex` toget
 by the paper.
 
 The Japanese paper, `main_ja.tex`, reads `numbers-ja.tex` right after `numbers.tex`, so its `\jbrset` replaces the
-English text of those four keys, with `\InputIfFileExists{generated/numbers-ja.tex}{}{}` after the line that reads
+English text of the four paper keys (the paper cites no `setup-allocator`), with `\InputIfFileExists{generated/numbers-ja.tex}{}{}` after the line that reads
 `numbers.tex`. Every other key is the same in both papers. That includes the English marker `diverged at step N, ...`
 that `quant-resume-loss-diff` prints when the lossy resume diverged. The checker reads only `numbers.tex`.
 

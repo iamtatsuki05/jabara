@@ -448,6 +448,17 @@ def english_list(parts: list[str]) -> str:
     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
 
 
+def allocator_text(isolation: Any) -> str:
+    """setup-allocator in English, recomputed from CompareResult.isolation."""
+    allocator, removed = isolation["allocator"], isolation["removed_variables"]
+    text = {
+        "glibc": f"glibc {allocator['version']} malloc, default settings",
+        "macOS": f"macOS {allocator['version']} system allocator, default settings",
+        "unknown": "the allocator of an unknown C library",
+    }[allocator["libc"]]
+    return report.latex_text(text + (f" ({english_list(removed)} removed from the environment)" if removed else ""))
+
+
 def expected_setup_keys(compares: list[Any], dirs: dict[str, dict[str, Path]]) -> dict[str, tuple[Any, str]]:
     """The text and count keys that describe the runs and the measurement, from the raw JSON."""
     trains = [_json(dirs[v]["train"] / "train.json") for v in VARIANTS]
@@ -474,8 +485,8 @@ def expected_setup_keys(compares: list[Any], dirs: dict[str, dict[str, Path]]) -
     out["setup-spin-ms"] = (round(spin * 1000), str(round(spin * 1000)))
     (per_process,) = {c["isolation"]["candidates_per_process"] for c in compares}
     out["setup-candidates-per-process"] = (per_process, str(per_process))
-    (libc,) = {c["isolation"]["libc"] for c in compares}
-    out["setup-allocator"] = (None, f"{libc}, default allocator settings")
+    (isolation,) = {json.dumps(c["isolation"]) for c in compares}
+    out["setup-allocator"] = (None, allocator_text(json.loads(isolation)))
     (cpu,) = {(c["environment"]["cpu_model"], c["environment"]["cpu_count"]) for c in compares}
     out["setup-cpu"] = (None, f"{cpu[0]} ({cpu[1]} logical CPUs)")
     (overhead_cpu,) = {(m["environment"]["cpu_model"], m["environment"]["cpu_count"]) for m in measured}
@@ -571,13 +582,18 @@ def test_the_japanese_fragment_puts_the_text_keys_into_japanese(smoke: Smoke) ->
     files = written(smoke.config.out_dir)
     ja = parse_numbers(files["generated/numbers-ja.tex"])
     train = _json(smoke.dirs["smoke_cpu"]["train"] / "train.json")
-    cpu = _json(smoke.dirs["smoke_cpu"]["compare"] / "compare.json")["environment"]
+    compared = _json(smoke.dirs["smoke_cpu"]["compare"] / "compare.json")
+    cpu, allocator = compared["environment"], compared["isolation"]["allocator"]
     name = Path(train["config"]["model"]).name
     assert ja == {
         "setup-models": f"{name}（パラメータ数 {fmt1(train['parameters'] / 1e6)}M、ランダム初期化）",
         "setup-optimizers": "AdamW と Muon",
         "setup-dtypes": "FP32 の重み、FP32 の Adam モーメント、FP32 の Muon のモーメンタムバッファと FP32 のステップカウンタ",
         "setup-cpu": f"{cpu['cpu_model']}（論理 CPU {cpu['cpu_count']} 個）",
+        "setup-allocator": {
+            "glibc": f"glibc {allocator['version']} の malloc、既定の設定",
+            "macOS": f"macOS {allocator['version']} のシステムアロケータ、既定の設定",
+        }[allocator["libc"]],
     }
     keys = {k["key"]: k for k in json.loads(files["numbers.json"])["keys"]}
     assert {k: v["value_ja"] for k, v in keys.items() if v["value_ja"] is not None} == ja
@@ -880,8 +896,52 @@ def test_comparisons_with_different_allocators_are_refused(
     smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path
 ) -> None:
     path = copied["smoke_cpu"]["compare"] / "compare.json"
-    edit(path, lambda d: d["isolation"].update(libc="glibc 1.0"))
-    refused(config_for(smoke, copied, tmp_path), r"C libraries", re.escape(str(path)))
+    edit(path, lambda d: d["isolation"]["allocator"].update(libc="glibc", version="1.0"))
+    refused(config_for(smoke, copied, tmp_path), r"allocators differ", re.escape(str(path)))
+
+
+@pytest.mark.parametrize(
+    ("allocator", "removed", "english", "japanese"),
+    [
+        (
+            {"libc": "glibc", "version": "2.39"},
+            ["GLIBC_TUNABLES", "MALLOC_ARENA_MAX"],
+            r"glibc 2.39 malloc, default settings (GLIBC\_TUNABLES and MALLOC\_ARENA\_MAX removed from the environment)",
+            r"glibc 2.39 の malloc、既定の設定（環境変数 GLIBC\_TUNABLES と MALLOC\_ARENA\_MAX を除去）",
+        ),
+        (
+            {"libc": "macOS", "version": "15.1"},
+            [],
+            "macOS 15.1 system allocator, default settings",
+            "macOS 15.1 のシステムアロケータ、既定の設定",
+        ),
+        (
+            {"libc": "unknown", "version": ""},
+            [],
+            "the allocator of an unknown C library",
+            "不明な C ライブラリのアロケータ",
+        ),
+    ],
+)
+def test_the_allocator_key_says_what_each_comparison_recorded(
+    smoke: Smoke,
+    copied: dict[str, dict[str, Path]],
+    tmp_path: Path,
+    allocator: Any,
+    removed: list[str],
+    english: str,
+    japanese: str,
+) -> None:
+    """Only glibc and the macOS system allocator, whose tunables the stage removes, are said to run with their
+    defaults; a removed variable is named."""
+    for variant in VARIANTS:
+        edit(
+            copied[variant]["compare"] / "compare.json",
+            lambda d: d.update(isolation={**d["isolation"], "allocator": allocator, "removed_variables": removed}),
+        )
+    files = produced(config_for(smoke, copied, tmp_path))
+    assert parse_numbers(files["generated/numbers-extra.tex"])["setup-allocator"] == english
+    assert parse_numbers(files["generated/numbers-ja.tex"])["setup-allocator"] == japanese
 
 
 def test_a_failed_stage_is_refused(smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path) -> None:

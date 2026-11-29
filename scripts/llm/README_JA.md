@@ -181,9 +181,12 @@ uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/
 一つのラウンドでは各候補を一回ずつ、偶数番目のラウンドではセクションの順に、奇数番目のラウンドでは逆順に実行する。
 `compare` 自身のラウンドと同じ順序なので、マシンの速度の変化は候補に分散する。
 各プロセスはテンソルを自分のメモリに読み込み、候補を一つ、`repeats=1` として `compare` を実行する。
-プロセスのアロケータは glibc の既定の設定のままにする。ユーザーの保存と読み込みは既定の設定で動くので、
-このステージはプロセスの環境から `MALLOC_*` と `GLIBC_TUNABLES` の変数をすべて取り除く。
-`compare.json` は、これを `isolation` に記録する。`candidates_per_process`（1）と `libc`（`platform.libc_ver()`、たとえば `glibc 2.39`）である。
+ユーザーの保存と読み込みは既定の設定で動くので、プロセスのアロケータは既定の設定のままにする。
+プロセスには、glibc のアロケータが読む変数（`MALLOC_*`、`GLIBC_TUNABLES`）も macOS のアロケータが読む変数（`Malloc*`）も渡さない。
+アロケータを置き換えうるライブラリのプリロード（`LD_PRELOAD`、`DYLD_INSERT_LIBRARIES`、`/etc/ld.so.preload` に書かれたライブラリ）があれば、このステージは実行を拒否する。
+`compare.json` は、これを `isolation` に記録する。`candidates_per_process`（1）、各プロセスが報告した `allocator`
+（Linux では `glibc` と `platform.libc_ver()` の返すバージョン、macOS ではシステムのアロケータを指す `macOS` と macOS のバージョン、ほかのシステムでは `unknown`）、
+ステージを実行した環境で設定されていたアロケータの変数 `removed_variables` である。
 サイズ、`bit_exact`、`max_abs_err`、`decode_error`、`fallback_tensors` は、すべての候補を一回の呼び出しで測ったときと同じである。
 まとめる処理は、これらが一致しないプロセスを拒否する。
 計測するパス一回ごとに、プロセスの起動、テンソルの読み込み、計測しない符号化一回、計測しないラウンド一回の時間がかかる。
@@ -425,7 +428,7 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/pape
 | ファイル | 中身 |
 |---|---|
 | `generated/numbers.tex` | 論文が引用するキー（`in_paper`）ごとの `\jbrset{<key>}{<value>}`。論文の `NUMBERS-NEEDED.md` にある 30 個のキーである |
-| `generated/numbers-ja.tex` | 値が英語の句である論文のキー（`setup-models`、`setup-optimizers`、`setup-dtypes`、`setup-cpu`）を、同じキー名のまま、同じデータから作った日本語の値で書く。句は日本語にし、モデル、最適化手法、dtype、CPU の名前はそのまま残す |
+| `generated/numbers-ja.tex` | 値が英語の句である論文のキー（`setup-models`、`setup-optimizers`、`setup-dtypes`、`setup-cpu`）と、`numbers-extra.tex` が英語で書く `setup-allocator` を、同じキー名のまま、同じデータから作った日本語の値で書く。句は日本語にし、モデル、最適化手法、dtype、CPU、C ライブラリ、変数の名前はそのまま残す |
 | `generated/numbers-extra.tex` | それ以外のキーについて `numbers.tex` と同じもの |
 | `generated/table-lossless.tex`、`generated/table-lossy.tex` | 表 2 と表 3 の本体の行。罫線はなく、1 行に 1 行ずつ書き、各行は `\\` で終わる |
 | `numbers.json` | すべてのキーと表のすべてのセルについて、印字する値、丸める前の `number`、単位、書式、定義、`formula`、`fields`（読んだ結果ファイルとフィールド）。設定（実行のディレクトリは出力ディレクトリからの相対パス）。読んだすべての結果ファイルと、その SHA-256、コミット、デバイス、開始時刻、その設定と一致したコミット済みの設定ファイル（`config_file`） |
@@ -516,7 +519,7 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/pape
 | `setup-cpu` | `numbers.tex` | global, comparison machine | text | `text` | CPU model and logical CPU count of the machine that ran the comparisons (RunEnvironment.cpu_model and cpu_count of every compare.json, and BenchEnvironment.cpu_model and cpu_count of every section). The report refuses when they differ or the model is unknown. Amended: os.cpu_count() counts logical CPUs, so the value says logical CPUs, not cores. |
 | `setup-spin-ms` | `numbers-extra.tex` | global | ms | `integer` | Added: how long the threads that code each timed pass of every jabara bench comparison were kept busy, untimed, right before it (BenchReport.environment.spin_seconds of every section, * 1000). The report refuses when they differ. |
 | `setup-candidates-per-process` | `numbers-extra.tex` | global | candidates | `count` | Added: candidates per process of every jabara bench comparison (CompareResult.isolation.candidates_per_process): each timed pass of a section ran in a fresh process of its own with one candidate, in rounds that reverse the candidate order every other round. The report refuses when they differ. |
-| `setup-allocator` | `numbers-extra.tex` | global | text | `text` | Added: the C library of the comparison processes (CompareResult.isolation.libc), whose memory allocator ran with its default settings, no MALLOC_* or GLIBC_TUNABLES variable set. The report refuses when they differ. |
+| `setup-allocator` | `numbers-extra.tex` | global | text | `text` | Added: the memory allocator of the comparison processes, as every process reported it (CompareResult.isolation.allocator): glibc malloc with the glibc version on Linux, the macOS system allocator with the macOS version, said to run with its default settings because the processes get no MALLOC_*, GLIBC_TUNABLES or Malloc* variable; any of these that was set where the stage ran is named as removed (isolation.removed_variables). On another system it names no allocator and claims no setting. The compare stage refuses to run under a preloaded library (LD_PRELOAD, DYLD_INSERT_LIBRARIES, ld.so.preload, the loader's system-wide preload list). numbers-ja.tex holds the same in Japanese. The report refuses when they differ. |
 | `setup-commit` | `numbers-extra.tex` | global | text | `text` | Git commit of the code that produced every result the report reads (RunEnvironment.git_commit of every stage that every run lists, each from a clean tree: train.json, compare.json, resume.json and overhead.json, and a run that lists train and compare only contributes those two). The report refuses when they disagree or the repository lacks the commit. |
 | `overhead-cpu` | `numbers-extra.tex` | global, overhead machine | text | `text` | CPU model and logical CPU count of the machine that ran the save and load measurement (RunEnvironment.cpu_model and cpu_count of every overhead.json). The report refuses when the overhead results differ or the model is unknown. It need not equal setup-cpu: the overhead stage runs on the machine of the training device. |
 | `overhead-device` | `numbers-extra.tex` | global, overhead machine | text | `text` | Device the overhead stage trained and restored on, with the GPU name for cuda (RunEnvironment.device and device_name of every overhead.json). The report refuses when the overhead results differ. |
@@ -604,7 +607,7 @@ python3 <paper>/scripts/check_numbers.py
 `numbers-extra.tex` は論文からは読まない。
 
 日本語版の論文 `main_ja.tex` は、`numbers.tex` を読む行の直後に `\InputIfFileExists{generated/numbers-ja.tex}{}{}` を置いて
-`numbers-ja.tex` を読む。これでその `\jbrset` が四つのキーの英語の値を置き換える。ほかのキーは両方の論文で同じである。非可逆な再開が発散したときに `quant-resume-loss-diff` が書く英語の
+`numbers-ja.tex` を読む。これでその `\jbrset` が論文の四つのキーの英語の値を置き換える（論文は `setup-allocator` を引用しない）。ほかのキーは両方の論文で同じである。非可逆な再開が発散したときに `quant-resume-loss-diff` が書く英語の
 `diverged at step N, ...` もそのまま残る。
 チェッカーは `numbers.tex` しか読まない。
 

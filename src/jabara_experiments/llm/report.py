@@ -6,7 +6,7 @@ and columns. `run_report` validates every result file (`load_runs`), computes ev
 and `Fraction`s of the recorded floats), formats each value once (`format_value`), and writes:
 
 - `generated/numbers.tex`: `\\jbrset{<key>}{<value>}` for every key the paper cites (`in_paper`);
-  `generated/numbers-ja.tex` the paper keys whose value is an English phrase, in Japanese;
+  `generated/numbers-ja.tex` the paper keys whose value is an English phrase, and setup-allocator, in Japanese;
   `generated/numbers-extra.tex` the same as numbers.tex for every other key; `generated/table-lossless.tex` and
   `generated/table-lossy.tex` the body rows of the two tables.
 - `numbers.json`: every key and cell with its value, unit, format, definition, and provenance (the result files and
@@ -309,6 +309,8 @@ class Words:
     roles: dict[str, str]
     dtype: Callable[[str, str], str]
     cpu: str
+    allocator: dict[str, str]
+    removed: str
 
 
 def _join(parts: list[str]) -> str:
@@ -336,6 +338,12 @@ ENGLISH = Words(
     roles=ROLE_PHRASES,
     dtype=lambda dtypes, role: f"{dtypes} {role}",
     cpu="{model} ({count} logical CPUs)",
+    allocator={
+        "glibc": "glibc {version} malloc, default settings",
+        "macOS": "macOS {version} system allocator, default settings",
+        "unknown": "the allocator of an unknown C library",
+    },
+    removed=" ({names} removed from the environment)",
 )
 JAPANESE = Words(
     join=_join_ja,
@@ -344,6 +352,12 @@ JAPANESE = Words(
     roles=ROLE_PHRASES_JA,
     dtype=lambda dtypes, role: _ja(dtypes, "の", role),
     cpu="{model}（論理 CPU {count} 個）",
+    allocator={
+        "glibc": "glibc {version} の malloc、既定の設定",
+        "macOS": "macOS {version} のシステムアロケータ、既定の設定",
+        "unknown": "不明な C ライブラリのアロケータ",
+    },
+    removed="（環境変数 {names} を除去）",
 )
 
 
@@ -1141,10 +1155,17 @@ def _isolation(ctx: Context) -> Value:
     return Value(one(values, "candidates per process"), "the one value of every candidates_per_process", fields)
 
 
-def _allocator(ctx: Context) -> Value:
-    values = [(r.compare.isolation.libc, str(r.paths["compare"])) for r in ctx.runs]
-    fields = tuple(f"{r.shown['compare']}: isolation.libc" for r in ctx.runs)
-    return Value(f"{one(values, 'C libraries')}, default allocator settings", "libc", fields)
+def _allocator(ctx: Context, words: Words = ENGLISH) -> Value:
+    values = [
+        ((r.compare.isolation.allocator, r.compare.isolation.removed_variables), str(r.paths["compare"]))
+        for r in ctx.runs
+    ]
+    allocator, removed = one(values, "allocators")
+    text = words.allocator[allocator.libc].format(version=allocator.version)
+    if removed:
+        text += words.removed.format(names=words.join(removed))
+    fields = tuple(f"{r.shown['compare']}: isolation.{{allocator,removed_variables}}" for r in ctx.runs)
+    return Value(text, "the allocator's words for isolation.allocator, and isolation.removed_variables", fields)
 
 
 def _cpu(ctx: Context, words: Words = ENGLISH) -> Value:
@@ -1240,12 +1261,14 @@ GLOBAL: dict[str, Callable[[Context], Value]] = {
 }
 
 
-# The keys whose value is an English phrase, rendered in Japanese from the same data for numbers-ja.tex.
+# The paper keys whose value is an English phrase, and setup-allocator, rendered in Japanese from the same data for
+# numbers-ja.tex.
 JAPANESE_KEYS: dict[str, Callable[[Context], Value]] = {
     "setup-models": lambda ctx: _models_text(ctx.runs, JAPANESE),
     "setup-optimizers": lambda ctx: _optimizers_text(ctx.runs, JAPANESE),
     "setup-dtypes": lambda ctx: _dtypes_text(ctx.runs, JAPANESE),
     "setup-cpu": partial(_cpu, words=JAPANESE),
+    "setup-allocator": partial(_allocator, words=JAPANESE),
 }
 
 
@@ -1256,7 +1279,7 @@ class Key(BaseModel, frozen=True):
     """One emitted key of numbers.json. `number` is the unrounded value as a float (`null` for text, yes/no, and a
     divergence, whose `value` says where it diverged). `machine` is `KeySpec.machine`. `two_significant_digits` is
     true when `value` has two significant digits because the key's format would print the value as zero. `value_ja`
-    is the value in Japanese, written to numbers-ja.tex, for a paper key whose value is an English phrase."""
+    is the value in Japanese, written to numbers-ja.tex, for a key of `JAPANESE_KEYS`."""
 
     key: str
     value: str
@@ -1365,7 +1388,7 @@ def compute_keys(spec: ReportSpec, runs: list[Run], cfg: ReportConfig) -> list[K
     for k in spec.keys:
         if k.page_cache is not None and k.page_cache not in cfg.page_cache:
             continue
-        japanese = JAPANESE_KEYS[k.key](ctx) if k.in_paper and k.key in JAPANESE_KEYS else None
+        japanese = JAPANESE_KEYS[k.key](ctx) if k.key in JAPANESE_KEYS else None
         if k.scope == "global":
             out.append(_key(k, k.key, GLOBAL[k.key](ctx), "", japanese))
         elif k.scope == "pooled":
@@ -1502,7 +1525,7 @@ def numbers_tex(keys: Iterable[Key], file: str) -> str:
 
 
 def numbers_ja_tex(keys: Iterable[Key]) -> str:
-    """The paper keys whose value is an English phrase, with their Japanese values, for main_ja.tex to read after
+    """The keys of `JAPANESE_KEYS` with their Japanese values, for main_ja.tex to read after
     numbers.tex."""
     header = "% Generated by scripts/llm/report/run_report.py; read after numbers.tex by the Japanese paper.\n"
     return header + "".join(f"\\jbrset{{{k.key}}}{{{k.value_ja}}}\n" for k in keys if k.value_ja is not None)

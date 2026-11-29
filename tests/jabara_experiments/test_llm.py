@@ -148,7 +148,7 @@ def test_compare_rows_are_exact_and_totals_add_up(
 ) -> None:
     result = run_compare(compare_config(trained, tmp_path, zstd_cli))
     assert read_result(tmp_path / "compare.json", CompareResult) == result
-    assert result.isolation.candidates_per_process == 1 and result.isolation.libc
+    assert result.isolation.candidates_per_process == 1 and result.isolation.allocator == compare.allocator()
     # The parameter-only errors exist for vision runs: a language-model comparison has no such key in its JSON.
     assert all(
         "weight_parameters" not in c for c in json.loads((tmp_path / "compare.json").read_text())["checkpoints"]
@@ -726,6 +726,13 @@ DOCTORED: dict[str, tuple[Callable[[int, Any], None], str]] = {
             r"\['quant8-linear/1'\]"
         ),
     ),
+    "another allocator": (
+        _in(1, lambda d: d.update(allocator={"libc": "glibc", "version": "1.0"})),
+        (
+            r"quant8-log/1, round 0 \(process 2 of 4\): allocator is Allocator\(libc='glibc', version='1\.0'\), expected "
+            r"Allocator\("
+        ),
+    ),
     "another round": (_in(0, lambda d: d["job"].update(round=1)), r"process 1 of 4\): job\.round is 1, expected 0"),
     "another candidate asked": (
         _in(0, lambda d: d["job"].update(candidate="zipnn/1")),
@@ -787,7 +794,7 @@ def test_merge_takes_one_timed_pass_per_round_of_every_candidate() -> None:
 
     def measured(k: int, report: BenchReport = report) -> Any:
         job = compare._Measurement(records=Path("r"), base=None, candidate="zstd/1", threads=1, round=k)
-        return compare._Measured(job=job, candidates=["zstd/1"], report=report)
+        return compare._Measured(job=job, candidates=["zstd/1"], allocator=compare.allocator(), report=report)
 
     merged = merge([measured(0), measured(1)], ["zstd/1"], repeats=2)
     assert merged.environment.repeats == 2
@@ -844,3 +851,43 @@ def test_reading_the_tensors_stays_out_of_the_timed_passes(
     rows = measure_alone(job, monkeypatch, capsys).report.rows
     assert offset[0] == 7200.0
     assert all(s < 3600 for r in rows for s in [*r.encode_seconds_all, *(r.decode_seconds_all or [])])
+
+
+@pytest.mark.parametrize(
+    ("system", "libc", "mac", "expected"),
+    [
+        ("linux", ("glibc", "2.39"), ("", ("", "", ""), ""), ("glibc", "2.39")),
+        ("darwin", ("", ""), ("15.1", ("", "", ""), "arm64"), ("macOS", "15.1")),
+        ("linux", ("", ""), ("", ("", "", ""), ""), ("unknown", "")),
+    ],
+)
+def test_the_allocator_is_named_as_the_process_reports_it(
+    monkeypatch: pytest.MonkeyPatch, system: str, libc: Any, mac: Any, expected: tuple[str, str]
+) -> None:
+    """glibc with its version on Linux, the macOS system allocator with the macOS version, and nothing claimed
+    elsewhere: platform.libc_ver() reports no C library on macOS."""
+    monkeypatch.setattr(compare.sys, "platform", system)
+    monkeypatch.setattr(compare.platform, "libc_ver", lambda: libc)
+    monkeypatch.setattr(compare.platform, "mac_ver", lambda: mac)
+    assert (compare.allocator().libc, compare.allocator().version) == expected
+
+
+def test_the_allocator_variables_the_processes_ran_without_are_recorded(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("MALLOC_ARENA_MAX", "GLIBC_TUNABLES", "MallocNanoZone"):
+        monkeypatch.setenv(name, "1")
+    assert compare.isolation().removed_variables == ["GLIBC_TUNABLES", "MALLOC_ARENA_MAX", "MallocNanoZone"]
+
+
+@pytest.mark.parametrize("variable", ["LD_PRELOAD", "DYLD_INSERT_LIBRARIES"])
+def test_a_preloaded_library_is_refused_before_any_process_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str
+) -> None:
+    """A preloaded allocator would replace the one the result names, so the stage refuses to measure under it."""
+    monkeypatch.setenv(variable, "/usr/lib/x86_64-linux-gnu/libjemalloc.so.2")
+    spawned = Spawned(monkeypatch)
+    records = write_records(tmp_path / "records", two_roles())
+    with pytest.raises(RuntimeError, match=rf"{variable}=/usr/lib/x86_64-linux-gnu/libjemalloc\.so\.2"):
+        compare_isolated(records, None, ["zstd/1"], threads=2, repeats=1)
+    with pytest.raises(RuntimeError, match=variable):
+        compare.isolation()
+    assert spawned.calls == []

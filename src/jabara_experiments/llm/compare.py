@@ -253,6 +253,16 @@ class CheckpointComparison(Frozen):
         return out
 
 
+class Allocator(Frozen):
+    """The C library whose memory allocator the isolated processes ran with, as each of them reports it: `glibc` with
+    the version `platform.libc_ver()` reports on Linux; `macOS` with the macOS version `platform.mac_ver()` reports,
+    whose allocator is the system allocator of libSystem (`platform.libc_ver()` names no C library there); `unknown`
+    with an empty version on any other system."""
+
+    libc: Literal["glibc", "macOS", "unknown"]
+    version: str
+
+
 class Isolation(Frozen):
     """How the seconds of the sections were taken. Each timed pass ran in a fresh process of its own, started with the
     interpreter that runs the stage: one `jabara.bench.compare` call with one candidate (`candidates_per_process`) and
@@ -260,12 +270,14 @@ class Isolation(Frozen):
     writes. No candidate shares a process, a heap, or a thread pool with another. A section's processes run one at a
     time in `repeats` rounds; a round runs every candidate once, in the section's order in even rounds and reversed in
     odd rounds, as `jabara.bench.compare` orders its timed rounds, so a drift in the machine's speed spreads over the
-    candidates. The memory allocator of the processes runs with its default settings: the stage removes every
-    `MALLOC_*` and `GLIBC_TUNABLES` variable from their environment. `libc` is the C library and version that
-    `platform.libc_ver()` reports, such as `glibc 2.39`, or `unknown` where it reports none."""
+    candidates. `allocator` is the allocator every process reported. It runs with its default settings: the processes
+    get no variable that glibc's or the macOS allocator reads (`MALLOC_*`, `GLIBC_TUNABLES`, `Malloc*`), and
+    `removed_variables` names those that were set where the stage ran. The stage refuses to run under a preloaded
+    library (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `/etc/ld.so.preload`), which can replace the allocator."""
 
     candidates_per_process: Literal[1]
-    libc: str
+    allocator: Allocator
+    removed_variables: list[str]
 
 
 class CompareResult(RunResult):
@@ -493,11 +505,12 @@ class _Measurement(Frozen):
 
 
 class _Measured(Frozen):
-    """What an isolated process prints: the `_Measurement` it read, the candidates its one `compare` call ran, and the
-    report of that call."""
+    """What an isolated process prints: the `_Measurement` it read, the candidates its one `compare` call ran, the
+    allocator it ran with, and the report of that call."""
 
     job: _Measurement
     candidates: list[str]
+    allocator: Allocator
     report: BenchReport
 
 
@@ -528,16 +541,46 @@ def _measure_alone() -> None:
     base = None if job.base is None else read_records(job.base)
     candidates = candidates_for([job.candidate])
     report = compare(read_records(job.records), candidates, base=base, threads=job.threads, repeats=1)
-    sys.stdout.write(_Measured(job=job, candidates=list(candidates), report=report).model_dump_json())
+    sys.stdout.write(
+        _Measured(job=job, candidates=list(candidates), allocator=allocator(), report=report).model_dump_json()
+    )
+
+
+# The variables glibc's allocator (`MALLOC_*`, `GLIBC_TUNABLES`) and the macOS allocator (`Malloc*`) read.
+ALLOCATOR_VARIABLES = ("MALLOC_", "GLIBC_TUNABLES", "Malloc")
+PRELOAD_VARIABLES = ("LD_PRELOAD", "DYLD_INSERT_LIBRARIES")
+LD_SO_PRELOAD = Path("/etc/ld.so.preload")
+
+
+def allocator() -> Allocator:
+    lib, version = platform.libc_ver()
+    if lib == "glibc":
+        return Allocator(libc="glibc", version=version)
+    if sys.platform == "darwin":
+        return Allocator(libc="macOS", version=platform.mac_ver()[0])
+    return Allocator(libc="unknown", version="")
+
+
+def _refuse_preloads() -> None:
+    preloads = [f"{k}={os.environ[k]}" for k in PRELOAD_VARIABLES if os.environ.get(k)]
+    if LD_SO_PRELOAD.is_file() and (listed := LD_SO_PRELOAD.read_text().split()):
+        preloads.append(f"{LD_SO_PRELOAD} lists {' '.join(listed)}")
+    if preloads:
+        raise RuntimeError(
+            f"{'; '.join(preloads)}: a preloaded library can replace the memory allocator the isolated processes are "
+            "timed with, and the result would name the C library's allocator; remove the preload and run again"
+        )
 
 
 def _allocator_defaults() -> dict[str, str]:
-    return {k: v for k, v in os.environ.items() if not k.startswith("MALLOC_") and k != "GLIBC_TUNABLES"}
+    _refuse_preloads()
+    return {k: v for k, v in os.environ.items() if not k.startswith(ALLOCATOR_VARIABLES)}
 
 
 def isolation() -> Isolation:
-    lib, version = platform.libc_ver()
-    return Isolation(candidates_per_process=1, libc=f"{lib} {version}" if lib else "unknown")
+    _refuse_preloads()
+    removed = sorted(k for k in os.environ if k.startswith(ALLOCATOR_VARIABLES))
+    return Isolation(candidates_per_process=1, allocator=allocator(), removed_variables=removed)
 
 
 def expected_environment(threads: int) -> dict[str, object]:
@@ -568,9 +611,10 @@ PER_PROCESS = {"load_average_1m", "optional_packages"}
 
 def check_measured(measured: _Measured, job: _Measurement, roles: dict[str, int], where: str) -> None:
     """Refuse a process's report that is not what `job` asked for: another job, a `compare` call or rows of a candidate
-    other than `job.candidate` alone, roles other than those of `roles` in their order, raw bytes other than those `roles` maps them
-    to, more or fewer than one timed pass per row, or an environment field other than `expected_environment` or an
-    optional package of another version than the installed one. `where` names the process in the message."""
+    other than `job.candidate` alone, roles other than those of `roles` in their order, raw bytes other than those
+    `roles` maps them to, more or fewer than one timed pass per row, another allocator than this process's, an
+    environment field other than `expected_environment`, or an optional package of another version than the installed
+    one. `where` names the process in the message."""
 
     def refuse(field: str, got: object, expected: object) -> NoReturn:
         raise RuntimeError(f"{where}: {field} is {got!r}, expected {expected!r}")
@@ -586,6 +630,8 @@ def check_measured(measured: _Measured, job: _Measurement, roles: dict[str, int]
         expected = metadata.version(package) if package in OPTIONAL_PACKAGES else None
         if got != expected:
             refuse(f"environment.optional_packages.{package}", got, expected)
+    if measured.allocator != (expected_allocator := allocator()):
+        refuse("allocator", measured.allocator, expected_allocator)
     if measured.candidates != [job.candidate]:
         refuse("candidates", measured.candidates, [job.candidate])
     rows = measured.report.rows
@@ -798,6 +844,7 @@ def run_compare(cfg: CompareConfig) -> CompareResult:
     if done is not None:
         return done
     failed.unlink(missing_ok=True)
+    isolated = isolation()
     checkpoints = [compare_checkpoint(train, i, cfg) for i in range(len(train.checkpoints))]
     result = CompareResult(
         run_key=key,
@@ -807,7 +854,7 @@ def run_compare(cfg: CompareConfig) -> CompareResult:
         train_sha256=train_sha256,
         zstd_version=zstd_version,
         zstd_sha256=zstd_sha256,
-        isolation=isolation(),
+        isolation=isolated,
         checkpoints=checkpoints,
     )
     if stale := result.stale_files():

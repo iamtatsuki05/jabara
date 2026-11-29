@@ -106,7 +106,7 @@
       "in_paper": false,
       "unit": "text",
       "format": "text",
-      "definition": "Added: the C library of the comparison processes (CompareResult.isolation.libc), whose memory allocator ran with its default settings, no MALLOC_* or GLIBC_TUNABLES variable set. The report refuses when they differ."
+      "definition": "Added: the memory allocator of the comparison processes, as every process reported it (CompareResult.isolation.allocator): glibc malloc with the glibc version on Linux, the macOS system allocator with the macOS version, said to run with its default settings because the processes get no MALLOC_*, GLIBC_TUNABLES or Malloc* variable; any of these that was set where the stage ran is named as removed (isolation.removed_variables). On another system it names no allocator and claims no setting. The compare stage refuses to run under a preloaded library (LD_PRELOAD, DYLD_INSERT_LIBRARIES, ld.so.preload, the loader's system-wide preload list). numbers-ja.tex holds the same in Japanese. The report refuses when they differ."
     },
     {
       "key": "setup-commit",
