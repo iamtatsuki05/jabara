@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 from pathlib import Path
 from typing import Any
@@ -11,6 +10,7 @@ import pytest
 
 from jabara.bench import BenchReport
 from jabara.codecs import get_codec
+from tests.scripts import load_script
 
 WEB = Path(__file__).resolve().parents[2] / "web"
 STALE = "{name} is out of date; run: uv run python web/scripts/gen_site_data.py"
@@ -18,11 +18,7 @@ STALE = "{name} is out of date; run: uv run python web/scripts/gen_site_data.py"
 
 @pytest.fixture(scope="module")
 def gen() -> Any:
-    spec = importlib.util.spec_from_file_location("gen_site_data", WEB / "scripts" / "gen_site_data.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_script(WEB / "scripts" / "gen_site_data.py")
 
 
 @pytest.mark.parametrize("name", ["src/report.generated.ts", "src/demo/registry.generated.ts", "index.html"])

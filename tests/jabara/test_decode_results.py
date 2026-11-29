@@ -7,21 +7,13 @@ from typing import Literal
 import numpy as np
 import pytest
 
-from jabara.assign import Assigner, CodecChoice
+from jabara.assign import CodecChoice
 from jabara.bench import compare
 from jabara.codecs import Codec, get_codec, register_codec
 from jabara.container import Archive, write_archive
 from jabara.types import DTYPE_ITEMSIZE, FLOAT_DTYPES, TensorMeta, TensorRecord
-from tests.jabara.conftest import FLOAT_NP, make_record
+from tests.jabara.conftest import FLOAT_NP, Fixed, make_record
 from tests.jabara.test_lossless_codecs import traced_peak
-
-
-class Fixed(Assigner):
-    def __init__(self, choice: CodecChoice) -> None:
-        self.choice = choice
-
-    def choose(self, meta: TensorMeta) -> CodecChoice:
-        return self.choice
 
 
 class _Identity(Codec):

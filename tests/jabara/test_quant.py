@@ -6,12 +6,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from jabara.assign import Assigner, CodecChoice
+from jabara.assign import CodecChoice
 from jabara.codecs import get_codec
 from jabara.container import Archive, write_archive
 from jabara.errors import LossyNotAllowedError, NonFiniteError, UnsupportedDtypeError
 from jabara.types import TensorMeta, TensorRecord
-from tests.jabara.conftest import float_bytes
+from tests.jabara.conftest import Fixed, float_bytes
 
 DTYPES = ["float16", "bfloat16", "float32", "float64"]
 CODECS = ["quant8-linear/1", "quant8-log/1"]
@@ -23,14 +23,6 @@ HUGE = {
     "float32": 3.4028234663852886e38,
     "float64": 1.7976931348623157e308,
 }
-
-
-class Fixed(Assigner):
-    def __init__(self, codec_id: str) -> None:
-        self.choice = CodecChoice(codec_id=codec_id)
-
-    def choose(self, meta: TensorMeta) -> CodecChoice:
-        return self.choice
 
 
 def widen(raw: bytes, dtype: str) -> np.ndarray:
@@ -73,7 +65,9 @@ def roundtrip(tmp_path: Path, codec_id: str, dtype: str, raw: bytes) -> tuple[by
     )
     path = tmp_path / "q.jbr"
     # 256-byte chunks split the larger samples, so `recorded == err.max()` checks how chunk errors combine.
-    write_archive(path, [TensorRecord(meta, raw)], assign=Fixed(codec_id), allow_lossy=True, chunk_size=256)
+    write_archive(
+        path, [TensorRecord(meta, raw)], assign=Fixed(CodecChoice(codec_id=codec_id)), allow_lossy=True, chunk_size=256
+    )
     with Archive.open(path) as ar:
         return ar.read("t"), ar.index.tensors[0].max_abs_err
 
@@ -183,7 +177,9 @@ def test_max_abs_err_is_the_largest_over_chunks(tmp_path: Path, codec_id: str, d
     raw = float_bytes(dtype, np.concatenate([rng.standard_normal(per) * s for s in (1e-3, 10, 1, 1e-2)]).tolist())
     meta = TensorMeta(name="t", dtype=dtype, shape=(4 * per,))
     path = tmp_path / "q.jbr"
-    write_archive(path, [TensorRecord(meta, raw)], assign=Fixed(codec_id), allow_lossy=True, chunk_size=256)
+    write_archive(
+        path, [TensorRecord(meta, raw)], assign=Fixed(CodecChoice(codec_id=codec_id)), allow_lossy=True, chunk_size=256
+    )
     with Archive.open(path) as ar:
         out, entry = ar.read("t"), ar.index.tensors[0]
     assert len(entry.chunks) == 4
@@ -257,7 +253,9 @@ def test_lossy_needs_opt_in(tmp_path: Path, codec_id: str) -> None:
     meta = TensorMeta(name="t", dtype="float32", shape=(4,))
     with pytest.raises(LossyNotAllowedError):
         write_archive(
-            tmp_path / "q.jbr", [TensorRecord(meta, float_bytes("float32", [1, 2, 3, 4]))], assign=Fixed(codec_id)
+            tmp_path / "q.jbr",
+            [TensorRecord(meta, float_bytes("float32", [1, 2, 3, 4]))],
+            assign=Fixed(CodecChoice(codec_id=codec_id)),
         )
     assert not get_codec(codec_id).lossless
 

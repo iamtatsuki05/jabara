@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import struct
 from pathlib import Path
@@ -12,6 +11,7 @@ import numpy as np
 import pytest
 
 from jabara.errors import ArchiveFormatError
+from tests.scripts import load_script
 
 WEB = Path(__file__).resolve().parents[2] / "web"
 PRESETS = WEB / "public" / "demo" / "presets"
@@ -19,11 +19,7 @@ PRESETS = WEB / "public" / "demo" / "presets"
 
 @pytest.fixture(scope="module")
 def demo() -> Any:
-    spec = importlib.util.spec_from_file_location("demo_compare", WEB / "src" / "demo" / "demo_compare.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_script(WEB / "src" / "demo" / "demo_compare.py")
 
 
 def write_safetensors(path: Path, tensors: dict[str, np.ndarray[Any, Any]]) -> None:

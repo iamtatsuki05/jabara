@@ -5,19 +5,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from jabara.assign import Assigner, CodecChoice
+from jabara.assign import CodecChoice
 from jabara.container import Archive, write_archive
 from jabara.errors import BaseMismatchError, MissingBaseError
 from jabara.types import TensorMeta, TensorRecord
-from tests.jabara.conftest import make_record
-
-
-class Fixed(Assigner):
-    def __init__(self, choice: CodecChoice) -> None:
-        self.choice = choice
-
-    def choose(self, meta: TensorMeta) -> CodecChoice:
-        return self.choice
+from tests.jabara.conftest import Fixed, make_record
 
 
 def delta(codec_id: str) -> Fixed:

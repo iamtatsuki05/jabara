@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import jabara.codecs.zipnn as zipnn_codec
+from jabara.assign import Assigner, CodecChoice
 from jabara.types import TensorMeta, TensorRecord
 
 
@@ -21,6 +22,16 @@ def make_record(name: str, dtype: str, shape: tuple[int, ...], seed: int = 0, ro
     else:
         data = rng.integers(0, 256, meta.nbytes, dtype=np.uint8).tobytes()
     return TensorRecord(meta, data)
+
+
+class Fixed(Assigner):
+    """`choice` for every tensor, whatever its dtype."""
+
+    def __init__(self, choice: CodecChoice) -> None:
+        self.choice = choice
+
+    def choose(self, meta: TensorMeta) -> CodecChoice:
+        return self.choice
 
 
 FLOAT_NP = {"float16": "<f2", "float32": "<f4", "float64": "<f8"}

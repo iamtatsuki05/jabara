@@ -16,7 +16,7 @@ import pytest
 import zstandard
 from pydantic import BaseModel
 
-from jabara.assign import Assigner, CodecChoice, DefaultAssigner, UniformAssigner
+from jabara.assign import CodecChoice, DefaultAssigner, UniformAssigner
 from jabara.bench import compare
 from jabara.codecs import Codec, get_codec, register_codec, registry
 from jabara.container import MAGIC_END, MAX_CHUNK_SIZE, Archive, decode_chunks, write_archive
@@ -29,7 +29,7 @@ from jabara.errors import (
     UnknownCodecError,
 )
 from jabara.types import TensorMeta, TensorRecord
-from tests.jabara.conftest import make_record
+from tests.jabara.conftest import Fixed, make_record
 from tests.jabara.threadcodecs import NoThreadsInside, ThreadsInside, in_flight
 
 
@@ -105,14 +105,6 @@ class ToyNan(Codec):
 
     def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
         return np.full(raw_length // 4, np.nan, "<f4").tobytes()
-
-
-class Fixed(Assigner):
-    def __init__(self, choice: CodecChoice) -> None:
-        self.choice = choice
-
-    def choose(self, meta: TensorMeta) -> CodecChoice:
-        return self.choice
 
 
 TENSORS = [
