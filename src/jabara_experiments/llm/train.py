@@ -10,8 +10,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import os
-import urllib.request
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -20,6 +18,17 @@ import numpy as np
 from pydantic import Field, NonNegativeFloat, PositiveFloat, PositiveInt, model_validator
 
 from jabara.formats.safetensors import read_safetensors
+from jabara_experiments.common.checkpoints import (
+    MODEL_FILE,
+    Checkpoint,
+    check_checkpoint_steps,
+    checkpoint_dir,
+    checkpoint_files,
+    expected_bit_reproducible,
+    fetch_pinned,
+    save_checkpoint,
+    save_steps,
+)
 from jabara_experiments.common.config import Frozen
 from jabara_experiments.common.environment import Device, RunEnvironment
 from jabara_experiments.common.results import RunResult, sha256_file
@@ -29,9 +38,6 @@ if TYPE_CHECKING:
     import torch
 
 logger = logging.getLogger(__name__)
-
-MODEL_FILE = "model.safetensors"
-OPTIMIZER_FILE = "optimizer.pt"
 
 
 class TrainConfig(Frozen):
@@ -63,18 +69,12 @@ class TrainConfig(Frozen):
 
     @model_validator(mode="after")
     def _saves_divide_steps(self) -> TrainConfig:
-        # Every delta then pairs checkpoints the same number of steps apart.
-        if self.steps % self.saves:
-            raise ValueError(f"steps ({self.steps}) must be a multiple of saves ({self.saves})")
+        save_steps(self.steps, self.saves)
         return self
 
     @property
     def save_steps(self) -> list[int]:
-        return [self.steps * i // self.saves for i in range(1, self.saves + 1)]
-
-
-def checkpoint_dir(out_dir: Path, step: int) -> Path:
-    return out_dir / f"step-{step:06d}"
+        return save_steps(self.steps, self.saves)
 
 
 class DatasetRecord(Frozen):
@@ -82,17 +82,6 @@ class DatasetRecord(Frozen):
     sha256: str
     bytes: int
     tokens: int
-
-
-class CheckpointFile(Frozen):
-    name: str
-    bytes: int
-    sha256: str
-
-
-class Checkpoint(Frozen):
-    step: int
-    files: list[CheckpointFile]
 
 
 class TrainResult(RunResult):
@@ -111,31 +100,20 @@ class TrainResult(RunResult):
     checkpoints: list[Checkpoint]
 
     def covered_files(self) -> dict[Path, str]:
-        return {
-            checkpoint_dir(self.config.out_dir, c.step) / f.name: f.sha256 for c in self.checkpoints for f in c.files
-        }
+        return checkpoint_files(self.config.out_dir, self.checkpoints)
 
     @model_validator(mode="after")
     def _complete(self) -> TrainResult:
         if len(self.loss) != self.config.steps:
             raise ValueError(f"{len(self.loss)} losses for {self.config.steps} steps")
-        if [c.step for c in self.checkpoints] != self.config.save_steps:
-            raise ValueError(
-                f"checkpoints at {[c.step for c in self.checkpoints]}, config saves at {self.config.save_steps}"
-            )
+        check_checkpoint_steps(self.checkpoints, self.config.save_steps)
         return self
 
 
 def _load_text(cfg: TrainConfig) -> bytes:
     path = cfg.dataset_path
     if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".download")
-        urllib.request.urlretrieve(cfg.dataset_url, tmp)
-        if sha256_file(tmp) != cfg.dataset_sha256:  # a download that fails the check never gets the dataset's name
-            tmp.unlink()
-            raise ValueError(f"{tmp}: SHA-256 differs from dataset_sha256 {cfg.dataset_sha256}")
-        tmp.replace(path)
+        fetch_pinned(cfg.dataset_url, path, cfg.dataset_sha256)
     raw = path.read_bytes()
     if hashlib.sha256(raw).hexdigest() != cfg.dataset_sha256:
         raise ValueError(f"{path}: SHA-256 differs from dataset_sha256 {cfg.dataset_sha256}")
@@ -178,50 +156,6 @@ def build_optimizers(model: torch.nn.Module, cfg: TrainConfig) -> dict[str, torc
 
 def _saved_names(out_dir: Path, step: int) -> set[str]:
     return {r.meta.name for r in read_safetensors(checkpoint_dir(out_dir, step) / MODEL_FILE)[1]}
-
-
-def _save(model: torch.nn.Module, opts: dict[str, torch.optim.Optimizer], out: Path) -> list[CheckpointFile]:
-    import torch
-    from safetensors.torch import save_model
-
-    out.mkdir(parents=True, exist_ok=True)
-    tmp = out / f"{MODEL_FILE}.tmp"
-    save_model(model, str(tmp))
-    tmp.replace(out / MODEL_FILE)
-    tmp = out / f"{OPTIMIZER_FILE}.tmp"
-    torch.save({name: opt.state_dict() for name, opt in opts.items()}, tmp)
-    tmp.replace(out / OPTIMIZER_FILE)
-    return [
-        CheckpointFile(name=f, bytes=(out / f).stat().st_size, sha256=sha256_file(out / f))
-        for f in (MODEL_FILE, OPTIMIZER_FILE)
-    ]
-
-
-def _deterministic_cuda() -> None:
-    """The switches PyTorch's reproducibility notes name for CUDA, set before the first CUDA kernel runs."""
-    import torch
-
-    os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
-    torch.use_deterministic_algorithms(True)
-    torch.backends.cudnn.benchmark = False
-    torch.backends.cudnn.deterministic = True
-    torch.set_float32_matmul_precision("highest")
-
-
-def expected_bit_reproducible(environment: RunEnvironment) -> bool:
-    """Whether two runs of one config in `environment` are expected to write identical losses and checkpoint files.
-    cpu: yes, and the tests check it. mps: no, two runs diverge within a few steps. cuda: yes when every switch
-    `_deterministic_cuda` sets was on, on the same GPU model, driver, and library versions, as PyTorch's
-    reproducibility notes describe; this is not yet verified on the cluster."""
-    if environment.device != "cuda":
-        return environment.device == "cpu"
-    return (
-        environment.deterministic_algorithms
-        and environment.cudnn_deterministic
-        and not environment.cudnn_benchmark
-        and environment.cublas_workspace_config == ":4096:8"
-        and environment.float32_matmul_precision == "highest"
-    )
 
 
 def _init_model(cfg: TrainConfig) -> torch.nn.Module:
@@ -279,7 +213,7 @@ def _run(cfg: TrainConfig, environment: RunEnvironment, key: str) -> TrainResult
         if step == 1 or step % 10 == 0:
             logger.info("%s step %d loss %.4f", cfg.optimizer, step, losses[-1])
         if step in cfg.save_steps:
-            files = _save(model, opts, checkpoint_dir(cfg.out_dir, step))
+            files = save_checkpoint(model, opts, checkpoint_dir(cfg.out_dir, step))
             checkpoints.append(Checkpoint(step=step, files=files))
     params = list(model.parameters())
     return TrainResult(
@@ -300,5 +234,5 @@ def run_train(cfg: TrainConfig) -> TrainResult:
     """Train as `cfg` says and write `train.json` in `cfg.out_dir`. Skipped when that file records the same run key
     (config, environment identity, and model files) and the checkpoint files it lists still have their recorded
     SHA-256; otherwise the old `train.json` is deleted before training starts. On `cuda` it first turns on the
-    determinism switches (`_deterministic_cuda`), which stay on for the rest of the process."""
+    determinism switches (`deterministic_cuda`), which stay on for the rest of the process."""
     return run_stage(STAGE, cfg, cfg.out_dir, cfg.device, cfg.seed, [model_fingerprint(cfg)], partial(_run, cfg))

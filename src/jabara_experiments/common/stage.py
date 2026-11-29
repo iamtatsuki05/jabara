@@ -13,6 +13,7 @@ from typing import Generic
 
 from pydantic import BaseModel, TypeAdapter
 
+from jabara_experiments.common.checkpoints import deterministic_cuda
 from jabara_experiments.common.environment import Device, RunEnvironment, run_environment
 from jabara_experiments.common.results import (
     R,
@@ -58,13 +59,10 @@ def run_stage(
     `compute(environment, run key)` runs. With `stage.failures`, a result whose covered files changed during the run
     raises `StaleResultError`, and one with failures is written to the failure file and raises `RuntimeError`.
 
-    On `cuda` the determinism switches (`_deterministic_cuda`), then `cuda_setup`, are set before the environment
+    On `cuda` the determinism switches (`deterministic_cuda`), then `cuda_setup`, are set before the environment
     records them; they stay on for the rest of the process."""
     if device == "cuda":
-        # Imported here because `llm.train` imports this module.
-        from jabara_experiments.llm.train import _deterministic_cuda
-
-        _deterministic_cuda()
+        deterministic_cuda()
         if cuda_setup is not None:
             cuda_setup()
     environment = run_environment(device, seed)

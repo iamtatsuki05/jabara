@@ -31,11 +31,12 @@ from pydantic import Field, PositiveInt, model_validator
 from jabara.container import Archive
 from jabara.files import SUFFIX
 from jabara.schemas import OptimizerSchema
+from jabara_experiments.common.checkpoints import CheckpointFile, expected_bit_reproducible
 from jabara_experiments.common.config import Frozen
 from jabara_experiments.common.environment import RunEnvironment
 from jabara_experiments.common.results import RunResult, sha256_file
 from jabara_experiments.common.stage import Stage, check_environment_unchanged, read_input, run_stage
-from jabara_experiments.llm.train import CheckpointFile, TrainResult, _tokens, expected_bit_reproducible
+from jabara_experiments.llm.train import TrainResult, _tokens
 
 if TYPE_CHECKING:
     import torch
@@ -207,8 +208,9 @@ class FrameworkResume(Frozen):
 class ResumeResult(RunResult):
     """`train` is the `train.json` whose config was run, with SHA-256 `train_sha256`. `pinned_batch_sha256[s - 1]`
     is the SHA-256 of the batch the training stage draws for step `s`. `expected_bit_reproducible` is
-    `train.expected_bit_reproducible(environment)`: whether this stage's own run is expected to repeat its numbers,
-    from its device and the determinism switches in effect when it started, which can differ from `train`'s."""
+    `checkpoints.expected_bit_reproducible(environment)`: whether this stage's own run is expected to repeat its
+    numbers, from its device and the determinism switches in effect when it started, which can differ from
+    `train`'s."""
 
     config: ResumeConfig
     expected_bit_reproducible: bool

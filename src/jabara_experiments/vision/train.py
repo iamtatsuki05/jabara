@@ -1,9 +1,10 @@
 """Train torchvision's `resnet18` with SGD and momentum in FP32 and save weights and optimizer state at evenly spaced
 steps, in the layout `jabara_experiments.llm.compare` reads.
 
-Each checkpoint is a directory `step-NNNNNN/` holding `model.safetensors` and `optimizer.pt`, written by the same
-`_save` as the language-model stage: the whole `state_dict` of the model (parameters, BatchNorm running statistics,
-and `num_batches_tracked`), and `torch.save` of `{"sgd": optimizer.state_dict()}`. The compare stage names their
+Each checkpoint is a directory `step-NNNNNN/` holding `model.safetensors` and `optimizer.pt`, written by
+`save_checkpoint` as the language-model stage's are: the whole `state_dict` of the model (parameters, BatchNorm
+running statistics, and `num_batches_tracked`), and `torch.save` of `{"sgd": optimizer.state_dict()}`. The compare
+stage names their
 roles: every tensor of `model.safetensors` is `weight`, and `OptimizerSchema` gives each momentum buffer the role
 `momentum`.
 Batches come from a generator seeded by `(seed, step)`, so a step's batch does not depend on the steps before it.
@@ -15,7 +16,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import urllib.request
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal
@@ -23,11 +23,20 @@ from typing import TYPE_CHECKING, Annotated, Literal
 import numpy as np
 from pydantic import Field, NonNegativeFloat, PositiveFloat, PositiveInt, model_validator
 
+from jabara_experiments.common.checkpoints import (
+    Checkpoint,
+    check_checkpoint_steps,
+    checkpoint_dir,
+    checkpoint_files,
+    expected_bit_reproducible,
+    fetch_pinned,
+    save_checkpoint,
+    save_steps,
+)
 from jabara_experiments.common.config import Frozen
 from jabara_experiments.common.environment import Device, RunEnvironment
 from jabara_experiments.common.results import RunResult, sha256_file
 from jabara_experiments.common.stage import Stage, run_stage
-from jabara_experiments.llm.train import Checkpoint, _save, checkpoint_dir, expected_bit_reproducible
 
 if TYPE_CHECKING:
     import torch
@@ -75,16 +84,14 @@ class VisionTrainConfig(Frozen):
 
     @model_validator(mode="after")
     def _consistent(self) -> VisionTrainConfig:
-        # Every delta then pairs checkpoints the same number of steps apart.
-        if self.steps % self.saves:
-            raise ValueError(f"steps ({self.steps}) must be a multiple of saves ({self.saves})")
+        save_steps(self.steps, self.saves)
         if isinstance(self.data, Synthetic) and self.batch_size > self.data.images:
             raise ValueError(f"batch_size ({self.batch_size}) exceeds the {self.data.images} synthetic images")
         return self
 
     @property
     def save_steps(self) -> list[int]:
-        return [self.steps * i // self.saves for i in range(1, self.saves + 1)]
+        return save_steps(self.steps, self.saves)
 
 
 class DataRecord(Frozen):
@@ -102,7 +109,7 @@ class VisionTrainResult(RunResult):
     `learning_rate[i]` the learning rate that step used (the config's `lr` at every step). `parameters` counts parameter elements.
     `cudnn_conv_fp32_precision` is the setting `torch.backends.cudnn.conv.fp32_precision` had during the run (`None`
     off CUDA, where it has no effect). `expected_bit_reproducible` is
-    `jabara_experiments.llm.train.expected_bit_reproducible(environment)`."""
+    `jabara_experiments.common.checkpoints.expected_bit_reproducible(environment)`."""
 
     config: VisionTrainConfig
     expected_bit_reproducible: bool
@@ -115,9 +122,7 @@ class VisionTrainResult(RunResult):
     checkpoints: list[Checkpoint]
 
     def covered_files(self) -> dict[Path, str]:
-        return {
-            checkpoint_dir(self.config.out_dir, c.step) / f.name: f.sha256 for c in self.checkpoints for f in c.files
-        }
+        return checkpoint_files(self.config.out_dir, self.checkpoints)
 
     @model_validator(mode="after")
     def _complete(self) -> VisionTrainResult:
@@ -125,10 +130,7 @@ class VisionTrainResult(RunResult):
             raise ValueError(
                 f"{len(self.loss)} losses and {len(self.learning_rate)} learning rates for {self.config.steps} steps"
             )
-        if [c.step for c in self.checkpoints] != self.config.save_steps:
-            raise ValueError(
-                f"checkpoints at {[c.step for c in self.checkpoints]}, config saves at {self.config.save_steps}"
-            )
+        check_checkpoint_steps(self.checkpoints, self.config.save_steps)
         return self
 
 
@@ -146,15 +148,7 @@ def _load_cifar10(src: Cifar10) -> tuple[np.ndarray, np.ndarray, str]:
 
     archive = src.root / CIFAR10_FILE
     if not archive.exists():
-        archive.parent.mkdir(parents=True, exist_ok=True)
-        tmp = archive.with_name(archive.name + ".download")
-        urllib.request.urlretrieve(src.url, tmp)
-        try:
-            _check_sha256(tmp, src.sha256)  # a download that fails the check never gets the archive's name
-        except ValueError:
-            tmp.unlink()
-            raise
-        tmp.replace(archive)
+        fetch_pinned(src.url, archive, src.sha256)
     sha256 = _check_sha256(archive, src.sha256)
     data = CIFAR10(root=str(src.root), train=True, download=True)  # finds the archive; extracts it if need be
     return np.asarray(data.data), np.asarray(data.targets, dtype="<i8"), sha256
@@ -243,7 +237,7 @@ def _run(cfg: VisionTrainConfig, environment: RunEnvironment, key: str) -> Visio
         if step == 1 or step % 10 == 0:
             logger.info("sgd step %d loss %.4f lr %g", step, losses[-1], rates[-1])
         if step in cfg.save_steps:
-            files = _save(model, {"sgd": opt}, checkpoint_dir(cfg.out_dir, step))
+            files = save_checkpoint(model, {"sgd": opt}, checkpoint_dir(cfg.out_dir, step))
             checkpoints.append(Checkpoint(step=step, files=files))
     return VisionTrainResult(
         run_key=key,
@@ -264,7 +258,7 @@ def run_vision_train(cfg: VisionTrainConfig) -> VisionTrainResult:
     """Train as `cfg` says and write `train.json` in `cfg.out_dir`. Skipped when that file records the same run key
     (config, environment identity, torchvision version) and the checkpoint files it lists still have their recorded
     SHA-256; otherwise the old `train.json` is deleted before training starts. On `cuda` it first turns on the
-    determinism switches of the language-model stage and FP32 convolutions; both stay on for the rest of the
+    determinism switches (`deterministic_cuda`) and FP32 convolutions; both stay on for the rest of the
     process."""
     import torchvision
 

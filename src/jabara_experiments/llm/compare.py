@@ -56,11 +56,12 @@ from jabara.errors import JabaraError
 from jabara.formats.safetensors import read_safetensors
 from jabara.schemas import MuonSchema, OptimizerSchema
 from jabara.types import TensorMeta, TensorRecord, as_memoryview
+from jabara_experiments.common.checkpoints import MODEL_FILE, OPTIMIZER_FILE, checkpoint_dir
 from jabara_experiments.common.config import Frozen
 from jabara_experiments.common.environment import RunEnvironment
 from jabara_experiments.common.results import RunResult, sha256_file
 from jabara_experiments.common.stage import Stage, read_input, run_stage
-from jabara_experiments.llm.train import MODEL_FILE, OPTIMIZER_FILE, TrainResult, checkpoint_dir
+from jabara_experiments.llm.train import TrainResult
 from jabara_experiments.vision.train import VisionTrainResult
 
 logger = logging.getLogger(__name__)

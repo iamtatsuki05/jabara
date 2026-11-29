@@ -12,10 +12,11 @@ import torch
 
 from jabara.files import decompress_file
 from jabara.torch import tensor_records
+from jabara_experiments.common.checkpoints import expected_bit_reproducible
 from jabara_experiments.common.results import StaleResultError, read_result, sha256_file
 from jabara_experiments.llm import resume
 from jabara_experiments.llm.resume import ResumeConfig, ResumeResult, failures, run_resume
-from jabara_experiments.llm.train import TrainConfig, TrainResult, expected_bit_reproducible, run_train
+from jabara_experiments.llm.train import TrainConfig, TrainResult, run_train
 
 from .conftest import REPO, Restores, make_train_config
 
