@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import urllib.request
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal
 
@@ -23,16 +24,10 @@ import numpy as np
 from pydantic import Field, NonNegativeFloat, PositiveFloat, PositiveInt, model_validator
 
 from jabara_experiments.common.config import Frozen
-from jabara_experiments.common.environment import Device, run_environment
-from jabara_experiments.common.results import RunResult, finished, run_key, sha256_file, write_result
-from jabara_experiments.llm.train import (
-    RESULT_FILE,
-    Checkpoint,
-    _deterministic_cuda,
-    _save,
-    checkpoint_dir,
-    expected_bit_reproducible,
-)
+from jabara_experiments.common.environment import Device, RunEnvironment
+from jabara_experiments.common.results import RunResult, sha256_file
+from jabara_experiments.common.stage import Stage, run_stage
+from jabara_experiments.llm.train import Checkpoint, _save, checkpoint_dir, expected_bit_reproducible
 
 if TYPE_CHECKING:
     import torch
@@ -212,34 +207,21 @@ def build_model() -> torch.nn.Module:
     return model
 
 
-def _cudnn_fp32() -> Literal["ieee"]:
+def _cudnn_fp32() -> None:
     """Convolutions run in true FP32. `set_float32_matmul_precision("highest")` does not cover them: cuDNN's default
     for FP32 convolutions is TF32 on Ampere GPUs such as the RTX 3090."""
     import torch
 
     torch.backends.cudnn.conv.fp32_precision = "ieee"
-    return "ieee"
 
 
-def run_vision_train(cfg: VisionTrainConfig) -> VisionTrainResult:
-    """Train as `cfg` says and write `train.json` in `cfg.out_dir`. Skipped when that file records the same run key
-    (config, environment identity, torchvision version) and the checkpoint files it lists still have their recorded
-    SHA-256; otherwise the old `train.json` is deleted before training starts. On `cuda` it first turns on the
-    determinism switches of the language-model stage and FP32 convolutions; both stay on for the rest of the
-    process."""
+STAGE = Stage("train", VisionTrainResult)
+
+
+def _run(cfg: VisionTrainConfig, environment: RunEnvironment, key: str) -> VisionTrainResult:
     import torch
     import torchvision
 
-    precision = None
-    if cfg.device == "cuda":
-        _deterministic_cuda()
-        precision = _cudnn_fp32()
-    path = cfg.out_dir / RESULT_FILE
-    environment = run_environment(cfg.device, cfg.seed)
-    key = run_key(cfg, environment, f"torchvision {torchvision.__version__}")
-    done = finished(path, VisionTrainResult, key)
-    if done is not None:
-        return done
     images, labels, data = _load_data(cfg)
     torch.manual_seed(cfg.seed)
     model = build_model().to(cfg.device).train()
@@ -263,18 +245,28 @@ def run_vision_train(cfg: VisionTrainConfig) -> VisionTrainResult:
         if step in cfg.save_steps:
             files = _save(model, {"sgd": opt}, checkpoint_dir(cfg.out_dir, step))
             checkpoints.append(Checkpoint(step=step, files=files))
-    result = VisionTrainResult(
+    return VisionTrainResult(
         run_key=key,
         environment=environment,
         config=cfg,
         expected_bit_reproducible=expected_bit_reproducible(environment),
         torchvision_version=torchvision.__version__,
-        cudnn_conv_fp32_precision=precision,
+        cudnn_conv_fp32_precision="ieee" if cfg.device == "cuda" else None,  # what `_cudnn_fp32` set
         data=data,
         parameters=sum(p.numel() for p in model.parameters()),
         loss=losses,
         learning_rate=rates,
         checkpoints=checkpoints,
     )
-    write_result(path, result)
-    return result
+
+
+def run_vision_train(cfg: VisionTrainConfig) -> VisionTrainResult:
+    """Train as `cfg` says and write `train.json` in `cfg.out_dir`. Skipped when that file records the same run key
+    (config, environment identity, torchvision version) and the checkpoint files it lists still have their recorded
+    SHA-256; otherwise the old `train.json` is deleted before training starts. On `cuda` it first turns on the
+    determinism switches of the language-model stage and FP32 convolutions; both stay on for the rest of the
+    process."""
+    import torchvision
+
+    inputs = [f"torchvision {torchvision.__version__}"]
+    return run_stage(STAGE, cfg, cfg.out_dir, cfg.device, cfg.seed, inputs, partial(_run, cfg), cuda_setup=_cudnn_fp32)

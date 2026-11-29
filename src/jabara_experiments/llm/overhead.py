@@ -36,6 +36,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -43,17 +44,10 @@ from pydantic import Field, PositiveInt, field_validator, model_validator
 
 from jabara.files import load_records
 from jabara_experiments.common.config import Frozen
-from jabara_experiments.common.environment import run_environment
-from jabara_experiments.common.results import (
-    RunResult,
-    StaleResultError,
-    finished,
-    read_result,
-    run_key,
-    sha256_file,
-    write_result,
-)
-from jabara_experiments.llm.train import TrainResult, _deterministic_cuda, _tokens
+from jabara_experiments.common.environment import RunEnvironment
+from jabara_experiments.common.results import RunResult
+from jabara_experiments.common.stage import Stage, check_environment_unchanged, read_input, run_stage
+from jabara_experiments.llm.train import TrainResult, _tokens
 
 if TYPE_CHECKING:
     import torch
@@ -62,8 +56,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-RESULT_FILE = "overhead.json"
-FAILED_FILE = "overhead.failed.json"
 ORIGINALS = ("model.safetensors", "optimizer.pt")
 
 Arm = Literal["plain", "jabara"]
@@ -447,36 +439,13 @@ def failures(result: OverheadResult) -> list[str]:
     return bad
 
 
-def run_overhead(cfg: OverheadConfig) -> OverheadResult:
-    """Measure as the module docstring says and write `overhead.json` in `cfg.out_dir`. Raises `ValueError` before
-    anything runs for `cold` on a network file system or off Linux. Skipped when that file records the same run key
-    (config, environment identity, and the SHA-256 of `train.json`) and `train.json` is unchanged; otherwise
-    `overhead.json`, `overhead.failed.json`, and `cfg.work_dir / "hf"` are deleted before the run. When `failures`
-    finds anything, it writes `overhead.failed.json` instead and raises `RuntimeError`."""
-    train_sha256 = sha256_file(cfg.train_result)
-    train = read_result(cfg.train_result, TrainResult)
+STAGE = Stage("overhead", OverheadResult, failures)
+
+
+def _run(
+    cfg: OverheadConfig, train: TrainResult, train_sha256: str, where: Storage, environment: RunEnvironment, key: str
+) -> OverheadResult:
     t = train.config
-    if cfg.train_steps + 1 > t.steps:
-        raise ValueError(f"train_steps + 1 passes step {t.steps}, the last step of {cfg.train_result}")
-    cfg.work_dir.mkdir(parents=True, exist_ok=True)
-    where = storage(cfg.work_dir)
-    if "cold" in cfg.page_cache and where.network:
-        raise ValueError(
-            f"page_cache 'cold': work_dir {where.path} is on {where.filesystem} ({where.device}), a network file "
-            "system, where mincore sees only this node's page cache and cannot verify that the server dropped the "
-            "pages; set work_dir to node-local storage"
-        )
-    if "cold" in cfg.page_cache and sys.platform != "linux":
-        raise ValueError("page_cache 'cold' drops pages with posix_fadvise, which needs Linux")
-    if t.device == "cuda":
-        _deterministic_cuda()
-    path, failed = cfg.out_dir / RESULT_FILE, cfg.out_dir / FAILED_FILE
-    environment = run_environment(t.device, t.seed)
-    key = run_key(cfg, environment, train_sha256)
-    done = finished(path, OverheadResult, key)
-    if done is not None:
-        return done
-    failed.unlink(missing_ok=True)
     root = cfg.work_dir / "hf"
     shutil.rmtree(root, ignore_errors=True)
     from jabara_experiments.llm.frameworks import HFRun, free_memory
@@ -492,10 +461,9 @@ def run_overhead(cfg: OverheadConfig) -> OverheadResult:
     if raw["plain"] != raw["jabara"]:
         raise RuntimeError(f"the checkpoints hold different tensors: {raw}")
     loads = measure_loads(cfg, train, tokens, root)
-    if run_environment(t.device, t.seed).identity() != environment.identity():
-        raise RuntimeError("the environment changed during the run, a determinism switch or the thread count included")
+    check_environment_unchanged(environment)
     blocking, durable = save_summaries(saves)
-    result = OverheadResult(
+    return OverheadResult(
         run_key=key,
         environment=environment,
         config=cfg,
@@ -510,11 +478,27 @@ def run_overhead(cfg: OverheadConfig) -> OverheadResult:
         save_durable_seconds=durable,
         load_seconds=load_summary(loads),
     )
-    if stale := result.stale_files():
-        raise StaleResultError("inputs changed during the run:\n" + "\n".join(stale))
-    bad = failures(result)
-    if bad:
-        write_result(failed, result)
-        raise RuntimeError("overhead failed:\n" + "\n".join(bad))
-    write_result(path, result)
-    return result
+
+
+def run_overhead(cfg: OverheadConfig) -> OverheadResult:
+    """Measure as the module docstring says and write `overhead.json` in `cfg.out_dir`. Raises `ValueError` before
+    anything runs for `cold` on a network file system or off Linux. Skipped when that file records the same run key
+    (config, environment identity, and the SHA-256 of `train.json`) and `train.json` is unchanged; otherwise
+    `overhead.json`, `overhead.failed.json`, and `cfg.work_dir / "hf"` are deleted before the run. When `failures`
+    finds anything, it writes `overhead.failed.json` instead and raises `RuntimeError`."""
+    train, train_sha256 = read_input(cfg.train_result, TrainResult)
+    t = train.config
+    if cfg.train_steps + 1 > t.steps:
+        raise ValueError(f"train_steps + 1 passes step {t.steps}, the last step of {cfg.train_result}")
+    cfg.work_dir.mkdir(parents=True, exist_ok=True)
+    where = storage(cfg.work_dir)
+    if "cold" in cfg.page_cache and where.network:
+        raise ValueError(
+            f"page_cache 'cold': work_dir {where.path} is on {where.filesystem} ({where.device}), a network file "
+            "system, where mincore sees only this node's page cache and cannot verify that the server dropped the "
+            "pages; set work_dir to node-local storage"
+        )
+    if "cold" in cfg.page_cache and sys.platform != "linux":
+        raise ValueError("page_cache 'cold' drops pages with posix_fadvise, which needs Linux")
+    compute = partial(_run, cfg, train, train_sha256, where)
+    return run_stage(STAGE, cfg, cfg.out_dir, t.device, t.seed, [train_sha256], compute)

@@ -12,6 +12,7 @@ import hashlib
 import logging
 import os
 import urllib.request
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -20,8 +21,9 @@ from pydantic import Field, NonNegativeFloat, PositiveFloat, PositiveInt, model_
 
 from jabara.formats.safetensors import read_safetensors
 from jabara_experiments.common.config import Frozen
-from jabara_experiments.common.environment import Device, RunEnvironment, run_environment
-from jabara_experiments.common.results import RunResult, finished, run_key, sha256_file, write_result
+from jabara_experiments.common.environment import Device, RunEnvironment
+from jabara_experiments.common.results import RunResult, sha256_file
+from jabara_experiments.common.stage import Stage, run_stage
 
 if TYPE_CHECKING:
     import torch
@@ -30,7 +32,6 @@ logger = logging.getLogger(__name__)
 
 MODEL_FILE = "model.safetensors"
 OPTIMIZER_FILE = "optimizer.pt"
-RESULT_FILE = "train.json"
 
 
 class TrainConfig(Frozen):
@@ -251,21 +252,12 @@ def model_fingerprint(cfg: TrainConfig) -> str:
     return h.hexdigest()
 
 
-def run_train(cfg: TrainConfig) -> TrainResult:
-    """Train as `cfg` says and write `train.json` in `cfg.out_dir`. Skipped when that file records the same run key
-    (config, environment identity, and model files) and the checkpoint files it lists still have their recorded
-    SHA-256; otherwise the old `train.json` is deleted before training starts. On `cuda` it first turns on the
-    determinism switches (`_deterministic_cuda`), which stay on for the rest of the process."""
+STAGE = Stage("train", TrainResult)
+
+
+def _run(cfg: TrainConfig, environment: RunEnvironment, key: str) -> TrainResult:
     import torch
 
-    if cfg.device == "cuda":
-        _deterministic_cuda()
-    path = cfg.out_dir / RESULT_FILE
-    environment = run_environment(cfg.device, cfg.seed)
-    key = run_key(cfg, environment, model_fingerprint(cfg))
-    done = finished(path, TrainResult, key)
-    if done is not None:
-        return done
     tokens, dataset = _tokens(cfg)
     torch.manual_seed(cfg.seed)
     model = _init_model(cfg).to(cfg.device).train()
@@ -290,7 +282,7 @@ def run_train(cfg: TrainConfig) -> TrainResult:
             files = _save(model, opts, checkpoint_dir(cfg.out_dir, step))
             checkpoints.append(Checkpoint(step=step, files=files))
     params = list(model.parameters())
-    result = TrainResult(
+    return TrainResult(
         run_key=key,
         environment=environment,
         config=cfg,
@@ -302,5 +294,11 @@ def run_train(cfg: TrainConfig) -> TrainResult:
         loss=losses,
         checkpoints=checkpoints,
     )
-    write_result(path, result)
-    return result
+
+
+def run_train(cfg: TrainConfig) -> TrainResult:
+    """Train as `cfg` says and write `train.json` in `cfg.out_dir`. Skipped when that file records the same run key
+    (config, environment identity, and model files) and the checkpoint files it lists still have their recorded
+    SHA-256; otherwise the old `train.json` is deleted before training starts. On `cuda` it first turns on the
+    determinism switches (`_deterministic_cuda`), which stay on for the rest of the process."""
+    return run_stage(STAGE, cfg, cfg.out_dir, cfg.device, cfg.seed, [model_fingerprint(cfg)], partial(_run, cfg))

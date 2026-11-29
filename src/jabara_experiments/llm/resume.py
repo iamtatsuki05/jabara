@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -31,23 +32,10 @@ from jabara.container import Archive
 from jabara.files import SUFFIX
 from jabara.schemas import OptimizerSchema
 from jabara_experiments.common.config import Frozen
-from jabara_experiments.common.environment import run_environment
-from jabara_experiments.common.results import (
-    RunResult,
-    StaleResultError,
-    finished,
-    read_result,
-    run_key,
-    sha256_file,
-    write_result,
-)
-from jabara_experiments.llm.train import (
-    CheckpointFile,
-    TrainResult,
-    _deterministic_cuda,
-    _tokens,
-    expected_bit_reproducible,
-)
+from jabara_experiments.common.environment import RunEnvironment
+from jabara_experiments.common.results import RunResult, sha256_file
+from jabara_experiments.common.stage import Stage, check_environment_unchanged, read_input, run_stage
+from jabara_experiments.llm.train import CheckpointFile, TrainResult, _tokens, expected_bit_reproducible
 
 if TYPE_CHECKING:
     import torch
@@ -56,8 +44,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-RESULT_FILE = "resume.json"
-FAILED_FILE = "resume.failed.json"
 EXACT = ("original_a", "original_b", "jabara")
 FRAMEWORKS = ("hf", "lightning")
 
@@ -538,26 +524,13 @@ def failures(result: ResumeResult) -> list[str]:
     return bad
 
 
-def run_resume(cfg: ResumeConfig) -> ResumeResult:
-    """Run both frameworks as the module docstring says and write `resume.json` in `cfg.out_dir`. Skipped when that
-    file records the same run key (config, environment identity, and the SHA-256 of `train.json`) and `train.json` is
-    unchanged; otherwise `resume.json`, `resume.failed.json`, and the `hf` and `lightning` directories are deleted
-    before the run. When `failures` finds anything, it writes `resume.failed.json` instead and raises
-    `RuntimeError`."""
-    train_sha256 = sha256_file(cfg.train_result)
-    train = read_result(cfg.train_result, TrainResult)
+STAGE = Stage("resume", ResumeResult, failures)
+
+
+def _run(
+    cfg: ResumeConfig, train: TrainResult, train_sha256: str, environment: RunEnvironment, key: str
+) -> ResumeResult:
     t = train.config
-    if cfg.from_step + cfg.resume_steps > t.steps:
-        raise ValueError(f"from_step + resume_steps passes step {t.steps}, the last step of {cfg.train_result}")
-    if t.device == "cuda":
-        _deterministic_cuda()
-    path, failed = cfg.out_dir / RESULT_FILE, cfg.out_dir / FAILED_FILE
-    environment = run_environment(t.device, t.seed)
-    key = run_key(cfg, environment, train_sha256)
-    done = finished(path, ResumeResult, key)
-    if done is not None:
-        return done
-    failed.unlink(missing_ok=True)
     for framework in FRAMEWORKS:
         shutil.rmtree(cfg.out_dir / framework, ignore_errors=True)
     tokens, _ = _tokens(t)
@@ -574,13 +547,20 @@ def run_resume(cfg: ResumeConfig) -> ResumeResult:
         hf=run_hf(cfg, train, tokens),
         lightning=run_lightning(cfg, train, tokens),
     )
-    if run_environment(t.device, t.seed).identity() != environment.identity():
-        raise RuntimeError("the environment changed during the run, a determinism switch or the thread count included")
-    if stale := result.stale_files():
-        raise StaleResultError("inputs changed during the run:\n" + "\n".join(stale))
-    bad = failures(result)
-    if bad:
-        write_result(failed, result)
-        raise RuntimeError("resume failed:\n" + "\n".join(bad))
-    write_result(path, result)
+    check_environment_unchanged(environment)
     return result
+
+
+def run_resume(cfg: ResumeConfig) -> ResumeResult:
+    """Run both frameworks as the module docstring says and write `resume.json` in `cfg.out_dir`. Skipped when that
+    file records the same run key (config, environment identity, and the SHA-256 of `train.json`) and `train.json` is
+    unchanged; otherwise `resume.json`, `resume.failed.json`, and the `hf` and `lightning` directories are deleted
+    before the run. When `failures` finds anything, it writes `resume.failed.json` instead and raises
+    `RuntimeError`."""
+    train, train_sha256 = read_input(cfg.train_result, TrainResult)
+    t = train.config
+    if cfg.from_step + cfg.resume_steps > t.steps:
+        raise ValueError(f"from_step + resume_steps passes step {t.steps}, the last step of {cfg.train_result}")
+    return run_stage(
+        STAGE, cfg, cfg.out_dir, t.device, t.seed, [train_sha256], partial(_run, cfg, train, train_sha256)
+    )
