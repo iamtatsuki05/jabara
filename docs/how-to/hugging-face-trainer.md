@@ -27,7 +27,7 @@ trainer.train()
 
 `attach` changes this `Trainer` instance only. Each save writes the usual checkpoint first, including the `Trainer`'s own rotation of old checkpoints. Then Jabara replaces the model files (`*.safetensors`) and `optimizer.pt` with verified archives. The save returns after the archives are written, so a checkpoint is never half compressed while training goes on. See {doc}`../explanation/synchronous-save`.
 
-`attach` takes `threads`, `assign`, and `allow_lossy`. `threads` sets the pool that codes the chunks of one tensor. `assign` is an assigner (see {doc}`choose-codecs`). `allow_lossy=True` is the opt-in that a lossy assigner needs (see {doc}`lossy`).
+`attach` takes `threads`, `assign`, and `allow_lossy`. `threads` sets the pool that codes the chunks of a file's tensors. `assign` is an assigner (see {doc}`choose-codecs`). `allow_lossy=True` is the opt-in that a lossy assigner needs (see {doc}`lossy`).
 
 ### Call `check_arguments` before you build the Trainer
 

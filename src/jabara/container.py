@@ -8,10 +8,13 @@ import struct
 import threading
 import time
 import zlib
-from collections.abc import Callable, Iterable, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from collections import deque
+from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass, field
+from functools import partial
 from types import TracebackType
-from typing import Annotated, BinaryIO, Literal, TypeVar
+from typing import Annotated, Any, BinaryIO, Generic, Literal, TypeVar
 
 import numpy as np
 from pydantic import BaseModel, Field, JsonValue, NonNegativeInt, ValidationError, model_validator
@@ -42,7 +45,10 @@ MAX_CHUNK_SIZE = 256 << 20
 
 T = TypeVar("T")
 R = TypeVar("R")
+K = TypeVar("K")
 _DecodeItem = tuple[int, tuple[int, int], tuple[bytes, int, int]]  # chunk number, span, (payload, length, crc32)
+_Decoded = bytes | bytearray | memoryview
+_Seal = tuple[int, float]  # the CRC-32 a reader must produce, the largest absolute error
 
 
 class ArchiveInfo(BaseModel, frozen=True, extra="forbid"):
@@ -165,18 +171,123 @@ def _map(fn: Callable[[T], R], items: Sequence[T], pool: ThreadPoolExecutor | No
     return list(pool.map(fn, items))
 
 
-def _threads_inside(codec: Codec, pool: ThreadPoolExecutor | None) -> tuple[Codec, ThreadPoolExecutor | None]:
-    """A codec with threads of its own gets the pool's thread budget and codes the chunks one after another."""
-    threaded = codec.with_threads(pool._max_workers) if pool is not None else None
+def _threaded_copy(codec: Codec, threads: int) -> Codec | None:
+    """The copy `codec.with_threads(threads)` returns, checked, or None for a codec without threads of its own."""
+    threaded = codec.with_threads(threads)
     if threaded is None:
-        return codec, pool
+        return None
     # The index records the original's id and params, and a reader at threads=1 decodes with the original.
     if type(threaded) is not type(codec) or threaded.id != codec.id or threaded.params != codec.params:
         raise TypeError(
             f"codec {codec.id}: with_threads must return a copy of the same class with the same id and params, "
             f"got {type(threaded).__qualname__} {threaded.id} with params {threaded.params!r}"
         )
-    return threaded, None
+    return threaded
+
+
+def _threads_inside(codec: Codec, pool: ThreadPoolExecutor | None) -> tuple[Codec, ThreadPoolExecutor | None]:
+    """A codec with threads of its own gets the pool's thread budget and codes the chunks one after another."""
+    threaded = _threaded_copy(codec, pool._max_workers) if pool is not None else None
+    return (codec, pool) if threaded is None else (threaded, None)
+
+
+@dataclass(frozen=True)
+class _Task(Generic[K, R]):
+    """One step of `_Workers.ordered`: `run` returns the results of one or more chunks of the tensor `key` names.
+    `run` None is a marker: it runs nothing and marks a point in the order (the end of a tensor), or, `alone`, a
+    barrier. An `alone` task codes a whole tensor with a codec that has threads of its own, on the calling thread,
+    while no pool thread works.
+    """
+
+    key: K
+    run: Callable[[], list[R]] | None
+    alone: bool = False
+
+
+class _Workers:
+    """The thread budget of one call: a pool of `threads` threads, or, with `threads=1`, the calling thread alone.
+
+    `ordered` runs the chunks of every tensor of the call on the pool, so chunks of different tensors are coded
+    together, and hands back the results in task order, so nothing a caller writes or raises depends on which chunk
+    finishes first. At most `window` tasks are in flight: submitted, or done and waiting for an earlier one.
+    A delta tensor's base is decoded with these same workers behind a barrier, so the base's chunks start when no
+    earlier chunk is in flight and the window holds for them too.
+    """
+
+    def __init__(self, threads: int) -> None:
+        self.threads = threads
+        self.pool = ThreadPoolExecutor(threads) if threads > 1 else None
+        self.window = 2 * threads if self.pool is not None else 1
+
+    def __enter__(self) -> _Workers:  # noqa: PYI034
+        return self
+
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
+    ) -> None:
+        if self.pool is not None:
+            self.pool.shutdown(cancel_futures=True)  # waits for the tasks already running
+
+    def threaded(self, codec: Codec) -> Codec | None:
+        """The copy of `codec` with this budget's threads inside, or None to code its chunks on the pool."""
+        return _threaded_copy(codec, self.threads) if self.pool is not None else None
+
+    def ordered(self, tasks: Iterable[_Task[K, R]]) -> Iterator[tuple[K, list[R] | None]]:
+        """Yield `(task.key, task.run())` for each task, in task order; None for a marker, a task that runs nothing.
+
+        A task's exception is raised where its result would be yielded, after every earlier result. An `Exception`
+        from `tasks` itself (the caller refusing the next tensor) is raised after every result of the tasks taken
+        before it, as when each tensor ran to the end before the next was looked at. An `alone` task, and an `alone`
+        marker (a barrier, which yields nothing), wait until every earlier result is out, so no pool thread works
+        while it runs and no earlier chunk is held while it goes on.
+        """
+        pending: deque[tuple[K, Future[list[R]] | None]] = deque()
+        on_pool = 0  # the entries of `pending` that are not markers; counted here, since markers can pile up
+
+        def take(keep: int) -> Iterator[tuple[K, list[R] | None]]:
+            """Yield from the front of `pending` until at most `keep` of its tasks are on the pool. Markers take no
+            room in the window, and one at the front is yielded at once.
+            """
+            nonlocal on_pool
+            while pending and (pending[0][1] is None or on_pool > keep):
+                key, future = pending.popleft()
+                if future is None:
+                    yield key, None
+                else:
+                    on_pool -= 1
+                    yield key, future.result()
+
+        source = iter(tasks)
+        refusal: Exception | None = None
+        try:
+            while True:
+                try:
+                    task = next(source)
+                except StopIteration:
+                    break
+                except Exception as e:  # noqa: BLE001 - raised below, once the results of the earlier tasks are out
+                    refusal = e
+                    break
+                run, pool = task.run, self.pool
+                if run is None and not task.alone:
+                    pending.append((task.key, None))
+                elif run is None or task.alone or pool is None:
+                    if pending:
+                        yield from take(0)
+                    if run is not None:
+                        yield task.key, run()
+                    continue
+                else:
+                    pending.append((task.key, pool.submit(run)))
+                    on_pool += 1
+                yield from take(self.window - 1)
+            yield from take(0)
+            if refusal is not None:
+                raise refusal
+        finally:
+            for _, future in pending:
+                if future is not None:
+                    future.cancel()
 
 
 def _chunk_lengths(nbytes: int, chunk_size: int, itemsize: int) -> list[int]:
@@ -222,6 +333,56 @@ def _spans(lengths: Sequence[int]) -> list[tuple[int, int]]:
     return spans
 
 
+def _ref(ref_all: memoryview | None, lo: int, n: int) -> memoryview | None:
+    return ref_all[lo : lo + n] if ref_all is not None else None
+
+
+def _encode_one(
+    codec: Codec, meta: TensorMeta, data: memoryview, ref_all: memoryview | None, span: tuple[int, int]
+) -> bytes:
+    lo, n = span
+    return codec.encode(data[lo : lo + n], meta, _ref(ref_all, lo, n))
+
+
+def _seal_one(
+    codec: Codec,
+    meta: TensorMeta,
+    data: memoryview,
+    ref_all: memoryview | None,
+    item: tuple[int, tuple[int, int], bytes],
+) -> _Seal:
+    i, (lo, n), payload = item
+    chunk = data[lo : lo + n]
+    if codec.lossless:
+        return zlib.crc32(chunk), 0.0
+    decoded = _checked_result(
+        codec, codec.decode(memoryview(payload), meta, n, _ref(ref_all, lo, n)), f"tensor {meta.name!r} chunk {i}"
+    )
+    if len(decoded) != n:
+        raise ValueError(
+            f"tensor {meta.name!r} chunk {i}: codec {codec.id} decoded {len(decoded)} bytes, expected {n}"
+        )
+    return zlib.crc32(decoded), _max_abs_diff(chunk, decoded, meta.dtype)
+
+
+def _decode_one(codec: Codec, meta: TensorMeta, ref_all: memoryview | None, where: str, item: _DecodeItem) -> _Decoded:
+    i, (lo, n), (payload, _, _) = item
+    try:
+        out = codec.decode(memoryview(payload), meta, n, _ref(ref_all, lo, n))
+    except MissingBaseError:
+        raise
+    except Exception as e:
+        raise ChecksumError(f"{where} chunk {i}: decode failed ({e})") from e
+    return _checked_result(codec, out, f"{where} chunk {i}")  # outside the try: a codec bug is not corruption
+
+
+def _check_one(where: str, item: _DecodeItem, out: _Decoded) -> _Decoded:
+    i, (_, n), (_, _, crc) = item
+    if len(out) != n or zlib.crc32(out) != crc:
+        raise ChecksumError(f"{where} chunk {i}: checksum mismatch")
+    return out
+
+
 def encode_chunks(
     codec: Codec,
     meta: TensorMeta,
@@ -232,12 +393,7 @@ def encode_chunks(
 ) -> list[bytes]:
     """Encode each chunk of one tensor with `codec`; `ref_all` is the whole base tensor, if the codec needs one."""
     codec, pool = _threads_inside(codec, pool)
-
-    def encode(span: tuple[int, int]) -> bytes:
-        lo, n = span
-        return codec.encode(data[lo : lo + n], meta, ref_all[lo : lo + n] if ref_all is not None else None)
-
-    return _map(encode, _spans(lengths), pool)
+    return _map(partial(_encode_one, codec, meta, data, ref_all), _spans(lengths), pool)
 
 
 def seal_chunks(
@@ -248,26 +404,10 @@ def seal_chunks(
     payloads: Sequence[bytes],
     ref_all: memoryview | None,
     pool: ThreadPoolExecutor | None,
-) -> list[tuple[int, float]]:
+) -> list[_Seal]:
     """Per chunk, the CRC-32 of the bytes a reader must produce and the largest absolute error (0.0 if lossless)."""
-
-    def seal(item: tuple[int, tuple[int, int], bytes]) -> tuple[int, float]:
-        i, (lo, n), payload = item
-        chunk = data[lo : lo + n]
-        if codec.lossless:
-            return zlib.crc32(chunk), 0.0
-        decoded = _checked_result(
-            codec,
-            codec.decode(memoryview(payload), meta, n, ref_all[lo : lo + n] if ref_all is not None else None),
-            f"tensor {meta.name!r} chunk {i}",
-        )
-        if len(decoded) != n:
-            raise ValueError(
-                f"tensor {meta.name!r} chunk {i}: codec {codec.id} decoded {len(decoded)} bytes, expected {n}"
-            )
-        return zlib.crc32(decoded), _max_abs_diff(chunk, decoded, meta.dtype)
-
-    return _map(seal, list(zip(range(len(lengths)), _spans(lengths), payloads)), pool)
+    items = list(zip(range(len(lengths)), _spans(lengths), payloads))
+    return _map(partial(_seal_one, codec, meta, data, ref_all), items, pool)
 
 
 def decode_chunks(
@@ -277,33 +417,133 @@ def decode_chunks(
     ref_all: memoryview | None,
     pool: ThreadPoolExecutor | None,
     where: str,
-) -> list[bytes | bytearray | memoryview]:
+) -> list[_Decoded]:
     """Decode `(payload, raw_length, crc32)` chunks and check each length and checksum. A codec with threads of its
     own decodes every chunk before the checks run on the pool, so the two never hold threads at the same time.
     """
     threaded, decode_pool = _threads_inside(codec, pool)
-
-    def decode(item: _DecodeItem) -> bytes | bytearray | memoryview:
-        i, (lo, n), (payload, _, _) = item
-        try:
-            out = threaded.decode(memoryview(payload), meta, n, ref_all[lo : lo + n] if ref_all is not None else None)
-        except MissingBaseError:
-            raise
-        except Exception as e:
-            raise ChecksumError(f"{where} chunk {i}: decode failed ({e})") from e
-        return _checked_result(threaded, out, f"{where} chunk {i}")  # outside the try: a codec bug is not corruption
-
-    def check(item: _DecodeItem, out: bytes | bytearray | memoryview) -> bytes | bytearray | memoryview:
-        i, (_, n), (_, _, crc) = item
-        if len(out) != n or zlib.crc32(out) != crc:
-            raise ChecksumError(f"{where} chunk {i}: checksum mismatch")
-        return out
-
-    items: list[_DecodeItem] = list(zip(range(len(chunks)), _spans([n for _, n, _ in chunks]), chunks))
     if decode_pool is pool:  # no copy: each pool thread decodes and checks its own chunks
-        return _map(lambda item: check(item, decode(item)), items, pool)
-    decoded = [decode(item) for item in items]
-    return _map(lambda pair: check(*pair), list(zip(items, decoded)), pool)
+        return _map(partial(_decode_and_check, codec, meta, ref_all, where), _decode_items(chunks), pool)
+    return _decode_threaded(threaded, meta, chunks, ref_all, pool, where)
+
+
+def _decode_items(chunks: Sequence[tuple[bytes, int, int]]) -> list[_DecodeItem]:
+    return list(zip(range(len(chunks)), _spans([n for _, n, _ in chunks]), chunks))
+
+
+def _decode_threaded(
+    threaded: Codec,
+    meta: TensorMeta,
+    chunks: Sequence[tuple[bytes, int, int]],
+    ref_all: memoryview | None,
+    pool: ThreadPoolExecutor | None,
+    where: str,
+) -> list[_Decoded]:
+    """Decode every chunk with the copy that has threads of its own, then check them all on the pool."""
+    items = _decode_items(chunks)
+    decoded = [_decode_one(threaded, meta, ref_all, where, item) for item in items]
+    return _map(lambda pair: _check_one(where, *pair), list(zip(items, decoded)), pool)
+
+
+def _decode_and_check(
+    codec: Codec, meta: TensorMeta, ref_all: memoryview | None, where: str, item: _DecodeItem
+) -> _Decoded:
+    return _check_one(where, item, _decode_one(codec, meta, ref_all, where, item))
+
+
+def _encode_and_seal(
+    codec: Codec, meta: TensorMeta, data: memoryview, ref_all: memoryview | None, i: int, span: tuple[int, int]
+) -> list[tuple[bytes, _Seal | Exception]]:
+    payload = _encode_one(codec, meta, data, ref_all, span)
+    try:
+        return [(payload, _seal_one(codec, meta, data, ref_all, (i, span, payload)))]
+    except Exception as e:  # noqa: BLE001 - raised once every chunk of the tensor is encoded, as by seal_chunks
+        return [(payload, e)]
+
+
+def _encode_tasks(
+    key: K,
+    codec: Codec,
+    meta: TensorMeta,
+    data: memoryview,
+    lengths: Sequence[int],
+    ref_all: memoryview | None,
+    workers: _Workers,
+    *,
+    seal: bool,
+) -> Iterator[_Task[K, Any]]:
+    """The tasks that encode the chunks of one tensor, one per chunk on the pool, or one `alone` task for a codec
+    with threads of its own (`encode_chunks`). Each yields `bytes` per chunk, or with `seal` a `(payload, seal)` pair
+    whose seal is the chunk's CRC-32 and error from `seal_chunks`, or the exception that check raised.
+    """
+    threaded = workers.threaded(codec)
+    if threaded is not None:
+        if lengths:
+            run = partial(_encode_threaded, codec, threaded, meta, data, lengths, ref_all, workers.pool, seal)
+            yield _Task(key, run, alone=True)
+        return
+    for i, span in enumerate(_spans(lengths)):
+        if seal:
+            yield _Task(key, partial(_encode_and_seal, codec, meta, data, ref_all, i, span))
+        else:
+            yield _Task(key, partial(_encode_chunk, codec, meta, data, ref_all, span))
+
+
+def _encode_chunk(
+    codec: Codec, meta: TensorMeta, data: memoryview, ref_all: memoryview | None, span: tuple[int, int]
+) -> list[bytes]:
+    return [_encode_one(codec, meta, data, ref_all, span)]
+
+
+def _encode_threaded(
+    codec: Codec,
+    threaded: Codec,
+    meta: TensorMeta,
+    data: memoryview,
+    lengths: Sequence[int],
+    ref_all: memoryview | None,
+    pool: ThreadPoolExecutor | None,
+    seal: bool,
+) -> list[Any]:
+    """`encode_chunks` and, with `seal`, `seal_chunks` of one tensor, given the copy `threaded` of `codec`."""
+    payloads = [_encode_one(threaded, meta, data, ref_all, span) for span in _spans(lengths)]
+    if not seal:
+        return payloads
+    return list(zip(payloads, seal_chunks(codec, meta, data, lengths, payloads, ref_all, pool)))
+
+
+def _decode_tasks(
+    key: K,
+    codec: Codec,
+    meta: TensorMeta,
+    chunks: Iterable[tuple[bytes, int, int]],
+    ref_all: memoryview | None,
+    workers: _Workers,
+    where: str,
+    *,
+    alone: bool = False,
+) -> Iterator[_Task[K, _Decoded]]:
+    """The tasks that decode and check the `(payload, raw_length, crc32)` chunks of one tensor: one per chunk on the
+    pool, taking each chunk from `chunks` only when its task is made, or one `alone` task for a codec with threads
+    of its own (`decode_chunks`). With `alone`, every task is `alone`: the chunks are decoded on the calling thread.
+    """
+    threaded = workers.threaded(codec)
+    if threaded is not None:
+        jobs = list(chunks)
+        if jobs:
+            yield _Task(key, partial(_decode_threaded, threaded, meta, jobs, ref_all, workers.pool, where), alone=True)
+        return
+    lo = 0
+    for i, chunk in enumerate(chunks):
+        n = chunk[1]
+        yield _Task(key, partial(_decode_chunk, codec, meta, ref_all, where, (i, (lo, n), chunk)), alone=alone)
+        lo += n
+
+
+def _decode_chunk(
+    codec: Codec, meta: TensorMeta, ref_all: memoryview | None, where: str, item: _DecodeItem
+) -> list[_Decoded]:
+    return [_decode_and_check(codec, meta, ref_all, where, item)]
 
 
 def is_reference(base: TensorMeta, meta: TensorMeta) -> bool:
@@ -356,7 +596,10 @@ def write_archive(
     allow_lossy: bool = False,
 ) -> ArchiveInfo:
     """Write `tensors` to an archive at `path` and return its sizes. Each tensor is coded chunk by chunk with the
-    codec that `assign` picks, `DefaultAssigner` if None. The file is written to a new temporary file next to
+    codec that `assign` picks, `DefaultAssigner` if None. `tensors` may be lazy: with `threads` above 1 the next
+    record is taken while chunks of earlier ones are still being coded, from the caller's buffers and without a copy,
+    so the bytes of a record must not change until the call returns. A source that refills one buffer for every
+    record writes an archive with wrong contents, and no error is raised. The file is written to a new temporary file next to
     `path`, synced to stable storage, and renamed at the end. Raises `LossyNotAllowedError` for a lossy codec
     unless `allow_lossy`, `MissingBaseError` for a delta tensor with no base match and no fallback,
     `BaseMismatchError` if `base` is a delta archive, and `ValueError` for a `path` that is the base archive itself,
@@ -376,97 +619,132 @@ def write_archive(
     # Compared by inode, not by name, so neither a symlink nor another spelling of the path gets past it.
     if base is not None and os.path.exists(final) and os.path.samestat(os.stat(final), os.fstat(base._f.fileno())):
         raise ValueError(f"{final}: is the base archive {base.path}; the new archive would replace the base it needs")
-    pool = ThreadPoolExecutor(n_threads) if n_threads > 1 else None
     entries: list[TensorEntry] = []
-    seen: set[str] = set()
-    raw_total = stored_total = 0
-    uses_delta = False
-    tmp = _durable.new_tmp(final)
-    try:
-        with open(tmp, "wb") as f:
-            f.write(MAGIC)
-            for record in tensors:
-                meta = record.meta
-                if meta.name in seen:
-                    raise ValueError(f"duplicate tensor name {meta.name!r}")
-                seen.add(meta.name)
-                data = as_memoryview(record.data)
-                if len(data) != meta.nbytes:
-                    raise ValueError(f"tensor {meta.name!r}: got {len(data)} bytes, expected {meta.nbytes}")
-                choice, codec = _resolve(meta, assign.choose(meta), _has_reference(base, meta))
-                if not codec.lossless and not allow_lossy:
-                    raise LossyNotAllowedError(f"tensor {meta.name!r}: codec {choice.codec_id} is lossy")
-                uses_delta |= codec.needs_ref
-                entry, stored = _write_tensor(f, meta, data, choice, codec, base, chunk_size, pool, n_threads)
-                entries.append(entry)
-                raw_total += len(data)
-                stored_total += stored
-            index = ArchiveIndex(
-                format=FORMAT,
-                writer=f"jabara {__version__}",
-                tensors=entries,
-                skeleton=skeleton,
-                source=source if source is not None else {"kind": "tensors"},
-                base=BaseRef(name=os.path.basename(base.path), index_crc=base.index_crc)
-                if uses_delta and base is not None
-                else None,
-            )
-            blob = index.model_dump_json().encode("utf-8")
-            f.write(blob + struct.pack("<QI", len(blob), zlib.crc32(blob)) + MAGIC_END)
-        _durable.replace(tmp, final)
-    except BaseException:
-        if os.path.exists(tmp):
-            os.remove(tmp)
-        raise
-    finally:
-        if pool is not None:
-            pool.shutdown()
+    with _Workers(n_threads) as workers:
+        tmp = _durable.new_tmp(final)
+        try:
+            with open(tmp, "wb") as f:
+                f.write(MAGIC)
+                tasks = _write_tasks(tensors, assign, base, chunk_size, allow_lossy, workers)
+                # Payloads arrive in tensor and chunk order, whichever chunk finished first, so the layout is fixed.
+                uses_delta = False
+                for state, results in workers.ordered(tasks):
+                    if results is None:
+                        entries.append(state.entry())
+                        uses_delta |= state.codec.needs_ref
+                    else:
+                        state.write(f, results)
+                index = _index(entries, skeleton, source, base, uses_delta)
+                blob = index.model_dump_json().encode("utf-8")
+                f.write(blob + struct.pack("<QI", len(blob), zlib.crc32(blob)) + MAGIC_END)
+            _durable.replace(tmp, final)
+        except BaseException:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            raise
     return ArchiveInfo(
-        path=final, raw_bytes=raw_total, stored_bytes=stored_total, elapsed_seconds=time.perf_counter() - start
+        path=final,
+        raw_bytes=sum(e.nbytes for e in entries),
+        stored_bytes=sum(c.length for e in entries for c in e.chunks),
+        elapsed_seconds=time.perf_counter() - start,
     )
 
 
-def _write_tensor(
-    f: BinaryIO,
-    meta: TensorMeta,
-    data: memoryview,
-    choice: CodecChoice,
-    codec: Codec,
+def _index(
+    entries: list[TensorEntry], skeleton: JsonValue, source: JsonValue, base: Archive | None, uses_delta: bool
+) -> ArchiveIndex:
+    return ArchiveIndex(
+        format=FORMAT,
+        writer=f"jabara {__version__}",
+        tensors=entries,
+        skeleton=skeleton,
+        source=source if source is not None else {"kind": "tensors"},
+        base=BaseRef(name=os.path.basename(base.path), index_crc=base.index_crc)
+        if uses_delta and base is not None
+        else None,
+    )
+
+
+@dataclass
+class _Writing:
+    """One tensor while its chunks are written: what its index entry needs, and the first failed check of a chunk,
+    which is raised once every chunk of the tensor is encoded, as `seal_chunks` after `encode_chunks`.
+    """
+
+    meta: TensorMeta
+    choice: CodecChoice
+    codec: Codec
+    lengths: list[int]
+    chunks: list[ChunkEntry] = field(default_factory=list)
+    max_err: float = 0.0
+    failed: Exception | None = None
+
+    def write(self, f: BinaryIO, results: list[tuple[bytes, _Seal | Exception]]) -> None:
+        for payload, seal in results:
+            if self.failed is not None:
+                continue
+            if isinstance(seal, Exception):
+                self.failed = seal
+                continue
+            crc, err = seal
+            n = self.lengths[len(self.chunks)]
+            self.chunks.append(ChunkEntry(offset=f.tell(), length=len(payload), raw_length=n, crc32=crc))
+            f.write(payload)
+            self.max_err = max(self.max_err, err)
+
+    def entry(self) -> TensorEntry:
+        if self.failed is not None:
+            raise self.failed
+        if not math.isfinite(self.max_err):
+            raise ValueError(
+                f"tensor {self.meta.name!r}: codec {self.choice.codec_id} gives max_abs_err {self.max_err}, "
+                "not a finite number"
+            )
+        return TensorEntry(
+            **self.meta.model_dump(),
+            codec=self.choice.codec_id,
+            params=self.codec.params.model_dump(mode="json"),
+            lossless=self.codec.lossless,
+            max_abs_err=None if self.codec.lossless else self.max_err,
+            chunks=self.chunks,
+        )
+
+
+def _write_tasks(
+    tensors: Iterable[TensorRecord],
+    assign: Assigner,
     base: Archive | None,
     chunk_size: int,
-    pool: ThreadPoolExecutor | None,
-    n_threads: int,
-) -> tuple[TensorEntry, int]:
-    ref_all: memoryview | None = None
-    if codec.needs_ref:
-        assert base is not None
-        lengths = base.chunk_lengths(meta.name)  # same boundaries as the base
-        ref_all = memoryview(base.read(meta.name, threads=n_threads))
-    else:
-        lengths = _chunk_lengths(len(data), chunk_size, meta.itemsize)
-    payloads = encode_chunks(codec, meta, data, lengths, ref_all, pool)
-    seals = seal_chunks(codec, meta, data, lengths, payloads, ref_all, pool)
-    chunks = []
-    stored = 0
-    max_err = 0.0
-    for n, payload, (crc, err) in zip(lengths, payloads, seals):
-        chunks.append(ChunkEntry(offset=f.tell(), length=len(payload), raw_length=n, crc32=crc))
-        f.write(payload)
-        stored += len(payload)
-        max_err = max(max_err, err)
-    if not math.isfinite(max_err):
-        raise ValueError(
-            f"tensor {meta.name!r}: codec {choice.codec_id} gives max_abs_err {max_err}, not a finite number"
-        )
-    entry = TensorEntry(
-        **meta.model_dump(),
-        codec=choice.codec_id,
-        params=codec.params.model_dump(mode="json"),
-        lossless=codec.lossless,
-        max_abs_err=None if codec.lossless else max_err,
-        chunks=chunks,
-    )
-    return entry, stored
+    allow_lossy: bool,
+    workers: _Workers,
+) -> Iterator[_Task[_Writing, Any]]:
+    """For each tensor, taken from `tensors` only when the window has room: the checks that refuse it, then the tasks
+    that encode and seal its chunks, then a task that marks its end.
+    """
+    seen: set[str] = set()
+    for record in tensors:
+        meta = record.meta
+        if meta.name in seen:
+            raise ValueError(f"duplicate tensor name {meta.name!r}")
+        seen.add(meta.name)
+        data = as_memoryview(record.data)
+        if len(data) != meta.nbytes:
+            raise ValueError(f"tensor {meta.name!r}: got {len(data)} bytes, expected {meta.nbytes}")
+        choice, codec = _resolve(meta, assign.choose(meta), _has_reference(base, meta))
+        if not codec.lossless and not allow_lossy:
+            raise LossyNotAllowedError(f"tensor {meta.name!r}: codec {choice.codec_id} is lossy")
+        ref_all: memoryview | None = None
+        if codec.needs_ref:
+            assert base is not None
+            state = _Writing(meta, choice, codec, base.chunk_lengths(meta.name))  # the base's chunk boundaries
+            # The base is decoded on these threads once the window is empty, so its chunks fit in the window too.
+            yield _Task(state, None, alone=True)
+            ref_all = memoryview(base._read_with(meta.name, workers))
+        else:
+            state = _Writing(meta, choice, codec, _chunk_lengths(len(data), chunk_size, meta.itemsize))
+        lengths = state.lengths
+        yield from _encode_tasks(state, codec, meta, data, lengths, ref_all, workers, seal=True)
+        yield _Task(state, None)
 
 
 class Archive:
@@ -594,28 +872,66 @@ class Archive:
         on a mismatch, `MissingBaseError` for a delta tensor when no base was given, `BaseMismatchError` when the
         base lacks a tensor of the same name, dtype, and shape, and `KeyError` for an unknown name.
         """
-        entry = self._entry(name)
-        meta = self.meta(name)
-        codec = self._codec(entry)
-        n_threads = _thread_count(threads)
-        ref_all: memoryview | None = None
-        if codec.needs_ref:
-            if self._base is None:
-                raise MissingBaseError(f"{self.path}: tensor {name!r} is a delta and needs its base archive")
-            if not _has_reference(self._base, meta):
-                raise BaseMismatchError(f"{self.path}: base has no tensor {name!r} with the same dtype and shape")
-            ref_all = memoryview(self._base.read(name, threads=threads))
-        jobs = [(self._read_at(c.offset, c.length), c.raw_length, c.crc32) for c in entry.chunks]
-        where = f"{self.path}: tensor {name!r}"
-        if n_threads > 1:
-            with ThreadPoolExecutor(n_threads) as pool:
-                return b"".join(decode_chunks(codec, meta, jobs, ref_all, pool, where))
-        return b"".join(decode_chunks(codec, meta, jobs, ref_all, None, where))
+        self._codec(self._entry(name))
+        with _Workers(_thread_count(threads)) as workers:
+            return self._read_with(name, workers)
 
     def verify(self, *, threads: int | None = None) -> None:
         """Decode every tensor and check every checksum. Raises the first error that `read` would raise."""
-        for name in self.names():
-            self.read(name, threads=threads)
+        with _Workers(_thread_count(threads)) as workers:
+            for _ in self._decoded(self.names(), workers, keep=False):
+                pass
+
+    def _read_many(
+        self, names: Sequence[str], *, threads: int | None
+    ) -> Generator[tuple[str, list[_Decoded]], None, None]:
+        """For each of `names` in order, the name and its decoded chunks, checked as by `read`, with the chunks of
+        different tensors decoded together on one budget of `threads`. Raises what `read` raises, at the tensor
+        where `read` would. Close the iterator when stopping early, so that its pool shuts down.
+        """
+        with _Workers(_thread_count(threads)) as workers:
+            yield from self._decoded(names, workers)
+
+    def _read_with(self, name: str, workers: _Workers) -> bytes:
+        # A tensor read by itself (a `read`, or a base behind its barrier) has nothing to share the pool with, so one
+        # chunk is decoded on the calling thread: handing it to a pool thread would only add the cost of the handoff.
+        alone = len(self._entry(name).chunks) < 2
+        ((_, parts),) = self._decoded([name], workers, alone=alone)
+        return b"".join(parts)
+
+    def _decoded(
+        self, names: Iterable[str], workers: _Workers, *, keep: bool = True, alone: bool = False
+    ) -> Iterator[tuple[str, list[_Decoded]]]:
+        for (name, parts), results in workers.ordered(self._read_tasks(names, workers, alone=alone)):
+            if results is None:
+                yield name, parts
+            elif keep:
+                parts.extend(results)
+
+    def _read_tasks(
+        self, names: Iterable[str], workers: _Workers, *, alone: bool = False
+    ) -> Iterator[_Task[tuple[str, list[_Decoded]], Any]]:
+        """For each tensor: the checks that refuse it, then the tasks that decode its chunks, each chunk read from the
+        file only when its task is made, then a task that marks its end. `alone` is that of `_decode_tasks`.
+        """
+        for name in names:
+            entry = self._entry(name)
+            meta = self.meta(name)
+            codec = self._codec(entry)
+            key: tuple[str, list[_Decoded]] = (name, [])
+            ref_all: memoryview | None = None
+            if codec.needs_ref:
+                if self._base is None:
+                    raise MissingBaseError(f"{self.path}: tensor {name!r} is a delta and needs its base archive")
+                if not _has_reference(self._base, meta):
+                    raise BaseMismatchError(f"{self.path}: base has no tensor {name!r} with the same dtype and shape")
+                # The base is decoded on these threads once the window is empty, so its chunks fit in the window too.
+                yield _Task(key, None, alone=True)
+                ref_all = memoryview(self._base._read_with(name, workers))
+            chunks = ((self._read_at(c.offset, c.length), c.raw_length, c.crc32) for c in entry.chunks)
+            where = f"{self.path}: tensor {name!r}"
+            yield from _decode_tasks(key, codec, meta, chunks, ref_all, workers, where, alone=alone)
+            yield _Task(key, None)
 
     def stats(self) -> list[TensorStats]:
         """Return the codec and sizes of every tensor."""

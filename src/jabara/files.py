@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from pydantic import JsonValue
@@ -116,7 +116,8 @@ def _restore_safetensors(archive: Archive, out: Path, threads: int | None) -> No
     if not isinstance(header, str):
         raise ArchiveFormatError(f"{archive.path}: safetensors source has no header text")
     try:
-        write_safetensors(out, header.encode("utf-8"), (archive.read(n, threads=threads) for n in archive.names()))
+        with closing(archive._read_many(archive.names(), threads=threads)) as decoded:
+            write_safetensors(out, header.encode("utf-8"), (b"".join(parts) for _, parts in decoded))
     except (ValueError, TypeError, KeyError, IndexError, AttributeError) as e:
         raise ArchiveFormatError(f"{archive.path}: stored safetensors header does not fit its tensors ({e})") from e
 
@@ -256,13 +257,14 @@ def export_weights(archive_path: str | os.PathLike[str], out: str | os.PathLike[
             }
             offset += meta.nbytes
         blob = json.dumps(header, separators=(",", ":")).encode("utf-8")
-        write_safetensors(out, blob + b" " * (-len(blob) % 8), (archive.read(n) for n in names))
+        with closing(archive._read_many(names, threads=None)) as decoded:
+            write_safetensors(out, blob + b" " * (-len(blob) % 8), (b"".join(parts) for _, parts in decoded))
 
 
 def _file_records(p: Path, threads: int | None) -> list[TensorRecord]:
     if p.suffix == SUFFIX:
-        with Archive.open(p) as archive:
-            return [TensorRecord(archive.meta(n), archive.read(n, threads=threads)) for n in archive.names()]
+        with Archive.open(p) as archive, closing(archive._read_many(archive.names(), threads=threads)) as decoded:
+            return [TensorRecord(archive.meta(n), b"".join(parts)) for n, parts in decoded]
     if p.suffix == ".safetensors":
         return read_safetensors(p)[1]
     if p.suffix in _TORCH_SUFFIXES:

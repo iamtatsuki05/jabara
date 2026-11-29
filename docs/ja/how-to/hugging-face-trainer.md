@@ -1,4 +1,4 @@
-% translated-from: blob 3479df8ef320
+% translated-from: blob 6806c708bb81
 # Hugging Face の Trainer で Jabara を使う
 
 このガイドでは、Hugging Face の `Trainer` が保存するすべてのチェックポイントを圧縮する方法と、圧縮したチェックポイントから学習を再開する方法を説明する。前提は、学習スクリプトがあること、Jabara を `hf` extra 付きでインストールしてあることである（{doc}`../getting-started/installation` を参照）。Jabara が対応するのは、シングルプロセスの学習である。
@@ -28,7 +28,7 @@ trainer.train()
 
 `attach` が変更するのは、この `Trainer` のインスタンスだけである。保存のたびに、まず通常のチェックポイントを書く。`Trainer` 自身による古いチェックポイントのローテーションもここで行われる。次に Jabara が、モデルのファイル（`*.safetensors`）と `optimizer.pt` を、検証済みのアーカイブに置き換える。保存はアーカイブの書き込みが終わってから戻るので、学習が進んでいる間に、チェックポイントが半分だけ圧縮された状態になることはない。{doc}`../explanation/synchronous-save` を参照。
 
-`attach` は `threads`、`assign`、`allow_lossy` を受け取る。`threads` は、一つのテンソルのチャンクを符号化するスレッドプールの大きさを決める。`assign` は Assigner である（{doc}`choose-codecs` を参照）。`allow_lossy=True` は、非可逆な Assigner に必要な明示的な許可である（{doc}`lossy` を参照）。
+`attach` は `threads`、`assign`、`allow_lossy` を受け取る。`threads` は、ファイルのテンソルのチャンクを符号化するスレッドプールの大きさを決める。`assign` は Assigner である（{doc}`choose-codecs` を参照）。`allow_lossy=True` は、非可逆な Assigner に必要な明示的な許可である（{doc}`lossy` を参照）。
 
 ### Trainer を作る前に `check_arguments` を呼ぶ
 

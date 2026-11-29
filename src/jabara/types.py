@@ -72,7 +72,9 @@ class TensorMeta(BaseModel, frozen=True, extra="forbid"):
 
 @dataclass(frozen=True)
 class TensorRecord:
-    """A tensor as raw little-endian bytes (`data`) with its `meta`. `len(data)` equals `meta.nbytes`."""
+    """A tensor as raw little-endian bytes (`data`) with its `meta`. `len(data)` equals `meta.nbytes`. `data` is
+    read in place, without a copy, so it must not change while a call that was given the record runs.
+    """
 
     #: The name, dtype, shape, and role.
     meta: TensorMeta

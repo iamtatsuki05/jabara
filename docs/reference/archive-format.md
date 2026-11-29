@@ -89,7 +89,7 @@ A chunk entry has `offset` and `length`, the position and size of the encoded ch
 ## Chunks
 
 - The writer splits the raw bytes of each tensor into chunks of `chunk_size` bytes, rounded down to a whole number of items and never less than one item. The default is 16 MiB (`CHUNK_SIZE`). The largest allowed value is 256 MiB (`MAX_CHUNK_SIZE`).
-- Each chunk is encoded on its own, so the chunks of one tensor can be coded in parallel on a thread pool of `threads` workers. Tensors are coded one after another.
+- Each chunk is encoded on its own, so chunks can be coded in parallel on a thread pool of `threads` workers, the chunks of different tensors together. The writer writes the chunks in tensor and chunk order, whichever finishes first.
 - A delta tensor has the same chunk boundaries as its reference in the base, so the reference of chunk *k* is chunk *k* of the base tensor.
 
 ## What a reader checks
@@ -101,5 +101,6 @@ A chunk entry has `offset` and `length`, the position and size of the encoded ch
 ## How the writer protects the file
 
 - `write_archive` writes to a new temporary file next to the target, named after it with `.<random hex>.tmp` added, and created so that it cannot replace an existing file. It syncs the file to disk, renames it to the target, and on POSIX syncs the directory. A crash never leaves a partly written archive under the final name. On macOS, `fsync` does not flush the write cache of the drive.
+- `write_archive` accepts a lazy iterable of records, such as a generator. It reads the bytes of each record in place, without a copy, and with `threads` above 1 it takes the next record while chunks of earlier records are still being coded. The bytes of a record must not change until `write_archive` returns, so a generator must make a new buffer for each record. `write_archive` does not detect a generator that refills one buffer: the archive then holds wrong bytes, and no error is raised.
 - `write_archive` refuses, before it creates the file, a `skeleton` or `source` that would not read back, such as JSON nested deeper than the reader's parser accepts.
 - For a lossy tensor, the writer decodes every chunk once, compares it with the input, and records the result in `max_abs_err`. It raises `ValueError` if the error is not finite.

@@ -10,7 +10,7 @@ An interrupted save leaves each file in one of three forms: the original alone, 
 
 ## What `threads` sets
 
-`threads` sets the size of the pool that codes the chunks of one tensor in parallel. Tensors and files are coded one after another. The comparison report times the codec's share of the wait, not the whole save (see {doc}`../how-to/compare-codecs`).
+`threads` sets the size of the pool that codes chunks in parallel. The chunks of all tensors of a file share it, so the chunks of different tensors are coded at the same time, and a checkpoint of many small tensors is not limited to one thread. Two kinds of tensor are exceptions. A delta tensor starts when the chunks before it are done, because it reads its base tensor first, so delta tensors of one chunk are coded one at a time. A tensor whose codec runs threads of its own, such as `zipnn/1`, is coded alone, and the codec gets all `threads` threads for each chunk. Files are coded one after another. The comparison report times the codec's share of the wait, not the whole save (see {doc}`../how-to/compare-codecs`).
 
 ## Why the Hub strategies are refused
 
