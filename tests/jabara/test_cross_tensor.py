@@ -27,7 +27,7 @@ from jabara.container import Archive, write_archive
 from jabara.errors import ChecksumError, LossyNotAllowedError
 from jabara.files import load_records
 from jabara.types import TensorMeta, TensorRecord
-from tests.jabara.conftest import make_record
+from tests.jabara.conftest import Fixed, make_record
 from tests.jabara.test_lossless_codecs import traced_peak
 from tests.jabara.threadcodecs import NoThreadsInside, ThreadsInside, in_flight
 
@@ -141,14 +141,6 @@ def test_every_timed_compare_pass_codes_the_tensors_of_a_role_together(
     assert report.rows[0].bit_exact
     # the sealing encode, then encode and decode in the untimed round and in each of the 2 timed rounds
     assert peaks == [(threads, threads)] * (1 + 2 * 3)
-
-
-class Fixed(Assigner):
-    def __init__(self, choice: CodecChoice) -> None:
-        self.choice = choice
-
-    def choose(self, meta: TensorMeta) -> CodecChoice:
-        return self.choice
 
 
 class ByName(Assigner):

@@ -10,13 +10,12 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import os
-import tempfile
 from pathlib import Path
 from typing import TypeVar
 
 from pydantic import BaseModel, TypeAdapter
 
+from jabara._durable import writing
 from jabara_experiments.common.config import Frozen, config_hash
 from jabara_experiments.common.environment import RunEnvironment
 
@@ -70,16 +69,8 @@ def write_result(path: Path, result: RunResult) -> None:
     """Write `result` as JSON to `path` through a temporary file in the same directory, fsynced and renamed, so `path`
     never holds a partial file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(result.model_dump_json(indent=1))
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    with writing(path) as tmp:
+        tmp.write_text(result.model_dump_json(indent=1), encoding="utf-8")
     logger.info("wrote %s", path)
 
 

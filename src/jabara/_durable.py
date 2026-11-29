@@ -4,20 +4,31 @@ from __future__ import annotations
 
 import os
 import secrets
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
 
 
-def new_tmp(final: str | os.PathLike[str]) -> str:
-    """Create an empty file next to `final` under a name no existing file has and return its path, for the caller
-    to write and then `replace` onto `final`, or delete. A fixed name such as `final + ".tmp"` could be a user's file.
+@contextmanager
+def writing(final: str | os.PathLike[str]) -> Iterator[Path]:
+    """Create an empty file next to `final` under a name no existing file has and yield its path for the caller to
+    write. Leaving the block `replace`s it onto `final`; an exception, from the block or from `replace`, deletes it
+    instead. A fixed name such as `final + ".tmp"` could be a user's file.
     """
     while True:
-        tmp = f"{os.fspath(final)}.{secrets.token_hex(4)}.tmp"
+        tmp = Path(f"{os.fspath(final)}.{secrets.token_hex(4)}.tmp")
         try:
             # Not tempfile.mkstemp: its mode 0o600 would carry over to the finished file.
             os.close(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666))
+            break
         except FileExistsError:
             continue
-        return tmp
+    try:
+        yield tmp
+        replace(tmp, final)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def replace(tmp: str | os.PathLike[str], final: str | os.PathLike[str]) -> None:

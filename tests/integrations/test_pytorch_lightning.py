@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import os
 import pickle
 import shutil
@@ -16,6 +15,8 @@ import torch
 
 from jabara.container import Archive
 from jabara.torch import load_state
+from tests.jabara.statecmp import same
+from tests.scripts import load_script
 
 pytest.importorskip("jsonargparse", reason="LightningCLI needs the integrations group: uv sync --group integrations")
 pytest.importorskip("torchvision", reason="imagenet.py needs the integrations group: uv sync --group integrations")
@@ -43,11 +44,7 @@ ARGS = (
 
 def upstream_text() -> str:
     """The script with every Jabara block removed: upstream's file, as check_upstream.py restores it."""
-    spec = importlib.util.spec_from_file_location("check_upstream", INTEGRATIONS / "check_upstream.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module  # dataclasses looks the module up by name
-    spec.loader.exec_module(module)
+    module = load_script(INTEGRATIONS / "check_upstream.py", register=True)
     return str(module.restore(SCRIPT.read_text(encoding="utf-8"))[0])
 
 
@@ -79,23 +76,6 @@ def read(path: Path, *, archive: bool) -> dict[str, object]:
     checkpoint = load_state(path) if archive else torch.load(path, weights_only=False)
     assert isinstance(checkpoint, dict)
     return checkpoint
-
-
-def same(a: object, b: object) -> bool:
-    """Equal in type, key order, and value; tensors in dtype, shape, and every bit."""
-    if isinstance(a, torch.Tensor):
-        return isinstance(b, torch.Tensor) and a.dtype == b.dtype and a.shape == b.shape and torch.equal(a, b)
-    if isinstance(a, dict):
-        return (
-            type(a) is type(b)
-            and getattr(a, "_metadata", None) == getattr(b, "_metadata", None)
-            and list(a) == list(b)
-            and all(same(a[k], b[k]) for k in a)
-        )
-    if isinstance(a, (list, tuple)):
-        assert isinstance(b, (list, tuple))
-        return type(a) is type(b) and len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
-    return type(a) is type(b) and a == b
 
 
 def same_checkpoint(a: dict[str, object], dir_a: Path, b: dict[str, object], dir_b: Path) -> bool:

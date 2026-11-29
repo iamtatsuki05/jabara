@@ -80,8 +80,7 @@ def compress_file(
         # write_archive refuses to replace its base, but it writes to the temporary name; the check is on `out`.
         if base is not None and out.exists() and os.path.samefile(out, base):
             raise ValueError(f"{out}: is the base archive {base}; the new archive would replace the base it needs")
-        tmp = Path(_durable.new_tmp(out))
-        try:
+        with _durable.writing(out) as tmp:
             if src.suffix == ".safetensors":
                 header, records = read_safetensors(src)
                 source: JsonValue = {"kind": "safetensors", "header": header.decode("utf-8")}
@@ -101,10 +100,6 @@ def compress_file(
                 )
             with Archive.open(tmp, base=base_archive) as archive:
                 archive.verify(threads=threads)
-            _durable.replace(tmp, out)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
     if not keep:
         src.unlink()
     return info.model_copy(update={"path": os.fspath(out)})
@@ -143,13 +138,8 @@ def decompress_file(
         elif kind == "torch":
             import torch
 
-            tmp = Path(_durable.new_tmp(out))
-            try:
+            with _durable.writing(out) as tmp:
                 torch.save(load_state(src, threads=threads, base=base_archive), tmp)
-                _durable.replace(tmp, out)
-            except BaseException:
-                tmp.unlink(missing_ok=True)
-                raise
         else:
             raise ArchiveFormatError(f"{src}: source kind {kind!r} has no file to restore; use export-weights")
     if not keep:

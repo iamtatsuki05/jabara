@@ -35,3 +35,21 @@ def assert_same_state(a: Any, b: Any, path: str = "") -> None:
         assert struct.pack("<d", a) == struct.pack("<d", b), f"{path}: {a!r} != {b!r}"
     else:
         assert a == b, f"{path}: {a!r} != {b!r}"
+
+
+def same(a: object, b: object) -> bool:
+    """Equal in type, key order, and value; tensors in dtype, shape, and every bit."""
+    if isinstance(a, torch.Tensor):
+        return isinstance(b, torch.Tensor) and a.dtype == b.dtype and a.shape == b.shape and torch.equal(a, b)
+    if isinstance(a, dict):
+        # load_state_dict hands each module the `_metadata` of a state_dict, and torch.load keeps it.
+        return (
+            type(a) is type(b)
+            and same(getattr(a, "_metadata", None), getattr(b, "_metadata", None))
+            and list(a) == list(b)
+            and all(same(a[k], b[k]) for k in a)
+        )
+    if isinstance(a, (list, tuple)):
+        assert isinstance(b, (list, tuple))
+        return type(a) is type(b) and len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+    return type(a) is type(b) and a == b

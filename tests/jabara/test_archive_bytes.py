@@ -16,10 +16,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from jabara.assign import Assigner, CodecChoice
+from jabara.assign import CodecChoice
 from jabara.container import Archive, write_archive
 from jabara.types import DTYPE_ITEMSIZE, FLOAT_DTYPES, TensorMeta, TensorRecord
-from tests.jabara.conftest import FLOAT_NP
+from tests.jabara.conftest import FLOAT_NP, Fixed
 
 CHUNK = 1000
 THREADS = [1, 2, 4, 8, None]
@@ -34,14 +34,6 @@ DIGESTS = {
     "quant8-linear/1": "b8088ecba691a7056edb00a1d7968abc036d518d45e93cbbd6b29cc81189f6c7",
 }
 UNPINNED = ["quant8-log/1", "zipnn/1"]
-
-
-class Fixed(Assigner):
-    def __init__(self, choice: CodecChoice) -> None:
-        self.choice = choice
-
-    def choose(self, meta: TensorMeta) -> CodecChoice:
-        return self.choice
 
 
 def accepts(codec_id: str, dtype: str) -> bool:

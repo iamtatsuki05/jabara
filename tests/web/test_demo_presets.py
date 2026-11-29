@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 from pathlib import Path
 from typing import Any
@@ -12,6 +11,7 @@ import numpy as np
 import pytest
 
 from jabara.container import Archive
+from tests.scripts import load_script
 
 WEB = Path(__file__).resolve().parents[2] / "web"
 PRESETS = WEB / "public" / "demo" / "presets"
@@ -66,10 +66,7 @@ SCRIPT = WEB / "scripts" / "make_demo_presets.py"
 @pytest.fixture(scope="module")
 def fresh(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], Path]:
     """A fresh run of the script into a temporary directory: its presets.json contents and the directory."""
-    spec = importlib.util.spec_from_file_location("make_demo_presets", SCRIPT)
-    assert spec is not None and spec.loader is not None
-    script = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(script)
+    script = load_script(SCRIPT)
     directory = tmp_path_factory.mktemp("presets")
     return script.write(directory), directory
 

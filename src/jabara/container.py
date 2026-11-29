@@ -157,12 +157,14 @@ class ArchiveIndex(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="con
         return self
 
 
-def _thread_count(threads: int | None) -> int:
-    if threads is None:
-        return min(8, os.cpu_count() or 1)
-    if threads < 1:
+def _check_threads(threads: int | None) -> None:
+    if threads is not None and threads < 1:
         raise ValueError(f"threads must be at least 1, got {threads}")
-    return threads
+
+
+def _thread_count(threads: int | None) -> int:
+    _check_threads(threads)
+    return min(8, os.cpu_count() or 1) if threads is None else threads
 
 
 def _map(fn: Callable[[T], R], items: Sequence[T], pool: ThreadPoolExecutor | None) -> list[R]:
@@ -620,28 +622,20 @@ def write_archive(
     if base is not None and os.path.exists(final) and os.path.samestat(os.stat(final), os.fstat(base._f.fileno())):
         raise ValueError(f"{final}: is the base archive {base.path}; the new archive would replace the base it needs")
     entries: list[TensorEntry] = []
-    with _Workers(n_threads) as workers:
-        tmp = _durable.new_tmp(final)
-        try:
-            with open(tmp, "wb") as f:
-                f.write(MAGIC)
-                tasks = _write_tasks(tensors, assign, base, chunk_size, allow_lossy, workers)
-                # Payloads arrive in tensor and chunk order, whichever chunk finished first, so the layout is fixed.
-                uses_delta = False
-                for state, results in workers.ordered(tasks):
-                    if results is None:
-                        entries.append(state.entry())
-                        uses_delta |= state.codec.needs_ref
-                    else:
-                        state.write(f, results)
-                index = _index(entries, skeleton, source, base, uses_delta)
-                blob = index.model_dump_json().encode("utf-8")
-                f.write(blob + struct.pack("<QI", len(blob), zlib.crc32(blob)) + MAGIC_END)
-            _durable.replace(tmp, final)
-        except BaseException:
-            if os.path.exists(tmp):
-                os.remove(tmp)
-            raise
+    with _Workers(n_threads) as workers, _durable.writing(final) as tmp, open(tmp, "wb") as f:
+        f.write(MAGIC)
+        tasks = _write_tasks(tensors, assign, base, chunk_size, allow_lossy, workers)
+        # Payloads arrive in tensor and chunk order, whichever chunk finished first, so the layout is fixed.
+        uses_delta = False
+        for state, results in workers.ordered(tasks):
+            if results is None:
+                entries.append(state.entry())
+                uses_delta |= state.codec.needs_ref
+            else:
+                state.write(f, results)
+        index = _index(entries, skeleton, source, base, uses_delta)
+        blob = index.model_dump_json().encode("utf-8")
+        f.write(blob + struct.pack("<QI", len(blob), zlib.crc32(blob)) + MAGIC_END)
     return ArchiveInfo(
         path=final,
         raw_bytes=sum(e.nbytes for e in entries),
@@ -756,13 +750,10 @@ class Archive:
     `TensorEntry`.
     """
 
-    def __init__(
-        self, path: str, f: BinaryIO, index: ArchiveIndex, index_crc: int, index_start: int, base: Archive | None
-    ) -> None:
+    def __init__(self, path: str, f: BinaryIO, index: ArchiveIndex, index_crc: int, base: Archive | None) -> None:
         self.path = path
         self.index = index
         self.index_crc = index_crc
-        self._index_start = index_start
         self._f = f
         self._lock = threading.Lock()
         self._base = base
@@ -780,20 +771,20 @@ class Archive:
         p = os.fspath(path)
         f = open(p, "rb")  # noqa: SIM115 - the handle lives as long as the Archive
         try:
-            index, crc, index_start = cls._parse(p, f)
+            index, crc = cls._parse(p, f)
             wanted = index.base
             if wanted is not None and base is not None and base.index_crc != wanted.index_crc:
                 raise BaseMismatchError(
                     f"{p}: written against base {wanted.name!r} (index crc {wanted.index_crc}), "
                     f"got {base.path!r} (index crc {base.index_crc})"
                 )
-            return cls(p, f, index, crc, index_start, base)
+            return cls(p, f, index, crc, base)
         except BaseException:
             f.close()
             raise
 
     @staticmethod
-    def _parse(p: str, f: BinaryIO) -> tuple[ArchiveIndex, int, int]:
+    def _parse(p: str, f: BinaryIO) -> tuple[ArchiveIndex, int]:
         size = os.fstat(f.fileno()).st_size
         if size < len(MAGIC) + _TRAILER:
             raise ArchiveFormatError(f"{p}: file too short to be a Jabara archive")
@@ -824,7 +815,7 @@ class Archive:
                     f"{p}: tensor {name!r} has a chunk outside the data area or overlapping another"
                 )
             end = offset + length
-        return index, crc, index_start
+        return index, crc
 
     def __enter__(self) -> Archive:  # noqa: PYI034
         return self
