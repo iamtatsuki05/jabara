@@ -745,15 +745,17 @@ def merge(children: list[_Measured], candidates: list[str], repeats: int) -> Ben
 
 def compare_checkpoint(train: TrainRun, index: int, cfg: CompareConfig) -> CheckpointComparison:
     """All sections, archive checks, the bfloat16 cast, and the tar | zstd baseline for checkpoint `index` of `train`.
-    At most the checkpoint's tensors and one base checkpoint's tensors are in memory at once."""
+    This process holds no tensor while an isolated process runs: it writes the checkpoint's tensors (and a section's
+    base) to files, frees them, and reads them back for the work it does itself. At most the checkpoint's tensors and
+    one base checkpoint's tensors are in its memory at once."""
     out_dir, optimizer = train.config.out_dir, train.config.optimizer
     steps = [c.step for c in train.checkpoints]
     src = checkpoint_dir(out_dir, steps[index])
     logger.info("step %d", steps[index])
     records = checkpoint_records(src, optimizer)
     dtypes: dict[str, set[str]] = {}
-    for r in records:
-        dtypes.setdefault(r.meta.role, set()).add(r.meta.dtype)
+    for meta in [r.meta for r in records]:
+        dtypes.setdefault(meta.role, set()).add(meta.dtype)
     # (section, candidates, index of the base checkpoint)
     plan: list[tuple[SectionName, dict[str, Assigner], int | None]] = [
         ("lossless", candidates_for(), None),
@@ -767,16 +769,24 @@ def compare_checkpoint(train: TrainRun, index: int, cfg: CompareConfig) -> Check
     cfg.out_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=cfg.out_dir, prefix=".archives-") as tmp:
         records_file = write_records(Path(tmp) / "records", records)
+        del records
         for name, candidates, base_index in plan:
             base_step = None if base_index is None else steps[base_index]
-            base = None if base_step is None else checkpoint_records(checkpoint_dir(out_dir, base_step), optimizer)
-            base_file = None if base is None else write_records(Path(tmp) / "base", base)
+            base_file = None
+            if base_step is not None:
+                base_file = write_records(
+                    Path(tmp) / "base", checkpoint_records(checkpoint_dir(out_dir, base_step), optimizer)
+                )
             report = compare_isolated(records_file, base_file, list(candidates), cfg.threads, cfg.repeats)
             sections.append(_section(name, base_step, report))
             if name in ("lossless", "delta_prev"):
-                checks += archive_checks(records, base, base_step, candidates, Path(tmp), cfg.threads)
+                base = None if base_file is None else read_records(base_file)
+                checks += archive_checks(
+                    read_records(records_file), base, base_step, candidates, Path(tmp), cfg.threads
+                )
+                del base
                 logger.info("  %s archive checks done", name)
-            del base
+        records = read_records(records_file)
     # The bfloat16 cast is defined for float32 only: a vision checkpoint's integer `num_batches_tracked` counters
     # (role `weight`, as safetensors names them) are not cast.
     cast = cast_section([r for r in records if r.meta.role == "weight" and r.meta.dtype == "float32"], cfg)

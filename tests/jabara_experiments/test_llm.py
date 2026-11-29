@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import io
 import itertools
 import json
@@ -9,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import time
+import weakref
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -891,3 +893,35 @@ def test_a_preloaded_library_is_refused_before_any_process_starts(
     with pytest.raises(RuntimeError, match=variable):
         compare.isolation()
     assert spawned.calls == []
+
+
+def test_this_process_holds_no_tensor_while_a_process_measures(
+    trained: TrainResult, builtin_codecs: None, zstd_cli: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The isolated processes read their own copy of the checkpoint and the base, so this process keeps neither in
+    memory while one runs: every array it read from the checkpoint, the base, or the records file is freed by then."""
+    arrays: list[weakref.ref[np.ndarray]] = []
+
+    def tracked(read: Callable[..., list[TensorRecord]]) -> Callable[..., list[TensorRecord]]:
+        def run(*args: Any) -> list[TensorRecord]:
+            records = read(*args)
+            arrays.extend(weakref.ref(r.data) for r in records if isinstance(r.data, np.ndarray))
+            return records
+
+        return run
+
+    monkeypatch.setattr(compare, "checkpoint_records", tracked(compare.checkpoint_records))
+    monkeypatch.setattr(compare, "read_records", tracked(compare.read_records))
+    held: list[int] = []
+    real = compare._run_child
+
+    def run_child(job: Any, where: str) -> str:
+        gc.collect()
+        held.append(sum(a() is not None for a in arrays))
+        return real(job, where)
+
+    monkeypatch.setattr(compare, "_run_child", run_child)
+    cfg = compare_config(trained, tmp_path, zstd_cli, repeats=1)
+    ckpt = compare.compare_checkpoint(trained, 2, cfg)
+    assert [s.name for s in ckpt.sections] == ["lossless", "quant8", "delta_prev", "delta_first"]
+    assert arrays and held and set(held) == {0}

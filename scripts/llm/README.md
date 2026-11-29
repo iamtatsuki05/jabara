@@ -193,8 +193,11 @@ or a library listed in `/etc/ld.so.preload`), which can replace the allocator. `
 `platform.libc_ver()` gives on Linux, `macOS` with the macOS version for the macOS system allocator, `unknown` on any
 other system), and `removed_variables`, the allocator variables that were set where the stage ran. Sizes, `bit_exact`, `max_abs_err`, `decode_error`, and `fallback_tensors` are the same as with one
 call for all candidates; the merge refuses processes that disagree on them. The cost is one process start, one read
-of the tensors, one untimed encode, and one untimed round per timed pass. A process holds a second copy of the
-checkpoint (and of the base) in memory while it runs.
+of the tensors, one untimed encode, and one untimed round per timed pass. A process reads the checkpoint (and, in a
+delta section, the base) into memory of its own with plain reads, not a memory map, so its timed passes read resident
+memory and take no page fault of the input. While a process runs, the stage holds no tensor: it frees the checkpoint
+once the file is written and reads the file back for the archive checks, the bfloat16 cast, and the parameter
+errors.
 
 Apart from the sections, each checkpoint also gets:
 
