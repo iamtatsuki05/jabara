@@ -33,7 +33,7 @@ export class Runtime {
     }
     this.worker.onmessage = (e: MessageEvent<Response>) => this.receive(e.data)
     // A worker that cannot start, or dies of memory, raises `error` or `messageerror` and posts nothing.
-    this.worker.onerror = (e) => this.fail({ code: /memory/i.test(e.message) ? 'out-of-memory' : 'unsupported-browser', detail: e.message })
+    this.worker.onerror = (e) => this.fail({ code: /memory/i.test(e.message ?? '') ? 'out-of-memory' : 'worker-failed', detail: e.message ?? '' })
     this.send({ type: 'init', baseUrl })
   }
 

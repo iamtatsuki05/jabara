@@ -12,6 +12,20 @@
   --lossy: #e0601e;
   --bad: #b3261e;
   --track: #e6e5e1;
+  /* The demo's states and its tensor roles, one categorical slot per role. */
+  --link-soft: #e9eefa;
+  --bad-soft: #fcecea;
+  --good: #1e7d32;
+  --good-soft: #e7f3e8;
+  --warn: #8a4400;
+  --warn-soft: #fbefe2;
+  --role-1: #257de0;
+  --role-2: #f47230;
+  --role-3: #00b894;
+  --role-4: #f2a600;
+  --role-5: #ee7fac;
+  --role-6: #008a17;
+  --on-role: #0b0b0b;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -28,6 +42,18 @@
     --lossy: #e76624;
     --bad: #ff8a80;
     --track: #2c2c29;
+    --link-soft: #222a3d;
+    --bad-soft: #3a201d;
+    --good: #74d384;
+    --good-soft: #1b2e1e;
+    --warn: #ffb672;
+    --warn-soft: #36271a;
+    --role-1: #338ced;
+    --role-2: #e76624;
+    --role-3: #00a888;
+    --role-4: #d28e05;
+    --role-5: #e24d8b;
+    --role-6: #0aac23;
   }
 }
 
@@ -408,18 +434,11 @@ select {
   overflow-wrap: anywhere;
 }
 
-/* Live demo */
+/* Live demo. Everything below is used by demo/index.html only. */
+
 /* An environment label can be long; let it wrap rather than widen a narrow page. */
 #env {
   grid-template-columns: fit-content(50%) minmax(0, 1fr);
-}
-
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-  margin: 1rem 0;
 }
 
 button {
@@ -445,51 +464,247 @@ button[aria-disabled='true'] {
   cursor: not-allowed;
 }
 
+/* The button keeps its label readable while its run is under way; only its color says it is busy. */
+button.primary:disabled,
+button.primary[aria-disabled='true'] {
+  opacity: 1;
+  background: var(--track);
+  border-color: var(--line);
+  color: var(--ink-2);
+}
+
 .status {
   color: var(--ink-2);
   font-size: 0.9rem;
 }
 
+.detail {
+  color: var(--ink-2);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.role-1 { background-color: var(--role-1); }
+.role-2 { background-color: var(--role-2); }
+.role-3 { background-color: var(--role-3); }
+.role-4 { background-color: var(--role-4); }
+.role-5 { background-color: var(--role-5); }
+.role-6 { background-color: var(--role-6); }
+
+.demo .card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+/* The first screen: what the demo does and the one button on the left, what a checkpoint holds on the right. */
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  gap: 48px;
+  align-items: start;
+  padding: 3rem 0 1rem;
+}
+
+.eyebrow {
+  margin: 0 0 0.5rem;
+  color: var(--ink-2);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.hero h1 {
+  font-size: clamp(1.9rem, 1.3rem + 2.4vw, 2.9rem);
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  margin: 0 0 1rem;
+  text-wrap: balance;
+}
+
+/* The line under the button has a row of its own, so that a change of the button's label never reflows it. */
+.cta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 1.75rem 0 0.5rem;
+}
+
+button.big {
+  font-size: 1.1rem;
+  padding: 12px 28px;
+  border-radius: 6px;
+}
+
+button.primary:not(:disabled):not([aria-disabled='true']):hover {
+  background: color-mix(in srgb, var(--link) 88%, var(--ink));
+}
+
+.consent {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.steps {
+  list-style: none;
+  margin: 1.25rem 0 0.25rem;
+  padding: 0;
+  font-size: 0.92rem;
+}
+
+.steps li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 2px 0;
+  color: var(--ink-2);
+}
+
+.steps .dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  transform: translateY(1px);
+}
+
+.steps li[data-status='active'] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.steps li[data-status='active'] .dot {
+  border-color: var(--link);
+  background: var(--link);
+  animation: pulse 1.1s ease-in-out infinite;
+}
+
+.steps li[data-status='done'] .dot {
+  border-color: var(--good);
+  background: var(--good);
+}
+
+.steps li[data-status='failed'] {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.steps li[data-status='failed'] .dot {
+  border-color: var(--bad);
+  background: var(--bad);
+}
+
+@keyframes pulse {
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--link) 25%, transparent);
+  }
+}
+
+#status {
+  min-height: 1.6em;
+  margin: 6px 0;
+}
+
+#problem p + p {
+  margin-top: 4px;
+}
+
+/* The other inputs and codecs, behind a disclosure under the button. */
+.advanced {
+  margin-top: 1rem;
+}
+
+.advanced > summary,
+.more > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--link);
+  padding: 6px 0;
+}
+
+.advanced-body {
+  margin-top: 8px;
+  padding: 16px 18px;
+}
+
 .choices {
   border: 0;
-  margin: 0.5rem 0;
+  margin: 0 0 14px;
   padding: 0;
+  min-width: 0;
 }
 
 .choices legend {
-  color: var(--ink-2);
-  font-size: 0.85rem;
   font-weight: 600;
   padding: 0;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
+}
+
+.choices legend small {
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+#inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 8px;
+}
+
+#inputs legend {
+  grid-column: 1 / -1;
 }
 
 .choice {
   display: flex;
   align-items: baseline;
-  gap: 8px;
-  padding: 3px 0;
+  gap: 10px;
+  padding: 4px 0;
+}
+
+.choice.card {
+  padding: 10px 12px;
+  cursor: pointer;
+}
+
+.choice.card:has(input:checked) {
+  border-color: var(--link);
+  background: var(--link-soft);
 }
 
 .choice small {
   color: var(--ink-2);
-  font-size: 0.8rem;
+  font-size: 0.82rem;
+}
+
+.codec-set .choice small {
+  display: block;
+}
+
+.codec-set .choice .id {
+  margin-left: 4px;
+  font-size: 0.78rem;
+  color: var(--ink-2);
 }
 
 .drop {
-  border: 1px dashed var(--line);
-  border-radius: 6px;
-  padding: 16px;
-  margin: 1rem 0;
-  background: var(--surface);
+  border: 2px dashed var(--line);
+  border-radius: 8px;
+  padding: 14px 16px;
+  margin: 10px 0;
 }
 
 .drop.over {
   border-color: var(--link);
+  background: var(--link-soft);
 }
 
 .drop label {
   display: block;
+  font-weight: 600;
 }
 
 .link-like {
@@ -502,8 +717,555 @@ button[aria-disabled='true'] {
   margin-top: 8px;
 }
 
-.detail {
-  color: var(--ink-2);
-  font-size: 0.85rem;
+#file-error:empty,
+#file-hint:empty,
+#preset-note:empty {
+  display: none;
+}
+
+/* The picture of a checkpoint beside the hero text. */
+.anatomy {
+  margin: 0;
+  padding: 20px 20px 16px;
+}
+
+.anatomy figcaption {
+  font-weight: 700;
+  margin-bottom: 12px;
+}
+
+.anatomy-diagram {
+  display: flex;
+  gap: 3px;
+  min-height: 56px;
+}
+
+.anatomy-diagram .block {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  padding: 6px 8px;
+  border-radius: 4px;
+  color: var(--on-role);
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.2;
   overflow-wrap: anywhere;
+}
+
+.anatomy-diagram .block.role-4 {
+  flex: 0 0 6px;
+  padding: 0;
+}
+
+.role-list {
+  margin: 16px 0 10px;
+  display: grid;
+  gap: 8px;
+}
+
+.role-list dt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+
+.role-list dd {
+  margin: 0 0 0 18px;
+  color: var(--ink-2);
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.anatomy-note {
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+/* The result. */
+.results-head h2 {
+  margin: 3rem 0 0.25rem;
+  font-size: 1.5rem;
+}
+
+.result-line {
+  color: var(--ink-2);
+  min-height: 1.6em;
+  overflow-wrap: anywhere;
+}
+
+.verdict {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  margin: 1rem 0;
+  padding: 14px 18px;
+  min-height: 84px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-left-width: 4px;
+  background: var(--surface);
+}
+
+.verdict p {
+  margin: 0;
+}
+
+.verdict-title {
+  font-weight: 700;
+  font-size: 1.1rem;
+}
+
+.verdict-text {
+  color: var(--ink-2);
+  font-size: 0.92rem;
+}
+
+.verdict-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 3px dashed var(--line);
+  color: var(--surface);
+}
+
+.verdict-icon .icon {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.verdict[data-state='checking'] .verdict-icon {
+  border: 3px solid var(--track);
+  border-top-color: var(--link);
+  animation: spin 0.9s linear infinite;
+}
+
+.verdict[data-state='pass'] {
+  border-color: var(--good);
+  background: var(--good-soft);
+}
+
+.verdict[data-state='pass'] .verdict-icon {
+  border: 0;
+  background: var(--good);
+  animation: pop 0.45s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+
+.verdict[data-state='fail'],
+.verdict[data-state='error'] {
+  border-color: var(--bad);
+  background: var(--bad-soft);
+}
+
+.verdict[data-state='fail'] .verdict-icon,
+.verdict[data-state='error'] .verdict-icon {
+  border: 0;
+  background: var(--bad);
+}
+
+.verdict[data-state='lossy'] {
+  border-color: var(--warn);
+  background: var(--warn-soft);
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
+.chart-card {
+  position: relative;
+  padding: 18px 20px 10px;
+}
+
+.parts-figure {
+  margin-bottom: 16px;
+}
+
+.parts-bar {
+  display: flex;
+  gap: 2px;
+  height: 28px;
+}
+
+.parts-bar .block.placeholder {
+  flex: 1;
+  background: var(--track);
+}
+
+.placeholder-text {
+  color: var(--ink-2);
+}
+
+.parts-bar .block {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  border-radius: 3px;
+  color: var(--on-role);
+  font-size: 0.8rem;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.parts-bar .block:empty {
+  padding: 0;
+}
+
+.parts-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  font-size: 0.88rem;
+}
+
+.parts-legend .name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 6px;
+}
+
+.parts-legend .size {
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.view-switch {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px;
+  margin: 0 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--track);
+}
+
+.view-switch label {
+  position: relative;
+  cursor: pointer;
+}
+
+.view-switch input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.view-switch input:disabled {
+  cursor: default;
+}
+
+.view-switch span {
+  display: block;
+  padding: 3px 12px;
+  border-radius: 4px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.view-switch input:checked + span {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.view-switch input:focus-visible + span {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.chart-caption {
+  color: var(--ink-2);
+  font-size: 0.9rem;
+  margin: 4px 0 2px;
+}
+
+.chart .group-title {
+  flex-wrap: wrap;
+  column-gap: 8px;
+  row-gap: 0;
+  margin: 1.1rem 0 0.1rem;
+  font-size: 0.95rem;
+}
+
+.bars {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.bar-row {
+  display: grid;
+  grid-template-columns: minmax(8rem, 12rem) minmax(0, 1fr) 6.2rem minmax(10rem, 14rem);
+  align-items: center;
+  gap: 4px 16px;
+  min-height: 58px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.bars .bar-row:last-child {
+  border-bottom: 0;
+}
+
+.bar-name {
+  font-weight: 600;
+  font-size: 0.95rem;
+  line-height: 1.3;
+}
+
+.bar-track {
+  position: relative;
+  display: block;
+  height: 22px;
+  border-radius: 3px;
+  background: var(--track);
+}
+
+.bar-fill {
+  display: flex;
+  height: 100%;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+/* Each part is a segment as wide as its stored bytes; a 2px surface gap separates two parts. */
+.seg {
+  flex: none;
+  width: 0;
+  height: 100%;
+  border-right: 2px solid var(--surface);
+  transition: width 0.9s cubic-bezier(0.2, 0.7, 0.2, 1);
+  transition-delay: calc(var(--i, 0) * 60ms);
+}
+
+.seg.zero {
+  border-right-width: 0;
+}
+
+/* A lossy codec changes values: its bars are hatched, beside the badge that says so. */
+.bar-row.lossy .seg {
+  background-image: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.55) 0 2px, transparent 2px 7px);
+}
+
+.raw-mark {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  background: var(--ink-2);
+}
+
+.bar-value {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar-value strong {
+  font-size: 1.05rem;
+}
+
+.bar-value small {
+  color: var(--ink-2);
+  font-size: 0.8rem;
+}
+
+.bar-row[data-phase='active'] .bar-track {
+  background: linear-gradient(90deg, var(--track), var(--link-soft), var(--track));
+  background-size: 200% 100%;
+  animation: sweep 1.2s linear infinite;
+}
+
+@keyframes sweep {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+.chip {
+  display: inline-grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: 6px;
+  justify-self: start;
+  padding: 3px 10px;
+  border-radius: 4px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.chip small {
+  grid-column: 2;
+  font-weight: 400;
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+
+.chip .icon {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.chip.pending {
+  display: inline-block;
+  color: var(--ink-2);
+  font-weight: 400;
+  background: var(--track);
+}
+
+.chip.exact,
+.chip.unchanged {
+  color: var(--good);
+  background: var(--good-soft);
+}
+
+.chip.changed {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.chip.mismatch,
+.chip.failed {
+  color: var(--bad);
+  background: var(--bad-soft);
+}
+
+.chart.animate .chip {
+  animation: pop 0.35s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+  animation-delay: calc(var(--i, 0) * 60ms + 750ms);
+}
+
+.chart.animate .chip .icon path {
+  stroke-dasharray: 30;
+  animation: draw 0.4s ease-out both;
+  animation-delay: calc(var(--i, 0) * 60ms + 900ms);
+}
+
+@keyframes draw {
+  from {
+    stroke-dashoffset: 30;
+  }
+}
+
+.tooltip {
+  position: absolute;
+  z-index: 2;
+  max-width: 18rem;
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+  font-size: 0.85rem;
+  pointer-events: none;
+}
+
+.tooltip .key {
+  display: inline-block;
+  width: 12px;
+  height: 3px;
+  margin-right: 6px;
+  vertical-align: middle;
+  border-radius: 2px;
+}
+
+.more {
+  border-top: 1px solid var(--line);
+  padding: 4px 0;
+}
+
+.more[open] {
+  padding-bottom: 12px;
+}
+
+#full {
+  margin-top: 20px;
+}
+
+@media (max-width: 900px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+    padding-top: 2rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .bar-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'name value'
+      'track track'
+      'chip chip';
+    padding: 10px 0;
+  }
+
+  .bar-name { grid-area: name; }
+  .bar-track { grid-area: track; }
+  .bar-value { grid-area: value; text-align: right; }
+  .chip { grid-area: chip; }
+
+  /* A lossy badge takes two lines; the badge before the result keeps the room, so that the rows do not move. */
+  .bar-row.lossy .chip.pending {
+    min-height: 2.7em;
+  }
+
+  .chart-card,
+  .anatomy,
+  .advanced-body {
+    padding: 14px 14px 10px;
+  }
+
+  button.big {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .demo *,
+  .demo *::before,
+  .demo *::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }

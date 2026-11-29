@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { CANDIDATES, MAX_FILE_BYTES, MAX_TENSOR_VALUES } from '../src/demo/config'
+import { CANDIDATES, DOWNLOAD_MB, MAX_FILE_BYTES, MAX_TENSOR_VALUES } from '../src/demo/config'
 import { classify, isFatal, messageFor, type ErrorCode } from '../src/demo/errors'
-import { baseOf, environmentRows, type Manifest } from '../src/demo/page'
+import { baseOf, consentText, environmentRows, type Manifest } from '../src/demo/page'
 import { roleFor, rolesFor } from '../src/demo/roles'
 import { checkSize, inspect, isError, readHeader } from '../src/demo/safetensors'
-import { initial, reduce, type Event, type Outcome, type State } from '../src/demo/state'
+import { initial, progress, step, STEPS, type Effect, type Event, type Outcome, type State } from '../src/demo/state'
 import { environment } from './fixtures'
 
 function safetensors(header: unknown, size?: number): { bytes: Uint8Array; size: number } {
@@ -101,41 +101,76 @@ describe('safetensors header', () => {
 })
 
 const outcome = { report: { bench: 1, environment, rows: [] }, stats: { heapBytes: 1, rawBytes: 1, seconds: 1, timerResolution: 0.001 }, label: 'x' } as Outcome
-const run = (state: State, ...events: Event[]) => events.reduce(reduce, state)
+/** Feed `events` from `state` and collect the effects, as the page does. */
+function run(state: State, ...events: Event[]): { state: State; effects: Effect[] } {
+  const effects: Effect[] = []
+  for (const event of events) {
+    const next = step(state, event)
+    state = next.state
+    effects.push(next.effect)
+  }
+  return { state, effects }
+}
 
 describe('state machine', () => {
-  const ready = run(initial, { type: 'load' }, { type: 'stage', stage: 'packages' }, { type: 'ready', seconds: 2 })
-  it('goes from idle through loading to ready, and through running to a result', () => {
-    expect(ready).toEqual({ kind: 'ready', loadSeconds: 2, outcome: null, error: null })
-    const done = run(ready, { type: 'run', total: 2 }, { type: 'progress', done: 1, total: 2, codec: 'zstd/1' }, { type: 'result', outcome })
-    expect(done).toEqual({ kind: 'ready', loadSeconds: 2, outcome, error: null })
+  const ready = run(initial, { type: 'press' }, { type: 'stage', stage: 'packages' }, { type: 'ready' }, { type: 'result', outcome }).state
+  it('loads the library on the first press and starts the run as soon as it is ready, with no second press', () => {
+    const { state, effects } = run(initial, { type: 'press' }, { type: 'stage', stage: 'library' }, { type: 'ready' })
+    expect(effects).toEqual(['load', null, 'run'])
+    expect(state).toEqual({ kind: 'running', done: 0, total: 0, codec: '' })
   })
-  it('does not start a run before the runtime is ready, or a second load while loading', () => {
-    expect(run(initial, { type: 'run', total: 1 })).toBe(initial)
-    const loading = run(initial, { type: 'load' })
-    expect(run(loading, { type: 'load' })).toBe(loading)
+  it('goes through running to a result, and a later press runs again without loading', () => {
+    expect(ready).toEqual({ kind: 'ready', last: { kind: 'outcome', outcome } })
+    const again = run(ready, { type: 'press' }, { type: 'progress', done: 1, total: 2, codec: 'zstd/1' })
+    expect(again.effects).toEqual(['run', null])
+    expect(again.state).toMatchObject({ kind: 'running', done: 1, total: 2, codec: 'zstd/1' })
+  })
+  it('answers a press during a load or a run with busy, and changes nothing', () => {
+    const loading = run(initial, { type: 'press' }).state
+    expect(step(loading, { type: 'press' })).toEqual({ state: loading, effect: 'busy' })
+    const running = run(ready, { type: 'press' }).state
+    expect(step(running, { type: 'press' })).toEqual({ state: running, effect: 'busy' })
   })
   it('ignores a late message', () => {
-    expect(run(ready, { type: 'result', outcome })).toBe(ready)
-    expect(run(initial, { type: 'ready', seconds: 1 })).toBe(initial)
+    expect(step(ready, { type: 'result', outcome }).state).toBe(ready)
+    expect(step(initial, { type: 'ready' }).state).toBe(initial)
   })
-  it('breaks on a fatal error during loading and allows another load', () => {
-    const broken = run(initial, { type: 'load' }, { type: 'error', error: { code: 'runtime-load', detail: '' } })
-    expect(broken.kind).toBe('broken')
-    expect(run(broken, { type: 'load' }).kind).toBe('loading')
+  it('breaks on a fatal error during loading, at the step it was on, and loads again on the next press', () => {
+    const broken = run(initial, { type: 'press' }, { type: 'stage', stage: 'packages' }, { type: 'error', error: { code: 'runtime-load', detail: '' } }).state
+    expect(broken).toMatchObject({ kind: 'broken', at: 'packages' })
+    expect(run(broken, { type: 'press' })).toMatchObject({ state: { kind: 'loading' }, effects: ['load'] })
   })
-  it('keeps the runtime ready after a file error and clears it on the next run', () => {
-    const failed = run(ready, { type: 'run', total: 1 }, { type: 'error', error: { code: 'not-safetensors', detail: 'x' } })
-    expect(failed).toMatchObject({ kind: 'ready', error: { code: 'not-safetensors' }, outcome: null })
-    expect(run(failed, { type: 'run', total: 1 }).kind).toBe('running')
+  it('keeps the runtime ready after a file error, and the next press runs without loading', () => {
+    const failed = run(ready, { type: 'press' }, { type: 'error', error: { code: 'not-safetensors', detail: 'x' } }).state
+    expect(failed).toMatchObject({ kind: 'ready', last: { kind: 'error', error: { code: 'not-safetensors' }, at: 'read' } })
+    expect(run(failed, { type: 'press' })).toMatchObject({ state: { kind: 'running' }, effects: ['run'] })
   })
-  it('breaks on out of memory during a run', () => {
-    expect(run(ready, { type: 'run', total: 1 }, { type: 'error', error: { code: 'out-of-memory', detail: '' } }).kind).toBe('broken')
+  it('breaks on out of memory or a dead worker during a run', () => {
+    for (const code of ['out-of-memory', 'worker-failed'] as const) {
+      const at = run(ready, { type: 'press' }, { type: 'progress', done: 0, total: 3, codec: 'zstd/1' }, { type: 'error', error: { code, detail: '' } }).state
+      expect(at).toMatchObject({ kind: 'broken', at: 'compare' })
+    }
+  })
+})
+
+describe('progress list', () => {
+  const statuses = (s: State) => STEPS.map((x) => progress(s)[x])
+  it('shows every step pending before the first press', () => {
+    expect(statuses(initial)).toEqual(['pending', 'pending', 'pending', 'pending', 'pending'])
+  })
+  it('marks the steps before the current one done', () => {
+    expect(statuses({ kind: 'loading', stage: 'library' })).toEqual(['done', 'done', 'active', 'pending', 'pending'])
+    expect(statuses({ kind: 'running', done: 0, total: 0, codec: '' })).toEqual(['done', 'done', 'done', 'active', 'pending'])
+    expect(statuses({ kind: 'running', done: 1, total: 3, codec: 'zstd/1' })).toEqual(['done', 'done', 'done', 'done', 'active'])
+  })
+  it('marks the step that failed', () => {
+    expect(statuses({ kind: 'broken', error: { code: 'offline', detail: '' }, at: 'runtime' })).toEqual(['failed', 'pending', 'pending', 'pending', 'pending'])
+    expect(statuses({ kind: 'ready', last: { kind: 'error', error: { code: 'run-failed', detail: '' }, at: 'compare' } })).toEqual(['done', 'done', 'done', 'done', 'failed'])
   })
 })
 
 describe('messages', () => {
-  const codes: ErrorCode[] = ['unsupported-browser', 'offline', 'runtime-load', 'library-install', 'stalled', 'file-too-large', 'tensor-too-large', 'unreadable-file', 'not-safetensors', 'unsupported-dtype', 'out-of-memory', 'run-failed']
+  const codes: ErrorCode[] = ['unsupported-browser', 'offline', 'runtime-load', 'library-install', 'stalled', 'file-too-large', 'tensor-too-large', 'unreadable-file', 'not-safetensors', 'unsupported-dtype', 'out-of-memory', 'run-failed', 'worker-failed', 'no-file', 'no-codec', 'no-presets']
   it('has a title and something to do for every code', () => {
     for (const code of codes) {
       const m = messageFor({ code, detail: '' })
@@ -144,7 +179,7 @@ describe('messages', () => {
     }
   })
   it('says which failures need a reload of the runtime', () => {
-    expect(codes.filter((code) => isFatal({ code, detail: '' }))).toEqual(['unsupported-browser', 'offline', 'runtime-load', 'library-install', 'stalled', 'out-of-memory'])
+    expect(codes.filter((code) => isFatal({ code, detail: '' }))).toEqual(['unsupported-browser', 'offline', 'runtime-load', 'library-install', 'stalled', 'out-of-memory', 'worker-failed'])
   })
   it('names the limit in the too-large message', () => {
     expect(messageFor({ code: 'file-too-large', detail: '' }).title).toContain(`${MAX_FILE_BYTES / 2 ** 20} MiB`)
@@ -159,6 +194,27 @@ describe('messages', () => {
     expect(classify(py('MemoryError'), 'run', true).code).toBe('out-of-memory')
     expect(classify(new RangeError('WebAssembly.Memory(): could not allocate memory'), 'run', true).code).toBe('out-of-memory')
     expect(classify(py('ValueError: bad'), 'run', true)).toEqual({ code: 'run-failed', detail: 'ValueError: bad' })
+  })
+})
+
+describe('consent line', () => {
+  const preset = { id: 'step-100', title: 'Tiny GPT, step 100', file: 'b', step: 100, loss: 0, bytes: 2_700_109, parameters: 1 }
+  const base = { ...preset, id: 'step-50', step: 50, bytes: 2_701_882 }
+  it('names what will be downloaded, from where, and how much, before the runtime is loaded', () => {
+    const text = consentText(false, { kind: 'preset', preset }, base, true)
+    expect(text).toContain(`about ${DOWNLOAD_MB} MB`)
+    expect(text).toContain('cdn.jsdelivr.net')
+    expect(text).toContain('the checkpoint, 2.6 MiB and the earlier one it is compared against, 2.6 MiB')
+    expect(text).toContain('Nothing is uploaded')
+  })
+  it('leaves out the earlier checkpoint when no delta codec is ticked, and the runtime once it is loaded', () => {
+    const text = consentText(true, { kind: 'preset', preset }, base, false)
+    expect(text).not.toContain('earlier')
+    expect(text).not.toContain('MB the first time')
+  })
+  it('asks for a file before one is chosen, and says a chosen one stays on the device', () => {
+    expect(consentText(true, { kind: 'file', picked: null, file: null }, null, false)).toContain('Choose a .safetensors file first')
+    expect(consentText(true, { kind: 'file', picked: { name: 'a', size: 2 ** 20, roles: {} }, file: null }, null, false)).toContain('1.00 MiB, is read on this device and is not uploaded')
   })
 })
 
