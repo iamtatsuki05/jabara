@@ -1,5 +1,5 @@
 import { parseBench, type BenchReport } from '../bench'
-import { fmtSeconds, renderReport } from '../results'
+import { fmtSeconds, fmtSpin, renderReport } from '../results'
 import { CANDIDATES, DOWNLOAD_MB, MAX_FILE_BYTES, MAX_TENSOR_VALUES, MIB, PYODIDE_HOST, PYODIDE_PACKAGES, PYODIDE_VERSION, TIMED_TICKS, UNAVAILABLE, type Group } from './config'
 import { messageFor, type DemoError } from './errors'
 import { Runtime } from './client'
@@ -64,6 +64,7 @@ export function environmentRows(
     ['Threads', String(e.threads)],
     ['Repeats', String(e.repeats)],
     ['Warm-up passes', String(e.warmup_passes)],
+    ['Busy spin before each timed pass', fmtSpin(e.spin_seconds)],
     ['Chunk size', mib(e.chunk_size)],
     ['Clock tick, measured before the run', fmtTick(timerResolution)],
   ]
@@ -275,7 +276,7 @@ export async function init(): Promise<void> {
         `The clock of this browser ticks every ${fmtTick(tick)}, so a time read off it can be off by one tick. ` +
         `A cell whose best time is under ${TIMED_TICKS} ticks (${fmtSeconds(TIMED_TICKS * tick, tick)}) says "below timer resolution" instead of a time and a throughput. Sizes and the round-trip column do not depend on the clock.`
       $('env-note').textContent =
-        `Each timing is the best of ${e.repeats} repeat(s) after ${e.warmup_passes} warm-up pass, on ${e.threads} thread. ` +
+        `Each timing is the best of ${e.repeats} repeat(s) after ${e.warmup_passes} warm-up pass, on ${e.threads} thread, which was kept busy for ${fmtSpin(e.spin_seconds)}, untimed, before each timed pass. ` +
         'The browser reports no load average, no processor name, and no processor count that Python can see, so the table leaves them out. ' +
         'The processor count shown is the one the browser gives to pages, which can be lower than the device has.'
     }
@@ -356,7 +357,8 @@ export async function init(): Promise<void> {
       'Within these limits, the largest WebAssembly heap measured was 574 MiB, for a 64 MiB file of two float64 tensors at the cap, in Chromium, Firefox, and WebKit on a desktop computer. Phones were not measured.',
     `${Object.keys(UNAVAILABLE).join(', ')} is not available: its package has no WebAssembly build, so the library skips it here.`,
     'One thread. The WebAssembly build cannot start a second one, so every run uses a single thread.',
-    'Times come from this browser and device and are slower than native code; compare them with each other, not with other reports.',
+    'Times come from this browser and device and are slower than native code, so compare them only with times from the same browser and device. ' +
+      "The codecs of one run take turns on one thread in one process and can change each other's times, so the rows of a run are not independent measurements.",
     'The difference codecs run only on the presets, against the earlier step of the same run.',
   ]
   $('limits').replaceChildren(...limits.map((t) => Object.assign(document.createElement('li'), { textContent: t })))

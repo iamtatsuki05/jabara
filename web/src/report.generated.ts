@@ -10,6 +10,7 @@ export interface BenchEnvironment {
   threads: number
   repeats: number
   warmup_passes: number
+  spin_seconds: number
   chunk_size: number
   numpy: string
   zstandard: string

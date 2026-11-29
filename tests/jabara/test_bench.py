@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import itertools
 import json
 import platform
+import subprocess
+import sys
 import threading
 import time
 import tracemalloc
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from importlib.metadata import version
 from pathlib import Path
 
@@ -13,6 +17,7 @@ import numpy as np
 import pytest
 from pydantic import BaseModel, ValidationError
 
+from jabara import bench
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, RoleAssigner, UniformAssigner
 from jabara.bench import WARMUP_PASSES, BenchReport, BenchRow, candidates_for, compare
 from jabara.codecs import Codec, register_codec
@@ -260,6 +265,245 @@ def test_report_has_no_memory_number_and_leaves_the_callers_tracing_alone() -> N
 def test_environment_records_the_run() -> None:
     env = compare(tensors(), {"d": DefaultAssigner()}, threads=3, repeats=2).environment
     assert (env.threads, env.repeats, env.warmup_passes, env.chunk_size) == (3, 2, 1, 16 << 20)
+    assert env.spin_seconds == bench.SPIN_SECONDS == 0.1
+
+
+LOG: list[tuple[str, int | float]] = []
+
+
+@register_codec
+class LogsItsThread(Codec):
+    """Lossless identity that logs ("code", thread ident) for each encode and decode call."""
+
+    id = "test-logs-thread/1"
+    lossless = True
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        LOG.append(("code", threading.get_ident()))
+        return bytes(data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        LOG.append(("code", threading.get_ident()))
+        return bytes(payload)
+
+
+@register_codec
+class LogsItsThreadInside(LogsItsThread):
+    """The same with threads of its own, so the pool's caller codes every chunk."""
+
+    id = "test-logs-thread-inside/1"
+
+    def with_threads(self, threads: int) -> Codec:
+        return LogsItsThreadInside(self.params)
+
+
+@pytest.mark.parametrize(
+    ("codec_id", "threads", "chunks"),
+    [
+        ("test-logs-thread/1", 1, 3),
+        ("test-logs-thread/1", 4, 8),
+        ("test-logs-thread/1", 4, 1),
+        ("test-logs-thread-inside/1", 4, 8),
+    ],
+    ids=["one-thread", "pool", "one-chunk", "threads-inside"],
+)
+def test_threads_that_code_a_timed_pass_spin_right_before_it_and_outside_its_clock(
+    codec_id: str, threads: int, chunks: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The clock and the spin are replaced by loggers, so the log holds, in order, every clock reading, every spin
+    # with its thread, and every codec call with its thread.
+    LOG.clear()
+    ticks = itertools.count()
+    spun: list[float] = []
+
+    def spin(seconds: float) -> None:
+        spun.append(seconds)
+        LOG.append(("spin", threading.get_ident()))
+
+    def clock() -> float:
+        LOG.append(("clock", 0))
+        return float(next(ticks))
+
+    monkeypatch.setattr(bench, "CHUNK_SIZE", 1024)
+    monkeypatch.setattr(bench, "SPIN_SECONDS", 0.25)
+    monkeypatch.setattr(bench, "_spin", spin)
+    monkeypatch.setattr(bench.time, "perf_counter", clock)
+    record = make_record("w", "float32", (256 * chunks,), seed=1, role="weight")
+    report = compare([record], {"a": uniform(codec_id), "b": uniform(codec_id)}, threads=threads, repeats=2)
+
+    clocks = [i for i, (kind, _) in enumerate(LOG) if kind == "clock"]
+    passes = list(zip(clocks[::2], clocks[1::2]))  # (start, stop) of every encode and decode pass, in order
+    timed = 2 * 2 * 2  # candidates x repeats x (encode, decode), after one untimed round
+    assert len(clocks) == 2 * len(passes) and len(passes) == 2 * 2 * WARMUP_PASSES + timed
+    previous_stop = clocks[0] - 1
+    for k, (start, stop) in enumerate(passes):
+        inside = LOG[start + 1 : stop]
+        before = LOG[previous_stop + 1 : start]
+        previous_stop = stop
+        assert inside and all(kind == "code" for kind, _ in inside)  # the clock times the codec and no spin
+        spinners = [who for kind, who in before if kind == "spin"]
+        if k < len(passes) - timed:
+            assert spinners == []  # the untimed round does not spin
+            continue
+        assert len(spinners) == len(set(spinners)) == (1 if threads == 1 else threads + 1)
+        assert {who for _, who in inside} <= set(spinners)  # every thread that codes the pass has just spun
+    assert set(spun) == {0.25} and report.environment.spin_seconds == 0.25
+    assert all(t == 1.0 for r in report.rows for t in r.encode_seconds_all + (r.decode_seconds_all or []))
+
+
+def test_every_thread_spins_busy_at_the_same_time_and_without_holding_the_gil(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The real spin on a pool of 2 and the caller. With a switch interval longer than the spin, a spin that held the
+    # GIL would keep it until it returned, so the spins would run one after another instead of overlapping. Each
+    # thread's CPU time shows that it worked, not slept or returned; the bound is a small share of a core, so a
+    # loaded machine still meets it.
+    seconds = 0.5
+    spans: list[tuple[float, float, float]] = []
+    real_spin = bench._spin
+
+    def spin(s: float) -> None:
+        start, cpu = time.perf_counter(), time.thread_time()
+        real_spin(s)
+        spans.append((start, time.perf_counter(), time.thread_time() - cpu))
+
+    monkeypatch.setattr(bench, "SPIN_SECONDS", seconds)
+    monkeypatch.setattr(bench, "_spin", spin)
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(20 * seconds)
+    try:
+        with ThreadPoolExecutor(2) as pool:
+            bench._load_threads(pool)
+    finally:
+        sys.setswitchinterval(interval)
+    assert len(spans) == 3
+    assert max(start for start, _, _ in spans) < min(stop for _, stop, _ in spans)
+    assert min(cpu for _, _, cpu in spans) > seconds / 20
+
+
+# Each fault scenario redefines `on_submit` (what the pool runs for its n-th submission, or raise) or `on_spin`
+# (called before the n-th spin, with whether the calling thread spins).
+_FAULT_SETUP = """
+import signal, threading, time
+from concurrent.futures import ThreadPoolExecutor
+from jabara import bench
+from jabara.assign import CodecChoice, UniformAssigner
+from tests.jabara.conftest import make_record
+import tests.jabara.threadcodecs
+real_submit, real_spin, submits, spins = ThreadPoolExecutor.submit, bench._spin, [], []
+def interrupt():
+    signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
+def on_submit(n, fn):
+    return fn
+def on_spin(n, caller):
+    pass
+def submit(self, fn, *a):
+    submits.append(fn)
+    return real_submit(self, on_submit(len(submits), fn), *a)
+def spin(s):
+    spins.append(s)
+    on_spin(len(spins), threading.current_thread() is threading.main_thread())
+    real_spin(s)
+"""
+_FAULT_RUN = """
+ThreadPoolExecutor.submit, bench._spin = submit, spin
+try:
+    bench.compare([make_record("w", "float32", (1 << 16,))], {"a": UniformAssigner(CodecChoice(codec_id=CODEC))},
+                  threads=THREADS, repeats=2)
+except BaseException as e:
+    print(type(e).__name__)
+    print(sorted(t.name for t in threading.enumerate() if t.name.startswith("ThreadPoolExecutor")))
+"""
+_FAULTS = {
+    # The second submission on the new pool, while the first task already waits on the barrier.
+    "a-thread-is-refused": (
+        "zstd/1",
+        4,
+        """
+def on_submit(n, fn):
+    if n == 2:
+        raise RuntimeError("can't start new thread")
+    return fn
+""",
+        "RuntimeError",
+    ),
+    "interrupt-while-submitting": (
+        "zstd/1",
+        4,
+        """
+def on_submit(n, fn):
+    if n == 2:
+        interrupt()
+    return fn
+""",
+        "KeyboardInterrupt",
+    ),
+    # The first spin task is held back, so the caller waits on the barrier when the interrupt arrives.
+    "interrupt-while-waiting": (
+        "zstd/1",
+        4,
+        """
+def on_submit(n, fn):
+    if n > 1:
+        return fn
+    threading.Timer(0.2, interrupt).start()
+    return lambda *a: (time.sleep(1.0), fn(*a))[1]
+""",
+        "KeyboardInterrupt",
+    ),
+    "a-pool-thread-raises-in-its-spin": (
+        "zstd/1",
+        4,
+        """
+def on_spin(n, caller):
+    if not caller:
+        raise ValueError("spin failed")
+""",
+        "ValueError",
+    ),
+    # Past the start-up spin (5 spins), the caller is interrupted while the pool's threads spin, and the pool shuts
+    # down.
+    "interrupt-in-the-callers-spin": (
+        "zstd/1",
+        4,
+        """
+def on_spin(n, caller):
+    if caller and n > 5:
+        interrupt()
+""",
+        "KeyboardInterrupt",
+    ),
+    "interrupt-in-the-spin-with-one-thread": (
+        "zstd/1",
+        1,
+        """
+def on_spin(n, caller):
+    if n == 2:
+        interrupt()
+""",
+        "KeyboardInterrupt",
+    ),
+    "interrupt-before-a-codec-with-threads-of-its-own": (
+        "test-threads-inside/1",
+        4,
+        """
+def on_spin(n, caller):
+    if caller and n > 5:
+        interrupt()
+""",
+        "KeyboardInterrupt",
+    ),
+}
+
+
+@pytest.mark.parametrize("fault", list(_FAULTS))
+def test_an_exception_around_the_spin_ends_compare_with_that_exception_and_the_pool_shut_down(fault: str) -> None:
+    # In a process of its own, so that a compare that hangs fails the test at the timeout instead of hanging it.
+    codec_id, threads, hook, expected = _FAULTS[fault]
+    script = _FAULT_SETUP + hook + _FAULT_RUN.replace("CODEC", repr(codec_id)).replace("THREADS", str(threads))
+    root = Path(__file__).resolve().parents[2]
+    done = subprocess.run(
+        [sys.executable, "-c", script], cwd=root, capture_output=True, text=True, timeout=60, check=False
+    )
+    assert done.stdout.splitlines() == [expected, "[]"], done.stderr
 
 
 def test_rows_count_the_tensors_that_fell_back() -> None:

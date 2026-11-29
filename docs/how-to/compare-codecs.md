@@ -76,6 +76,8 @@ A save also computes the CRC-32 of the input and writes the file, and a load rea
 
 Before the first row, each distinct codec with its parameters codes a slice of at most 64 KiB of the first tensor it codes, so that no row pays for starting the pool's threads or for a codec's lazy imports. Then each role runs `warmup_passes` untimed rounds (one) and `repeats` timed rounds. In a round, every candidate in turn encodes and then decodes the payloads that it just encoded. The order of the candidates reverses on every other timed round, so a steady drift in the machine's speed does not favour one candidate in every round.
 
+Right before each timed encode and each timed decode, the pool's threads and the calling thread run a busy loop for 0.1 s, untimed. The report records the length in `spin_seconds`. On the machine where it was measured, this made the times of some candidates vary less from process to process, and not those of others. The seconds stay the codec's share of a save or load, as above, and are not a prediction of how long a save or load takes.
+
 `encode_seconds` and `decode_seconds` are the smallest of the timed runs, and `encode_seconds_all` and `decode_seconds_all` hold every run in order. Use them as follows:
 
 - With `repeats=1` there is one timed round, in the order that you gave, so a candidate's position affects its time. With an odd `repeats`, one more round runs forward than in reverse.
@@ -93,6 +95,21 @@ Before the first row, each distinct codec with its parameters codes a slice of a
 
 The report has no memory number.
 
+## Measure each candidate in its own process for numbers you publish
+
+Candidates in one call can change each other's times. One cause, found before the busy loop existed, is the memory allocator: the memory that one candidate frees decides how many new pages the next one must fault in. The busy loop before each timed pass changes how much candidates affect each other, toward no effect for some candidates and away from it for others, so it does not make one call fair. [DESIGN.md, "Comparison"](https://github.com/iamtatsuki05/jabara/blob/main/DESIGN.md#comparison-jabarabench) gives the sizes of these effects measured on one machine, with and without the busy loop. A process cannot reset its allocator. For numbers that you publish, run each candidate in a process of its own. Each `jabara bench` command is one process, so name one candidate per command:
+
+```console
+$ jabara bench checkpoint-1000/model.safetensors --candidates zstd/1 --repeats 3
+... threads, best of 3, 1 warm-up, chunk ... bytes
+zstd/1 weight: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, exact
+$ jabara bench checkpoint-1000/model.safetensors --candidates bytegroup-zstd/1 --repeats 3
+... threads, best of 3, 1 warm-up, chunk ... bytes
+bytegroup-zstd/1 weight: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, exact
+```
+
+Add `--json` to keep each report. Sizes, `bit_exact`, and `decode_error` are the same as in one call with all the candidates. A time still varies from process to process, so run each command more than once and compare the spread before you rank two candidates.
+
 ## Timings are not comparable across machines or settings
 
-A time depends on the processor, the load on the machine, `threads`, `repeats`, the chunk size, and the library versions. The `environment` of a report records them: `cpu_model`, `cpu_count`, `load_average_1m`, `threads`, `repeats`, `warmup_passes`, `chunk_size`, and the versions of Python, numpy, zstandard, and the optional packages. Compare two reports only when their environments agree on those fields, and run the candidates that you want to compare in one report, not in two. Sizes do not depend on the machine's speed or load. They can change with another `zstandard` version, which the `environment` also records.
+A time depends on the processor, the load on the machine, `threads`, `repeats`, the chunk size, and the library versions. The `environment` of a report records them: `cpu_model`, `cpu_count`, `load_average_1m`, `threads`, `repeats`, `warmup_passes`, `spin_seconds`, `chunk_size`, and the versions of Python, numpy, zstandard, and the optional packages. Compare two reports only when their environments agree on those fields. Sizes do not depend on the machine's speed or load. They can change with another `zstandard` version, which the `environment` also records.
