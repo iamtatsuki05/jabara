@@ -73,7 +73,7 @@
       "in_paper": true,
       "unit": "count",
       "format": "count",
-      "definition": "Timed passes per row of every jabara bench comparison (BenchReport.environment.repeats of every section). The report refuses when they differ."
+      "definition": "Timed passes per row of every jabara bench comparison (BenchReport.environment.repeats of every section), each from a process of its own (see setup-candidates-per-process). The report refuses when they differ."
     },
     {
       "key": "setup-cpu",
@@ -83,6 +83,30 @@
       "format": "text",
       "definition": "CPU model and logical CPU count of the machine that ran the comparisons (RunEnvironment.cpu_model and cpu_count of every compare.json, and BenchEnvironment.cpu_model and cpu_count of every section). The report refuses when they differ or the model is unknown. Amended: os.cpu_count() counts logical CPUs, so the value says logical CPUs, not cores.",
       "machine": "comparison"
+    },
+    {
+      "key": "setup-spin-ms",
+      "scope": "global",
+      "in_paper": false,
+      "unit": "ms",
+      "format": "integer",
+      "definition": "Added: how long the threads that code each timed pass of every jabara bench comparison were kept busy, untimed, right before it (BenchReport.environment.spin_seconds of every section, * 1000). The report refuses when they differ."
+    },
+    {
+      "key": "setup-candidates-per-process",
+      "scope": "global",
+      "in_paper": false,
+      "unit": "candidates",
+      "format": "count",
+      "definition": "Added: candidates per process of every jabara bench comparison (CompareResult.isolation.candidates_per_process): each timed pass of a section ran in a fresh process of its own with one candidate, in rounds that reverse the candidate order every other round. A process runs one candidate on one checkpoint in one section, with one timed encode and one timed decode per role; before them it spins its pool threads as the pool starts, runs the warm-up on a 64 KiB slice, and runs one untimed encode and one untimed encode and decode round of the role, and each timed pass starts right after its threads spun. The seconds therefore describe a codec in a process that has just done one untimed pass of the same work, not the first save of a fresh process. The report refuses when they differ."
+    },
+    {
+      "key": "setup-allocator",
+      "scope": "global",
+      "in_paper": false,
+      "unit": "text",
+      "format": "text",
+      "definition": "Added: the memory allocator of the comparison processes, as every process reported it (CompareResult.isolation.allocator): glibc malloc with the glibc version on Linux, the macOS system allocator with the macOS version, said to run with its default settings because the processes get no MALLOC_*, GLIBC_TUNABLES or Malloc* variable and no LD_PRELOAD or DYLD_INSERT_LIBRARIES; any of these that was set where the stage ran is named as removed (isolation.removed_variables). On another system it names no allocator and claims no setting. The compare stage refuses to run when ld.so.preload, the loader's system-wide preload list lists a library. numbers-ja.tex holds the same in Japanese. The report refuses when they differ."
     },
     {
       "key": "setup-commit",

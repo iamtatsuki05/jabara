@@ -166,8 +166,8 @@ It reads the `train.json` named by `train_result`, checks every checkpoint file 
 there, and writes `<out_dir>/compare.json`. The `zstd` command line tool must be on `PATH` (or named by `zstd`).
 Without a system zstd: `nix shell nixpkgs#zstd --command uv run python scripts/llm/compare/run_compare.py ...`.
 
-For every checkpoint it runs these sections, each one `jabara.bench.compare` call whose `BenchReport` is embedded
-unchanged:
+For every checkpoint it runs these sections. Each section measures its candidates with `jabara.bench.compare`, one
+candidate and one timed pass per fresh process, and embeds the processes' reports merged into one `BenchReport`:
 
 | section | tensors | candidates |
 |---|---|---|
@@ -177,7 +177,38 @@ unchanged:
 | `delta_first` | every tensor of both files | `xor-delta/1`, `sub-delta/1` against the first checkpoint |
 
 The first checkpoint has no delta section. The second has only `delta_prev`, because its previous checkpoint is the
-first. Apart from the sections, each checkpoint also gets:
+first.
+
+Why one candidate per process: candidates that share a `compare` call change each other's times through the memory
+allocator, which no process can reset (`DESIGN.md`, "Comparison"). The stage writes the checkpoint's tensors (and
+the base checkpoint's, for a delta section) to a file in a temporary directory under `out_dir`, then runs `repeats`
+rounds of processes, `python -m jabara_experiments.llm.compare`. A round runs each candidate once, in the section's
+order in even rounds and reversed in odd rounds, as `compare` orders its own rounds, so a drift in the machine's
+speed spreads over the candidates. Each process reads the tensors into memory of its own and runs `compare` with
+one candidate and `repeats=1`. The processes' allocator keeps its default settings, because a user's save and load
+run with them: the processes get none of the variables glibc's allocator (`MALLOC_*`, `GLIBC_TUNABLES`) or the macOS
+allocator (`Malloc*`) reads, nor a preload variable (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`), whose library could replace
+the allocator. The stage refuses to run when `/etc/ld.so.preload` lists a library, which the loader would preload into
+every process. `compare.json` records this in
+`isolation`: `candidates_per_process` (1), `allocator` as every process reported it (`glibc` with the version
+`platform.libc_ver()` gives on Linux, `macOS` with the macOS version for the macOS system allocator, `unknown` on any
+other system), and `removed_variables`, the allocator and preload variables that were set where the stage ran. Sizes, `bit_exact`, `max_abs_err`, `decode_error`, and `fallback_tensors` are the same as with one
+call for all candidates; the merge refuses processes that disagree on them. The cost is one process start, one read
+of the tensors, one untimed encode, and one untimed round per timed pass. A process reads the checkpoint (and, in a
+delta section, the base) into memory of its own with plain reads, not a memory map, so its timed passes read resident
+memory and take no page fault of the input. While a process runs, the stage holds no tensor: it frees the checkpoint
+once the file is written and reads the file back for the archive checks, the bfloat16 cast, and the parameter
+errors.
+
+A process gets only these variables of the stage's environment: `PATH` (`jabara.bench` runs `sysctl` to name the CPU
+on macOS), `TMPDIR`, `PYTHONPATH` and `LD_LIBRARY_PATH` (so it imports the same code and shared libraries), and the
+thread settings `OMP_*`, `KMP_*`, `MKL_*`, `OPENBLAS_*`, `VECLIB_MAXIMUM_THREADS`, and `NUMEXPR_*`, plus
+`PYTHONUTF8=1`. No token, allocator or preload variable, or other variable reaches it, and the result records no variable's value. A process that
+runs longer than 600 s plus 2 s per MB of the tensors it reads is killed, and the stage stops with an error that names
+the candidate, the round, and the limit. On `SIGINT` or `SIGTERM` the stage kills the running process and removes the
+temporary directory with the records files before it exits.
+
+Apart from the sections, each checkpoint also gets:
 
 - `archive_checks`: the checkpoint written through `write_archive` with each lossless candidate, and with each delta
   candidate against the previous checkpoint, then every tensor read back with `Archive.read`. `tensors` and
@@ -210,17 +241,25 @@ one 4-byte tensor per parameter).
 - `raw_bytes`, `stored_bytes`: bytes. stored/raw is `stored_bytes / raw_bytes`, the share of the original size that
   remains (lower is smaller). `stored_bytes` is the sum of chunk payloads, without an archive index. A `step` tensor
   holds 4 bytes, less than a codec's framing, so the `step` role's ratio is above 1 for every codec but `raw/1`.
-- `encode_seconds_all`, `decode_seconds_all`: seconds, one entry per timed pass (`repeats` of them), each the wall
-  time of the codec over every chunk of every tensor of the role on a pool of `threads` threads. Chunks are 16 MiB,
+- `encode_seconds_all`, `decode_seconds_all`: seconds, one entry per timed pass (`repeats` of them, each from its own
+  process, in run order), each the wall time of the codec over every chunk of every tensor of the role on a pool of
+  `threads` threads, started right after those threads spun for `environment.spin_seconds`. Chunks are 16 MiB,
   so a tensor smaller than that runs on one thread. `encode_seconds` and `decode_seconds` are the smallest entry.
   `DESIGN.md`, "Comparison", says what these seconds leave out.
 - `bit_exact`: the decoded bytes equal the input. `max_abs_err`: the largest absolute error, in the tensor's own
   units, of a lossy row (`null` for a failed decode).
 - `fallback_tensors`: tensors a delta candidate coded without a base. It is 0 in every written `compare.json`.
 
-Decode seconds depend on the allocator's state as well as on the codec: the first timed decode after an encode can
-be markedly slower than a later one. Quote a decode throughput with the run's `repeats` (each report's
-`environment.repeats`) and the code it ran (`environment.git_commit`, `git_dirty`, and `code_sha256`).
+What one process measures: one candidate on one checkpoint in one section, with one timed encode and one timed
+decode per role. Before them, the process has spun every pool thread as the pool started, run the warm-up (each of
+the candidate's codecs on a 64 KiB slice), and, for the role, one untimed encode and one untimed encode and decode
+round; each timed encode and decode then starts right after its threads spun for `environment.spin_seconds`. The
+table therefore describes a codec in a process that has just done one untimed pass of the same work, not the first
+save of a fresh process. The section's `report.environment` is that of the processes: `repeats` is the number of
+processes per candidate, so a row's `repeats` seconds are samples of that one state, one per process, not later passes
+of one process; `load_average_1m` is that of the first process, and `optional_packages` lists every package loaded in
+any of them. Quote a throughput with the run's `repeats` (each report's `environment.repeats`) and the code it ran
+(`environment.git_commit`, `git_dirty`, and `code_sha256`).
 
 `totals` has one entry per candidate, over the section's roles:
 
@@ -430,7 +469,7 @@ It writes, under `out_dir`:
 | file | what it holds |
 |---|---|
 | `generated/numbers.tex` | `\jbrset{<key>}{<value>}` for each key the paper cites (`in_paper`), the 30 keys of the paper's `NUMBERS-NEEDED.md` |
-| `generated/numbers-ja.tex` | the paper keys whose value is an English phrase (`setup-models`, `setup-optimizers`, `setup-dtypes`, `setup-cpu`), with the same key names and Japanese values computed from the same data: phrases in Japanese, model, optimizer, dtype, and CPU names as they are |
+| `generated/numbers-ja.tex` | the paper keys whose value is an English phrase (`setup-models`, `setup-optimizers`, `setup-dtypes`, `setup-cpu`) and `setup-allocator`, which `numbers-extra.tex` sets in English, with the same key names and Japanese values computed from the same data: phrases in Japanese, model, optimizer, dtype, CPU, C library, and variable names as they are |
 | `generated/numbers-extra.tex` | the same as `numbers.tex` for every other key |
 | `generated/table-lossless.tex`, `generated/table-lossy.tex` | the body rows of Tables 2 and 3: no rules, one row per line ending in `\\` |
 | `numbers.json` | every key and every table cell with its printed value, its unrounded `number`, unit, format, definition, `formula`, and `fields` (each result file and field it reads); the config, with the run directories relative to the output directory; every result file read, with its SHA-256, commit, device, start time, and the committed config file its config equals (`config_file`) |
@@ -521,8 +560,11 @@ The table below is generated from the spec; a test fails when they differ.
 | `setup-dtypes` | `numbers.tex` | pooled | text | `text` | Dtypes of the tensors as stored in the checkpoint files, per role, from CheckpointComparison.dtypes of every checkpoint, e.g. 'FP32 weights, FP32 Adam moments and FP32 step counters'. |
 | `setup-raw-gb` | `numbers.tex` | pooled | GB | `decimal1` | Raw size of every tensor of every checkpoint: the sum of raw_bytes of the zstd/1 rows of the lossless sections, / 1e9. The report refuses when the candidates of a section disagree on a role's raw_bytes. |
 | `setup-threads` | `numbers.tex` | global | threads | `count` | Thread count of every jabara bench comparison (BenchReport.environment.threads of every section of every compare.json) and of attach in the save and load measurement (OverheadConfig.threads). The report refuses when they differ. |
-| `setup-repeats` | `numbers.tex` | global | count | `count` | Timed passes per row of every jabara bench comparison (BenchReport.environment.repeats of every section). The report refuses when they differ. |
+| `setup-repeats` | `numbers.tex` | global | count | `count` | Timed passes per row of every jabara bench comparison (BenchReport.environment.repeats of every section), each from a process of its own (see setup-candidates-per-process). The report refuses when they differ. |
 | `setup-cpu` | `numbers.tex` | global, comparison machine | text | `text` | CPU model and logical CPU count of the machine that ran the comparisons (RunEnvironment.cpu_model and cpu_count of every compare.json, and BenchEnvironment.cpu_model and cpu_count of every section). The report refuses when they differ or the model is unknown. Amended: os.cpu_count() counts logical CPUs, so the value says logical CPUs, not cores. |
+| `setup-spin-ms` | `numbers-extra.tex` | global | ms | `integer` | Added: how long the threads that code each timed pass of every jabara bench comparison were kept busy, untimed, right before it (BenchReport.environment.spin_seconds of every section, * 1000). The report refuses when they differ. |
+| `setup-candidates-per-process` | `numbers-extra.tex` | global | candidates | `count` | Added: candidates per process of every jabara bench comparison (CompareResult.isolation.candidates_per_process): each timed pass of a section ran in a fresh process of its own with one candidate, in rounds that reverse the candidate order every other round. A process runs one candidate on one checkpoint in one section, with one timed encode and one timed decode per role; before them it spins its pool threads as the pool starts, runs the warm-up on a 64 KiB slice, and runs one untimed encode and one untimed encode and decode round of the role, and each timed pass starts right after its threads spun. The seconds therefore describe a codec in a process that has just done one untimed pass of the same work, not the first save of a fresh process. The report refuses when they differ. |
+| `setup-allocator` | `numbers-extra.tex` | global | text | `text` | Added: the memory allocator of the comparison processes, as every process reported it (CompareResult.isolation.allocator): glibc malloc with the glibc version on Linux, the macOS system allocator with the macOS version, said to run with its default settings because the processes get no MALLOC_*, GLIBC_TUNABLES or Malloc* variable and no LD_PRELOAD or DYLD_INSERT_LIBRARIES; any of these that was set where the stage ran is named as removed (isolation.removed_variables). On another system it names no allocator and claims no setting. The compare stage refuses to run when ld.so.preload, the loader's system-wide preload list lists a library. numbers-ja.tex holds the same in Japanese. The report refuses when they differ. |
 | `setup-commit` | `numbers-extra.tex` | global | text | `text` | Git commit of the code that produced every result the report reads (RunEnvironment.git_commit of every stage that every run lists, each from a clean tree: train.json, compare.json, resume.json and overhead.json, and a run that lists train and compare only contributes those two). The report refuses when they disagree or the repository lacks the commit. |
 | `overhead-cpu` | `numbers-extra.tex` | global, overhead machine | text | `text` | CPU model and logical CPU count of the machine that ran the save and load measurement (RunEnvironment.cpu_model and cpu_count of every overhead.json). The report refuses when the overhead results differ or the model is unknown. It need not equal setup-cpu: the overhead stage runs on the machine of the training device. |
 | `overhead-device` | `numbers-extra.tex` | global, overhead machine | text | `text` | Device the overhead stage trained and restored on, with the GPU name for cuda (RunEnvironment.device and device_name of every overhead.json). The report refuses when the overhead results differ. |
@@ -610,7 +652,7 @@ the spec and add the key to the paper's `NUMBERS-NEEDED.md` and `main.tex` toget
 by the paper.
 
 The Japanese paper, `main_ja.tex`, reads `numbers-ja.tex` right after `numbers.tex`, so its `\jbrset` replaces the
-English text of those four keys, with `\InputIfFileExists{generated/numbers-ja.tex}{}{}` after the line that reads
+English text of the four paper keys (the paper cites no `setup-allocator`), with `\InputIfFileExists{generated/numbers-ja.tex}{}{}` after the line that reads
 `numbers.tex`. Every other key is the same in both papers. That includes the English marker `diverged at step N, ...`
 that `quant-resume-loss-diff` prints when the lossy resume diverged. The checker reads only `numbers.tex`.
 

@@ -1,18 +1,26 @@
 from __future__ import annotations
 
+import gc
+import io
+import itertools
 import json
 import math
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import time
+import weakref
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
 import torch
 
-from jabara.bench import BenchReport, candidates_for
+from jabara.bench import BenchEnvironment, BenchReport, candidates_for
 from jabara.bench import compare as bench_compare
 from jabara.files import load_records
 from jabara.types import TensorMeta, TensorRecord
@@ -22,12 +30,17 @@ from jabara_experiments.common.results import StaleResultError, read_result, sha
 from jabara_experiments.llm import compare
 from jabara_experiments.llm.compare import (
     QUANTIZERS,
+    TIMINGS,
     CompareConfig,
     CompareResult,
     Section,
+    checkpoint_records,
+    compare_isolated,
     failures,
+    merge,
     run_compare,
     tar_zstd,
+    write_records,
 )
 from jabara_experiments.llm.train import (
     MODEL_FILE,
@@ -138,6 +151,7 @@ def test_compare_rows_are_exact_and_totals_add_up(
 ) -> None:
     result = run_compare(compare_config(trained, tmp_path, zstd_cli))
     assert read_result(tmp_path / "compare.json", CompareResult) == result
+    assert result.isolation.candidates_per_process == 1 and result.isolation.allocator == compare.allocator()
     # The parameter-only errors exist for vision runs: a language-model comparison has no such key in its JSON.
     assert all(
         "weight_parameters" not in c for c in json.loads((tmp_path / "compare.json").read_text())["checkpoints"]
@@ -594,3 +608,418 @@ def test_the_checkout_and_a_git_worktree_of_it_start(tmp_path: Path) -> None:
         _git_in(REPO, "worktree", "remove", "--force", str(worktree))
     assert done.returncode == 0, done.stderr
     assert done.stdout.split()[0] == str(worktree.resolve())
+
+
+class Spawned:
+    """The candidate and environment of every process `compare_isolated` starts, in order."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.calls: list[tuple[str, dict[str, str]]] = []
+        real = subprocess.run
+
+        def run(*args: object, **kwargs: object) -> object:
+            if args and args[0] == compare.CHILD:  # subprocess.run is shared by every caller
+                self.calls.append((json.loads(str(kwargs["input"]))["candidate"], dict(kwargs["env"])))  # type: ignore[call-overload]
+            return real(*args, **kwargs)  # type: ignore[call-overload]
+
+        monkeypatch.setattr(compare.subprocess, "run", run)
+
+
+@pytest.mark.parametrize("section", ["lossless", "quant8", "delta_prev"])
+def test_isolated_sections_equal_one_call_for_everything_but_the_timings(
+    trained: TrainResult, builtin_codecs: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, section: str
+) -> None:
+    out_dir, optimizer = trained.config.out_dir, trained.config.optimizer
+    steps = [c.step for c in trained.checkpoints]
+    records = checkpoint_records(checkpoint_dir(out_dir, steps[1]), optimizer)
+    names = {"lossless": list(candidates_for()), "quant8": list(QUANTIZERS), "delta_prev": DELTAS}[section]
+    base = checkpoint_records(checkpoint_dir(out_dir, steps[0]), optimizer) if section == "delta_prev" else None
+    base_file = None if base is None else write_records(tmp_path / "base", base)
+    monkeypatch.setenv("MALLOC_ARENA_MAX", "1")
+    monkeypatch.setenv("GLIBC_TUNABLES", "glibc.malloc.trim_threshold=1")
+    spawned = Spawned(monkeypatch)
+    isolated = compare_isolated(write_records(tmp_path / "records", records), base_file, names, threads=2, repeats=3)
+    together = bench_compare(records, candidates_for(names), base=base, threads=2, repeats=3)
+
+    assert [r.model_dump(exclude=TIMINGS) for r in isolated.rows] == [
+        r.model_dump(exclude=TIMINGS) for r in together.rows
+    ]
+    assert all(len(r.encode_seconds_all) == 3 and r.encode_seconds == min(r.encode_seconds_all) for r in isolated.rows)
+    varying = {"load_average_1m", "optional_packages"}
+    assert isolated.environment.model_dump(exclude=varying) == together.environment.model_dump(exclude=varying)
+    # one process per candidate and timed pass, in compare's round order, with the allocator at its defaults
+    assert [c for c, _ in spawned.calls] == names + names[::-1] + names
+    assert all(not any(k.startswith("MALLOC_") or k == "GLIBC_TUNABLES" for k in env) for _, env in spawned.calls)
+
+
+def two_roles() -> list[TensorRecord]:
+    """Two roles of two float32 tensors each: enough for every check of a process's report, quick to measure."""
+    data = np.random.default_rng(0).standard_normal(4096).astype("<f4")
+    return [
+        TensorRecord(TensorMeta(name=f"{role}/{i}", dtype="float32", shape=(1024,), role=role), data[k << 10 :][:1024])
+        for k, (role, i) in enumerate((r, i) for r in ("weight", "adam_m") for i in range(2))
+    ]
+
+
+def doctor(monkeypatch: pytest.MonkeyPatch, change: Callable[[int, Any], None]) -> None:
+    """Pass what the `i`-th isolated process prints, as JSON, through `change(i, data)` before the parent reads it."""
+    real, count = subprocess.run, itertools.count()
+
+    def run(*args: Any, **kwargs: Any) -> Any:
+        done = real(*args, **kwargs)
+        if args and args[0] == compare.CHILD and done.returncode == 0:
+            data = json.loads(done.stdout)
+            change(next(count), data)
+            done.stdout = json.dumps(data)
+        return done
+
+    monkeypatch.setattr(compare.subprocess, "run", run)
+
+
+def _report(data: Any) -> Any:
+    return data.get("report", data)
+
+
+def _rows(data: Any) -> list[Any]:
+    rows: list[Any] = _report(data)["rows"]
+    return rows
+
+
+def _env(data: Any) -> Any:
+    return _report(data)["environment"]
+
+
+def _in(process: int, change: Callable[[Any], object]) -> Callable[[int, Any], None]:
+    def apply(i: int, data: Any) -> None:
+        if i == process:
+            change(data)
+
+    return apply
+
+
+def _two_passes(data: Any) -> None:
+    row = _rows(data)[0]
+    row["encode_seconds_all"] *= 2
+
+
+DOCTORED: dict[str, tuple[Callable[[int, Any], None], str]] = {
+    "another candidate measured": (
+        _in(0, lambda d: [r.update(candidate="zipnn/1") for r in _rows(d)]),
+        (
+            r"quant8-linear/1, round 0 \(process 1 of 4\): rows\[\*\]\.candidate is \['zipnn/1'\], expected "
+            r"\['quant8-linear/1'\]"
+        ),
+    ),
+    "a role dropped": (
+        _in(0, lambda d: _report(d).update(rows=_rows(d)[1:])),
+        r"process 1 of 4\): rows\[\*\]\.role is \['adam_m'\], expected \['weight', 'adam_m'\]",
+    ),
+    "a role added": (
+        _in(1, lambda d: _rows(d).append({**_rows(d)[0], "role": "probe_role"})),
+        r"quant8-log/1, round 0 \(process 2 of 4\): rows\[\*\]\.role is \['weight', 'adam_m', 'probe_role'\]",
+    ),
+    "two candidates run": (
+        _in(0, lambda d: d.update(candidates=["quant8-linear/1", "raw/1"])),
+        (
+            r"quant8-linear/1, round 0 \(process 1 of 4\): candidates is \['quant8-linear/1', 'raw/1'\], expected "
+            r"\['quant8-linear/1'\]"
+        ),
+    ),
+    "another allocator": (
+        _in(1, lambda d: d.update(allocator={"libc": "glibc", "version": "1.0"})),
+        (
+            r"quant8-log/1, round 0 \(process 2 of 4\): allocator is Allocator\(libc='glibc', version='1\.0'\), expected "
+            r"Allocator\("
+        ),
+    ),
+    "another round": (_in(0, lambda d: d["job"].update(round=1)), r"process 1 of 4\): job\.round is 1, expected 0"),
+    "another candidate asked": (
+        _in(0, lambda d: d["job"].update(candidate="zipnn/1")),
+        r"job\.candidate is 'zipnn/1', expected 'quant8-linear/1'",
+    ),
+    "other threads": (_in(0, lambda d: _env(d).update(threads=3)), r"environment\.threads is 3, expected 2"),
+    "two timed passes": (_in(0, lambda d: _env(d).update(repeats=2)), r"environment\.repeats is 2, expected 1"),
+    "two samples": (
+        _in(0, _two_passes),
+        r"quant8-linear/1, round 0 \(process 1 of 4\): rows\[weight\]\.encode_seconds_all has 2 entries, expected 1",
+    ),
+    "another spin": (_in(0, lambda d: _env(d).update(spin_seconds=0.2)), r"environment\.spin_seconds is 0\.2"),
+    "another numpy": (_in(0, lambda d: _env(d).update(numpy="0.0")), r"environment\.numpy is '0\.0', expected '"),
+    "another torch": (
+        _in(1, lambda d: _env(d).update(optional_packages={"torch": "0.0"})),
+        r"quant8-log/1, round 0 \(process 2 of 4\): environment\.optional_packages\.torch is '0\.0', expected '",
+    ),
+    "other raw bytes": (
+        _in(0, lambda d: _rows(d)[1].update(raw_bytes=4)),
+        r"rows\[adam_m\]\.raw_bytes is 4, expected 8192",
+    ),
+    "another cpu": (
+        _in(1, lambda d: _env(d).update(cpu_model="other cpu")),
+        r"quant8-log/1, round 0 \(process 2 of 4\): environment\.cpu_model is 'other cpu', expected ",
+    ),
+    "other sizes": (
+        _in(3, lambda d: _rows(d)[0].update(stored_bytes=1)),
+        (
+            r"quant8-linear/1, round 1 \(process 4 of 4\): rows\[weight\]\.stored_bytes is 1, expected \d+ as in "
+            r"process 1"
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", DOCTORED)
+def test_the_parent_refuses_a_process_report_that_is_not_what_it_asked_for(
+    builtin_codecs: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Each process's report must hold the one candidate, the round, the roles and sizes, and the environment the
+    parent asked for; the message names the candidate, the process, and the field."""
+    change, message = DOCTORED[case]
+    records = write_records(tmp_path / "records", two_roles())
+    assert compare_isolated(records, None, list(QUANTIZERS), threads=2, repeats=2).environment.repeats == 2
+    doctor(monkeypatch, change)
+    with pytest.raises(RuntimeError, match=message):
+        compare_isolated(records, None, list(QUANTIZERS), threads=2, repeats=2)
+
+
+def test_every_environment_field_is_checked() -> None:
+    """A field added to BenchEnvironment must be checked against what the parent expects or between processes."""
+    checked = set(compare.expected_environment(2)) | compare.SAME_IN_EVERY_PROCESS | compare.PER_PROCESS
+    assert checked == set(BenchEnvironment.model_fields)
+
+
+def test_merge_takes_one_timed_pass_per_round_of_every_candidate() -> None:
+    records = two_roles()
+    report = bench_compare(records, candidates_for(["zstd/1"]), threads=1)
+
+    def measured(k: int, report: BenchReport = report) -> Any:
+        job = compare._Measurement(records=Path("r"), base=None, candidate="zstd/1", threads=1, round=k)
+        return compare._Measured(job=job, candidates=["zstd/1"], allocator=compare.allocator(), report=report)
+
+    merged = merge([measured(0), measured(1)], ["zstd/1"], repeats=2)
+    assert merged.environment.repeats == 2
+    assert all(r.encode_seconds_all == r.encode_seconds_all[:1] * 2 for r in merged.rows)
+    with pytest.raises(RuntimeError, match=r"zstd/1 weight: timed passes from rounds \[0, 0\], expected one from "):
+        merge([measured(0), measured(0)], ["zstd/1"], repeats=2)
+    with pytest.raises(RuntimeError, match=r"zstd/1 weight: timed passes from rounds \[0\], expected one from each"):
+        merge([measured(0)], ["zstd/1"], repeats=2)
+
+
+def measure_alone(job: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> Any:
+    """Run the body of an isolated process on `job` in this process, and return what it prints."""
+    monkeypatch.setattr(sys, "stdin", io.StringIO(job.model_dump_json()))
+    compare._measure_alone()
+    return compare._Measured.model_validate_json(capsys.readouterr().out)
+
+
+def test_a_process_runs_its_one_candidate_and_records_it(
+    builtin_codecs: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[list[str]] = []
+    real = compare.compare
+
+    def spy(tensors: Any, candidates: Any, **kwargs: Any) -> BenchReport:
+        calls.append(list(candidates))
+        return real(tensors, candidates, **kwargs)
+
+    monkeypatch.setattr(compare, "compare", spy)
+    records = write_records(tmp_path / "records", two_roles())
+    job = compare._Measurement(records=records, base=None, candidate="zstd/1", threads=2, round=0)
+    measured = measure_alone(job, monkeypatch, capsys)
+    assert calls == [["zstd/1"]]
+    assert measured.candidates == ["zstd/1"]
+    assert [r.candidate for r in measured.report.rows] == ["zstd/1", "zstd/1"]
+
+
+def test_reading_the_tensors_stays_out_of_the_timed_passes(
+    builtin_codecs: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The clock jumps by an hour while the process reads the checkpoint and the base: a timed pass that took in a
+    read, or a time added to it that spans one, holds the hour."""
+    offset = [0.0]
+    clock, read = time.perf_counter, compare.read_records
+    monkeypatch.setattr(time, "perf_counter", lambda: clock() + offset[0])
+
+    def slow_read(path: Path) -> list[TensorRecord]:
+        out = read(path)
+        offset[0] += 3600.0
+        return out
+
+    monkeypatch.setattr(compare, "read_records", slow_read)
+    records = write_records(tmp_path / "records", two_roles())
+    job = compare._Measurement(records=records, base=records, candidate="xor-delta/1", threads=2, round=0)
+    rows = measure_alone(job, monkeypatch, capsys).report.rows
+    assert offset[0] == 7200.0
+    assert all(s < 3600 for r in rows for s in [*r.encode_seconds_all, *(r.decode_seconds_all or [])])
+
+
+@pytest.mark.parametrize(
+    ("system", "libc", "mac", "expected"),
+    [
+        ("linux", ("glibc", "2.39"), ("", ("", "", ""), ""), ("glibc", "2.39")),
+        ("darwin", ("", ""), ("15.1", ("", "", ""), "arm64"), ("macOS", "15.1")),
+        ("linux", ("", ""), ("", ("", "", ""), ""), ("unknown", "")),
+    ],
+)
+def test_the_allocator_is_named_as_the_process_reports_it(
+    monkeypatch: pytest.MonkeyPatch, system: str, libc: Any, mac: Any, expected: tuple[str, str]
+) -> None:
+    """glibc with its version on Linux, the macOS system allocator with the macOS version, and nothing claimed
+    elsewhere: platform.libc_ver() reports no C library on macOS."""
+    monkeypatch.setattr(compare.sys, "platform", system)
+    monkeypatch.setattr(compare.platform, "libc_ver", lambda: libc)
+    monkeypatch.setattr(compare.platform, "mac_ver", lambda: mac)
+    assert (compare.allocator().libc, compare.allocator().version) == expected
+
+
+def test_the_allocator_variables_the_processes_ran_without_are_recorded(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("MALLOC_ARENA_MAX", "GLIBC_TUNABLES", "MallocNanoZone"):
+        monkeypatch.setenv(name, "1")
+    assert compare.isolation().removed_variables == ["GLIBC_TUNABLES", "MALLOC_ARENA_MAX", "MallocNanoZone"]
+
+
+@pytest.mark.parametrize("variable", ["LD_PRELOAD", "DYLD_INSERT_LIBRARIES"])
+def test_a_preload_variable_stays_out_of_the_processes_and_is_recorded(
+    builtin_codecs: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str
+) -> None:
+    """A preloaded allocator would replace the one the result names: the processes run without the variable, and the
+    result names it as removed."""
+    monkeypatch.setenv(variable, "/usr/lib/x86_64-linux-gnu/libjemalloc.so.2")
+    spawned = Spawned(monkeypatch)
+    compare_isolated(write_records(tmp_path / "records", two_roles()), None, ["zstd/1"], threads=2, repeats=1)
+    assert [variable in env for _, env in spawned.calls] == [False]
+    assert variable in compare.isolation().removed_variables
+
+
+def test_a_library_in_ld_so_preload_is_refused_before_any_process_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The loader preloads what /etc/ld.so.preload lists into every process, whatever its environment."""
+    listing = tmp_path / "ld.so.preload"
+    listing.write_text("/usr/lib/x86_64-linux-gnu/libjemalloc.so.2\n")
+    monkeypatch.setattr(compare, "LD_SO_PRELOAD", listing)
+    spawned = Spawned(monkeypatch)
+    records = write_records(tmp_path / "records", two_roles())
+    with pytest.raises(RuntimeError, match=r"ld\.so\.preload lists /usr/lib/x86_64-linux-gnu/libjemalloc\.so\.2"):
+        compare_isolated(records, None, ["zstd/1"], threads=2, repeats=1)
+    with pytest.raises(RuntimeError, match="ld.so.preload"):
+        compare.isolation()
+    assert spawned.calls == []
+
+
+def test_this_process_holds_no_tensor_while_a_process_measures(
+    trained: TrainResult, builtin_codecs: None, zstd_cli: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The isolated processes read their own copy of the checkpoint and the base, so this process keeps neither in
+    memory while one runs: every array it read from the checkpoint, the base, or the records file is freed by then."""
+    arrays: list[weakref.ref[np.ndarray]] = []
+
+    def tracked(read: Callable[..., list[TensorRecord]]) -> Callable[..., list[TensorRecord]]:
+        def run(*args: Any) -> list[TensorRecord]:
+            records = read(*args)
+            arrays.extend(weakref.ref(r.data) for r in records if isinstance(r.data, np.ndarray))
+            return records
+
+        return run
+
+    monkeypatch.setattr(compare, "checkpoint_records", tracked(compare.checkpoint_records))
+    monkeypatch.setattr(compare, "read_records", tracked(compare.read_records))
+    held: list[int] = []
+    real = compare._run_child
+
+    def run_child(job: Any, where: str) -> str:
+        gc.collect()
+        held.append(sum(a() is not None for a in arrays))
+        return real(job, where)
+
+    monkeypatch.setattr(compare, "_run_child", run_child)
+    cfg = compare_config(trained, tmp_path, zstd_cli, repeats=1)
+    ckpt = compare.compare_checkpoint(trained, 2, cfg)
+    assert [s.name for s in ckpt.sections] == ["lossless", "quant8", "delta_prev", "delta_first"]
+    assert arrays and held and set(held) == {0}
+
+
+HANG = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(600)"
+
+
+def gone(pid: int) -> bool:
+    """Whether no process `pid` runs, after up to ten seconds for the system to reap it."""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def test_a_process_gets_only_the_variables_it_needs(
+    builtin_codecs: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No token or other variable of the stage reaches a process: only what Python, the thread pools, and the library
+    need, and PYTHONUTF8."""
+    monkeypatch.setenv("GITHUB_TOKEN", "secret")
+    monkeypatch.setenv("OMP_NUM_THREADS", "3")
+    monkeypatch.setenv("LANG", "C")
+    spawned = Spawned(monkeypatch)
+    compare_isolated(write_records(tmp_path / "records", two_roles()), None, ["zstd/1"], threads=2, repeats=1)
+    ((_, env),) = spawned.calls
+    assert env["OMP_NUM_THREADS"] == "3" and env["PATH"] == os.environ["PATH"] and env["PYTHONUTF8"] == "1"
+    allowed = {"PATH", "TMPDIR", "PYTHONPATH", "LD_LIBRARY_PATH", "PYTHONUTF8"}
+    assert {k for k in env if not k.startswith(compare.THREAD_VARIABLES)} <= allowed
+
+
+def test_a_process_that_does_not_finish_in_time_is_killed_and_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid_file = tmp_path / "pid"
+    monkeypatch.setattr(compare, "CHILD", [sys.executable, "-c", HANG, str(pid_file)])
+    monkeypatch.setattr(compare, "TIMEOUT_START_SECONDS", 2.0)
+    monkeypatch.setattr(compare, "TIMEOUT_SECONDS_PER_BYTE", 0.0)
+    records = write_records(tmp_path / "records", two_roles())
+    with pytest.raises(RuntimeError, match=r"zstd/1, round 0 \(process 1 of 1\): no report after 2 s, the limit for "):
+        compare_isolated(records, None, ["zstd/1"], threads=2, repeats=1)
+    assert gone(int(pid_file.read_text()))
+
+
+def test_the_timeout_grows_with_the_tensors_a_process_reads() -> None:
+    assert compare.child_timeout(0) == compare.TIMEOUT_START_SECONDS
+    assert compare.child_timeout(5_900_000_000) > 2 * 3600
+
+
+PARENT = """
+import sys
+from pathlib import Path
+from jabara_experiments.llm import compare
+compare.CHILD = [sys.executable, "-c", sys.argv[3], sys.argv[2]]
+compare.run_compare(compare.CompareConfig.model_validate_json(Path(sys.argv[1]).read_text()))
+"""
+
+
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT])
+def test_a_signal_to_the_stage_ends_its_process_and_removes_its_files(
+    trained: TrainResult, zstd_cli: str, tmp_path: Path, signum: int
+) -> None:
+    out_dir, pid_file = tmp_path / "out", tmp_path / "pid"
+    cfg_file = tmp_path / "compare.json"
+    cfg_file.write_text(compare_config(trained, out_dir, zstd_cli).model_dump_json())
+    parent = subprocess.Popen(
+        [sys.executable, "-c", PARENT, str(cfg_file), str(pid_file), HANG], cwd=REPO, stderr=subprocess.PIPE, text=True
+    )
+    child = None
+    try:
+        deadline = time.monotonic() + 120
+        while not (pid_file.exists() and pid_file.read_text()) and time.monotonic() < deadline:
+            assert parent.poll() is None, parent.communicate()[1]
+            time.sleep(0.1)
+        child = int(pid_file.read_text())
+        assert list(out_dir.glob(".archives-*")), "the records file exists while the process runs"
+        parent.send_signal(signum)
+        parent.wait(timeout=60)
+        assert gone(child), "the isolated process outlived the stage"
+        assert not list(out_dir.glob(".archives-*")), "the records file outlived the stage"
+        assert parent.returncode != 0
+    finally:
+        parent.kill()
+        if child is not None and not gone(child):
+            os.kill(child, signal.SIGKILL)
