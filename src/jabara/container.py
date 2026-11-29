@@ -276,7 +276,7 @@ class _Workers:
         """Yield from the front of `pending` until at most `keep` of its tasks are on the pool. Markers take no room
         in the window, and one at the front is yielded at once.
         """
-        on_pool = sum(future is not None for _, future in pending)
+        on_pool = sum(future is not None for _, future in pending) if pending else 0
         while pending and (pending[0][1] is None or on_pool > keep):
             key, future = pending.popleft()
             if future is None:
@@ -418,9 +418,25 @@ def decode_chunks(
     own decodes every chunk before the checks run on the pool, so the two never hold threads at the same time.
     """
     threaded, decode_pool = _threads_inside(codec, pool)
-    items: list[_DecodeItem] = list(zip(range(len(chunks)), _spans([n for _, n, _ in chunks]), chunks))
     if decode_pool is pool:  # no copy: each pool thread decodes and checks its own chunks
-        return _map(partial(_decode_and_check, codec, meta, ref_all, where), items, pool)
+        return _map(partial(_decode_and_check, codec, meta, ref_all, where), _decode_items(chunks), pool)
+    return _decode_threaded(threaded, meta, chunks, ref_all, pool, where)
+
+
+def _decode_items(chunks: Sequence[tuple[bytes, int, int]]) -> list[_DecodeItem]:
+    return list(zip(range(len(chunks)), _spans([n for _, n, _ in chunks]), chunks))
+
+
+def _decode_threaded(
+    threaded: Codec,
+    meta: TensorMeta,
+    chunks: Sequence[tuple[bytes, int, int]],
+    ref_all: memoryview | None,
+    pool: ThreadPoolExecutor | None,
+    where: str,
+) -> list[_Decoded]:
+    """Decode every chunk with the copy that has threads of its own, then check them all on the pool."""
+    items = _decode_items(chunks)
     decoded = [_decode_one(threaded, meta, ref_all, where, item) for item in items]
     return _map(lambda pair: _check_one(where, *pair), list(zip(items, decoded)), pool)
 
@@ -456,9 +472,11 @@ def _encode_tasks(
     with threads of its own (`encode_chunks`). Each yields `bytes` per chunk, or with `seal` a `(payload, seal)` pair
     whose seal is the chunk's CRC-32 and error from `seal_chunks`, or the exception that check raised.
     """
-    if workers.threaded(codec) is not None:
+    threaded = workers.threaded(codec)
+    if threaded is not None:
         if lengths:
-            yield _Task(key, partial(_encode_tensor, codec, meta, data, lengths, ref_all, workers.pool, seal), True)
+            run = partial(_encode_threaded, codec, threaded, meta, data, lengths, ref_all, workers.pool, seal)
+            yield _Task(key, run, alone=True)
         return
     for i, span in enumerate(_spans(lengths)):
         if seal:
@@ -473,8 +491,9 @@ def _encode_chunk(
     return [_encode_one(codec, meta, data, ref_all, span)]
 
 
-def _encode_tensor(
+def _encode_threaded(
     codec: Codec,
+    threaded: Codec,
     meta: TensorMeta,
     data: memoryview,
     lengths: Sequence[int],
@@ -482,7 +501,8 @@ def _encode_tensor(
     pool: ThreadPoolExecutor | None,
     seal: bool,
 ) -> list[Any]:
-    payloads = encode_chunks(codec, meta, data, lengths, ref_all, pool)
+    """`encode_chunks` and, with `seal`, `seal_chunks` of one tensor, given the copy `threaded` of `codec`."""
+    payloads = [_encode_one(threaded, meta, data, ref_all, span) for span in _spans(lengths)]
     if not seal:
         return payloads
     return list(zip(payloads, seal_chunks(codec, meta, data, lengths, payloads, ref_all, pool)))
@@ -501,10 +521,11 @@ def _decode_tasks(
     pool, taking each chunk from `chunks` only when its task is made, or one `alone` task for a codec with threads
     of its own (`decode_chunks`).
     """
-    if workers.threaded(codec) is not None:
+    threaded = workers.threaded(codec)
+    if threaded is not None:
         jobs = list(chunks)
         if jobs:
-            yield _Task(key, partial(decode_chunks, codec, meta, jobs, ref_all, workers.pool, where), True)
+            yield _Task(key, partial(_decode_threaded, threaded, meta, jobs, ref_all, workers.pool, where), alone=True)
         return
     lo = 0
     for i, chunk in enumerate(chunks):
