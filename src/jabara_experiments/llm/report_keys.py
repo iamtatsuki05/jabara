@@ -463,7 +463,7 @@ def _commit(ctx: Context) -> Value:
 
 def extension_lines(text: str) -> dict[str, int]:
     """The checked table of examples/extend/README.md: non-blank lines per example file."""
-    table = text.split("<!-- extension-lines -->")[1].split("<!-- /extension-lines -->")[0]
+    table = text.split("<!-- extension-lines -->")[1].split("<!-- /extension-lines -->", maxsplit=1)[0]
     return {m[1]: int(m[3]) for m in re.finditer(r"^\| `(\w+\.py)` \| (.+?) \| (\d+) \|$", table, re.MULTILINE)}
 
 
