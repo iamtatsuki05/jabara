@@ -7,8 +7,8 @@ import shutil
 import subprocess
 import sys
 import warnings
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
 import pytest
 import torch
@@ -16,7 +16,7 @@ from pydantic import TypeAdapter
 from safetensors.torch import load_file, save_file
 
 from jabara import cli
-from jabara.assign import CodecChoice, UniformAssigner
+from jabara.assign import Assigner, CodecChoice, UniformAssigner
 from jabara.bench import BenchReport, BenchRow, candidates_for
 from jabara.cli import Listing, _row_line, main
 from jabara.container import Archive
@@ -849,9 +849,9 @@ def test_bench_skips_a_candidate_whose_package_is_missing(model: Path, capsys: C
 def test_bench_passes_on_a_warning_other_than_the_skip_notice(
     model: Path, capsys: Capture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real = cli.candidates_for
+    real: Callable[..., dict[str, Assigner]] = candidates_for
 
-    def noisy(*args: Any, **kwargs: Any) -> Any:
+    def noisy(*args: object, **kwargs: object) -> dict[str, Assigner]:
         warnings.warn("something else", DeprecationWarning, stacklevel=2)
         return real(*args, **kwargs)
 
@@ -1036,7 +1036,7 @@ def test_the_arguments_come_from_the_list_not_from_sys_argv(capsys: Capture, mon
 def test_help_keeps_its_text_when_the_source_is_unavailable(name: str | None, monkeypatch: pytest.MonkeyPatch) -> None:
     """Tap reads help comments with inspect.getsource and, when that fails, drops them without a word."""
 
-    def parser() -> Any:
+    def parser() -> cli._Parser:
         return cli.Overview(prog="jabara") if name is None else cli.COMMANDS[name](prog=f"jabara {name}")
 
     with_source = parser().format_help()

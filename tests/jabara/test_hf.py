@@ -4,6 +4,7 @@ import filecmp
 import os
 import shutil
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ from transformers.trainer_utils import HubStrategy
 import jabara._durable
 import jabara.hf
 from jabara.assign import CodecChoice, UniformAssigner
+from jabara.container import ArchiveInfo
 from jabara.errors import ChecksumError, LossyNotAllowedError
 from jabara.files import SUFFIX, compress_file, decompress_dir, decompress_file
 from jabara.hf import attach, check_arguments, detach
@@ -34,11 +36,11 @@ class Run:
     def checkpoints(self) -> list[str]:
         return sorted(p.name for p in self.out.glob("checkpoint-*"))
 
-    def losses(self) -> list[tuple[int, float]]:
+    def losses(self) -> list[tuple[float, float]]:
         return [(e["step"], e["loss"]) for e in self.trainer.state.log_history if "loss" in e]
 
 
-def make_trainer(out: Path, *, jabara: bool, max_steps: int = MAX_STEPS, **kwargs: Any) -> Trainer:
+def make_trainer(out: Path, *, jabara: bool, max_steps: int = MAX_STEPS, **kwargs: Any) -> Trainer:  # noqa: ANN401 - handed to TrainingArguments, which types each of its fields
     torch.manual_seed(0)
     config = GPT2Config(
         vocab_size=64, n_positions=16, n_embd=32, n_layer=2, n_head=2, resid_pdrop=0, embd_pdrop=0, attn_pdrop=0
@@ -66,18 +68,22 @@ def make_trainer(out: Path, *, jabara: bool, max_steps: int = MAX_STEPS, **kwarg
     return trainer
 
 
-def train(out: Path, *, jabara: bool, resume: Path | None = None, **kwargs: Any) -> Run:
+def train(out: Path, *, jabara: bool, resume: Path | None = None, **kwargs: Any) -> Run:  # noqa: ANN401 - handed to TrainingArguments, which types each of its fields
     trainer = make_trainer(out, jabara=jabara, **kwargs)
     trainer.train(resume_from_checkpoint=None if resume is None else str(resume))
     return Run(trainer, out)
 
 
-def resume_copy(checkpoint: Path, out: Path, **kwargs: Any) -> Run:
+def resume_copy(checkpoint: Path, out: Path, **kwargs: Any) -> Run:  # noqa: ANN401 - handed to TrainingArguments, which types each of its fields
     shutil.copytree(checkpoint, out / checkpoint.name)
     return train(out, jabara=True, resume=out / checkpoint.name, **kwargs)
 
 
 def assert_same_training(a: Run, b: Run) -> None:
+    assert a.trainer.model is not None
+    assert b.trainer.model is not None
+    assert a.trainer.optimizer is not None
+    assert b.trainer.optimizer is not None
     assert_same_state(a.trainer.model.state_dict(), b.trainer.model.state_dict())
     assert_same_state(a.trainer.optimizer.state_dict(), b.trainer.optimizer.state_dict())
     assert a.losses() == b.losses()
@@ -143,9 +149,12 @@ def test_load_best_model_at_end(tmp_path: Path) -> None:
     }
     expected = train(tmp_path / "plain", jabara=False, **best)
     run = train(tmp_path / "jabara", jabara=True, **best)
+    assert run.trainer.state.best_model_checkpoint is not None
     assert Path(run.trainer.state.best_model_checkpoint).name == "checkpoint-2"
     assert run.checkpoints() == expected.checkpoints() == ["checkpoint-2"]
     assert_compressed(run.out / "checkpoint-2")
+    assert run.trainer.model is not None
+    assert expected.trainer.model is not None
     assert_same_state(run.trainer.model.state_dict(), expected.trainer.model.state_dict())
 
 
@@ -191,13 +200,14 @@ def test_lossy_codec_needs_allow_lossy(tmp_path: Path) -> None:
 def test_interrupt_between_archives_leaves_the_checkpoint_uncompressed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    calls: list[Any] = []
+    calls: list[Path] = []
+    real: Callable[..., ArchiveInfo] = compress_file
 
-    def interrupted(path: Path, **kwargs: Any) -> Any:
+    def interrupted(path: Path, **kwargs: object) -> ArchiveInfo:
         calls.append(path)
         if len(calls) == 2:
             raise KeyboardInterrupt
-        return compress_file(path, **kwargs)
+        return real(path, **kwargs)
 
     monkeypatch.setattr("jabara.files.compress_file", interrupted)
     trainer = make_trainer(tmp_path, jabara=True, max_steps=2)
@@ -212,7 +222,7 @@ def test_interrupt_between_archives_leaves_the_checkpoint_uncompressed(
 def test_the_trainers_own_save_failing_is_not_masked_or_compressed(tmp_path: Path) -> None:
     trainer = make_trainer(tmp_path, jabara=False, max_steps=2)
 
-    def failing_save(model: Any, trial: Any) -> None:
+    def failing_save(model: torch.nn.Module, trial: object) -> None:
         raise OSError("disk full")
 
     trainer.__dict__["_save_checkpoint"] = failing_save
@@ -320,7 +330,7 @@ def test_loader_failure_after_restore_removes_the_restored_files(compressed: Run
     mtime = checkpoint.stat().st_mtime_ns
     trainer = make_trainer(tmp_path, jabara=False)
 
-    def failing_load(*args: Any, **kwargs: Any) -> None:
+    def failing_load(*args: object, **kwargs: object) -> None:
         assert (checkpoint / "model.safetensors").exists()
         raise RuntimeError("loader failed")
 
@@ -413,11 +423,12 @@ def test_reattach_and_detach_leave_a_plain_trainer(tmp_path: Path) -> None:
 def test_attaching_again_replaces_the_settings_and_compresses_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    calls: list[Any] = []
+    calls: list[object] = []
+    real: Callable[..., list[ArchiveInfo]] = jabara.files.compress_dir
 
-    def counting(path: Path, **kwargs: Any) -> Any:
+    def counting(path: Path, **kwargs: object) -> list[ArchiveInfo]:
         calls.append(kwargs["allow_lossy"])
-        return jabara.files.compress_dir(path, **kwargs)
+        return real(path, **kwargs)
 
     monkeypatch.setattr(jabara.hf, "compress_dir", counting)
     trainer = make_trainer(tmp_path, jabara=False, max_steps=2)

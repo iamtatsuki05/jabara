@@ -7,13 +7,14 @@ import struct
 import threading
 import tracemalloc
 import zlib
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 import zstandard
-from pydantic import BaseModel
+from pydantic import BaseModel, JsonValue
 
 from jabara.assign import CodecChoice, DefaultAssigner, UniformAssigner
 from jabara.bench import compare
@@ -309,8 +310,8 @@ def test_skeleton_and_source_are_kept(tmp_path: Path) -> None:
         assert ar.index.base is None
 
 
-def nested(depth: int) -> Any:
-    value: Any = 0
+def nested(depth: int) -> JsonValue:
+    value: JsonValue = 0
     for _ in range(depth):
         value = [value]
     return value
@@ -327,13 +328,14 @@ def test_deep_skeleton_that_reads_back_is_kept(tmp_path: Path) -> None:
 def test_skeleton_or_source_too_deep_to_read_back_is_refused_at_write(tmp_path: Path, field: str, depth: int) -> None:
     seen: list[str] = []
 
-    def tensors():  # type: ignore[no-untyped-def]
+    def tensors() -> Iterator[TensorRecord]:
         for r in records():
             seen.append(r.meta.name)
             yield r
 
+    options: dict[str, Any] = {field: nested(depth)}
     with pytest.raises(ValueError, match="skeleton or source"):
-        write_archive(tmp_path / "a.jbr", tensors(), **{field: nested(depth)})
+        write_archive(tmp_path / "a.jbr", tensors(), **options)
     assert seen == []  # refused before any tensor is coded
     assert list(tmp_path.iterdir()) == []
 
@@ -531,7 +533,9 @@ def shift_first_byte(index: dict[str, Any]) -> None:
         "chunks-overlap", "duplicate-name",
     ],
 )  # fmt: skip
-def test_index_that_contradicts_itself_or_the_file_is_refused_at_open(tmp_path: Path, edit: Any) -> None:
+def test_index_that_contradicts_itself_or_the_file_is_refused_at_open(
+    tmp_path: Path, edit: Callable[[dict[str, Any]], object]
+) -> None:
     path = tmp_path / "a.jbr"
     write_archive(path, records()[:2], chunk_size=1000)
     rewrite_index(path, edit)
@@ -590,7 +594,7 @@ def test_custom_codec_end_to_end(tmp_path: Path) -> None:
 def test_failed_write_leaves_no_file(tmp_path: Path) -> None:
     path = tmp_path / "a.jbr"
 
-    def tensors():  # type: ignore[no-untyped-def]
+    def tensors() -> Iterator[TensorRecord]:
         yield records()[0]
         raise RuntimeError("boom")
 
@@ -602,7 +606,7 @@ def test_failed_write_leaves_no_file(tmp_path: Path) -> None:
 def test_tensors_are_consumed_lazily(tmp_path: Path) -> None:
     seen: list[str] = []
 
-    def tensors():  # type: ignore[no-untyped-def]
+    def tensors() -> Iterator[TensorRecord]:
         for r in records():
             seen.append(r.meta.name)
             yield r

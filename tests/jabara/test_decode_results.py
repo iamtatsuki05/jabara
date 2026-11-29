@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Literal
 
 import numpy as np
+import numpy.typing as npt
 import pytest
 
 from jabara.assign import CodecChoice
@@ -32,7 +33,7 @@ class _Identity(Codec):
             return bytes(payload)
         if self.kind == "bytearray":
             return bytearray(payload)
-        out = np.frombuffer(bytes(payload), dtype=np.uint8).copy()
+        out: npt.NDArray[np.uint8] = np.frombuffer(bytes(payload), dtype=np.uint8).copy()
         return out.data
 
 
@@ -107,7 +108,7 @@ def test_archives_are_the_same_bytes_for_every_thread_count(tmp_path: Path, code
 
 
 def _perturb(rec: TensorRecord) -> bytes:
-    arr = np.frombuffer(bytes(rec.data), dtype=np.uint8).copy()
+    arr: npt.NDArray[np.uint8] = np.frombuffer(bytes(rec.data), dtype=np.uint8).copy()
     arr[::7] ^= 0x35
     return arr.tobytes()
 

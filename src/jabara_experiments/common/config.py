@@ -6,7 +6,7 @@ import hashlib
 import json
 import logging
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import TypeVar
 
 from pydantic import BaseModel, ConfigDict
 
@@ -21,7 +21,7 @@ class Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", ser_json_inf_nan="constants")
 
 
-def load_cli_config(config_model: type[M], config_file_path: str | Path, /, **overrides: Any) -> M:
+def load_cli_config(config_model: type[M], config_file_path: str | Path, /, **overrides: object) -> M:
     """Read the JSON object in `config_file_path`, replace the fields named in `overrides` (the `--name=value` flags
     that `fire` passes), and validate the result as `config_model`. Both parameters are positional-only so that no
     override can collide with them: a config field called `model` is an override like any other.

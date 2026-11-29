@@ -73,7 +73,7 @@ class ByteGroupLzma(Codec):
         for i, n in enumerate(lengths):
             out[i] = np.frombuffer(lzma.decompress(payload[pos : pos + n]), dtype=np.uint8)
             pos += n
-        return out.T.tobytes()
+        return np.transpose(out).tobytes()
 
 
 weights = np.random.default_rng(0).standard_normal((64, 64)).astype("&lt;f4")

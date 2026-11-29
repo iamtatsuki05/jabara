@@ -343,7 +343,7 @@ def test_threads_that_code_a_timed_pass_spin_right_before_it_and_outside_its_clo
     monkeypatch.setattr(bench, "CHUNK_SIZE", 1024)
     monkeypatch.setattr(bench, "SPIN_SECONDS", 0.25)
     monkeypatch.setattr(bench, "_spin", spin)
-    monkeypatch.setattr(bench.time, "perf_counter", clock)
+    monkeypatch.setattr(time, "perf_counter", clock)
     record = make_record("w", "float32", (256 * chunks,), seed=1, role="weight")
     report = compare([record], {"a": uniform(codec_id), "b": uniform(codec_id)}, threads=threads, repeats=2)
 

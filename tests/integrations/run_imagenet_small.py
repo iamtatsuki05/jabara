@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import runpy
 import sys
-from typing import Any
 
 import torchvision.datasets
 
@@ -17,7 +16,7 @@ TRAIN, VAL, SIDE = 16, 8, 64
 FakeData = torchvision.datasets.FakeData
 
 
-def small_fake_data(size: int, image_size: tuple[int, int, int], *args: Any, **kwargs: Any) -> Any:
+def small_fake_data(size: int, image_size: tuple[int, int, int], *args: object, **kwargs: object) -> object:
     return FakeData(TRAIN if size > 100_000 else VAL, (image_size[0], SIDE, SIDE), *args, **kwargs)
 
 

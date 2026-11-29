@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from types import ModuleType
 
 import pytest
 
@@ -17,12 +17,12 @@ STALE = "{name} is out of date; run: uv run python web/scripts/gen_site_data.py"
 
 
 @pytest.fixture(scope="module")
-def gen() -> Any:
+def gen() -> ModuleType:
     return load_script(WEB / "scripts" / "gen_site_data.py")
 
 
 @pytest.mark.parametrize("name", ["src/report.generated.ts", "src/demo/registry.generated.ts", "index.html"])
-def test_generated_file_is_current(gen: Any, name: str) -> None:
+def test_generated_file_is_current(gen: ModuleType, name: str) -> None:
     path = WEB / name
     assert path.read_text() == gen.outputs()[path], STALE.format(name=name)
 
@@ -37,7 +37,7 @@ def test_project_page_carries_its_content_in_static_html() -> None:
         assert f"examples/extend/{name}.py" in page
 
 
-def test_codec_table_lists_every_builtin_codec_with_its_kind(gen: Any) -> None:
+def test_codec_table_lists_every_builtin_codec_with_its_kind(gen: ModuleType) -> None:
     page = (WEB / "index.html").read_text()
     ids = gen.builtin_codec_ids()
     assert len(ids) == 8
@@ -51,7 +51,7 @@ def test_codec_table_lists_every_builtin_codec_with_its_kind(gen: Any) -> None:
 
 
 def test_install_section_is_from_source_until_the_package_is_published(
-    gen: Any, monkeypatch: pytest.MonkeyPatch
+    gen: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert gen.PUBLISHED_ON_PYPI is False
     assert "pip install git+" not in (WEB / "index.html").read_text()

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import statistics
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,7 @@ LINUX = sys.platform == "linux"
 MODES: list[PageCache] = ["warm", "cold"] if LINUX else ["warm"]
 
 
-def overhead_config(trained: TrainResult, out_dir: Path, **overrides: Any) -> OverheadConfig:
+def overhead_config(trained: TrainResult, out_dir: Path, **overrides: object) -> OverheadConfig:
     fields: dict[str, Any] = {
         "train_result": trained.config.out_dir / "train.json",
         "out_dir": out_dir,
@@ -179,17 +180,19 @@ def test_the_seconds_cover_compression_restore_and_the_final_fsync(
     import jabara.hf
 
     delay = 0.3
-    compress, restore, fsync = jabara.hf.compress_dir, jabara.hf.decompress_file, os.fsync
+    compress: Callable[..., object] = vars(jabara.hf)["compress_dir"]
+    restore: Callable[..., object] = vars(jabara.hf)["decompress_file"]
+    fsync = os.fsync
 
     def slow_fsync(fd: int) -> None:
         time.sleep(delay)
         fsync(fd)
 
-    def slow_compress(*args: Any, **kwargs: Any) -> Any:
+    def slow_compress(*args: object, **kwargs: object) -> object:
         time.sleep(delay)
         return compress(*args, **kwargs)
 
-    def slow_restore(*args: Any, **kwargs: Any) -> Any:
+    def slow_restore(*args: object, **kwargs: object) -> object:
         time.sleep(delay)
         return restore(*args, **kwargs)
 

@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 import pytest
 import torch
@@ -20,12 +22,20 @@ from jabara_experiments.llm.train import TrainConfig, TrainResult, run_train
 
 from .conftest import REPO, Restores, make_train_config
 
+if TYPE_CHECKING:
+
+    class _LossOutput(Protocol):
+        """The part of a transformers model output that `multiply` scales."""
+
+        loss: torch.Tensor
+
+
 LOSSY = ["quant8-linear/1", "quant8-log/1"]
 ROLES = {"adamw": ["adam_m", "adam_v"], "muon": ["adam_m", "adam_v", "momentum"]}
 RESUME_STEPS = 4
 
 
-def resume_config(trained: TrainResult, out_dir: Path, **overrides: Any) -> ResumeConfig:
+def resume_config(trained: TrainResult, out_dir: Path, **overrides: object) -> ResumeConfig:
     fields: dict[str, Any] = {
         "train_result": trained.config.out_dir / "train.json",
         "out_dir": out_dir,
@@ -234,9 +244,10 @@ def test_the_restored_state_is_compared_tensor_by_tensor(
     import jabara.lightning
 
     weight = "model.layers.0.self_attn.q_proj.weight"
-    hf_restore, lightning_load = jabara.hf.decompress_file, jabara.lightning.load_state
+    hf_restore: Callable[..., Path] = vars(jabara.hf)["decompress_file"]
+    lightning_load: Callable[..., object] = vars(jabara.lightning)["load_state"]
 
-    def restore(path: Path, **kwargs: Any) -> Any:
+    def restore(path: Path, **kwargs: object) -> Path:
         out = hf_restore(path, **kwargs)
         if path.name == "model.safetensors.jbr" and path.parent.parent.name == "jabara":
             restored = path.with_suffix("")
@@ -245,7 +256,7 @@ def test_the_restored_state_is_compared_tensor_by_tensor(
             save_file(tensors, restored, metadata={"format": "pt"})
         return out
 
-    def load(path: Any, **kwargs: Any) -> Any:
+    def load(path: str | os.PathLike[str], **kwargs: object) -> object:
         state: Any = lightning_load(path, **kwargs)
         flip_top_mantissa_bit(state["state_dict"][f"net.{weight}"])
         return state
@@ -278,8 +289,13 @@ def inject_losses(
     `original_a` and `original_b`)."""
     from jabara_experiments.llm import frameworks
 
-    def multiply(model: torch.nn.Module, factors: dict[int, float], step: Any) -> None:
-        def hook(module: torch.nn.Module, args: Any, kwargs: Any, output: Any) -> Any:
+    def multiply(model: torch.nn.Module, factors: dict[int, float], step: Callable[[], int]) -> None:
+        def hook(
+            module: torch.nn.Module,
+            args: tuple[object, ...],
+            kwargs: dict[str, object],
+            output: _LossOutput,
+        ) -> _LossOutput:
             if module.training and step() in factors:
                 output.loss = output.loss * factors[step()]
             return output
@@ -291,6 +307,7 @@ def inject_losses(
     def init(self: frameworks.HFRun, cfg: TrainConfig, tokens: torch.Tensor, steps: int, out_dir: Path) -> None:
         hf_init(self, cfg, tokens, steps, out_dir)
         trainer = self.trainer
+        assert trainer.model is not None
         multiply(trainer.model, hf.get(out_dir.name, {}), lambda: trainer.state.global_step + 1)
 
     def start(self: frameworks.LightningRun) -> None:
@@ -414,7 +431,7 @@ def test_resume_refuses_steps_past_the_training_run(train_config: TrainConfig, t
         run_resume(resume_config(trained, tmp_path, from_step=3, resume_steps=4))
 
 
-def smoke_config(name: str, tmp_path: Path, **fields: Any) -> Path:
+def smoke_config(name: str, tmp_path: Path, **fields: object) -> Path:
     data = json.loads((REPO / f"config/llm/{name}/run_{name}/smoke_cpu.json").read_text(encoding="utf-8"))
     data.update(fields)
     path = tmp_path / f"{name}.json"

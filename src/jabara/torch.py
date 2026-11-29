@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from pydantic import JsonValue
 
@@ -29,7 +29,7 @@ def _is_tensor(x: object) -> bool:
     return type(x) in (torch.Tensor, torch.nn.Parameter)
 
 
-def _attrs(tensor: Any) -> dict[str, JsonValue]:
+def _attrs(tensor: torch.Tensor) -> dict[str, JsonValue]:
     # torch.save keeps a Parameter's type and every tensor's requires_grad; so does the skeleton.
     import torch
 
@@ -41,7 +41,7 @@ def _attrs(tensor: Any) -> dict[str, JsonValue]:
     return attrs
 
 
-def _rebuild(tensor: Any, attrs: dict[str, JsonValue]) -> object:
+def _rebuild(tensor: torch.Tensor, attrs: dict[str, JsonValue]) -> object:
     import torch
 
     if set(attrs) - {"parameter", "requires_grad"}:
@@ -97,7 +97,8 @@ def save_state(
     (a tensor subclass included) and for a sparse or meta tensor, `UnsupportedDtypeError` for a dtype Jabara does
     not carry, and the errors of `write_archive`.
     """
-    skeleton, leaves = flatten(obj, _is_tensor, _attrs)
+    # flatten calls attrs only on a leaf _is_tensor accepted.
+    skeleton, leaves = flatten(obj, _is_tensor, cast("Callable[[object], dict[str, JsonValue]]", _attrs))
     return write_archive(
         path,
         _records(leaves, schema or OptimizerSchema()),
@@ -162,4 +163,7 @@ def load_state(
                 else:
                     tensor = torch.empty(meta.shape, dtype=dtype)
                 tensors[meta.name] = tensor.to(device)
-        return unflatten(archive.index.skeleton, tensors, _rebuild)
+        # unflatten calls rebuild only on a value of `tensors`.
+        return unflatten(
+            archive.index.skeleton, tensors, cast("Callable[[object, dict[str, JsonValue]], object]", _rebuild)
+        )

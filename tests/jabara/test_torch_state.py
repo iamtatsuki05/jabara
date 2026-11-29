@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from typing import Any
 
 import torch
 
@@ -37,9 +38,9 @@ def test_real_adamw_state_flattens_and_rebuilds() -> None:
         "state/0/exp_avg_sq",
         "state/0/max_exp_avg_sq",
     ]
-    out = unflatten(skeleton, dict(tensors))
+    out: Any = unflatten(skeleton, dict(tensors))
     assert_same_state(out, state)
-    assert out["state"][0]["exp_avg"] is state["state"][0]["exp_avg"]  # type: ignore[index]
+    assert out["state"][0]["exp_avg"] is state["state"][0]["exp_avg"]
 
 
 def test_module_state_dict_keeps_its_type_and_order() -> None:
@@ -47,7 +48,7 @@ def test_module_state_dict_keeps_its_type_and_order() -> None:
     assert type(state) is OrderedDict
     skeleton, tensors = flatten({"model": state}, is_tensor)
     assert [n for n, _ in tensors] == ["model/weight", "model/bias"]
-    out = unflatten(skeleton, dict(tensors))
+    out: Any = unflatten(skeleton, dict(tensors))
     assert type(out["model"]) is OrderedDict
     assert list(out["model"]) == ["weight", "bias"]
 

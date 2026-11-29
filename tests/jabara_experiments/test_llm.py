@@ -6,20 +6,23 @@ import itertools
 import json
 import math
 import os
+import platform
 import shutil
 import signal
 import subprocess
 import sys
 import time
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 import pytest
 import torch
 
+from jabara.assign import Assigner
 from jabara.bench import BenchEnvironment, BenchReport, candidates_for
 from jabara.bench import compare as bench_compare
 from jabara.files import load_records
@@ -637,14 +640,16 @@ class Spawned:
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.calls: list[tuple[str, dict[str, str]]] = []
-        real = subprocess.run
+        real: Callable[..., object] = subprocess.run
 
         def run(*args: object, **kwargs: object) -> object:
             if args and args[0] == isolation.CHILD:  # subprocess.run is shared by every caller
-                self.calls.append((json.loads(str(kwargs["input"]))["candidate"], dict(kwargs["env"])))  # type: ignore[call-overload]
-            return real(*args, **kwargs)  # type: ignore[call-overload]
+                env = kwargs["env"]
+                assert isinstance(env, dict)
+                self.calls.append((json.loads(str(kwargs["input"]))["candidate"], dict(env)))
+            return real(*args, **kwargs)
 
-        monkeypatch.setattr(isolation.subprocess, "run", run)
+        monkeypatch.setattr(subprocess, "run", run)
 
 
 @pytest.mark.parametrize("section", ["lossless", "quant8", "delta_prev"])
@@ -683,11 +688,12 @@ def two_roles() -> list[TensorRecord]:
     ]
 
 
-def doctor(monkeypatch: pytest.MonkeyPatch, change: Callable[[int, Any], None]) -> None:
+def doctor(monkeypatch: pytest.MonkeyPatch, change: Callable[[int, dict[str, Any]], None]) -> None:
     """Pass what the `i`-th isolated process prints, as JSON, through `change(i, data)` before the parent reads it."""
-    real, count = subprocess.run, itertools.count()
+    real: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
+    count = itertools.count()
 
-    def run(*args: Any, **kwargs: Any) -> Any:
+    def run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
         done = real(*args, **kwargs)
         if args and args[0] == isolation.CHILD and done.returncode == 0:
             data = json.loads(done.stdout)
@@ -695,36 +701,38 @@ def doctor(monkeypatch: pytest.MonkeyPatch, change: Callable[[int, Any], None]) 
             done.stdout = json.dumps(data)
         return done
 
-    monkeypatch.setattr(isolation.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
 
 
-def _report(data: Any) -> Any:
-    return data.get("report", data)
+def _report(data: dict[str, Any]) -> dict[str, Any]:
+    report: dict[str, Any] = data.get("report", data)
+    return report
 
 
-def _rows(data: Any) -> list[Any]:
+def _rows(data: dict[str, Any]) -> list[Any]:
     rows: list[Any] = _report(data)["rows"]
     return rows
 
 
-def _env(data: Any) -> Any:
-    return _report(data)["environment"]
+def _env(data: dict[str, Any]) -> dict[str, Any]:
+    env: dict[str, Any] = _report(data)["environment"]
+    return env
 
 
-def _in(process: int, change: Callable[[Any], object]) -> Callable[[int, Any], None]:
-    def apply(i: int, data: Any) -> None:
+def _in(process: int, change: Callable[[dict[str, Any]], object]) -> Callable[[int, dict[str, Any]], None]:
+    def apply(i: int, data: dict[str, Any]) -> None:
         if i == process:
             change(data)
 
     return apply
 
 
-def _two_passes(data: Any) -> None:
+def _two_passes(data: dict[str, Any]) -> None:
     row = _rows(data)[0]
     row["encode_seconds_all"] *= 2
 
 
-DOCTORED: dict[str, tuple[Callable[[int, Any], None], str]] = {
+DOCTORED: dict[str, tuple[Callable[[int, dict[str, Any]], None], str]] = {
     "another candidate measured": (
         _in(0, lambda d: [r.update(candidate="zipnn/1") for r in _rows(d)]),
         (
@@ -813,7 +821,7 @@ def test_merge_takes_one_timed_pass_per_round_of_every_candidate() -> None:
     records = two_roles()
     report = bench_compare(records, candidates_for(["zstd/1"]), threads=1)
 
-    def measured(k: int, report: BenchReport = report) -> Any:
+    def measured(k: int, report: BenchReport = report) -> isolation._Measured:
         job = isolation._Measurement(records=Path("r"), base=None, candidate="zstd/1", threads=1, round=k)
         return isolation._Measured(job=job, candidates=["zstd/1"], allocator=isolation.allocator(), report=report)
 
@@ -826,7 +834,9 @@ def test_merge_takes_one_timed_pass_per_round_of_every_candidate() -> None:
         merge([measured(0)], ["zstd/1"], repeats=2)
 
 
-def measure_alone(job: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> Any:
+def measure_alone(
+    job: isolation._Measurement, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> isolation._Measured:
     """Run the body of an isolated process on `job` in this process, and return what it prints."""
     monkeypatch.setattr(sys, "stdin", io.StringIO(job.model_dump_json()))
     isolation._measure_alone()
@@ -837,9 +847,9 @@ def test_a_process_runs_its_one_candidate_and_records_it(
     builtin_codecs: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     calls: list[list[str]] = []
-    real = isolation.compare
+    real: Callable[..., BenchReport] = bench_compare
 
-    def spy(tensors: Any, candidates: Any, **kwargs: Any) -> BenchReport:
+    def spy(tensors: Sequence[TensorRecord], candidates: Mapping[str, Assigner], **kwargs: object) -> BenchReport:
         calls.append(list(candidates))
         return real(tensors, candidates, **kwargs)
 
@@ -883,13 +893,17 @@ def test_reading_the_tensors_stays_out_of_the_timed_passes(
     ],
 )
 def test_the_allocator_is_named_as_the_process_reports_it(
-    monkeypatch: pytest.MonkeyPatch, system: str, libc: Any, mac: Any, expected: tuple[str, str]
+    monkeypatch: pytest.MonkeyPatch,
+    system: str,
+    libc: tuple[str, str],
+    mac: tuple[str, tuple[str, str, str], str],
+    expected: tuple[str, str],
 ) -> None:
     """glibc with its version on Linux, the macOS system allocator with the macOS version, and nothing claimed
     elsewhere: platform.libc_ver() reports no C library on macOS."""
-    monkeypatch.setattr(isolation.sys, "platform", system)
-    monkeypatch.setattr(isolation.platform, "libc_ver", lambda: libc)
-    monkeypatch.setattr(isolation.platform, "mac_ver", lambda: mac)
+    monkeypatch.setattr(sys, "platform", system)
+    monkeypatch.setattr(platform, "libc_ver", lambda: libc)
+    monkeypatch.setattr(platform, "mac_ver", lambda: mac)
     assert (isolation.allocator().libc, isolation.allocator().version) == expected
 
 
@@ -933,11 +947,11 @@ def test_this_process_holds_no_tensor_while_a_process_measures(
 ) -> None:
     """The isolated processes read their own copy of the checkpoint and the base, so this process keeps neither in
     memory while one runs: every array it read from the checkpoint, the base, or the records file is freed by then."""
-    arrays: list[weakref.ref[np.ndarray]] = []
+    arrays: list[weakref.ref[npt.NDArray[Any]]] = []
     called: list[str] = []
 
     def tracked(read: Callable[..., list[TensorRecord]]) -> Callable[..., list[TensorRecord]]:
-        def run(*args: Any) -> list[TensorRecord]:
+        def run(*args: object) -> list[TensorRecord]:
             called.append(read.__name__)
             records = read(*args)
             arrays.extend(weakref.ref(r.data) for r in records if isinstance(r.data, np.ndarray))
@@ -946,11 +960,11 @@ def test_this_process_holds_no_tensor_while_a_process_measures(
         return run
 
     monkeypatch.setattr(compare, "checkpoint_records", tracked(compare.checkpoint_records))
-    monkeypatch.setattr(compare, "read_records", tracked(compare.read_records))
+    monkeypatch.setattr(compare, "read_records", tracked(isolation.read_records))
     held: list[int] = []
     real = isolation._run_child
 
-    def run_child(job: Any, where: str) -> str:
+    def run_child(job: isolation._Measurement, where: str) -> str:
         gc.collect()
         held.append(sum(a() is not None for a in arrays))
         return real(job, where)

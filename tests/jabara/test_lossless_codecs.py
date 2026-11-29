@@ -209,10 +209,10 @@ def test_zipnn_codes_with_the_threads_the_caller_asked_for(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, threads: int
 ) -> None:
     zipnn = pytest.importorskip("zipnn")
-    built: list[int] = []
+    built: list[object] = []
     real = zipnn.ZipNN
 
-    def spy(**kwargs: Any) -> Any:
+    def spy(**kwargs: object) -> object:
         built.append(kwargs["threads"])
         return real(**kwargs)
 

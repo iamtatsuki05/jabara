@@ -313,11 +313,22 @@ class Versioned(torch.nn.Module):
         super().__init__()
         self.body = torch.nn.Sequential(torch.nn.Linear(3, 4), torch.nn.BatchNorm1d(4))
 
-    def _load_from_state_dict(self, state_dict: Any, prefix: str, local_metadata: Any, *args: Any) -> None:
+    def _load_from_state_dict(
+        self,
+        state_dict: dict[str, Any],
+        prefix: str,
+        local_metadata: dict[str, Any],
+        strict: bool,
+        missing_keys: list[str],
+        unexpected_keys: list[str],
+        error_msgs: list[str],
+    ) -> None:
         version = local_metadata.get("version")
         if version not in (1, 2):
             raise ValueError(f"version should be set to 1 or 2 instead of {version}")
-        super()._load_from_state_dict(state_dict, prefix, local_metadata, *args)
+        super()._load_from_state_dict(
+            state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs
+        )
 
 
 def test_versioned_module_loads_its_restored_state_dict(tmp_path: Path) -> None:
@@ -366,7 +377,7 @@ def test_data_parallel_state_dict_keeps_its_metadata(tmp_path: Path) -> None:
 
 
 def test_metadata_holding_a_tensor_is_refused_naming_the_path(tmp_path: Path) -> None:
-    state = torch.nn.Linear(2, 2).state_dict()
+    state: Any = torch.nn.Linear(2, 2).state_dict()
     state._metadata[""]["version"] = torch.tensor(1)
     with pytest.raises(UnsupportedStateError, match="'m/_metadata//version'"):
         save_state({"m": state}, tmp_path / "x.jbr")
@@ -378,14 +389,14 @@ def test_metadata_holding_a_tensor_is_refused_naming_the_path(tmp_path: Path) ->
     [torch.float16, (0, "cpu"), {"cpu": "cpu"}, lambda storage, loc: storage],
     ids=["dtype", "tuple", "dict", "callable"],
 )
-def test_map_location_that_is_not_a_device_is_refused_before_reading(tmp_path: Path, map_location: Any) -> None:
+def test_map_location_that_is_not_a_device_is_refused_before_reading(tmp_path: Path, map_location: object) -> None:
     # A missing file would raise first if the check came after the archive was opened.
     with pytest.raises(ValueError, match="map_location"):
-        load_state(tmp_path / "missing.jbr", map_location=map_location)
+        load_state(tmp_path / "missing.jbr", map_location=map_location)  # type: ignore[arg-type]  # the wrong type under test
 
 
 @pytest.mark.parametrize("map_location", ["meta", torch.device("meta")], ids=["str", "device"])
-def test_map_location_meta_is_refused_before_reading(tmp_path: Path, map_location: Any) -> None:
+def test_map_location_meta_is_refused_before_reading(tmp_path: Path, map_location: str | torch.device) -> None:
     # A meta tensor has no data, so loading onto it would not restore the saved bytes; `save_state` refuses them too.
     with pytest.raises(ValueError, match="meta"):
         load_state(tmp_path / "missing.jbr", map_location=map_location)
@@ -414,7 +425,7 @@ ALL_DTYPES = [
 
 
 @pytest.mark.parametrize("map_location", [None, "cpu", torch.device("cpu")], ids=["none", "str", "device"])
-def test_device_map_location_keeps_every_dtype(tmp_path: Path, map_location: Any) -> None:
+def test_device_map_location_keeps_every_dtype(tmp_path: Path, map_location: str | torch.device | None) -> None:
     state = {str(d): torch.ones(3, dtype=d) for d in ALL_DTYPES}
     save_state(state, tmp_path / "d.jbr")
     back = load_state(tmp_path / "d.jbr", map_location=map_location)

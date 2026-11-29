@@ -45,7 +45,7 @@ def same(a: object, b: object) -> bool:
 
 
 def test_optimizer_shaped_state_roundtrips() -> None:
-    state = {
+    state: dict[str, Any] = {
         "state": {
             0: {"step": np.array(3.0), "exp_avg": np.zeros((3, 2)), "exp_avg_sq": np.ones((3, 2))},
         },
@@ -53,10 +53,10 @@ def test_optimizer_shaped_state_roundtrips() -> None:
     }
     skeleton, tensors = flatten(state, is_tensor)
     assert [n for n, _ in tensors] == ["state/0/step", "state/0/exp_avg", "state/0/exp_avg_sq"]
-    out = unflatten(skeleton, dict(tensors))
-    assert same({k: v for k, v in out.items() if k != "state"}, {k: v for k, v in state.items() if k != "state"})  # type: ignore[attr-defined]
-    assert list(out["state"]) == [0]  # type: ignore[index]
-    assert out["state"][0]["exp_avg"] is state["state"][0]["exp_avg"]  # type: ignore[index]
+    out: Any = unflatten(skeleton, dict(tensors))
+    assert same({k: v for k, v in out.items() if k != "state"}, {k: v for k, v in state.items() if k != "state"})
+    assert list(out["state"]) == [0]
+    assert out["state"][0]["exp_avg"] is state["state"][0]["exp_avg"]
 
 
 @pytest.mark.parametrize(
@@ -95,7 +95,7 @@ def test_tensors_are_named_by_path_and_restored_by_identity() -> None:
     a, b = np.zeros(1), np.ones(2)
     skeleton, tensors = flatten({"w": [a, (b,)]}, is_tensor)
     assert skeleton == {"w": [{"$t": "w/0"}, {"$tuple": [{"$t": "w/1/0"}]}]}
-    out = unflatten(skeleton, dict(tensors))
+    out: Any = unflatten(skeleton, dict(tensors))
     assert out["w"][0] is a
     assert out["w"][1][0] is b
 
@@ -126,7 +126,7 @@ def test_ordered_dict_holds_tensors_and_keeps_its_type() -> None:
     state = OrderedDict([("weight", np.zeros((3, 2))), ("bias", np.zeros(3))])
     skeleton, tensors = flatten({"model": state}, is_tensor)
     assert [n for n, _ in tensors] == ["model/weight", "model/bias"]
-    out = unflatten(skeleton, dict(tensors))
+    out: Any = unflatten(skeleton, dict(tensors))
     assert type(out["model"]) is OrderedDict
     assert list(out["model"]) == ["weight", "bias"]
 
@@ -162,7 +162,7 @@ def test_malformed_skeleton_names_the_path(skeleton: JSON, path: str) -> None:
 
 
 def with_metadata(odict: OrderedDict[Any, Any], metadata: object) -> OrderedDict[Any, Any]:
-    odict._metadata = metadata  # type: ignore[attr-defined]
+    vars(odict)["_metadata"] = metadata
     return odict
 
 
@@ -207,7 +207,7 @@ def test_ordered_dict_without_metadata_comes_back_without_it() -> None:
 
 def test_other_ordered_dict_attributes_are_not_stored() -> None:
     value = with_metadata(OrderedDict(w=1), module_metadata())
-    value.note = "dropped"  # type: ignore[attr-defined]
+    vars(value)["note"] = "dropped"
     out = roundtrip(value)
     assert not hasattr(out, "note")
     assert same(out, with_metadata(OrderedDict(w=1), module_metadata()))

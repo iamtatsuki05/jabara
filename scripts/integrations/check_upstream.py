@@ -39,6 +39,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -165,7 +166,15 @@ def sends_token(url: str) -> bool:
 
 
 class _KeepTokenOnGitHub(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: http.client.HTTPMessage,
+        newurl: str,
+    ) -> urllib.request.Request | None:
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         if new is not None and not sends_token(newurl):
             new.headers.pop("Authorization", None)
@@ -247,7 +256,8 @@ def fetch_tag_commit(repository: str, tag: str) -> str:
     commit = fetch_json(url)
     if not isinstance(commit, dict) or not isinstance(commit.get("sha"), str):
         raise FetchError(f"response could not be read: {url} did not return a commit with a sha")
-    return commit["sha"]
+    sha: str = commit["sha"]
+    return sha
 
 
 def check(entry: UpstreamFile, root: Path, *, online: bool) -> list[str]:

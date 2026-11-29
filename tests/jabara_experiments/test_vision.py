@@ -5,7 +5,6 @@ import math
 import os
 import subprocess
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pytest
@@ -51,14 +50,14 @@ STATE_TENSORS = PARAMETER_TENSORS + 3 * BN_LAYERS
 TENSORS = STATE_TENSORS + PARAMETER_TENSORS  # the model's state_dict and one momentum buffer per parameter
 
 
-def smoke_config(out_dir: Path, **overrides: Any) -> VisionTrainConfig:
+def smoke_config(out_dir: Path, **overrides: object) -> VisionTrainConfig:
     """The committed smoke config, with the output directory moved into the test's temporary directory."""
     return load_cli_config(
         VisionTrainConfig, CONFIG / "train/run_vision_train/smoke_cpu.json", out_dir=out_dir, **overrides
     )
 
 
-def smoke_compare_config(trained: VisionTrainResult, out_dir: Path, zstd: str, **overrides: Any) -> CompareConfig:
+def smoke_compare_config(trained: VisionTrainResult, out_dir: Path, zstd: str, **overrides: object) -> CompareConfig:
     return load_cli_config(
         CompareConfig,
         CONFIG / "compare/run_compare/smoke_cpu.json",

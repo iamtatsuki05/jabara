@@ -61,10 +61,12 @@ def test_duplicate_registration_is_rejected() -> None:
             id = "raw/1"
             lossless = True
 
-            def encode(self, data, meta, ref=None):  # type: ignore[no-untyped-def]
+            def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
                 return bytes(data)
 
-            def decode(self, payload, meta, raw_length, ref=None):  # type: ignore[no-untyped-def]
+            def decode(
+                self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None
+            ) -> bytes:
                 return bytes(payload)
 
 

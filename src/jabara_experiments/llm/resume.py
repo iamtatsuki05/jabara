@@ -384,6 +384,7 @@ def run_hf(cfg: ResumeConfig, train: TrainResult, tokens: torch.Tensor) -> Frame
             attach(first.trainer, threads=cfg.threads)
         else:
             attach(first.trainer, threads=cfg.threads, assign=lossy[arm], allow_lossy=True)
+        assert first.trainer.model is not None
         first.trainer._save_checkpoint(first.trainer.model, None)
         path = root / "checkpoints" / arm.replace("/", "_") / f"checkpoint-{cfg.from_step}"
         path.parent.mkdir(parents=True)

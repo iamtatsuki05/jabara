@@ -28,13 +28,14 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from jabara.assign import Assigner
 from jabara.container import _check_threads
 from jabara.files import SUFFIX, compress_dir, decompress_file
 
 if TYPE_CHECKING:
+    import torch
     from transformers import Trainer, TrainingArguments
 
 _WEIGHTS = f"*.safetensors{SUFFIX}"
@@ -99,7 +100,7 @@ def check_arguments(args: TrainingArguments, *, threads: int | None = None) -> N
     _check_threads(threads)
     if args.push_to_hub and args.hub_strategy in (HubStrategy.CHECKPOINT, HubStrategy.ALL_CHECKPOINTS):
         raise ValueError(
-            f"hub_strategy={args.hub_strategy.value!r} uploads checkpoint folders in the background, "
+            f"hub_strategy={HubStrategy(args.hub_strategy).value!r} uploads checkpoint folders in the background, "
             "which would race with compression; use 'every_save' or 'end'"
         )
     if args.world_size > 1:
@@ -131,7 +132,7 @@ def attach(
     load_optimizer_and_scheduler = trainer._load_optimizer_and_scheduler
     load_best_model = trainer._load_best_model
 
-    def _save_checkpoint(model: Any, trial: Any) -> None:
+    def _save_checkpoint(model: torch.nn.Module, trial: object) -> None:
         save_checkpoint(model, trial)
         run_dir = trainer._get_output_dir(trial=trial)
         # Joined as Trainer._save_checkpoint joins it, so the directory is spelled as Trainer spelled it.
@@ -139,7 +140,7 @@ def attach(
         with _keep_mtime(directory):
             compress_dir(directory, threads=threads, assign=assign, allow_lossy=allow_lossy)
 
-    def _load_from_checkpoint(resume_from_checkpoint: str, model: Any = None) -> None:
+    def _load_from_checkpoint(resume_from_checkpoint: str, model: torch.nn.Module | None = None) -> None:
         with _restored(resume_from_checkpoint, _WEIGHTS, threads):
             load_from_checkpoint(resume_from_checkpoint, model)
 

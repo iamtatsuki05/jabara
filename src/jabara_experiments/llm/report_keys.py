@@ -252,7 +252,8 @@ def _num_checkpoints(runs: Sequence[Compared]) -> Value:
 
 
 def _diff(run: Run, framework: Literal["hf", "lightning"], name: str) -> LossDiff:
-    found = [d for d in getattr(run.resumed, framework).diffs if d.run == name]
+    resumed = run.resumed.hf if framework == "hf" else run.resumed.lightning
+    found = [d for d in resumed.diffs if d.run == name]
     if len(found) != 1:
         raise ReportRefused(f"{run.files['resume'].path}: {framework}.diffs has {len(found)} entries for run {name}")
     return found[0]

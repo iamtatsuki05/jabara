@@ -15,7 +15,7 @@ import socket
 import statistics
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import partial
@@ -26,15 +26,16 @@ import pytest
 from filelock import FileLock
 from pydantic import BaseModel, ValidationError
 
+from jabara.bench import BenchRow
 from jabara_experiments.common import environment
 from jabara_experiments.common.config import load_cli_config
 from jabara_experiments.common.results import sha256_file
 from jabara_experiments.llm import compare as compare_stage
 from jabara_experiments.llm import report, report_format, report_keys, report_runs
-from jabara_experiments.llm.compare import CompareConfig, run_compare
+from jabara_experiments.llm.compare import CompareConfig, Section, run_compare
 from jabara_experiments.llm.overhead import OverheadConfig, run_overhead
 from jabara_experiments.llm.report import build, key_table_markdown, load_spec, outputs
-from jabara_experiments.llm.report_format import ColumnSpec, Diverged, RowSpec, format_value
+from jabara_experiments.llm.report_format import ColumnSpec, Diverged, Exact, Format, ReportSpec, RowSpec, format_value
 from jabara_experiments.llm.report_runs import ReportConfig, ReportRefused
 from jabara_experiments.llm.resume import ResumeConfig, ResumeResult, loss_diffs, run_resume
 from jabara_experiments.llm.train import TrainConfig, run_train
@@ -152,12 +153,12 @@ def _vision_dirs(root: Path) -> dict[str, Path]:
     return {s: root / "vision" / s / "smoke_cpu" for s in ("train", "compare")}
 
 
-def _committed(cls: type[M], stage: str, variant: str, /, **fields: Any) -> M:
+def _committed(cls: type[M], stage: str, variant: str, /, **fields: object) -> M:
     """The committed config with `fields` replaced."""
     return cls.model_validate({**_json(_config(stage, variant)), **fields})
 
 
-def _vision_committed(cls: type[M], stage: str, /, **fields: Any) -> M:
+def _vision_committed(cls: type[M], stage: str, /, **fields: object) -> M:
     """The committed vision smoke config with `fields` replaced."""
     return cls.model_validate({**_json(_vision_config(stage)), **fields})
 
@@ -311,8 +312,9 @@ def _build_smoke(root: Path, tiny_model: Path, text_file: Path, zstd_cli: str) -
 # --- an independent recomputation from the raw JSON -------------------------------------------------------------
 
 
-def _json(path: Path) -> Any:
-    return json.loads(path.read_text(encoding="utf-8"))
+def _json(path: Path) -> dict[str, Any]:
+    data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return data
 
 
 def two_significant(x: float) -> str:
@@ -396,7 +398,9 @@ def _loss_diff(runs: dict[str, Any], name: str, first_step: int) -> tuple[Any, A
     return max(d), d[-1]
 
 
-def expected_run_keys(resumed: Any, measured: Any, quant_codec: str) -> dict[str, tuple[Any, str]]:
+def expected_run_keys(
+    resumed: dict[str, Any], measured: dict[str, Any], quant_codec: str
+) -> dict[str, tuple[Any, str]]:
     """The resume and overhead keys of one run, from the losses, the archive stats, and the samples."""
     steps = resumed["config"]["resume_steps"]
     out: dict[str, tuple[Any, str]] = {"resume-steps": (steps, f"{steps:,}")}
@@ -439,7 +443,7 @@ def expected_run_keys(resumed: Any, measured: Any, quant_codec: str) -> dict[str
     return out
 
 
-def expected_vision_keys(compare: Any) -> dict[str, tuple[Any, str]]:
+def expected_vision_keys(compare: dict[str, Any]) -> dict[str, tuple[Any, str]]:
     """The vision keys: the pooled keys of the same names, recomputed from the vision run's compare.json alone."""
     pooled = expected_pooled([compare])
     checkpoints = len(compare["checkpoints"])
@@ -487,7 +491,8 @@ def expected_pooled(compares: list[Any]) -> dict[str, tuple[Any, str]]:
 
 def lossless_size(compares: list[Any], candidate: str) -> float:
     rows = section_rows(compares, "lossless", candidate)
-    return 100 * sum(r["stored_bytes"] for r in rows) / sum(r["raw_bytes"] for r in rows)
+    size: float = 100 * sum(r["stored_bytes"] for r in rows) / sum(r["raw_bytes"] for r in rows)
+    return size
 
 
 # How the paper names the tensors of each role and their dtypes.
@@ -508,7 +513,7 @@ def english_list(parts: list[str]) -> str:
     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
 
 
-def allocator_text(isolation: Any) -> str:
+def allocator_text(isolation: dict[str, Any]) -> str:
     """setup-allocator in English, recomputed from CompareResult.isolation."""
     allocator, removed = isolation["allocator"], isolation["removed_variables"]
     text = {
@@ -581,7 +586,7 @@ def parse_table(text: str) -> list[list[str]]:
     return [[c.strip() for c in line.removesuffix("\\\\").split("&")] for line in text.splitlines() if line.strip()]
 
 
-def vision_provenance_problems(data: Any) -> list[str]:
+def vision_provenance_problems(data: dict[str, Any]) -> list[str]:
     """A vision key must name the vision compare.json and no other result, and the pooled key it mirrors must not name
     a vision file: where a value cannot tell a vision run from a language-model run (both pick the same codec), the
     provenance can."""
@@ -636,9 +641,9 @@ def written(out_dir: Path) -> dict[str, str]:
     }
 
 
-def produced(cfg: ReportConfig, **kwargs: Any) -> dict[str, str]:
+def produced(cfg: ReportConfig, spec: ReportSpec | None = None) -> dict[str, str]:
     """The report's files, built in this process without writing them."""
-    return outputs(*build(cfg, **kwargs))
+    return outputs(*build(cfg, spec=spec))
 
 
 # --- the report from the smoke runs -------------------------------------------------------------------------------
@@ -799,11 +804,11 @@ def test_the_report_is_the_same_when_run_again(smoke: Smoke, tmp_path: Path) -> 
     assert runs[0] == runs[1]
 
 
-def provenance(numbers: Any) -> dict[str, Any]:
+def provenance(numbers: dict[str, Any]) -> dict[str, Any]:
     """What numbers.json says each value comes from, in the order it lists them, with the commit left out."""
     commit = numbers["sources"][0]["git_commit"]
 
-    def of(x: Any) -> list[Any]:
+    def of(x: dict[str, Any]) -> list[Any]:
         return [x["formula"], [f.replace(commit, "<commit>") for f in x["fields"]]]
 
     return {
@@ -923,13 +928,13 @@ def copied(smoke: Smoke, tmp_path: Path) -> dict[str, dict[str, Path]]:
     return dirs
 
 
-def config_for(smoke: Smoke, dirs: dict[str, dict[str, Path]], tmp_path: Path, **fields: Any) -> ReportConfig:
+def config_for(smoke: Smoke, dirs: dict[str, dict[str, Path]], tmp_path: Path, **fields: object) -> ReportConfig:
     raw = smoke.config.model_dump(mode="json")
     raw.update(runs=[{s: str(p) for s, p in dirs[v].items()} for v in VARIANTS], out_dir=str(tmp_path / "out"))
     return ReportConfig.model_validate({**raw, **fields})
 
 
-def edit(path: Path, change: Any) -> None:
+def edit(path: Path, change: Callable[[dict[str, Any]], None]) -> None:
     data = _json(path)
     change(data)
     path.write_text(json.dumps(data), encoding="utf-8")
@@ -951,7 +956,7 @@ def repoint(copied: dict[str, dict[str, Path]], variant: str) -> None:
     train = copied[variant]["train"] / "train.json"
     data, sha = _json(train), sha256_file(train)
 
-    def change(result: Any) -> None:
+    def change(result: dict[str, Any]) -> None:
         result.update(train=data, train_sha256=sha)
         result["config"].update(train_result=str(train))
 
@@ -1077,7 +1082,7 @@ def test_the_allocator_key_says_what_each_comparison_recorded(
     copied: dict[str, dict[str, Path]],
     vision_copied: dict[str, Path],
     tmp_path: Path,
-    allocator: Any,
+    allocator: dict[str, Any],
     removed: list[str],
     english: str,
     japanese: str,
@@ -1188,7 +1193,7 @@ def test_a_result_from_a_dirty_tree_is_refused(
     refused(config_for(smoke, copied, tmp_path), rf"{re.escape(str(path))}: measured on a dirty tree")
 
 
-def _threads_3(compare: Any) -> None:
+def _threads_3(compare: dict[str, Any]) -> None:
     compare["checkpoints"][1]["sections"][0]["report"]["environment"]["threads"] = 3
 
 
@@ -1221,7 +1226,7 @@ def test_other_conditions_and_run_lists_are_refused(
 # --- a model whose runs list train and compare only ----------------------------------------------------------------
 
 
-def with_other(smoke: Smoke, tmp_path: Path, other: dict[str, Path] | None = None, **fields: Any) -> ReportConfig:
+def with_other(smoke: Smoke, tmp_path: Path, other: dict[str, Path] | None = None, **fields: object) -> ReportConfig:
     """The smoke report config with the second model's run, which lists no resume and no overhead directory, added."""
     raw = smoke.config.model_dump(mode="json")
     dirs = other or _other_dirs(smoke.root)
@@ -1454,8 +1459,8 @@ def test_a_model_with_two_runs_of_one_optimizer_is_refused(smoke: Smoke, tmp_pat
     assert any("a model needs at most one run per optimizer" in p for p in problems), problems
 
 
-def _overhead_machine(cpu_model: str, cpu_count: int, filesystem: str) -> Any:
-    def change(d: Any) -> None:
+def _overhead_machine(cpu_model: str, cpu_count: int, filesystem: str) -> Callable[[dict[str, Any]], None]:
+    def change(d: dict[str, Any]) -> None:
         d["environment"].update(cpu_model=cpu_model, cpu_count=cpu_count)
         d["storage"].update(filesystem=filesystem)
 
@@ -1498,7 +1503,11 @@ def test_the_overhead_machine_has_keys_of_its_own(
     ids=["cpu", "filesystem"],
 )
 def test_overhead_results_of_different_machines_are_refused(
-    smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path, change: Any, pattern: str
+    smoke: Smoke,
+    copied: dict[str, dict[str, Path]],
+    tmp_path: Path,
+    change: Callable[[dict[str, Any]], None],
+    pattern: str,
 ) -> None:
     path = copied["smoke_cpu_muon"]["overhead"] / "overhead.json"
     edit(path, change)
@@ -1549,7 +1558,7 @@ def vision_copied(smoke: Smoke, tmp_path: Path) -> dict[str, Path]:
     return {"train": smoke.vision["train"], "compare": target}
 
 
-def with_vision(smoke: Smoke, tmp_path: Path, vision: dict[str, Path] | None, **fields: Any) -> ReportConfig:
+def with_vision(smoke: Smoke, tmp_path: Path, vision: dict[str, Path] | None, **fields: object) -> ReportConfig:
     """The smoke report config with the vision run's directories replaced (`None`: no vision run)."""
     raw = smoke.config.model_dump(mode="json")
     raw.update(
@@ -1559,7 +1568,11 @@ def with_vision(smoke: Smoke, tmp_path: Path, vision: dict[str, Path] | None, **
 
 
 def edit_vision_train(
-    smoke: Smoke, tmp_path: Path, vision: dict[str, Path], change: Any, checkpoints: bool = False
+    smoke: Smoke,
+    tmp_path: Path,
+    vision: dict[str, Path],
+    change: Callable[[dict[str, Any]], None],
+    checkpoints: bool = False,
 ) -> dict[str, Path]:
     """The vision run's train.json copied to `tmp_path` and changed (with its checkpoints too when `checkpoints`, so
     a test can change one), and the copied compare.json repointed at the copy as it is now."""
@@ -1573,7 +1586,7 @@ def edit_vision_train(
     edit(target / "train.json", change)
     data, sha = _json(target / "train.json"), sha256_file(target / "train.json")
 
-    def repoint(result: Any) -> None:
+    def repoint(result: dict[str, Any]) -> None:
         result.update(train=data, train_sha256=sha)
         result["config"].update(train_result=str(target / "train.json"))
 
@@ -1761,7 +1774,7 @@ def test_a_vision_entry_that_names_language_model_results_is_refused(smoke: Smok
 
 
 def _section_env(change: Callable[[dict[str, Any]], None]) -> Callable[[Any], None]:
-    def edit_section(compare: Any) -> None:
+    def edit_section(compare: dict[str, Any]) -> None:
         change(compare["checkpoints"][1]["sections"][0]["report"]["environment"])
 
     return edit_section
@@ -2016,7 +2029,7 @@ def test_a_delta_row_that_coded_a_tensor_without_a_base_is_refused_by_the_table(
     it sums as well, so a delta percentage never includes a tensor that was not delta coded."""
     run, *rest = report_runs.load_runs(smoke.config).runs
 
-    def with_fallback(section: Any) -> Any:
+    def with_fallback(section: Section) -> Section:
         rows = [r.model_copy(update={"fallback_tensors": 1}) for r in section.report.rows]
         return section.model_copy(update={"report": section.report.model_copy(update={"rows": rows})})
 
@@ -2055,7 +2068,7 @@ def test_the_first_repeat_instead_of_the_best_is_caught(smoke: Smoke, monkeypatc
     assert mismatches(produced(smoke.config), smoke) == []
 
 
-def _step_as_other(compare: Any) -> None:
+def _step_as_other(compare: dict[str, Any]) -> None:
     """The smoke runs have no tensor of the role `other` (optimizer state no schema names); call their step counters
     that."""
     for ckpt in compare["checkpoints"]:
@@ -2076,7 +2089,9 @@ def test_the_role_other_counts_in_every_role_and_is_named(
     assert "other optimizer state" in parse_numbers(files["generated/numbers.tex"])["setup-dtypes"]
     real = report_keys._rows
 
-    def without_other(runs: Any, section: str, candidate: str, role: str | None = None) -> Any:
+    def without_other(
+        runs: Sequence[report_runs.Compared], section: str, candidate: str, role: str | None = None
+    ) -> list[BenchRow]:
         rows = real(runs, section, candidate, role)
         return [r for r in rows if r.role != "other"] if role is None else rows
 
@@ -2125,7 +2140,7 @@ def perturb(path: Path) -> None:
     path.write_text(result.model_dump_json(), encoding="utf-8")
 
 
-def _min_baseline(run: Any) -> Any:
+def _min_baseline(run: report_runs.Run) -> report_format.Value:
     values = [report_keys._lossless(run, fw, "original_b", "max_abs") for fw in ("hf", "lightning")]
     return report_format.Value(min(v.exact for v in values if isinstance(v.exact, Fraction)), "min", ())
 
@@ -2149,7 +2164,7 @@ def test_resume_keys_tell_runs_frameworks_and_steps_apart(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     key: str,
-    mutation: Any,
+    mutation: Callable[..., report_format.Value],
 ) -> None:
     for variant in VARIANTS:
         perturb(copied[variant]["resume"] / "resume.json")
@@ -2286,13 +2301,13 @@ def test_a_run_key_reads_the_stage_its_name_starts_with() -> None:
         (Fraction(59, 1), "sci2", "$5.9{\\times}10^{1}$"),  # the tensor errors keep scientific notation
     ],
 )
-def test_format_value_rounds_once_as_the_spec_says(value: Any, fmt: Any, text: str) -> None:
+def test_format_value_rounds_once_as_the_spec_says(value: Exact, fmt: Format, text: str) -> None:
     assert format_value(value, fmt) == text
 
 
 @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
 @pytest.mark.parametrize("fmt", ["decimal1", "integer", "sci2", "loss"])
-def test_format_value_refuses_a_number_that_is_not_finite(value: float, fmt: Any) -> None:
+def test_format_value_refuses_a_number_that_is_not_finite(value: float, fmt: Format) -> None:
     with pytest.raises(ValueError, match="not a finite number"):
         format_value(value, fmt)
 
@@ -2300,7 +2315,7 @@ def test_format_value_refuses_a_number_that_is_not_finite(value: float, fmt: Any
 @pytest.mark.parametrize(
     ("value", "fmt"), [(1.5, "count"), (True, "count"), (1, "text"), ("1", "sci2"), (Diverged(1, None), "sci2")]
 )
-def test_format_value_refuses_a_value_its_format_does_not_take(value: Any, fmt: Any) -> None:
+def test_format_value_refuses_a_value_its_format_does_not_take(value: Exact, fmt: Format) -> None:
     with pytest.raises(TypeError):
         format_value(value, fmt)
 

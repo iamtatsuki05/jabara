@@ -21,7 +21,8 @@ from pathlib import Path
 import pytest
 
 from jabara.cli import main
-from tests.jabara.test_cli import changed_copy, sha, tree, write_safetensors_file
+from tests.jabara.test_cli import changed_copy, sha, tree
+from tests.jabara.test_files import write_safetensors_file
 
 SWITCH, COUNT, PATH, VALUE = "switch", "count", "path", "value"
 SPEC: dict[str, tuple[int, dict[str, str]]] = {

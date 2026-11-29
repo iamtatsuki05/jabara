@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import struct
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import numpy as np
@@ -18,7 +19,7 @@ PRESETS = WEB / "public" / "demo" / "presets"
 
 
 @pytest.fixture(scope="module")
-def demo() -> Any:
+def demo() -> ModuleType:
     return load_script(WEB / "src" / "demo" / "demo_compare.py")
 
 
@@ -32,7 +33,7 @@ def write_safetensors(path: Path, tensors: dict[str, np.ndarray[Any, Any]]) -> N
     path.write_bytes(struct.pack("<Q", len(raw)) + raw + b"".join(a.tobytes() for a in tensors.values()))
 
 
-def test_a_preset_round_trips_every_lossless_candidate_bit_exact(demo: Any) -> None:
+def test_a_preset_round_trips_every_lossless_candidate_bit_exact(demo: ModuleType) -> None:
     records = demo.load_archive(PRESETS / "tiny-gpt-step-100.jbr")
     report = json.loads(demo.run(records, ["raw/1", "zstd/1", "bytegroup-zstd/1"]))
     assert {r["role"] for r in report["rows"]} == {"weight", "adam_m", "adam_v", "step"}
@@ -40,7 +41,7 @@ def test_a_preset_round_trips_every_lossless_candidate_bit_exact(demo: Any) -> N
     assert report["environment"]["threads"] == 1
 
 
-def test_the_report_leaves_out_what_the_browser_build_cannot_measure(demo: Any) -> None:
+def test_the_report_leaves_out_what_the_browser_build_cannot_measure(demo: ModuleType) -> None:
     """Under Pyodide, the load average and the CPU count are constants of Emscripten, not facts about the device."""
     records = demo.load_archive(PRESETS / "tiny-gpt-step-100.jbr")
     environment = json.loads(demo.run(records, ["raw/1"]))["environment"]
@@ -48,7 +49,7 @@ def test_the_report_leaves_out_what_the_browser_build_cannot_measure(demo: Any) 
 
 
 def test_the_timer_resolution_is_the_tick_of_the_clock_compare_uses(
-    demo: Any, monkeypatch: pytest.MonkeyPatch
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Firefox and WebKit give pages a clock that ticks once a millisecond; each reading here is 0.1 ms after the last."""
     readings = iter(range(10**6))
@@ -57,7 +58,7 @@ def test_the_timer_resolution_is_the_tick_of_the_clock_compare_uses(
     assert demo.timer_resolution() == 0.001
 
 
-def test_delta_candidates_use_the_earlier_checkpoint_as_the_base(demo: Any) -> None:
+def test_delta_candidates_use_the_earlier_checkpoint_as_the_base(demo: ModuleType) -> None:
     late = demo.load_archive(PRESETS / "tiny-gpt-step-100.jbr")
     early = demo.load_archive(PRESETS / "tiny-gpt-step-050.jbr")
     report = json.loads(demo.run(late, ["sub-delta/1", "xor-delta/1"], base=early))
@@ -66,7 +67,7 @@ def test_delta_candidates_use_the_earlier_checkpoint_as_the_base(demo: Any) -> N
     assert all(r["needs_base"] and r["bit_exact"] and r["fallback_tensors"] == 0 for r in rows)
 
 
-def test_lossy_candidates_report_their_error(demo: Any) -> None:
+def test_lossy_candidates_report_their_error(demo: ModuleType) -> None:
     records = demo.load_archive(PRESETS / "tiny-gpt-step-100.jbr")
     report = json.loads(demo.run(records, ["quant8-linear/1"]))
     weights = next(r for r in report["rows"] if r["role"] == "weight")
@@ -74,14 +75,14 @@ def test_lossy_candidates_report_their_error(demo: Any) -> None:
     assert weights["max_abs_err"] > 0
 
 
-def test_a_safetensors_file_takes_the_roles_it_is_given(demo: Any, tmp_path: Path) -> None:
+def test_a_safetensors_file_takes_the_roles_it_is_given(demo: ModuleType, tmp_path: Path) -> None:
     path = tmp_path / "state.safetensors"
     write_safetensors(path, {"w": np.ones(4, "<f4"), "state.0.exp_avg": np.ones(4, "<f4")})
     records = demo.load_safetensors(path, {"state.0.exp_avg": "adam_m"})
     assert {r.meta.name: r.meta.role for r in records} == {"w": "weight", "state.0.exp_avg": "adam_m"}
 
 
-def test_a_file_that_is_not_safetensors_raises_the_library_error(demo: Any, tmp_path: Path) -> None:
+def test_a_file_that_is_not_safetensors_raises_the_library_error(demo: ModuleType, tmp_path: Path) -> None:
     path = tmp_path / "state.safetensors"
     path.write_bytes(b"not a checkpoint at all")
     with pytest.raises(ArchiveFormatError):

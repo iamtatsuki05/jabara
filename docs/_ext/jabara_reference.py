@@ -16,8 +16,11 @@ import inspect
 import json
 import sys
 import warnings
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Protocol
+
+from pydantic import BaseModel
 
 from jabara.bench import BenchReport
 from jabara.cli import _parsers
@@ -121,7 +124,7 @@ def codecs_markdown() -> str:
     return "\n".join(out)
 
 
-def _schema(model: Any) -> str:
+def _schema(model: type[BaseModel]) -> str:
     return json.dumps(model.model_json_schema(), indent=2, sort_keys=True) + "\n"
 
 
@@ -156,7 +159,13 @@ def write() -> list[str]:
     return changed
 
 
-def setup(app: Any) -> dict[str, Any]:
+class _Sphinx(Protocol):
+    """The part of `sphinx.application.Sphinx` this extension uses; Sphinx is not installed where mypy runs."""
+
+    def connect(self, event: str, callback: Callable[..., object]) -> int: ...
+
+
+def setup(app: _Sphinx) -> dict[str, bool]:
     app.connect("builder-inited", lambda _app: write())
     return {"parallel_read_safe": True, "parallel_write_safe": True}
 

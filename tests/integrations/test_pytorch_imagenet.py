@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 import torch
@@ -140,10 +141,10 @@ def test_distributed_training_is_refused_before_it_trains(tmp_path: Path, option
 def test_a_data_parallel_state_dict_round_trips(tmp_path: Path) -> None:
     # DataParallel and DistributedDataParallel put "module." in front of every key of the model's state_dict.
     wrapped = nn.DataParallel(nn.Sequential(nn.Linear(4, 4), nn.BatchNorm1d(4)))
-    state = {"epoch": 1, "state_dict": wrapped.state_dict()}
+    state: dict[str, Any] = {"epoch": 1, "state_dict": wrapped.state_dict()}
     assert all(key.startswith("module.") for key in state["state_dict"])
     save_state(state, tmp_path / "c.jbr")
-    restored = load_state(tmp_path / "c.jbr")
+    restored: Any = load_state(tmp_path / "c.jbr")
     assert isinstance(restored, dict)
     assert same(restored, state)
     fresh = nn.DataParallel(nn.Sequential(nn.Linear(4, 4), nn.BatchNorm1d(4)))

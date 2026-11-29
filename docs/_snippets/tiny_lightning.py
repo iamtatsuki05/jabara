@@ -1,7 +1,5 @@
 """A tiny LightningModule, a data loader, and a Trainer factory that fits on CPU in a few seconds."""
 
-from typing import Any
-
 import lightning as L
 import torch
 from lightning.pytorch.callbacks import ModelCheckpoint
@@ -14,7 +12,7 @@ class Regressor(L.LightningModule):
         super().__init__()
         self.net = torch.nn.Sequential(torch.nn.Linear(8, 16), torch.nn.Tanh(), torch.nn.Linear(16, 1))
 
-    def training_step(self, batch: Any, batch_idx: int) -> torch.Tensor:
+    def training_step(self, batch: list[torch.Tensor], batch_idx: int) -> torch.Tensor:
         x, y = batch
         return torch.nn.functional.mse_loss(self.net(x), y)
 
@@ -22,7 +20,7 @@ class Regressor(L.LightningModule):
         return torch.optim.AdamW(self.parameters(), lr=1e-2)
 
 
-def make_loader() -> DataLoader:
+def make_loader() -> DataLoader[tuple[torch.Tensor, ...]]:
     x = torch.randn(32, 8, generator=torch.Generator().manual_seed(1))
     return DataLoader(TensorDataset(x, x.sum(dim=1, keepdim=True)), batch_size=8)
 

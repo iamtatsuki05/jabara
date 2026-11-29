@@ -41,7 +41,8 @@ SAMPLES = ("custom_codec", "custom_assigner", "custom_schema")
 
 def ts_type(node: dict[str, Any]) -> str:
     if "$ref" in node:
-        return node["$ref"].rsplit("/", 1)[1]
+        ref: str = node["$ref"]
+        return ref.rsplit("/", 1)[1]
     if "const" in node:
         return json.dumps(node["const"])
     if "anyOf" in node:

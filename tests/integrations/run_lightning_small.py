@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import runpy
 import sys
-from typing import Any
 
 import torchvision.datasets
 
@@ -17,7 +16,7 @@ TRAIN, VAL, SIDE, CLASSES = 16, 8, 64, 2
 FakeData = torchvision.datasets.FakeData
 
 
-def tiny_image_folder(root: str, transform: Any = None, **kwargs: Any) -> Any:
+def tiny_image_folder(root: str, transform: object = None, **kwargs: object) -> object:
     size = TRAIN if root.rstrip("/").endswith("train") else VAL
     return FakeData(size, (3, SIDE, SIDE), CLASSES, transform=transform)
 
