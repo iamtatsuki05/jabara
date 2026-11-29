@@ -1621,8 +1621,9 @@ def test_pooling_the_vision_run_into_a_language_model_key_is_caught(
     smoke: Smoke, monkeypatch: pytest.MonkeyPatch, key: str
 ) -> None:
     twin, vision = VISION_TWINS[key], _loaded(smoke)[1]
+    real = report.KEYS[twin]
     with monkeypatch.context() as m:
-        m.setitem(report.POOLED, twin, lambda runs: report.COMPARED[twin]([*runs, vision]))
+        m.setitem(report.KEYS, twin, dataclasses.replace(real, compute=lambda runs: real.compute([*runs, vision])))
         bad = mismatches(produced(smoke.config), smoke)
     assert any(b.startswith(f"{twin}:") for b in bad), bad
     assert mismatches(produced(smoke.config), smoke) == []
@@ -1642,9 +1643,9 @@ def test_pooling_the_vision_run_into_a_table_is_caught(smoke: Smoke, monkeypatch
 def test_reading_a_vision_key_from_a_language_model_run_is_caught(
     smoke: Smoke, monkeypatch: pytest.MonkeyPatch, key: str
 ) -> None:
-    twin, run = VISION_TWINS[key], _loaded(smoke)[0][0]
+    real, run = report.KEYS[key], _loaded(smoke)[0][0]
     with monkeypatch.context() as m:
-        m.setitem(report.VISION, key, lambda vision: report.COMPARED[twin]([run]))
+        m.setitem(report.KEYS, key, dataclasses.replace(real, compute=lambda vision: real.compute([run])))
         bad = mismatches(produced(smoke.config), smoke)
     assert any(b.startswith(f"{key}:") for b in bad), bad
     assert mismatches(produced(smoke.config), smoke) == []
@@ -1965,7 +1966,7 @@ def test_the_text_keys_of_the_paper_are_in_japanese_unless_they_are_codec_ids(sm
     text_keys = {k.key for k in spec.keys if k.in_paper and k.format == "text"}
     ja = parse_numbers(written(smoke.config.out_dir)["generated/numbers-ja.tex"])
     assert text_keys - set(ja) == {"ratio-whole-best-codec", "vision-ratio-whole-best-codec"}
-    assert set(report.JAPANESE_KEYS) - text_keys == {"setup-allocator"}
+    assert {k for k, d in report.KEYS.items() if d.japanese} - text_keys == {"setup-allocator"}
 
 
 # --- the checks have teeth: each mutation of the code is caught, and the unmutated code passes again ------------
@@ -2123,7 +2124,7 @@ def test_resume_keys_tell_runs_frameworks_and_steps_apart(
     assert len({numbers[k] for k in ("resume-maxdiff-hf", "resume-maxdiff-lightning", "resume-maxdiff-baseline")}) == 3
     assert mismatches(produced(cfg), smoke, copied) == []
     with monkeypatch.context() as m:
-        m.setitem(report.RUN, key, mutation)
+        m.setitem(report.KEYS, key, dataclasses.replace(report.KEYS[key], compute=mutation))
         bad = mismatches(produced(cfg), smoke, copied)
     assert any(b.startswith(f"{key}:") for b in bad), bad
     assert mismatches(produced(cfg), smoke, copied) == []
@@ -2186,6 +2187,13 @@ def test_the_spec_names_the_papers_keys_and_every_key_has_a_function(tmp_path: P
     path.write_text(spec.model_copy(update={"keys": spec.keys[1:]}).model_dump_json(), encoding="utf-8")
     with pytest.raises(ValueError, match="setup-models"):
         load_spec(path)
+
+
+def test_a_run_key_reads_the_stage_its_name_starts_with() -> None:
+    """A run without that stage gets no copy of the key, so a key filed under the wrong stage would vanish or fail."""
+    prefixes = {"resume": ("resume-", "quant-resume-"), "overhead": ("save-", "load-")}
+    run_keys = [k.key for k in load_spec().keys if k.scope == "run"]
+    assert run_keys and all(k.startswith(prefixes[report.KEYS[k].reads]) for k in run_keys)
 
 
 @pytest.mark.parametrize(

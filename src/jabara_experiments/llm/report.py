@@ -170,12 +170,7 @@ def load_spec(path: Path = SPEC_FILE) -> ReportSpec:
     keys = [k.key for k in spec.keys]
     if len(set(keys)) != len(keys):
         raise ValueError(f"{path}: duplicate keys")
-    computed = {
-        **{k: "global" for k in GLOBAL},
-        **{k: "pooled" for k in POOLED},
-        **{k: "run" for k in RUN},
-        **{k: "vision" for k in VISION},
-    }
+    computed = {k: "run" if d.reads in ("resume", "overhead") else d.reads for k, d in KEYS.items()}
     declared = {k.key: k.scope for k in spec.keys}
     if computed != declared:
         diff = sorted(set(computed.items()) ^ set(declared.items()))
@@ -1073,51 +1068,6 @@ def _num_checkpoints(runs: Sequence[Compared]) -> Value:
     )
 
 
-# The pooled keys that read nothing but compare.json, so they are also computed for the vision run alone.
-COMPARED: dict[str, Callable[[Sequence[Compared]], Value]] = {
-    "setup-num-checkpoints": _num_checkpoints,
-    "ratio-whole-best-codec": _best_codec_value,
-    "ratio-whole-best": partial(_whole, candidate=None),
-    "ratio-whole-zstd": partial(_whole, candidate="zstd/1"),
-}
-
-POOLED: dict[str, Callable[[list[Run]], Value]] = {
-    "setup-models": _models_text,
-    "setup-optimizers": _optimizers_text,
-    "setup-num-runs": lambda runs: Value(len(runs), "number of runs", ("report config: runs",)),
-    "setup-num-checkpoints": COMPARED["setup-num-checkpoints"],
-    "setup-dtypes": _dtypes_text,
-    "setup-raw-gb": _raw_gb,
-    "ratio-whole-best-codec": COMPARED["ratio-whole-best-codec"],
-    "ratio-whole-best": COMPARED["ratio-whole-best"],
-    "ratio-whole-zstd": COMPARED["ratio-whole-zstd"],
-    "delta-interval": _delta_interval,
-    "ratio-weight-delta": _weight_delta,
-    "exact-tensors": partial(_archive_sum, field="identical"),
-    "total-tensors": partial(_archive_sum, field="tensors"),
-}
-
-
-# Vision keys: the pooled keys of a comparison, computed over the vision run alone with the same functions, so a
-# vision key and its language-model twin cannot differ in definition.
-VISION_TWINS = {
-    "vision-num-checkpoints": "setup-num-checkpoints",
-    "vision-ratio-whole-best-codec": "ratio-whole-best-codec",
-    "vision-ratio-whole-best": "ratio-whole-best",
-    "vision-ratio-whole-zstd": "ratio-whole-zstd",
-}
-
-
-def _of_vision(twin: str) -> Callable[[VisionRun], Value]:
-    def compute(vision: VisionRun) -> Value:
-        return COMPARED[twin]([vision])
-
-    return compute
-
-
-VISION: dict[str, Callable[[VisionRun], Value]] = {key: _of_vision(twin) for key, twin in VISION_TWINS.items()}
-
-
 # Run keys: one run, the AdamW run of the primary model or its Muon run.
 
 
@@ -1200,64 +1150,6 @@ def _load(run: Run, arm: Literal["plain", "jabara"], state: PageCache) -> Value:
 
 def _quant_codec(run: Run, field: Literal["max_abs", "final_abs"], cfg: ReportConfig) -> Value:
     return _lossy(run, cfg.quant_resume_codec, field)
-
-
-RUN: dict[str, Callable[..., Value]] = {
-    "resume-steps": lambda run: Value(
-        run.resumed.config.resume_steps, "config.resume_steps", (f"{run.files['resume'].shown}: config.resume_steps",)
-    ),
-    "resume-maxdiff-hf": partial(_lossless, framework="hf", name="jabara", field="max_abs"),
-    "resume-maxdiff-lightning": partial(_lossless, framework="lightning", name="jabara", field="max_abs"),
-    "resume-maxdiff-baseline": partial(_baseline, field="max_abs"),
-    "resume-maxdiff-baseline-hf": partial(_lossless, framework="hf", name="original_b", field="max_abs"),
-    "resume-maxdiff-baseline-lightning": partial(_lossless, framework="lightning", name="original_b", field="max_abs"),
-    "resume-finaldiff-hf": partial(_lossless, framework="hf", name="jabara", field="final_abs"),
-    "resume-finaldiff-lightning": partial(_lossless, framework="lightning", name="jabara", field="final_abs"),
-    "resume-finaldiff-baseline": partial(_baseline, field="final_abs"),
-    "resume-restored-identical-hf": partial(_restored, framework="hf", field="identical"),
-    "resume-restored-identical-lightning": partial(_restored, framework="lightning", field="identical"),
-    "resume-restored-tensors-hf": partial(_restored, framework="hf", field="tensors"),
-    "resume-restored-tensors-lightning": partial(_restored, framework="lightning", field="tensors"),
-    "quant-resume-loss-diff": partial(_quant_codec, field="max_abs"),
-    "quant-resume-loss-finaldiff": partial(_quant_codec, field="final_abs"),
-    "quant-resume-maxdiff-linear": partial(_lossy, codec="quant8-linear/1", field="max_abs"),
-    "quant-resume-maxdiff-log": partial(_lossy, codec="quant8-log/1", field="max_abs"),
-    "quant-resume-finaldiff-linear": partial(_lossy, codec="quant8-linear/1", field="final_abs"),
-    "quant-resume-finaldiff-log": partial(_lossy, codec="quant8-log/1", field="final_abs"),
-    "quant-resume-err-adam-m-linear": partial(_archive_error, codec="quant8-linear/1", role="adam_m"),
-    "quant-resume-err-adam-v-linear": partial(_archive_error, codec="quant8-linear/1", role="adam_v"),
-    "quant-resume-err-momentum-linear": partial(_archive_error, codec="quant8-linear/1", role="momentum"),
-    "quant-resume-err-adam-m-log": partial(_archive_error, codec="quant8-log/1", role="adam_m"),
-    "quant-resume-err-adam-v-log": partial(_archive_error, codec="quant8-log/1", role="adam_v"),
-    "quant-resume-err-momentum-log": partial(_archive_error, codec="quant8-log/1", role="momentum"),
-    "save-checkpoint-gb": lambda run: Value(
-        Fraction(run.measured.raw_tensor_bytes, 10**9),
-        "raw_tensor_bytes / 1e9",
-        (f"{run.files['overhead'].shown}: raw_tensor_bytes",),
-    ),
-    "save-seconds-plain": partial(_save, arm="plain", durable=False),
-    "save-seconds-jabara": partial(_save, arm="jabara", durable=False),
-    "save-seconds-plain-durable": partial(_save, arm="plain", durable=True),
-    "save-seconds-jabara-durable": partial(_save, arm="jabara", durable=True),
-    "load-seconds-plain": partial(_load, arm="plain", state="warm"),
-    "load-seconds-jabara": partial(_load, arm="jabara", state="warm"),
-    "load-seconds-plain-cold": partial(_load, arm="plain", state="cold"),
-    "load-seconds-jabara-cold": partial(_load, arm="jabara", state="cold"),
-}
-
-
-# The stage whose result a run key is computed from; a run without that stage has no such key.
-def _run_stage(key: str) -> Stage:
-    if key.startswith(("save-", "load-")):
-        return "overhead"
-    if key.startswith(("resume-", "quant-resume-")):
-        return "resume"
-    raise ValueError(f"run key {key} starts with none of save-, load-, resume-, quant-resume-: name its stage")
-
-
-RUN_STAGE: dict[str, Stage] = {k: _run_stage(k) for k in RUN}
-# Run keys that also read the report config.
-NEEDS_CONFIG = {"quant-resume-loss-diff", "quant-resume-loss-finaldiff"}
 
 
 # Global keys: the measurement conditions, the config, the repository.
@@ -1404,35 +1296,126 @@ def _loc(ctx: Context, file: str) -> Value:
     return Value(lines[file], "the table's count", (where,))
 
 
-GLOBAL: dict[str, Callable[[Context], Value]] = {
-    "setup-threads": _threads,
-    "setup-repeats": _repeats,
-    "setup-cpu": _cpu,
-    "setup-spin-ms": _spin,
-    "setup-candidates-per-process": _isolation,
-    "setup-allocator": _allocator,
-    "setup-commit": _commit,
-    "overhead-cpu": _overhead_cpu,
-    "overhead-device": _overhead_device,
-    "overhead-filesystem": _overhead_filesystem,
-    "quant-resume-codec": lambda ctx: Value(
-        ctx.config.quant_resume_codec, "report config", ("report config: quant_resume_codec",)
+@dataclass(frozen=True)
+class KeyDef:
+    """How one key of the spec is computed. `reads` names what `compute` takes: `global` the `Context`; `pooled` the
+    runs the key is over; `vision` the vision run, as a list of one; `resume` and `overhead` (the spec's scope `run`)
+    one run that has that stage, and with `config` the report config as `cfg` too. `japanese` computes the key's value
+    in Japanese from the same data, for numbers-ja.tex: the paper keys whose value is an English phrase, and
+    setup-allocator."""
+
+    reads: Literal["global", "pooled", "vision", "resume", "overhead"]
+    compute: Callable[..., Value]
+    japanese: Callable[[Context], Value] | None = None
+    config: bool = False
+
+
+KEYS: dict[str, KeyDef] = {
+    "setup-threads": KeyDef("global", _threads),
+    "setup-repeats": KeyDef("global", _repeats),
+    "setup-cpu": KeyDef("global", _cpu, japanese=partial(_cpu, words=JAPANESE)),
+    "setup-spin-ms": KeyDef("global", _spin),
+    "setup-candidates-per-process": KeyDef("global", _isolation),
+    "setup-allocator": KeyDef("global", _allocator, japanese=partial(_allocator, words=JAPANESE)),
+    "setup-commit": KeyDef("global", _commit),
+    "overhead-cpu": KeyDef("global", _overhead_cpu),
+    "overhead-device": KeyDef("global", _overhead_device),
+    "overhead-filesystem": KeyDef("global", _overhead_filesystem),
+    "quant-resume-codec": KeyDef(
+        "global",
+        lambda ctx: Value(ctx.config.quant_resume_codec, "report config", ("report config: quant_resume_codec",)),
     ),
-    "loc-codec": partial(_loc, file="codec_with_params.py"),
-    "loc-schema": partial(_loc, file="custom_schema.py"),
-    "loc-assigner": partial(_loc, file="custom_assigner.py"),
+    "loc-codec": KeyDef("global", partial(_loc, file="codec_with_params.py")),
+    "loc-schema": KeyDef("global", partial(_loc, file="custom_schema.py")),
+    "loc-assigner": KeyDef("global", partial(_loc, file="custom_assigner.py")),
+    "setup-models": KeyDef("pooled", _models_text, japanese=lambda ctx: _models_text(ctx.runs, JAPANESE)),
+    "setup-optimizers": KeyDef("pooled", _optimizers_text, japanese=lambda ctx: _optimizers_text(ctx.runs, JAPANESE)),
+    "setup-num-runs": KeyDef("pooled", lambda runs: Value(len(runs), "number of runs", ("report config: runs",))),
+    "setup-num-checkpoints": KeyDef("pooled", _num_checkpoints),
+    "setup-dtypes": KeyDef("pooled", _dtypes_text, japanese=lambda ctx: _dtypes_text(ctx.runs, JAPANESE)),
+    "setup-raw-gb": KeyDef("pooled", _raw_gb),
+    "ratio-whole-best-codec": KeyDef("pooled", _best_codec_value),
+    "ratio-whole-best": KeyDef("pooled", partial(_whole, candidate=None)),
+    "ratio-whole-zstd": KeyDef("pooled", partial(_whole, candidate="zstd/1")),
+    "delta-interval": KeyDef("pooled", _delta_interval),
+    "ratio-weight-delta": KeyDef("pooled", _weight_delta),
+    "exact-tensors": KeyDef("pooled", partial(_archive_sum, field="identical")),
+    "total-tensors": KeyDef("pooled", partial(_archive_sum, field="tensors")),
+    "resume-steps": KeyDef(
+        "resume",
+        lambda run: Value(
+            run.resumed.config.resume_steps,
+            "config.resume_steps",
+            (f"{run.files['resume'].shown}: config.resume_steps",),
+        ),
+    ),
+    "resume-maxdiff-hf": KeyDef("resume", partial(_lossless, framework="hf", name="jabara", field="max_abs")),
+    "resume-maxdiff-lightning": KeyDef(
+        "resume", partial(_lossless, framework="lightning", name="jabara", field="max_abs")
+    ),
+    "resume-maxdiff-baseline": KeyDef("resume", partial(_baseline, field="max_abs")),
+    "resume-maxdiff-baseline-hf": KeyDef(
+        "resume", partial(_lossless, framework="hf", name="original_b", field="max_abs")
+    ),
+    "resume-maxdiff-baseline-lightning": KeyDef(
+        "resume", partial(_lossless, framework="lightning", name="original_b", field="max_abs")
+    ),
+    "resume-finaldiff-hf": KeyDef("resume", partial(_lossless, framework="hf", name="jabara", field="final_abs")),
+    "resume-finaldiff-lightning": KeyDef(
+        "resume", partial(_lossless, framework="lightning", name="jabara", field="final_abs")
+    ),
+    "resume-finaldiff-baseline": KeyDef("resume", partial(_baseline, field="final_abs")),
+    "resume-restored-identical-hf": KeyDef("resume", partial(_restored, framework="hf", field="identical")),
+    "resume-restored-identical-lightning": KeyDef(
+        "resume", partial(_restored, framework="lightning", field="identical")
+    ),
+    "resume-restored-tensors-hf": KeyDef("resume", partial(_restored, framework="hf", field="tensors")),
+    "resume-restored-tensors-lightning": KeyDef("resume", partial(_restored, framework="lightning", field="tensors")),
+    "quant-resume-loss-diff": KeyDef("resume", partial(_quant_codec, field="max_abs"), config=True),
+    "quant-resume-loss-finaldiff": KeyDef("resume", partial(_quant_codec, field="final_abs"), config=True),
+    "quant-resume-maxdiff-linear": KeyDef("resume", partial(_lossy, codec="quant8-linear/1", field="max_abs")),
+    "quant-resume-maxdiff-log": KeyDef("resume", partial(_lossy, codec="quant8-log/1", field="max_abs")),
+    "quant-resume-finaldiff-linear": KeyDef("resume", partial(_lossy, codec="quant8-linear/1", field="final_abs")),
+    "quant-resume-finaldiff-log": KeyDef("resume", partial(_lossy, codec="quant8-log/1", field="final_abs")),
+    "quant-resume-err-adam-m-linear": KeyDef(
+        "resume", partial(_archive_error, codec="quant8-linear/1", role="adam_m")
+    ),
+    "quant-resume-err-adam-v-linear": KeyDef(
+        "resume", partial(_archive_error, codec="quant8-linear/1", role="adam_v")
+    ),
+    "quant-resume-err-momentum-linear": KeyDef(
+        "resume", partial(_archive_error, codec="quant8-linear/1", role="momentum")
+    ),
+    "quant-resume-err-adam-m-log": KeyDef("resume", partial(_archive_error, codec="quant8-log/1", role="adam_m")),
+    "quant-resume-err-adam-v-log": KeyDef("resume", partial(_archive_error, codec="quant8-log/1", role="adam_v")),
+    "quant-resume-err-momentum-log": KeyDef("resume", partial(_archive_error, codec="quant8-log/1", role="momentum")),
+    "save-checkpoint-gb": KeyDef(
+        "overhead",
+        lambda run: Value(
+            Fraction(run.measured.raw_tensor_bytes, 10**9),
+            "raw_tensor_bytes / 1e9",
+            (f"{run.files['overhead'].shown}: raw_tensor_bytes",),
+        ),
+    ),
+    "save-seconds-plain": KeyDef("overhead", partial(_save, arm="plain", durable=False)),
+    "save-seconds-jabara": KeyDef("overhead", partial(_save, arm="jabara", durable=False)),
+    "save-seconds-plain-durable": KeyDef("overhead", partial(_save, arm="plain", durable=True)),
+    "save-seconds-jabara-durable": KeyDef("overhead", partial(_save, arm="jabara", durable=True)),
+    "load-seconds-plain": KeyDef("overhead", partial(_load, arm="plain", state="warm")),
+    "load-seconds-jabara": KeyDef("overhead", partial(_load, arm="jabara", state="warm")),
+    "load-seconds-plain-cold": KeyDef("overhead", partial(_load, arm="plain", state="cold")),
+    "load-seconds-jabara-cold": KeyDef("overhead", partial(_load, arm="jabara", state="cold")),
 }
 
-
-# The paper keys whose value is an English phrase, and setup-allocator, rendered in Japanese from the same data for
-# numbers-ja.tex.
-JAPANESE_KEYS: dict[str, Callable[[Context], Value]] = {
-    "setup-models": lambda ctx: _models_text(ctx.runs, JAPANESE),
-    "setup-optimizers": lambda ctx: _optimizers_text(ctx.runs, JAPANESE),
-    "setup-dtypes": lambda ctx: _dtypes_text(ctx.runs, JAPANESE),
-    "setup-cpu": partial(_cpu, words=JAPANESE),
-    "setup-allocator": partial(_allocator, words=JAPANESE),
+# Vision keys: the pooled keys of a comparison, computed over the vision run alone with the same functions, so a
+# vision key and its language-model twin cannot differ in definition.
+VISION_TWINS = {
+    "vision-num-checkpoints": "setup-num-checkpoints",
+    "vision-ratio-whole-best-codec": "ratio-whole-best-codec",
+    "vision-ratio-whole-best": "ratio-whole-best",
+    "vision-ratio-whole-zstd": "ratio-whole-zstd",
 }
+KEYS.update({key: replace(KEYS[twin], reads="vision") for key, twin in VISION_TWINS.items()})
 
 
 # --- the report ----------------------------------------------------------------------------------------------------
@@ -1442,7 +1425,7 @@ class Key(BaseModel, frozen=True):
     """One emitted key of numbers.json. `number` is the unrounded value as a float (`null` for text, yes/no, and a
     divergence, whose `value` says where it diverged). `machine` is `KeySpec.machine`. `two_significant_digits` is
     true when `value` has two significant digits because the key's format would print the value as zero. `value_ja`
-    is the value in Japanese, written to numbers-ja.tex, for a key of `JAPANESE_KEYS`. `diverged` is true when `value`
+    is the value in Japanese, written to numbers-ja.tex, for a key with `KeyDef.japanese`. `diverged` is true when `value`
     is a divergence marker, not a number."""
 
     key: str
@@ -1556,39 +1539,38 @@ def compute_keys(spec: ReportSpec, runs: list[Run], cfg: ReportConfig, vision: V
     for k in spec.keys:
         if k.page_cache is not None and k.page_cache not in cfg.page_cache:
             continue
+        d = KEYS[k.key]
         if k.scope == "vision":
             if vision is not None:
-                out.append(_key(k, k.key, VISION[k.key](vision), ""))
+                out.append(_key(k, k.key, d.compute([vision]), ""))
             continue
-        japanese = JAPANESE_KEYS[k.key](ctx) if k.key in JAPANESE_KEYS else None
+        japanese = d.japanese(ctx) if d.japanese else None
         if k.scope == "global":
-            out.append(_key(k, k.key, GLOBAL[k.key](ctx), "", japanese))
+            out.append(_key(k, k.key, d.compute(ctx), "", japanese))
         elif k.scope == "pooled":
-            out.append(_key(k, k.key, POOLED[k.key](runs), "", japanese))
+            out.append(_key(k, k.key, d.compute(runs), "", japanese))
             if several and k.per_model:
                 for of_model in models.values():
                     note = f" Over the runs of {of_model[0].model_name} only."
-                    out.append(_key(k, f"{k.key}-{of_model[0].model_slug}", POOLED[k.key](of_model), note))
+                    out.append(_key(k, f"{k.key}-{of_model[0].model_slug}", d.compute(of_model), note))
         else:
-            compute = RUN[k.key]
-            stage = RUN_STAGE[k.key]
-            extra = {"cfg": cfg} if k.key in NEEDS_CONFIG else {}
+            extra = {"cfg": cfg} if d.config else {}
             for optimizer in k.optimizers:
                 name = k.key if optimizer == "adamw" else f"{k.key}-muon"
                 (run,) = (r for r in primary if r.optimizer == optimizer)
                 note = "" if optimizer == "adamw" else " From the Muon run instead of the AdamW run."
                 if several:
                     note = f" From the {OPTIMIZER_NAMES[optimizer]} run of {run.model_name}, the primary model."
-                out.append(_key(k, name, compute(run, **extra), note))
+                out.append(_key(k, name, d.compute(run, **extra), note))
                 if several:
                     for of_model in models.values():
                         # A model without a run of this optimizer, or whose run lacks the key's stage, has no copy.
-                        found = [r for r in of_model if r.optimizer == optimizer and stage in r.files]
+                        found = [r for r in of_model if r.optimizer == optimizer and d.reads in r.files]
                         if not found:
                             continue
                         (run,) = found
                         model_note = f" From the {OPTIMIZER_NAMES[optimizer]} run of {run.model_name}."
-                        out.append(_key(k, f"{name}-{run.model_slug}", compute(run, **extra), model_note))
+                        out.append(_key(k, f"{name}-{run.model_slug}", d.compute(run, **extra), model_note))
     names = [k.key for k in out]
     if len(set(names)) != len(names):
         twice = sorted({n for n in names if names.count(n) > 1})
@@ -1707,7 +1689,7 @@ def numbers_tex(keys: Iterable[Key], file: str) -> str:
 
 
 def numbers_ja_tex(keys: Iterable[Key]) -> str:
-    """The keys of `JAPANESE_KEYS` with their Japanese values, for main_ja.tex to read after
+    """The keys with `KeyDef.japanese`, with their Japanese values, for main_ja.tex to read after
     numbers.tex."""
     header = "% Generated by scripts/llm/report/run_report.py; read after numbers.tex by the Japanese paper.\n"
     return header + "".join(f"\\jbrset{{{k.key}}}{{{k.value_ja}}}\n" for k in keys if k.value_ja is not None)
