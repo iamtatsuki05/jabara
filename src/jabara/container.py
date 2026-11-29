@@ -10,7 +10,7 @@ import time
 import zlib
 from collections import deque
 from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import partial
 from types import TracebackType
@@ -194,8 +194,9 @@ def _threads_inside(codec: Codec, pool: ThreadPoolExecutor | None) -> tuple[Code
 @dataclass(frozen=True)
 class _Task(Generic[K, R]):
     """One step of `_Workers.ordered`: `run` returns the results of one or more chunks of the tensor `key` names.
-    `run` None marks a point in the order (the end of a tensor) and runs nothing. An `alone` task codes a whole
-    tensor with a codec that has threads of its own, on the calling thread, while no pool thread works.
+    `run` None is a marker: it runs nothing and marks a point in the order (the end of a tensor), or, `alone`, a
+    barrier. An `alone` task codes a whole tensor with a codec that has threads of its own, on the calling thread,
+    while no pool thread works.
     """
 
     key: K
@@ -209,13 +210,14 @@ class _Workers:
     `ordered` runs the chunks of every tensor of the call on the pool, so chunks of different tensors are coded
     together, and hands back the results in task order, so nothing a caller writes or raises depends on which chunk
     finishes first. At most `window` tasks are in flight: submitted, or done and waiting for an earlier one.
+    A delta tensor's base is decoded with these same workers behind a barrier, so the base's chunks start when no
+    earlier chunk is in flight and the window holds for them too.
     """
 
     def __init__(self, threads: int) -> None:
         self.threads = threads
         self.pool = ThreadPoolExecutor(threads) if threads > 1 else None
         self.window = 2 * threads if self.pool is not None else 1
-        self._submitted: list[Future[Any]] = []
 
     def __enter__(self) -> _Workers:  # noqa: PYI034
         return self
@@ -231,12 +233,13 @@ class _Workers:
         return _threaded_copy(codec, self.threads) if self.pool is not None else None
 
     def ordered(self, tasks: Iterable[_Task[K, R]]) -> Iterator[tuple[K, list[R] | None]]:
-        """Yield `(task.key, task.run())` for each task, in task order; None for a task that runs nothing.
+        """Yield `(task.key, task.run())` for each task, in task order; None for a marker, a task that runs nothing.
 
         A task's exception is raised where its result would be yielded, after every earlier result. An `Exception`
         from `tasks` itself (the caller refusing the next tensor) is raised after every result of the tasks taken
-        before it, as when each tensor ran to the end before the next was looked at. An `alone` task waits until
-        no pool thread works, so the pool's threads and a codec's own threads never add up past the budget.
+        before it, as when each tensor ran to the end before the next was looked at. An `alone` task, and an `alone`
+        marker (a barrier, which yields nothing), wait until every earlier result is out, so no pool thread works
+        while it runs and no earlier chunk is held while it goes on.
         """
         pending: deque[tuple[K, Future[list[R]] | None]] = deque()
         source = iter(tasks)
@@ -250,12 +253,15 @@ class _Workers:
                 except Exception as e:  # noqa: BLE001 - raised below, once the results of the earlier tasks are out
                     refusal = e
                     break
-                if task.run is not None and (task.alone or self.pool is None):
+                run, pool = task.run, self.pool
+                if run is None and not task.alone:
+                    pending.append((task.key, None))
+                elif run is None or task.alone or pool is None:
                     yield from self._take(pending, 0)
-                    wait(self._submitted)  # tasks of an enclosing call on these threads (a delta reading its base)
-                    yield task.key, task.run()
-                    continue
-                pending.append((task.key, None if task.run is None else self._submit(task.run)))
+                    if run is not None:
+                        yield task.key, run()
+                else:
+                    pending.append((task.key, pool.submit(run)))
                 yield from self._take(pending, self.window - 1)
             yield from self._take(pending, 0)
             if refusal is not None:
@@ -267,17 +273,17 @@ class _Workers:
 
     @staticmethod
     def _take(pending: deque[tuple[K, Future[list[R]] | None]], keep: int) -> Iterator[tuple[K, list[R] | None]]:
-        while len(pending) > keep:
+        """Yield from the front of `pending` until at most `keep` of its tasks are on the pool. Markers take no room
+        in the window, and one at the front is yielded at once.
+        """
+        on_pool = sum(future is not None for _, future in pending)
+        while pending and (pending[0][1] is None or on_pool > keep):
             key, future = pending.popleft()
-            yield key, None if future is None else future.result()
-
-    def _submit(self, run: Callable[[], list[R]]) -> Future[list[R]]:
-        assert self.pool is not None
-        if len(self._submitted) > 4 * self.threads:
-            self._submitted = [f for f in self._submitted if not f.done()]
-        future = self.pool.submit(run)
-        self._submitted.append(future)
-        return future
+            if future is None:
+                yield key, None
+            else:
+                on_pool -= 1
+                yield key, future.result()
 
 
 def _chunk_lengths(nbytes: int, chunk_size: int, itemsize: int) -> list[int]:
@@ -623,7 +629,9 @@ def _index(
         tensors=entries,
         skeleton=skeleton,
         source=source if source is not None else {"kind": "tensors"},
-        base=BaseRef(name=os.path.basename(base.path), index_crc=base.index_crc) if uses_delta and base else None,
+        base=BaseRef(name=os.path.basename(base.path), index_crc=base.index_crc)
+        if uses_delta and base is not None
+        else None,
     )
 
 
@@ -697,11 +705,13 @@ def _write_tasks(
         ref_all: memoryview | None = None
         if codec.needs_ref:
             assert base is not None
-            lengths = base.chunk_lengths(meta.name)  # same boundaries as the base
-            ref_all = memoryview(base._read_with(meta.name, workers))  # on the same threads, within the budget
+            state = _Writing(meta, choice, codec, base.chunk_lengths(meta.name))  # the base's chunk boundaries
+            # The base is decoded on these threads once the window is empty, so its chunks fit in the window too.
+            yield _Task(state, None, alone=True)
+            ref_all = memoryview(base._read_with(meta.name, workers))
         else:
-            lengths = _chunk_lengths(len(data), chunk_size, meta.itemsize)
-        state = _Writing(meta, choice, codec, lengths)
+            state = _Writing(meta, choice, codec, _chunk_lengths(len(data), chunk_size, meta.itemsize))
+        lengths = state.lengths
         yield from _encode_tasks(state, codec, meta, data, lengths, ref_all, workers, seal=True)
         yield _Task(state, None)
 
@@ -872,14 +882,16 @@ class Archive:
             entry = self._entry(name)
             meta = self.meta(name)
             codec = self._codec(entry)
+            key: tuple[str, list[_Decoded]] = (name, [])
             ref_all: memoryview | None = None
             if codec.needs_ref:
                 if self._base is None:
                     raise MissingBaseError(f"{self.path}: tensor {name!r} is a delta and needs its base archive")
                 if not _has_reference(self._base, meta):
                     raise BaseMismatchError(f"{self.path}: base has no tensor {name!r} with the same dtype and shape")
-                ref_all = memoryview(self._base._read_with(name, workers))  # on the same threads, within the budget
-            key: tuple[str, list[_Decoded]] = (name, [])
+                # The base is decoded on these threads once the window is empty, so its chunks fit in the window too.
+                yield _Task(key, None, alone=True)
+                ref_all = memoryview(self._base._read_with(name, workers))
             chunks = ((self._read_at(c.offset, c.length), c.raw_length, c.crc32) for c in entry.chunks)
             yield from _decode_tasks(key, codec, meta, chunks, ref_all, workers, f"{self.path}: tensor {name!r}")
             yield _Task(key, None)

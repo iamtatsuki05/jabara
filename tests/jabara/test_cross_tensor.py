@@ -13,6 +13,7 @@ import threading
 import time
 import zlib
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import ClassVar
 
@@ -228,6 +229,98 @@ def test_a_write_and_a_verify_hold_a_bounded_number_of_chunks(tmp_path: Path, th
     assert peak < bound, (peak, bound)
 
 
+class Window:
+    """Pool tasks submitted and not yet taken back, and the most at once. Until `want` are, every call of `Held`
+    waits for that (at most 10 s), so a window that fills reaches `want` and one that stops short cannot.
+    """
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.full = threading.Event()
+        self.reset(0)
+
+    def reset(self, want: int) -> None:
+        self.want, self.peak = want, 0
+        self.out: set[Future[object]] = set()
+        self.full.clear()
+        if want == 0:
+            self.full.set()
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        submit, result = ThreadPoolExecutor.submit, Future.result
+
+        def counted_submit(pool: ThreadPoolExecutor, fn: Callable[..., object], /, *a: object) -> Future[object]:
+            future = submit(pool, fn, *a)
+            with self.lock:
+                self.out.add(future)
+                self.peak = max(self.peak, len(self.out))
+                if len(self.out) >= self.want:
+                    self.full.set()
+            return future
+
+        def counted_result(future: Future[object], timeout: float | None = None) -> object:
+            with self.lock:
+                self.out.discard(future)
+            return result(future, timeout)
+
+        monkeypatch.setattr(ThreadPoolExecutor, "submit", counted_submit)
+        monkeypatch.setattr(Future, "result", counted_result)
+
+
+window = Window()
+
+
+@register_codec
+class Held(Codec):
+    id = "test-held/1"
+    lossless = True
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        if not window.full.wait(10):
+            window.full.set()
+        return bytes(data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        if not window.full.wait(10):
+            window.full.set()
+        return bytes(payload)
+
+
+@pytest.mark.parametrize("threads", [2, 3])
+def test_the_window_fills_with_tensors_of_one_chunk_and_never_holds_more(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, threads: int
+) -> None:
+    # A pool with nothing queued behind its running chunks would idle between one chunk and the next.
+    window.install(monkeypatch)
+    recs = single_chunk_tensors(30)
+    path = tmp_path / "a.jbr"
+    window.reset(2 * threads)
+    write_archive(path, recs, assign=Fixed(CodecChoice(codec_id=Held.id)), chunk_size=CHUNK, threads=threads)
+    assert window.peak == 2 * threads
+    with Archive.open(path) as ar:
+        window.reset(2 * threads)
+        ar.verify(threads=threads)
+    assert window.peak == 2 * threads
+
+
+@pytest.mark.parametrize("threads", [2, 4])
+def test_delta_tensors_decode_their_base_within_the_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, threads: int
+) -> None:
+    window.install(monkeypatch)
+    recs = [make_record(f"d{i}", "float32", (20 * 250,), seed=i) for i in range(6)]
+    write_archive(tmp_path / "base.jbr", recs, chunk_size=CHUNK)
+    new = [TensorRecord(r.meta, bytes(b ^ 1 for b in bytes(r.data))) for r in recs]
+    delta = UniformAssigner(CodecChoice(codec_id="xor-delta/1"))
+    with Archive.open(tmp_path / "base.jbr") as base:
+        window.reset(0)
+        write_archive(tmp_path / "d.jbr", new, assign=delta, threads=threads, base=base)
+        with Archive.open(tmp_path / "d.jbr", base=base) as d:
+            d.verify(threads=threads)
+            assert [b"".join(p) for _, p in d._read_many(d.names(), threads=threads)] == [bytes(r.data) for r in new]
+    assert 0 < window.peak <= 2 * threads
+
+
 @register_codec
 class FailsOn(Codec):
     """Lossless identity that, for the tensors named in `plan`, sleeps and then raises in encode or decode."""
@@ -390,9 +483,11 @@ _SCENARIOS = {
         ["KeyboardInterrupt", "[]", "[]"],
     ),
     "write-interrupted-in-the-tensors-iterator": (
-        "def tensors():\n    for i, r in enumerate(recs):\n        if i == 20:\n            interrupt()\n"
-        "            time.sleep(1)\n        yield r\n"
-        "try:\n    write_archive(path, tensors(), assign=slow, threads=4)",
+        (
+            "def tensors():\n    for i, r in enumerate(recs):\n        if i == 20:\n            interrupt()\n"
+            "            time.sleep(1)\n        yield r\n"
+            "try:\n    write_archive(path, tensors(), assign=slow, threads=4)"
+        ),
         ["KeyboardInterrupt", "[]", "[]"],
     ),
     "write-a-pool-task-raises": (
@@ -400,23 +495,31 @@ _SCENARIOS = {
         ["ValueError", "[]", "[]"],
     ),
     "verify-interrupted-while-waiting": (
-        "write_archive(path, recs, assign=slow, threads=4)\nthreading.Timer(0.3, interrupt).start()\n"
-        "try:\n    Archive.open(path).verify(threads=4)",
+        (
+            "write_archive(path, recs, assign=slow, threads=4)\nthreading.Timer(0.3, interrupt).start()\n"
+            "try:\n    Archive.open(path).verify(threads=4)"
+        ),
         ["KeyboardInterrupt", "[]", "['a.jbr']"],
     ),
     "read-many-interrupted-while-waiting": (
-        "write_archive(path, recs, assign=slow, threads=4)\nthreading.Timer(0.3, interrupt).start()\n"
-        "try:\n    load_records(path, threads=4)",
+        (
+            "write_archive(path, recs, assign=slow, threads=4)\nthreading.Timer(0.3, interrupt).start()\n"
+            "try:\n    load_records(path, threads=4)"
+        ),
         ["KeyboardInterrupt", "[]", "['a.jbr']"],
     ),
     "verify-a-pool-task-raises": (
-        "write_archive(path, recs, assign=slow, threads=4)\nSlow.fail = 't7'\n"
-        "try:\n    Archive.open(path).verify(threads=4)",
+        (
+            "write_archive(path, recs, assign=slow, threads=4)\nSlow.fail = 't7'\n"
+            "try:\n    Archive.open(path).verify(threads=4)"
+        ),
         ["ChecksumError", "[]", "['a.jbr']"],
     ),
     "compare-interrupted-in-a-pass": (
-        "bench.SPIN_SECONDS = 0.001\nthreading.Timer(0.5, interrupt).start()\n"
-        "try:\n    bench.compare(recs, {'s': slow}, threads=4, repeats=50)",
+        (
+            "bench.SPIN_SECONDS = 0.001\nthreading.Timer(0.5, interrupt).start()\n"
+            "try:\n    bench.compare(recs, {'s': slow}, threads=4, repeats=50)"
+        ),
         ["KeyboardInterrupt", "[]", "[]"],
     ),
 }

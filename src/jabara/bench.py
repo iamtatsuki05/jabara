@@ -25,11 +25,11 @@ import time
 import warnings
 import zlib
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from importlib.metadata import version
-from typing import Literal, NamedTuple
+from typing import Literal, NamedTuple, TypeVar
 
 from pydantic import BaseModel, JsonValue, model_validator
 
@@ -67,6 +67,7 @@ OPTIONAL_PACKAGES = ("torch", "zipnn")
 _SPIN_BUFFER = bytes(8 << 20)
 _spin_crc32 = zlib.crc32
 _PROBE = TensorMeta(name="probe", dtype="float32", shape=(1,))
+T = TypeVar("T")
 
 
 class CodecUse(BaseModel, frozen=True, extra="forbid"):
@@ -125,8 +126,8 @@ class BenchRow(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="constan
     `Codec.encode` over every chunk of every tensor of the role, after `warmup_passes` untimed passes;
     `encode_seconds` is the smallest. The chunks run as `write_archive` runs them: on the container's thread pool,
     the chunks of different tensors of the role in flight together, or one after another with the copy that
-    `Codec.with_threads` returns. A run includes slicing the chunks and
-    the base reference and handing them to the pool or the copy, and nothing else. `decode_seconds_all` and
+    `Codec.with_threads` returns. A run includes slicing the chunks and the base reference and handing them to the
+    pool or the copy, and nothing else. `decode_seconds_all` and
     `decode_seconds` are the same for `Codec.decode` plus the length and CRC-32 check of each decoded chunk that
     `Archive.read` also does. When any decode pass fails that check, `decode_error` holds the reader's message and
     both decode fields are `None`, so a broken codec has no decode time to rank. Throughput is
@@ -250,30 +251,31 @@ def _encode(jobs: list[_Job], workers: _Workers) -> list[list[bytes]]:
     """The payloads of every chunk of every tensor of `jobs`, coded as `write_archive` codes them: the chunks of
     different tensors together on the pool, or one tensor at a time with the copy `Codec.with_threads` returns.
     """
-    payloads: list[list[bytes]] = [[] for _ in jobs]
     tasks = (
         task
         for k, j in enumerate(jobs)
         for task in _encode_tasks(k, j.codec, j.record.meta, j.data, j.lengths, j.ref, workers, seal=False)
     )
-    for k, results in workers.ordered(tasks):
-        payloads[k] += results or []
-    return payloads
+    return _per_tensor(len(jobs), workers.ordered(tasks))
 
 
 def _decode(
     jobs: list[_Job], payloads: list[list[bytes]], crcs: list[list[int]], workers: _Workers
 ) -> list[list[_Decoded]]:
     """The decoded and checked chunks of every tensor of `jobs`, decoded as `Archive.read` decodes them."""
-    decoded: list[list[_Decoded]] = [[] for _ in jobs]
     tasks = (
         task
         for k, (j, p, c) in enumerate(zip(jobs, payloads, crcs))
         for task in _decode_tasks(k, j.codec, j.record.meta, zip(p, j.lengths, c), j.ref, workers, j.record.meta.name)
     )
-    for k, results in workers.ordered(tasks):
-        decoded[k] += results or []
-    return decoded
+    return _per_tensor(len(jobs), workers.ordered(tasks))
+
+
+def _per_tensor(n: int, results: Iterator[tuple[int, list[T] | None]]) -> list[list[T]]:
+    out: list[list[T]] = [[] for _ in range(n)]
+    for k, chunks in results:
+        out[k] += chunks or []
+    return out
 
 
 def _seal(jobs: list[_Job], payloads: list[list[bytes]], workers: _Workers) -> list[list[int]]:
@@ -314,8 +316,8 @@ def _spin(seconds: float) -> None:
 
 def _load_threads(pool: ThreadPoolExecutor | None) -> None:
     """Keep every thread that can code the next pass busy for `SPIN_SECONDS`, all at once: each pool thread and the
-    calling thread, which runs a codec that has threads of its own. Without a pool
-    only the calling thread spins, so no thread is started where none can start (Pyodide).
+    calling thread, which runs a codec that has threads of its own. Without a pool only the calling thread spins, so
+    no thread is started where none can start (Pyodide).
     """
     if pool is None:
         _spin(SPIN_SECONDS)

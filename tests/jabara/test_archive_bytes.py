@@ -87,7 +87,7 @@ def base_records() -> list[TensorRecord]:
     for r in records("xor-delta/1"):
         if r.meta.name.endswith(f"/{len(counts(1)) - 1}"):
             continue
-        arr = np.frombuffer(r.data, dtype=np.uint8).copy()  # type: ignore[arg-type]
+        arr = np.frombuffer(r.data, dtype=np.uint8).copy()
         arr[::7] ^= 0x35
         base.append(TensorRecord(r.meta, arr.tobytes()))
     return base
