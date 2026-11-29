@@ -2187,6 +2187,25 @@ def test_the_spec_names_the_papers_keys_and_every_key_has_a_function(tmp_path: P
         ),
         (Diverged(3, None), "loss", "diverged at step 3"),
         (Fraction(0), "loss", "0"),
+        (59.0388, "loss", "59"),  # the real AdamW quant8-linear/1 difference
+        (70.479, "loss", "70"),
+        (0.000173, "loss", "$1.7{\\times}10^{-4}$"),
+        (1.2, "loss", "1.2"),
+        (200, "loss", "200"),
+        (1.0, "loss", "1.0"),
+        (59.5, "loss", "60"),  # half up on the decimal value
+        (12345.6, "loss", "12,000"),  # two significant digits, never 12,346
+        (Fraction(995, 100), "loss", "10"),  # 9.95 rounds up across a power of ten
+        (Fraction(1995, 20), "loss", "100"),  # 99.75 -> 100
+        (Fraction(199, 2), "loss", "100"),  # 99.5 -> 100
+        (Fraction(999, 1000), "loss", "1.0"),  # 0.999 rounds to 1.0, which is positional
+        (Fraction(995, 1000), "loss", "1.0"),
+        (Fraction(99, 100), "loss", "$9.9{\\times}10^{-1}$"),  # below 1 and stays below 1
+        (99999, "loss", "100,000"),
+        (Fraction(-1, 10**40), "loss", "$-1.0{\\times}10^{-40}$"),
+        (Fraction(1, 10) ** 300 * 3, "loss", "$3.0{\\times}10^{-300}$"),
+        (Diverged(5, Fraction(590388, 10000)), "loss", "diverged at step 5, after differing by at most 59"),
+        (Fraction(59, 1), "sci2", "$5.9{\\times}10^{1}$"),  # the tensor errors keep scientific notation
     ],
 )
 def test_format_value_rounds_once_as_the_spec_says(value: Any, fmt: Any, text: str) -> None:

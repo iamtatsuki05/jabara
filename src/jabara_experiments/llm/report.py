@@ -255,14 +255,29 @@ def _sci2(x: Fraction | float) -> str:
     return f"${mantissa}{{\\times}}10^{{{exponent}}}$"
 
 
-def _two_significant(d: Decimal) -> str:
-    """`d` rounded half up to two significant digits, in positional notation: 0.043, 0.0072, 0.010."""
+def _round_two_significant(d: Decimal) -> Decimal:
+    """`d` rounded half up to two significant digits."""
     with localcontext() as ctx:
         ctx.prec = PRECISION
         q = d.quantize(Decimal(1).scaleb(d.adjusted() - 1), rounding=ROUND_HALF_UP)
         if q.adjusted() > d.adjusted():  # 0.00995 rounds to 0.0100, which is 0.010
             q = q.quantize(Decimal(1).scaleb(q.adjusted() - 1), rounding=ROUND_HALF_UP)
-    return format(q, "f")
+    return q
+
+
+def _two_significant(d: Decimal) -> str:
+    """`d` rounded half up to two significant digits, in positional notation: 0.043, 0.0072, 0.010."""
+    return format(_round_two_significant(d), "f")
+
+
+def _loss(x: Fraction | float) -> str:
+    """A loss difference to two significant digits, positional from 1 up (59, 1.2, 12,000) and `_sci2` below 1. The
+    rounded value picks the form, so 0.999 prints as 1.0 and 9.95 as 10."""
+    d = _decimal(x)
+    if d == 0:
+        return "0"
+    q = _round_two_significant(d)
+    return format(q, ",f") if q.adjusted() >= 0 else _sci2(x)
 
 
 def _rounded(d: Decimal, fmt: Literal["decimal1", "integer"]) -> Decimal:
@@ -280,11 +295,12 @@ def two_significant_digits(x: Exact, fmt: Format) -> bool:
 
 def format_value(x: Exact, fmt: Format) -> str:
     """The one place a value is rounded: `decimal1` to one decimal place, `integer` to a whole number, both half up,
-    `sci2` to two significant digits as `$3.1{\\times}10^{-4}$` (exactly zero is `0`), `count` exactly; `integer` and
-    `count` with thousands separators (the paper's checker reads only key names, `&` and `\\\\`). A value that is not
+    `sci2` to two significant digits as `$3.1{\\times}10^{-4}$` (exactly zero is `0`), `loss` the same below 1 and in
+    positional notation from 1 up (59, 1.2, 12,000), `count` exactly; `integer`, `count`
+    and `loss` from 1 up with thousands separators (the paper's checker reads only key names, `&` and `\\\\`). A value that is not
     zero but that `decimal1` or `integer` would print as zero is printed with two significant digits instead
-    (`two_significant_digits`), such as 0.043; exactly zero prints as `0.0` and `0`. `loss` is `sci2`, or for a
-    divergence 'diverged at step N' and the largest difference before it. `text` is escaped for LaTeX. Raises
+    (`two_significant_digits`), such as 0.043; exactly zero prints as `0.0` and `0`. `loss` for a
+    divergence is 'diverged at step N' and the largest difference before it. `text` is escaped for LaTeX. Raises
     `ValueError` for NaN or infinity and `TypeError` for a value the format does not take."""
     if fmt == "text":
         if not isinstance(x, str):
@@ -301,7 +317,7 @@ def format_value(x: Exact, fmt: Format) -> str:
     if fmt == "loss" and isinstance(x, Diverged):
         if x.before is None:
             return f"diverged at step {x.step}"
-        return f"diverged at step {x.step}, after differing by at most {_sci2(x.before)}"
+        return f"diverged at step {x.step}, after differing by at most {_loss(x.before)}"
     number = _number(x)
     if fmt in ("decimal1", "integer"):
         d = _decimal(number)
@@ -309,7 +325,7 @@ def format_value(x: Exact, fmt: Format) -> str:
             return _two_significant(d)
         rounded = _rounded(d, "decimal1" if fmt == "decimal1" else "integer")
         return str(rounded) if fmt == "decimal1" else f"{int(rounded):,}"
-    return _sci2(number)  # sci2, and loss without a divergence
+    return _loss(number) if fmt == "loss" else _sci2(number)
 
 
 @dataclass(frozen=True)

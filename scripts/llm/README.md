@@ -499,8 +499,9 @@ It writes, under `out_dir`:
 
 Every value is computed exactly, from the integers of the result files and the exact fractions of their floats, and
 rounded once, by `format_value`: one decimal place half up for percentages, GB, and seconds; a whole number with
-thousands separators for MB/s; two significant digits as `$3.1{\times}10^{-4}$` for losses and errors, or `0` for
-exactly zero; counts exactly, with thousands separators, which the paper's checker accepts (it reads only the key
+thousands separators for MB/s; two significant digits as `$3.1{\times}10^{-4}$` for errors and for losses below 1, or `0` for
+exactly zero; a loss difference of 1 or more (`loss` format) in positional notation with two significant digits, half up
+on the decimal value (59.0388 prints as `59`, 1.2 as `1.2`, 12345.6 as `12,000`, 9.95 as `10`, 0.999 as `1.0`); counts exactly, with thousands separators, which the paper's checker accepts (it reads only the key
 names, the `&`, and the `\\`). A diverged lossy resume prints `diverged at step N, after differing by at most X`,
 never a bare number, and its `number` in `numbers.json` is `null` and `diverged` is `true`. NaN or infinity stops the
 report.
@@ -514,7 +515,7 @@ A value that is not zero is never printed as zero. When one decimal place or a w
 or `0`, it is printed with two significant digits, half up, instead: 0.0432 s prints as `0.043`, and 0.4 MB/s as
 `0.40`. Its entry in `numbers.json` then has `two_significant_digits: true`. Exactly zero still prints as `0.0` or
 `0`. Table cells follow the same rule: every column of Tables 2 and 3 is a plain right-aligned `r` column, so a cell
-such as `0.043` typesets as written. Losses and errors (`sci2`) never round a non-zero value to zero, so they need no
+such as `0.043` typesets as written. Losses and errors (`sci2`, `loss`) never round a non-zero value to zero, so they need no
 such rule.
 
 The report owns `out_dir`. It writes every file into a new directory beside `out_dir` and, once all are written,
