@@ -3,6 +3,8 @@ from __future__ import annotations
 import itertools
 import json
 import platform
+import subprocess
+import sys
 import threading
 import time
 import tracemalloc
@@ -346,6 +348,133 @@ def test_threads_that_code_a_timed_pass_spin_right_before_it_and_outside_its_clo
         assert {who for _, who in inside} <= set(spinners)  # every thread that codes the pass has just spun
     assert set(spun) == {0.25} and report.environment.spin_seconds == 0.25
     assert all(t == 1.0 for r in report.rows for t in r.encode_seconds_all + (r.decode_seconds_all or []))
+
+
+# Each fault scenario redefines `on_submit` (what the pool runs for its n-th submission, or raise) or `on_spin`
+# (called before the n-th spin, with whether the calling thread spins).
+_FAULT_SETUP = """
+import signal, threading, time
+from concurrent.futures import ThreadPoolExecutor
+from jabara import bench
+from jabara.assign import CodecChoice, UniformAssigner
+from tests.jabara.conftest import make_record
+import tests.jabara.threadcodecs
+real_submit, real_spin, submits, spins = ThreadPoolExecutor.submit, bench._spin, [], []
+def interrupt():
+    signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
+def on_submit(n, fn):
+    return fn
+def on_spin(n, caller):
+    pass
+def submit(self, fn, *a):
+    submits.append(fn)
+    return real_submit(self, on_submit(len(submits), fn), *a)
+def spin(s):
+    spins.append(s)
+    on_spin(len(spins), threading.current_thread() is threading.main_thread())
+    real_spin(s)
+"""
+_FAULT_RUN = """
+ThreadPoolExecutor.submit, bench._spin = submit, spin
+try:
+    bench.compare([make_record("w", "float32", (1 << 16,))], {"a": UniformAssigner(CodecChoice(codec_id=CODEC))},
+                  threads=THREADS, repeats=2)
+except BaseException as e:
+    print(type(e).__name__)
+    print(sorted(t.name for t in threading.enumerate() if t.name.startswith("ThreadPoolExecutor")))
+"""
+_FAULTS = {
+    # The second submission on the new pool, while the first task already waits on the barrier.
+    "a-thread-is-refused": (
+        "zstd/1",
+        4,
+        """
+def on_submit(n, fn):
+    if n == 2:
+        raise RuntimeError("can't start new thread")
+    return fn
+""",
+        "RuntimeError",
+    ),
+    "interrupt-while-submitting": (
+        "zstd/1",
+        4,
+        """
+def on_submit(n, fn):
+    if n == 2:
+        interrupt()
+    return fn
+""",
+        "KeyboardInterrupt",
+    ),
+    # The first spin task is held back, so the caller waits on the barrier when the interrupt arrives.
+    "interrupt-while-waiting": (
+        "zstd/1",
+        4,
+        """
+def on_submit(n, fn):
+    if n > 1:
+        return fn
+    threading.Timer(0.2, interrupt).start()
+    return lambda *a: (time.sleep(1.0), fn(*a))[1]
+""",
+        "KeyboardInterrupt",
+    ),
+    "a-pool-thread-raises-in-its-spin": (
+        "zstd/1",
+        4,
+        """
+def on_spin(n, caller):
+    if not caller:
+        raise ValueError("spin failed")
+""",
+        "ValueError",
+    ),
+    # Past the start-up spin (5 spins), the caller is interrupted while the pool's threads spin, and the pool shuts
+    # down.
+    "interrupt-in-the-callers-spin": (
+        "zstd/1",
+        4,
+        """
+def on_spin(n, caller):
+    if caller and n > 5:
+        interrupt()
+""",
+        "KeyboardInterrupt",
+    ),
+    "interrupt-in-the-spin-with-one-thread": (
+        "zstd/1",
+        1,
+        """
+def on_spin(n, caller):
+    if n == 2:
+        interrupt()
+""",
+        "KeyboardInterrupt",
+    ),
+    "interrupt-before-a-codec-with-threads-of-its-own": (
+        "test-threads-inside/1",
+        4,
+        """
+def on_spin(n, caller):
+    if caller and n > 5:
+        interrupt()
+""",
+        "KeyboardInterrupt",
+    ),
+}
+
+
+@pytest.mark.parametrize("fault", list(_FAULTS))
+def test_an_exception_around_the_spin_ends_compare_with_that_exception_and_the_pool_shut_down(fault: str) -> None:
+    # In a process of its own, so that a compare that hangs fails the test at the timeout instead of hanging it.
+    codec_id, threads, hook, expected = _FAULTS[fault]
+    script = _FAULT_SETUP + hook + _FAULT_RUN.replace("CODEC", repr(codec_id)).replace("THREADS", str(threads))
+    root = Path(__file__).resolve().parents[2]
+    done = subprocess.run(
+        [sys.executable, "-c", script], cwd=root, capture_output=True, text=True, timeout=60, check=False
+    )
+    assert done.stdout.splitlines() == [expected, "[]"], done.stderr
 
 
 def test_rows_count_the_tensors_that_fell_back() -> None:

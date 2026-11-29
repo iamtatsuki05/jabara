@@ -26,7 +26,7 @@ import warnings
 import zlib
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import nullcontext, suppress
 from importlib.metadata import version
 from typing import Literal, NamedTuple
@@ -309,11 +309,14 @@ def _load_threads(pool: ThreadPoolExecutor | None) -> None:
         start.wait()
         _spin(SPIN_SECONDS)
 
-    spinning = [pool.submit(spin, i) for i in range(pool._max_workers)]
+    spinning: list[Future[None]] = []
     try:
+        # Submitting is inside the `try`: a submission can raise (a refused thread, an interrupt) after earlier
+        # tasks already wait on the barrier, and the pool's shutdown would then wait for them forever.
+        spinning.extend(pool.submit(spin, i) for i in range(pool._max_workers))
         start.wait()
     except BaseException:
-        start.abort()  # after a KeyboardInterrupt, frees the pool threads still waiting
+        start.abort()  # frees every task that waits on the barrier now, and fails every one that reaches it later
         raise
     _spin(SPIN_SECONDS)
     for f in spinning:
