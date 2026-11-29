@@ -32,7 +32,8 @@ export interface Manifest {
   presets: Preset[]
 }
 
-type Selection = { kind: 'preset'; preset: Preset } | { kind: 'file'; picked: Picked | null; file: File | null }
+type OwnFile = { kind: 'file'; picked: Picked | null; file: File | null }
+type Selection = { kind: 'preset'; preset: Preset } | OwnFile
 
 const mib = (bytes: number) => `${(bytes / MIB).toFixed(1)} MiB`
 /** A clock tick in seconds, as milliseconds or microseconds. */
@@ -100,7 +101,9 @@ export async function init(): Promise<void> {
   const here = new URL('./', location.href).href
   let state: State = initial
   let manifest: Manifest = { run: { model: '', optimizer: '', data: '', seed: 0, script: '', torch: '' }, presets: [] }
-  let selection: Selection = { kind: 'file', picked: null, file: null }
+  /** The visitor's own file, kept while a preset is selected so that going back to "Your own file" finds it again. */
+  let own: OwnFile = { kind: 'file', picked: null, file: null }
+  let selection: Selection = own
   /** A problem with the visitor's choice, found before anything ran. Cleared by the next change or press. */
   let notice: DemoError | null = null
   /** A short status that replaces the usual one until the state changes, such as a press while a run is under way. */
@@ -156,7 +159,8 @@ export async function init(): Promise<void> {
 
   /** Put keyboard focus where the next step is when a run ends, so that it never falls to the page body. */
   function moveFocus(before: State, after: State): void {
-    if (after.kind === 'broken' && before.kind !== 'broken') $('run').focus()
+    // Not from ready: a worker that dies while the visitor reads a result must not pull focus away.
+    if (after.kind === 'broken' && busy(before)) $('run').focus()
     else if (before.kind === 'running' && after.kind === 'ready' && after.last.kind === 'outcome') $('h-results').focus()
   }
 
@@ -237,12 +241,7 @@ export async function init(): Promise<void> {
       input.onchange = () => {
         $('file-error').textContent = ''
         notice = null
-        selection =
-          id === 'file'
-            ? selection.kind === 'file'
-              ? selection
-              : { kind: 'file', picked: null, file: null }
-            : { kind: 'preset', preset: manifest.presets.find((p) => p.id === id)! }
+        selection = id === 'file' ? own : { kind: 'preset', preset: manifest.presets.find((p) => p.id === id)! }
         renderCandidates()
         render()
       }
@@ -564,12 +563,13 @@ export async function init(): Promise<void> {
     $<HTMLDetailsElement>('advanced').open = true
     const result = await inspect(file)
     if (isError(result)) {
-      selection = { kind: 'file', picked: null, file: null }
+      own = { kind: 'file', picked: null, file: null }
       const m = messageFor(result)
       $('file-error').textContent = `${m.title} ${m.hint}${result.detail ? ` (${result.detail})` : ''}`
     } else {
-      selection = { kind: 'file', picked: result, file }
+      own = { kind: 'file', picked: result, file }
     }
+    selection = own
     renderInputs()
     renderCandidates()
     render()
@@ -590,6 +590,8 @@ export async function init(): Promise<void> {
 
   $('run').onclick = press
   const fileInput = $<HTMLInputElement>('file')
+  // A file input fires no `change` for the file it already holds; emptied as its dialog opens, it takes a file fixed on disk again.
+  fileInput.onclick = () => (fileInput.value = '')
   fileInput.onchange = () => {
     if (fileInput.files?.[0]) void pick(fileInput.files[0])
   }

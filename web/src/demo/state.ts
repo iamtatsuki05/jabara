@@ -70,7 +70,8 @@ export function step(state: State, event: Event): { state: State; effect: Effect
         ? { state: { kind: 'ready', last: { kind: 'outcome', outcome: event.outcome } }, effect: null }
         : stay
     case 'error':
-      if (state.kind !== 'loading' && state.kind !== 'running') return stay
+      if (state.kind === 'idle' || state.kind === 'broken') return stay
+      // A fatal error ends the runtime, after a run as well, so a worker that dies while a result is shown is reported then.
       if (isFatal(event.error)) return { state: { kind: 'broken', error: event.error, at: stepOf(state) }, effect: null }
       return state.kind === 'running'
         ? { state: { kind: 'ready', last: { kind: 'error', error: event.error, at: stepOf(state) } }, effect: null }

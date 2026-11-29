@@ -227,6 +227,26 @@ test('a worker that cannot start is named, with what to do', async ({ page }) =>
   await expect(page.getByRole('button', { name: 'Try again' })).toBeFocused()
 })
 
+test('a checkpoint that does not download is named, with what to do', async ({ page }) => {
+  await page.route('**/presets/*.jbr', (route) => route.abort())
+  await page.goto('demo/')
+  await page.getByRole('button', { name: 'Run the demo' }).click()
+  await expect(page.locator('#problem-title')).toHaveText('The checkpoint could not be downloaded.', { timeout: 150_000 })
+  await expect(page.locator('#steps li[data-step="read"]')).toHaveAttribute('data-status', 'failed')
+})
+
+test('a worker that dies after a result is reported at once, and the next press starts a new one', async ({ page }) => {
+  await page.goto('demo/')
+  await runDemo(page)
+  // An exception the worker does not catch reaches the page as an `error` event, as the death of a worker does.
+  await page.workers()[0].evaluate(() => setTimeout(() => {
+    throw new Error('the worker died')
+  }))
+  await expect(page.locator('#problem-title')).toHaveText('The background worker that runs the library stopped.', { timeout: 5_000 })
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect(page.locator('#status')).toHaveText(DONE, { timeout: 150_000 })
+})
+
 test('an offline device is told so before anything is downloaded', async ({ page, context }) => {
   await page.goto('demo/')
   await expect(page.getByRole('button', { name: 'Run the demo' })).toBeEnabled()
@@ -275,7 +295,8 @@ test('a preset runs right after a file that could not be read', async ({ page })
   writeFileSync(again, safetensors(['w']))
   await page.getByLabel(/Your own file/).check()
   await page.locator('#file').setInputFiles(again)
-  await expect(page.locator('#file-hint')).toContainText('1 tensors')
+  // By name: the first file stays chosen, and its hint also says 1 tensors.
+  await expect(page.locator('#file-hint')).toContainText('again.safetensors, ')
   appendFileSync(again, Buffer.alloc(16))
   await page.getByRole('button', { name: 'Run again' }).click()
   await expect(page.locator('#problem-title')).toContainText('could not read this file')
@@ -283,6 +304,32 @@ test('a preset runs right after a file that could not be read', async ({ page })
   await expect(page.locator('#roles')).toBeEmpty()
   await expect(page.locator('#results')).not.toHaveAttribute('data-report')
   await expect(page.locator('#verdict-title')).toHaveText('No result')
+})
+
+test('a chosen file stays chosen across a preset, and choosing the same file again takes it', async ({ page }) => {
+  await chooseOwnFile(page)
+  const path = join(mkdtempSync(join(tmpdir(), 'jabara-e2e-')), 'mine.safetensors')
+  writeFileSync(path, safetensors(['w']))
+  await page.locator('#file').setInputFiles(path)
+  await expect(page.locator('#file-hint')).toContainText('mine.safetensors, ')
+  await page.getByRole('radio', { name: /Tiny GPT, step 100/ }).check()
+  await page.getByLabel(/Your own file/).check()
+  await expect(page.locator('#file-hint')).toContainText('mine.safetensors, ')
+  await expect(page.locator('#consent')).toContainText('Your file,')
+  // The visitor fixes a refused file on disk and chooses it again, from the same path, in the file dialog.
+  const choose = async () => {
+    const chooser = page.waitForEvent('filechooser')
+    await page.getByText('choose one').click()
+    await (await chooser).setFiles(path)
+  }
+  writeFileSync(path, 'this is just some text')
+  await choose()
+  await expect(page.locator('#file-error')).toContainText('not a safetensors file')
+  writeFileSync(path, safetensors(['w', 'state.0.exp_avg']))
+  await choose()
+  await expect(page.locator('#file-hint')).toContainText('2 tensors')
+  // The input still shows the file the page took.
+  expect(await page.locator('#file').evaluate((i: HTMLInputElement) => i.files?.[0]?.name)).toBe('mine.safetensors')
 })
 
 test('a dropped safetensors file runs with roles taken from its names', async ({ page }) => {
