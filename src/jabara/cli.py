@@ -1,18 +1,19 @@
-"""Command-line interface built with argparse. See DESIGN.md, "CLI"."""
+"""Command-line interface built with typed-argument-parser. See DESIGN.md, "CLI"."""
 
 from __future__ import annotations
 
-import argparse
 import functools
 import inspect
 import os
 import sys
 import warnings
+from argparse import SUPPRESS, Action, ArgumentParser, ArgumentTypeError
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from pydantic import BaseModel, TypeAdapter
+from tap import Positional, Tap
 
 from jabara.assign import Assigner
 from jabara.bench import BenchReport, BenchRow, candidates_for, compare
@@ -28,6 +29,9 @@ from jabara.files import (
     export_weights,
     load_records,
 )
+
+if TYPE_CHECKING:
+    from typing_extensions import Self
 
 
 class Listing(BaseModel, frozen=True, extra="forbid"):
@@ -96,91 +100,216 @@ def _compress_targets(path: Path) -> list[Path]:
     return [path]
 
 
-@_guard
-def compress(path: str, keep: bool = False, threads: int | None = None, base: str | None = None) -> None:
+class PathArg(str):
+    """A path on the command line. An empty one is refused, and so is one that starts with "-"; argparse decides by
+    Python version whether a token like -1e3 is a value or a flag, so refusing a leading "-" in every value makes
+    such a token a usage error on every version."""
+
+    def __new__(cls, text: str) -> Self:
+        if not text:
+            raise ArgumentTypeError("an empty path is not accepted")
+        if text.startswith("-"):
+            raise ArgumentTypeError(f"{text!r} starts with '-'; write the path as ./{text}")
+        return super().__new__(cls, text)
+
+
+class PositiveInt(int):
+    """A positive integer, written in ASCII digits on the command line. It also takes an `int`, which is how a default
+    of this type is built and how `copy.deepcopy` (which Tap applies to each default) rebuilds it."""
+
+    def __new__(cls, value: str | int) -> Self:
+        text = str(value)
+        if not (text.isascii() and text.isdigit()) or int(text) < 1:
+            raise ArgumentTypeError(f"must be a positive integer, got {text!r}")
+        return super().__new__(cls, text)
+
+
+class CodecList(list[str]):
+    """Codec ids, comma-separated."""
+
+    def __init__(self, text: str) -> None:
+        if text.startswith("-"):
+            raise ArgumentTypeError(f"{text!r} starts with '-'")
+        super().__init__(text.split(","))
+
+
+class _HelpSpelling(Action):
+    """`main` answers -h and --help before parsing, so argparse reaches this only for another spelling (-hx, -hh,
+    --help=x), which argparse would otherwise treat differently across Python versions."""
+
+    def __init__(self, option_strings: list[str], dest: str, **kwargs: Any) -> None:
+        super().__init__(option_strings, dest=SUPPRESS, default=SUPPRESS, nargs=0, **kwargs)
+
+    def __call__(self, parser: ArgumentParser, *_: object) -> NoReturn:
+        parser.error("write -h or --help on its own")
+
+
+class _Parser(Tap):
+    """The parser settings every command shares. The help text of each argument is written in `arguments`, not as a
+    comment on the attribute: Tap reads those comments from the class's source, and without the source (a .pyc-only
+    install) it would drop them without a word.
+
+    No Tap feature that reads on its own is reachable: there are no `config_files`, `fromfile_prefix_chars` stays
+    unset, and `main` always hands `parse_args` a list, so `sys.argv` is never read.
+    """
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(allow_abbrev=False, add_help=False, **kwargs)
+
+    def configure(self) -> None:
+        ArgumentParser.add_argument(self, "-h", "--help", action=_HelpSpelling, help="show this help and exit")
+        self.arguments()
+
+    def arguments(self) -> None:
+        """Describe the arguments declared as attributes: their help text and metavar."""
+
+    def switch(self, name: str, text: str) -> None:
+        """`--name`, `--name=true` and `--name=false` for the bool attribute `name`."""
+        self.add_argument(f"--{name}", help=f"{text} (also --{name}=true or --{name}=false)")
+        # argparse matches a whole token against the option strings before it splits at "=", so these two spellings
+        # are the only values the switch takes; any other --name=VALUE is "ignored explicit argument", exit 2.
+        ArgumentParser.add_argument(self, f"--{name}=true", dest=name, action="store_true", help=SUPPRESS)
+        ArgumentParser.add_argument(
+            self, f"--{name}=false", dest=name, action="store_false", default=False, help=SUPPRESS
+        )
+
+
+class _Command(_Parser):
+    def run(self) -> None:
+        raise NotImplementedError
+
+
+class Compress(_Command):
     """Compress a checkpoint file, or the files it recognises in a checkpoint directory.
 
     With --base ARCHIVE (an archive of an earlier checkpoint), float tensors are stored as differences from it.
     """
-    _no_base_for_dir(path, base)
-    p = Path(path)
-    targets = _compress_targets(p)
-    if p.is_dir() and not targets:
-        raise ValueError(f"{p}: no *.safetensors files or optimizer.pt to compress")
-    _refuse_pairs([(t, t.with_name(t.name + SUFFIX)) for t in targets])
-    infos = (
-        compress_dir(p, keep=keep, threads=threads)
-        if p.is_dir()
-        else [compress_file(p, keep=keep, threads=threads, base=base)]
-    )
-    for info in infos:
-        _report(info)
+
+    path: Positional[PathArg]
+    keep: bool = False
+    threads: PositiveInt | None = None
+    base: PathArg | None = None
+
+    def arguments(self) -> None:
+        self.add_argument("path", metavar="PATH", help="a file or a checkpoint directory")
+        self.switch("keep", "keep the input files")
+        self.add_argument("--threads", metavar="N", help="worker threads (default: up to 8)")
+        self.add_argument(
+            "--base", metavar="ARCHIVE", help="the archive of an earlier checkpoint (a single file only)"
+        )
+
+    @_guard
+    def run(self) -> None:
+        _no_base_for_dir(self.path, self.base)
+        p = Path(self.path)
+        targets = _compress_targets(p)
+        if p.is_dir() and not targets:
+            raise ValueError(f"{p}: no *.safetensors files or optimizer.pt to compress")
+        _refuse_pairs([(t, t.with_name(t.name + SUFFIX)) for t in targets])
+        infos = (
+            compress_dir(p, keep=self.keep, threads=self.threads)
+            if p.is_dir()
+            else [compress_file(p, keep=self.keep, threads=self.threads, base=self.base)]
+        )
+        for info in infos:
+            _report(info)
 
 
-@_guard
-def decompress(path: str, keep: bool = False, threads: int | None = None, base: str | None = None) -> None:
+class Decompress(Compress):
     """Restore the original file from an archive, or every archive in a directory.
 
     An archive written with --base needs the same --base ARCHIVE here.
     """
-    _no_base_for_dir(path, base)
-    p = Path(path)
-    if p.is_dir():
-        archives = _archives(p)
-        _refuse_pairs([(a.with_suffix(""), a) for a in archives])
-        outs = decompress_dir(p, keep=keep, threads=threads)
-    else:
-        outs = [decompress_file(p, keep=keep, threads=threads, base=base)]
-    for out in outs:
-        print(out)
+
+    @_guard
+    def run(self) -> None:
+        _no_base_for_dir(self.path, self.base)
+        p = Path(self.path)
+        if p.is_dir():
+            archives = _archives(p)
+            _refuse_pairs([(a.with_suffix(""), a) for a in archives])
+            outs = decompress_dir(p, keep=self.keep, threads=self.threads)
+        else:
+            outs = [decompress_file(p, keep=self.keep, threads=self.threads, base=self.base)]
+        for out in outs:
+            print(out)
 
 
-@_guard
-def ls(path: str, json: bool = False) -> None:
+class Ls(_Command):
     """List the tensors of an archive, or of every archive in a directory. A directory without one is an error."""
-    listings = []
-    for p in _archives(path):
-        with Archive.open(p) as archive:
-            listings.append(Listing(path=str(p), tensors=archive.stats()))
-    if json:
-        print(TypeAdapter(list[Listing]).dump_json(listings, indent=2).decode())
-        return
-    for item in listings:
-        raw = sum(t.raw_bytes for t in item.tensors)
-        stored = sum(t.stored_bytes for t in item.tensors)
-        print(f"{item.path}: {len(item.tensors)} tensors, {_sizes(raw, stored)}")
-        for t in item.tensors:
-            print(
-                f"  {t.meta.name} {t.meta.dtype} {list(t.meta.shape)} {t.meta.role} {t.codec} "
-                f"{_sizes(t.raw_bytes, t.stored_bytes)}"
-            )
+
+    path: Positional[PathArg]
+    json: bool = False
+
+    def arguments(self) -> None:
+        self.add_argument("path", metavar="PATH", help="an archive or a directory")
+        self.switch("json", "print JSON")
+
+    @_guard
+    def run(self) -> None:
+        listings = []
+        for p in _archives(self.path):
+            with Archive.open(p) as archive:
+                listings.append(Listing(path=str(p), tensors=archive.stats()))
+        if self.json:
+            print(TypeAdapter(list[Listing]).dump_json(listings, indent=2).decode())
+            return
+        for item in listings:
+            raw = sum(t.raw_bytes for t in item.tensors)
+            stored = sum(t.stored_bytes for t in item.tensors)
+            print(f"{item.path}: {len(item.tensors)} tensors, {_sizes(raw, stored)}")
+            for t in item.tensors:
+                print(
+                    f"  {t.meta.name} {t.meta.dtype} {list(t.meta.shape)} {t.meta.role} {t.codec} "
+                    f"{_sizes(t.raw_bytes, t.stored_bytes)}"
+                )
 
 
-@_guard
-def verify(path: str, threads: int | None = None, base: str | None = None) -> None:
+class Verify(_Command):
     """Decode every chunk of an archive, or of every archive in a directory, and check its checksum.
 
     A directory without an archive is an error. A delta archive needs --base ARCHIVE, for a single file only.
     """
-    _no_base_for_dir(path, base)
-    for p in _archives(path):
-        if base is None:
-            with Archive.open(p) as archive:
-                archive.verify(threads=threads)
-        else:
-            with Archive.open(base) as base_archive, Archive.open(p, base=base_archive) as archive:
-                archive.verify(threads=threads)
-        print(f"ok {p}")
+
+    path: Positional[PathArg]
+    threads: PositiveInt | None = None
+    base: PathArg | None = None
+
+    def arguments(self) -> None:
+        self.add_argument("path", metavar="PATH", help="an archive or a directory")
+        self.add_argument("--threads", metavar="N", help="worker threads (default: up to 8)")
+        self.add_argument("--base", metavar="ARCHIVE", help="the base archive of a delta archive (a single file only)")
+
+    @_guard
+    def run(self) -> None:
+        _no_base_for_dir(self.path, self.base)
+        for p in _archives(self.path):
+            if self.base is None:
+                with Archive.open(p) as archive:
+                    archive.verify(threads=self.threads)
+            else:
+                with Archive.open(self.base) as base_archive, Archive.open(p, base=base_archive) as archive:
+                    archive.verify(threads=self.threads)
+            print(f"ok {p}")
 
 
-@_guard
-def export_weights_command(archive: str, out: str) -> None:
+class ExportWeights(_Command):
     """Write the weight tensors of ARCHIVE as a safetensors file."""
-    if Path(out).exists():
-        if Path(archive).exists() and os.path.samefile(archive, out):
-            raise ValueError(f"{out}: is the archive itself")
-        raise FileExistsError(f"{out}: already exists")
-    export_weights(archive, out)
+
+    archive: Positional[PathArg]
+    out: Positional[PathArg]
+
+    def arguments(self) -> None:
+        self.add_argument("archive", metavar="ARCHIVE", help="")
+        self.add_argument("out", metavar="OUT", help="the safetensors file to write; must not exist")
+
+    @_guard
+    def run(self) -> None:
+        if Path(self.out).exists():
+            if Path(self.archive).exists() and os.path.samefile(self.archive, self.out):
+                raise ValueError(f"{self.out}: is the archive itself")
+            raise FileExistsError(f"{self.out}: already exists")
+        export_weights(self.archive, self.out)
 
 
 def _candidates(names: list[str] | None, *, with_base: bool) -> dict[str, Assigner]:
@@ -196,31 +325,41 @@ def _candidates(names: list[str] | None, *, with_base: bool) -> dict[str, Assign
     return found
 
 
-@_guard
-def bench(
-    path: str,
-    json: bool = False,
-    base: str | None = None,
-    repeats: int = 3,
-    threads: int | None = None,
-    candidates: list[str] | None = None,
-) -> None:
+class Bench(_Command):
     """Compare codecs in memory on the tensors of PATH: an archive, a safetensors or torch file, or a directory.
 
     Default candidates are the lossless codecs that need no base; with --base (a path of the same kinds) the
     delta codecs join them. --candidates a,b,c names codecs instead, lossy ones included.
     """
-    report = compare(
-        load_records(path, threads=threads),
-        _candidates(candidates, with_base=base is not None),
-        base=load_records(base, threads=threads) if base is not None else None,
-        threads=threads,
-        repeats=repeats,
-    )
-    if json:
-        print(report.model_dump_json())
-        return
-    _print_bench(report)
+
+    path: Positional[PathArg]
+    json: bool = False
+    base: PathArg | None = None
+    repeats: PositiveInt = PositiveInt(3)
+    threads: PositiveInt | None = None
+    candidates: CodecList | None = None
+
+    def arguments(self) -> None:
+        self.add_argument("path", metavar="PATH", help="an archive, a safetensors or torch file, or a directory")
+        self.switch("json", "print the report as JSON")
+        self.add_argument("--base", metavar="BASE", help="the base tensors, a path of the same kinds")
+        self.add_argument("--repeats", metavar="N", help="timed runs per codec (default: 3)")
+        self.add_argument("--threads", metavar="N", help="worker threads (default: up to 8)")
+        self.add_argument("--candidates", metavar="a,b,c", help="codec ids, comma-separated")
+
+    @_guard
+    def run(self) -> None:
+        report = compare(
+            load_records(self.path, threads=self.threads),
+            _candidates(self.candidates, with_base=self.base is not None),
+            base=load_records(self.base, threads=self.threads) if self.base is not None else None,
+            threads=self.threads,
+            repeats=self.repeats,
+        )
+        if self.json:
+            print(report.model_dump_json())
+            return
+        _print_bench(report)
 
 
 def _rate(nbytes: int, seconds: float) -> str:
@@ -252,111 +391,39 @@ def _print_bench(report: BenchReport) -> None:
         print(_row_line(r))
 
 
-@_guard
-def codecs() -> None:
+class Codecs(_Command):
     """List the registered codec ids."""
-    print("\n".join(codec_ids()))
+
+    @_guard
+    def run(self) -> None:
+        print("\n".join(codec_ids()))
 
 
-def _positive_int(text: str) -> int:
-    if not (text.isascii() and text.isdigit()) or int(text) < 1:
-        raise argparse.ArgumentTypeError(f"must be a positive integer, got {text!r}")
-    return int(text)
+COMMANDS: dict[str, type[_Command]] = {
+    "compress": Compress,
+    "decompress": Decompress,
+    "ls": Ls,
+    "verify": Verify,
+    "export-weights": ExportWeights,
+    "bench": Bench,
+    "codecs": Codecs,
+}
 
 
-# argparse decides by Python version whether a token like -1e3 is a value or a flag; refusing a leading "-" in every
-# value makes such a token a usage error on every version.
-def _path(text: str) -> str:
-    if not text:
-        raise argparse.ArgumentTypeError("an empty path is not accepted")
-    if text.startswith("-"):
-        raise argparse.ArgumentTypeError(f"{text!r} starts with '-'; write the path as ./{text}")
-    return text
+class Overview(_Parser):
+    """Compress and restore training checkpoints."""
+
+    # Only its help and its refusal of a first argument that is no command are used: Tap's subparsers fill one
+    # namespace with the arguments of every command, so `main` parses with the command's own class instead.
+
+    def arguments(self) -> None:
+        self.add_subparsers(dest="command", required=True, metavar="COMMAND")
+        for name, command in COMMANDS.items():
+            self.add_subparser(name, command, help=(inspect.getdoc(command) or "").split("\n")[0])
 
 
-def _codec_list(text: str) -> list[str]:
-    if text.startswith("-"):
-        raise argparse.ArgumentTypeError(f"{text!r} starts with '-'")
-    return text.split(",")
-
-
-class _HelpSpelling(argparse.Action):
-    """`main` answers -h and --help before parsing, so argparse reaches this only for another spelling (-hx, -hh,
-    --help=x), which argparse would otherwise treat differently across Python versions."""
-
-    def __init__(self, option_strings: list[str], dest: str, **kwargs: Any) -> None:
-        super().__init__(option_strings, dest=argparse.SUPPRESS, default=argparse.SUPPRESS, nargs=0, **kwargs)
-
-    def __call__(self, parser: argparse.ArgumentParser, *_: object) -> None:
-        parser.error("write -h or --help on its own")
-
-
-def _help(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
-    parser.add_argument("-h", "--help", action=_HelpSpelling, help="show this help and exit")
-    return parser
-
-
-def _add_switch(parser: argparse.ArgumentParser, name: str, help: str) -> None:
-    parser.add_argument(f"--{name}", action="store_true", help=f"{help} (also --{name}=true or --{name}=false)")
-    # argparse matches a whole token against the option strings before it splits at "=", so these two spellings are
-    # the only values the switch takes; any other --name=VALUE is "ignored explicit argument", exit 2.
-    parser.add_argument(f"--{name}=true", dest=name, action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument(f"--{name}=false", dest=name, action="store_false", default=False, help=argparse.SUPPRESS)
-
-
-def _parsers() -> tuple[argparse.ArgumentParser, dict[str, argparse.ArgumentParser]]:
-    top = _help(
-        argparse.ArgumentParser(
-            prog="jabara", description="Compress and restore training checkpoints.", allow_abbrev=False, add_help=False
-        )
-    )
-    sub = top.add_subparsers(dest="command", required=True, metavar="COMMAND")
-    commands: dict[str, argparse.ArgumentParser] = {}
-
-    def command(name: str, fn: Callable[..., None]) -> argparse.ArgumentParser:
-        doc = inspect.getdoc(fn) or ""
-        p = _help(sub.add_parser(name, help=doc.splitlines()[0], description=doc, allow_abbrev=False, add_help=False))
-        p.set_defaults(run=fn)
-        commands[name] = p
-        return p
-
-    def threads(p: argparse.ArgumentParser) -> None:
-        p.add_argument("--threads", type=_positive_int, metavar="N", help="worker threads (default: up to 8)")
-
-    for name, fn in (("compress", compress), ("decompress", decompress)):
-        p = command(name, fn)
-        p.add_argument("path", type=_path, metavar="PATH", help="a file or a checkpoint directory")
-        _add_switch(p, "keep", "keep the input files")
-        threads(p)
-        p.add_argument(
-            "--base", type=_path, metavar="ARCHIVE", help="the archive of an earlier checkpoint (a single file only)"
-        )
-
-    p = command("ls", ls)
-    p.add_argument("path", type=_path, metavar="PATH", help="an archive or a directory")
-    _add_switch(p, "json", "print JSON")
-
-    p = command("verify", verify)
-    p.add_argument("path", type=_path, metavar="PATH", help="an archive or a directory")
-    threads(p)
-    p.add_argument(
-        "--base", type=_path, metavar="ARCHIVE", help="the base archive of a delta archive (a single file only)"
-    )
-
-    p = command("export-weights", export_weights_command)
-    p.add_argument("archive", type=_path, metavar="ARCHIVE")
-    p.add_argument("out", type=_path, metavar="OUT", help="the safetensors file to write; must not exist")
-
-    p = command("bench", bench)
-    p.add_argument("path", type=_path, metavar="PATH", help="an archive, a safetensors or torch file, or a directory")
-    _add_switch(p, "json", "print the report as JSON")
-    p.add_argument("--base", type=_path, metavar="BASE", help="the base tensors, a path of the same kinds")
-    p.add_argument("--repeats", type=_positive_int, default=3, metavar="N", help="timed runs per codec (default: 3)")
-    threads(p)
-    p.add_argument("--candidates", type=_codec_list, metavar="a,b,c", help="codec ids, comma-separated")
-
-    command("codecs", codecs)
-    return top, commands
+def _parsers() -> tuple[Overview, dict[str, _Command]]:
+    return Overview(prog="jabara"), {name: command(prog=f"jabara {name}") for name, command in COMMANDS.items()}
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -367,16 +434,17 @@ def main(argv: list[str] | None = None) -> None:
     standard error and exits with status 1.
     """
     argv = sys.argv[1:] if argv is None else argv
-    top, commands = _parsers()
-    parser = commands.get(argv[0]) if argv else None
+    command = COMMANDS.get(argv[0]) if argv else None
+    parser: _Parser = Overview(prog="jabara") if command is None else command(prog=f"jabara {argv[0]}")
     # Looked for before parsing: argparse would report an error in an earlier argument instead of the help.
     if "-h" in argv or "--help" in argv:
-        (parser or top).print_help()
+        parser.print_help()
         raise SystemExit(0)
     # argparse reads "--" differently across Python versions and positions (on 3.10 `export-weights a -- --` binds
     # OUT to an empty list; `-- compress ckpt` runs on 3.13 and is refused on 3.10), so no "--" reaches it.
     if "--" in argv:
-        (parser or top).error("'--' is not accepted; write a path that starts with '-' as ./-name")
-    args = vars(top.parse_args(argv))
-    del args["command"]
-    args.pop("run")(**args)
+        parser.error("'--' is not accepted; write a path that starts with '-' as ./-name")
+    if not isinstance(parser, _Command):
+        parser.parse_args(argv)  # exits with status 2: the first argument is no command
+        raise SystemExit(2)
+    parser.parse_args(argv[1:]).run()

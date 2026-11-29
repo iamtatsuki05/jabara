@@ -64,7 +64,7 @@ The English site is written to `docs/_build/html` and the Japanese site to `docs
 
 `python docs/_ext/jabara_reference.py` rewrites the files in `docs/_generated/` from the code:
 
-- `cli.md` from the argparse parser of `jabara.cli`.
+- `cli.md` from the parsers of `jabara.cli` (Tap classes, which are `argparse` parsers).
 - `codecs.md` from the codec registry: flags, `Params` defaults, docstrings, and the dtypes each codec accepts, found by coding a chunk of every dtype.
 - `archive-index.schema.json` and `bench-report.schema.json` from `model_json_schema()`.
 
