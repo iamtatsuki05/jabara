@@ -567,7 +567,7 @@ test of the script itself checks that it refuses those runs.
 `src/jabara_experiments/llm/report_spec.json` is the specification: the paper's `NUMBERS-NEEDED.md`, which lives
 outside this repository, as data, with the lead's amendments. Each key has a scope, unit, format, and definition, and
 a definition that changes the meaning `NUMBERS-NEEDED.md` gives says so with "Amended:". The report refuses to start
-when a key of the spec has no function in `report.py` or a function has no key. It also writes copies of keys:
+when a key of the spec has no function in `report_keys.py` or a function has no key. It also writes copies of keys:
 
 - A `run` key is from the AdamW run of the primary model; `<key>-muon` is the same from its Muon run.
 - The four `vision-*` keys (`vision-num-checkpoints`, `vision-ratio-whole-best-codec`, `vision-ratio-whole-best`,

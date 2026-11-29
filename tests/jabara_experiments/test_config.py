@@ -9,7 +9,7 @@ from pydantic import BaseModel, ValidationError
 from jabara_experiments.common.config import load_cli_config
 from jabara_experiments.llm.compare import CompareConfig
 from jabara_experiments.llm.overhead import OverheadConfig
-from jabara_experiments.llm.report import ReportConfig
+from jabara_experiments.llm.report_runs import ReportConfig
 from jabara_experiments.llm.resume import ResumeConfig
 from jabara_experiments.llm.train import TrainConfig
 from jabara_experiments.vision.train import VisionTrainConfig

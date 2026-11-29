@@ -12,7 +12,8 @@ from typing import Any
 import fire
 
 from jabara_experiments.common.config import load_cli_config
-from jabara_experiments.llm.report import ReportConfig, run_report
+from jabara_experiments.llm.report import run_report
+from jabara_experiments.llm.report_runs import ReportConfig
 
 
 def main(config_file_path: str | Path, **overrides: Any) -> None:

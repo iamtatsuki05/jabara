@@ -30,21 +30,12 @@ from jabara_experiments.common import environment
 from jabara_experiments.common.config import load_cli_config
 from jabara_experiments.common.results import sha256_file
 from jabara_experiments.llm import compare as compare_stage
-from jabara_experiments.llm import report
+from jabara_experiments.llm import report, report_format, report_keys, report_runs
 from jabara_experiments.llm.compare import CompareConfig, run_compare
 from jabara_experiments.llm.overhead import OverheadConfig, run_overhead
-from jabara_experiments.llm.report import (
-    ColumnSpec,
-    Diverged,
-    ReportConfig,
-    ReportRefused,
-    RowSpec,
-    build,
-    format_value,
-    key_table_markdown,
-    load_spec,
-    outputs,
-)
+from jabara_experiments.llm.report import build, key_table_markdown, load_spec, outputs
+from jabara_experiments.llm.report_format import ColumnSpec, Diverged, RowSpec, format_value
+from jabara_experiments.llm.report_runs import ReportConfig, ReportRefused
 from jabara_experiments.llm.resume import ResumeConfig, ResumeResult, loss_diffs, run_resume
 from jabara_experiments.llm.train import TrainConfig, run_train
 from jabara_experiments.vision.train import VisionTrainConfig, run_vision_train
@@ -61,7 +52,7 @@ THIRD = ("smoke_cpu_third", "smoke_cpu_third_muon")
 # The secondary models have other tensor sizes than the primary model (the committed smoke configs' random init).
 OTHER_INIT = {"hidden_size": 48, "intermediate_size": 96}
 THIRD_INIT = {"hidden_size": 24, "intermediate_size": 48, "num_hidden_layers": 3}
-STAGES: tuple[report.Stage, ...] = ("train", "compare", "resume", "overhead")
+STAGES: tuple[report_runs.Stage, ...] = ("train", "compare", "resume", "overhead")
 VISION = "vision/smoke_cpu"  # the name the report gives the vision run: its train directory's name, under vision/
 # The vision keys and the pooled keys they mirror.
 VISION_TWINS = {
@@ -214,19 +205,21 @@ def _test_configs(m: pytest.MonkeyPatch, root: Path) -> None:
     Hub model, the downloaded text, and the directories of the committed smoke configs by local ones, so here the
     configs they ran with, which `_build_smoke` saved under root/configs/, count as committed as well. The script in
     a fresh process sees only the committed ones (`test_the_script_refuses_runs_no_committed_config_describes`)."""
-    real = report.committed_configs
+    real = report_runs.committed_configs
 
-    def committed(stage: report.Stage, commit: str, pipeline: report.Pipeline = "llm") -> dict[str, BaseModel | str]:
+    def committed(
+        stage: report_runs.Stage, commit: str, pipeline: report_runs.Pipeline = "llm"
+    ) -> dict[str, BaseModel | str]:
         if pipeline == "vision":
             path = root / "configs" / "vision" / stage / "smoke_cpu.json"
             saved: dict[str, BaseModel | str] = {
-                f"tests: configs/vision/{stage}/smoke_cpu.json": report.VISION_CONFIGS[stage].model_validate_json(
+                f"tests: configs/vision/{stage}/smoke_cpu.json": report_runs.VISION_CONFIGS[stage].model_validate_json(
                     path.read_bytes()
                 )
             }
             return {**real(stage, commit, pipeline), **saved}
         saved = {
-            f"tests: configs/{stage}/{v}.json": report.STAGE_CONFIGS[stage].model_validate_json(
+            f"tests: configs/{stage}/{v}.json": report_runs.STAGE_CONFIGS[stage].model_validate_json(
                 (root / "configs" / stage / f"{v}.json").read_bytes()
             )
             for v in (*VARIANTS, OTHER, *THIRD)
@@ -234,7 +227,7 @@ def _test_configs(m: pytest.MonkeyPatch, root: Path) -> None:
         }
         return {**real(stage, commit), **saved}
 
-    m.setattr(report, "committed_configs", committed)
+    m.setattr(report_runs, "committed_configs", committed)
 
 
 def _smoke_dirs(root: Path) -> dict[str, dict[str, Path]]:
@@ -523,7 +516,9 @@ def allocator_text(isolation: Any) -> str:
         "macOS": f"macOS {allocator['version']} system allocator, default settings",
         "unknown": "the allocator of an unknown C library",
     }[allocator["libc"]]
-    return report.latex_text(text + (f" ({english_list(removed)} removed from the environment)" if removed else ""))
+    return report_format.latex_text(
+        text + (f" ({english_list(removed)} removed from the environment)" if removed else "")
+    )
 
 
 def expected_setup_keys(compares: list[Any], dirs: dict[str, dict[str, Path]]) -> dict[str, tuple[Any, str]]:
@@ -794,6 +789,36 @@ def test_the_report_is_the_same_when_run_again(smoke: Smoke, tmp_path: Path) -> 
     assert runs[0] == runs[1]
 
 
+def provenance(numbers: Any) -> dict[str, Any]:
+    """What numbers.json says each value comes from, in the order it lists them, with the commit left out."""
+    commit = numbers["sources"][0]["git_commit"]
+
+    def of(x: Any) -> list[Any]:
+        return [x["formula"], [f.replace(commit, "<commit>") for f in x["fields"]]]
+
+    return {
+        "keys": {k["key"]: of(k) for k in numbers["keys"]},
+        "cells": {
+            f"{t['name']} / {c['row']} / {c['column']}": of(c)
+            for t in numbers["tables"]
+            for row in t["rows"]
+            for c in row
+        },
+        "sources": {s["path"]: [s["stage"], s["run"], s["config_file"]] for s in numbers["sources"]},
+    }
+
+
+def test_the_provenance_of_the_smoke_report_is_the_recorded_one(smoke: Smoke) -> None:
+    """`report_provenance.json` is `provenance` of the smoke report as recorded once: the formula and the fields of
+    every key and cell and the files read, in order. The recomputation above checks the values, not these strings.
+    After a change that means to alter them, write `provenance` of the new numbers.json to the file."""
+    recorded = json.loads((Path(__file__).parent / "report_provenance.json").read_text(encoding="utf-8"))
+    found = provenance(json.loads(written(smoke.config.out_dir)["numbers.json"]))
+    assert [(name, list(part.items())) for name, part in found.items()] == [
+        (name, list(part.items())) for name, part in recorded.items()
+    ]
+
+
 def test_each_result_names_the_committed_config_it_matched(smoke: Smoke) -> None:
     sources = json.loads(written(smoke.config.out_dir)["numbers.json"])["sources"]
     matched = {(s["run"], s["stage"]): s["config_file"] for s in sources if s["stage"] != "examples"}
@@ -807,7 +832,7 @@ def test_the_committed_configs_are_read_at_the_commit(smoke_runs: Smoke, monkeyp
     monkeypatch.setenv("JABARA_LOCAL_SCRATCH", "/local/scratch")  # the paper's overhead configs read it
     commit = smoke_commit(smoke_runs)
     for stage in STAGES:
-        configs = report.committed_configs(stage, commit)
+        configs = report_runs.committed_configs(stage, commit)
         listed = subprocess.run(
             ["git", "ls-tree", "--name-only", commit, f"config/llm/{stage}/run_{stage}/"],
             cwd=REPO,
@@ -820,9 +845,9 @@ def test_the_committed_configs_are_read_at_the_commit(smoke_runs: Smoke, monkeyp
 
 def test_the_committed_vision_configs_are_read_at_the_commit(smoke_runs: Smoke) -> None:
     commit = smoke_commit(smoke_runs)
-    stages: tuple[tuple[report.Stage, str], ...] = (("train", "run_vision_train"), ("compare", "run_compare"))
+    stages: tuple[tuple[report_runs.Stage, str], ...] = (("train", "run_vision_train"), ("compare", "run_compare"))
     for stage, script in stages:
-        configs = report.committed_configs(stage, commit, "vision")
+        configs = report_runs.committed_configs(stage, commit, "vision")
         listed = subprocess.run(
             ["git", "ls-tree", "--name-only", commit, f"config/vision/{stage}/{script}/"],
             cwd=REPO,
@@ -837,10 +862,10 @@ def test_the_committed_vision_configs_are_read_at_the_commit(smoke_runs: Smoke) 
 def test_a_committed_config_that_is_not_json_is_named_not_raised(
     smoke_runs: Smoke, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real = report.committed_file
+    real = report_runs.committed_file
     broken = "config/llm/compare/run_compare/smoke_cpu.json"
-    monkeypatch.setattr(report, "committed_file", lambda c, p: b"{not json" if p == broken else real(c, p))
-    configs = report.committed_configs("compare", smoke_commit(smoke_runs))
+    monkeypatch.setattr(report_runs, "committed_file", lambda c, p: b"{not json" if p == broken else real(c, p))
+    configs = report_runs.committed_configs("compare", smoke_commit(smoke_runs))
     assert isinstance(configs[broken], str) and "Expecting property name" in configs[broken]
 
 
@@ -1407,9 +1432,9 @@ def test_the_listed_stages_of_a_train_and_compare_run_are_checked_as_strictly_as
 def test_a_model_with_two_runs_of_one_optimizer_is_refused(smoke: Smoke, tmp_path: Path) -> None:
     """The other model's keys name its run of each optimizer, so there can be only one."""
     cfg = with_other(smoke, tmp_path)
-    runs = report.load_runs(cfg).runs
+    runs = report_runs.load_runs(cfg).runs
     twice = [*runs, dataclasses.replace(runs[2], name="again")]
-    problems = report._run_list_problems(cfg, twice)
+    problems = report_runs._run_list_problems(cfg, twice)
     assert any("a model needs at most one run per optimizer" in p for p in problems), problems
 
 
@@ -1490,9 +1515,9 @@ def _vision_numbers(files: dict[str, str]) -> dict[str, str]:
     return parse_numbers(files["generated/numbers.tex"])
 
 
-def _loaded(smoke: Smoke) -> tuple[list[report.Run], report.VisionRun]:
+def _loaded(smoke: Smoke) -> tuple[list[report_runs.Run], report_runs.VisionRun]:
     """The smoke report's language-model runs and its vision run."""
-    loaded = report.load_runs(smoke.config)
+    loaded = report_runs.load_runs(smoke.config)
     assert loaded.vision is not None
     return loaded.runs, loaded.vision
 
@@ -1591,8 +1616,11 @@ def test_pooling_the_vision_run_into_a_language_model_key_is_caught(
     smoke: Smoke, monkeypatch: pytest.MonkeyPatch, key: str
 ) -> None:
     twin, vision = VISION_TWINS[key], _loaded(smoke)[1]
+    real = report_keys.KEYS[twin]
     with monkeypatch.context() as m:
-        m.setitem(report.POOLED, twin, lambda runs: report.COMPARED[twin]([*runs, vision]))
+        m.setitem(
+            report_keys.KEYS, twin, dataclasses.replace(real, compute=lambda runs: real.compute([*runs, vision]))
+        )
         bad = mismatches(produced(smoke.config), smoke)
     assert any(b.startswith(f"{twin}:") for b in bad), bad
     assert mismatches(produced(smoke.config), smoke) == []
@@ -1612,9 +1640,9 @@ def test_pooling_the_vision_run_into_a_table_is_caught(smoke: Smoke, monkeypatch
 def test_reading_a_vision_key_from_a_language_model_run_is_caught(
     smoke: Smoke, monkeypatch: pytest.MonkeyPatch, key: str
 ) -> None:
-    twin, run = VISION_TWINS[key], _loaded(smoke)[0][0]
+    real, run = report_keys.KEYS[key], _loaded(smoke)[0][0]
     with monkeypatch.context() as m:
-        m.setitem(report.VISION, key, lambda vision: report.COMPARED[twin]([run]))
+        m.setitem(report_keys.KEYS, key, dataclasses.replace(real, compute=lambda vision: real.compute([run])))
         bad = mismatches(produced(smoke.config), smoke)
     assert any(b.startswith(f"{key}:") for b in bad), bad
     assert mismatches(produced(smoke.config), smoke) == []
@@ -1752,7 +1780,7 @@ def test_a_vision_comparison_measured_under_other_conditions_is_refused(
     edit(path, change)
     cfg = with_vision(smoke, tmp_path, vision_copied)
     with monkeypatch.context() as m:
-        m.setattr(report.Context, "compared", property(lambda self: self.runs))
+        m.setattr(report_keys.Context, "compared", property(lambda self: self.runs))
         assert produced(cfg)["generated/numbers.tex"]
     with pytest.raises(ReportRefused, match=what) as e:
         produced(cfg)
@@ -1806,19 +1834,21 @@ def test_a_report_at_a_newer_commit_reads_the_results_of_an_older_one(
     for variant in VARIANTS:
         for stage in STAGES:
             recorded = _json(copied[variant][stage] / f"{stage}.json")["config"]
-            relocated.setdefault(("llm", stage), []).append(report.STAGE_CONFIGS[stage].model_validate(recorded))
+            relocated.setdefault(("llm", stage), []).append(report_runs.STAGE_CONFIGS[stage].model_validate(recorded))
     for stage in ("train", "compare"):
         recorded = _json(Path(vision[stage]) / f"{stage}.json")["config"]
-        relocated.setdefault(("vision", stage), []).append(report.VISION_CONFIGS[stage].model_validate(recorded))
-    previous = report.committed_configs
+        relocated.setdefault(("vision", stage), []).append(report_runs.VISION_CONFIGS[stage].model_validate(recorded))
+    previous = report_runs.committed_configs
     read_at: list[str] = []
 
-    def committed(stage: report.Stage, commit: str, pipeline: report.Pipeline = "llm") -> dict[str, BaseModel | str]:
+    def committed(
+        stage: report_runs.Stage, commit: str, pipeline: report_runs.Pipeline = "llm"
+    ) -> dict[str, BaseModel | str]:
         read_at.append(commit)
         extra = {f"tests: relocated {pipeline} {stage} {i}": c for i, c in enumerate(relocated[(pipeline, stage)])}
         return {**previous(stage, commit, pipeline), **extra}
 
-    monkeypatch.setattr(report, "committed_configs", committed)
+    monkeypatch.setattr(report_runs, "committed_configs", committed)
     now = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True, check=True).stdout
     assert older != now.strip()
     report_, _ = build(cfg)
@@ -1935,7 +1965,7 @@ def test_the_text_keys_of_the_paper_are_in_japanese_unless_they_are_codec_ids(sm
     text_keys = {k.key for k in spec.keys if k.in_paper and k.format == "text"}
     ja = parse_numbers(written(smoke.config.out_dir)["generated/numbers-ja.tex"])
     assert text_keys - set(ja) == {"ratio-whole-best-codec", "vision-ratio-whole-best-codec"}
-    assert set(report.JAPANESE_KEYS) - text_keys == {"setup-allocator"}
+    assert {k for k, d in report_keys.KEYS.items() if d.japanese} - text_keys == {"setup-allocator"}
 
 
 # --- the checks have teeth: each mutation of the code is caught, and the unmutated code passes again ------------
@@ -1955,7 +1985,7 @@ def test_swapped_role_columns_are_caught(smoke: Smoke) -> None:
 def test_a_delta_row_that_coded_a_tensor_without_a_base_is_refused_by_the_table(smoke: Smoke) -> None:
     """`compare` writes compare.failed.json for such a row and the report refuses that file; the cell checks the rows
     it sums as well, so a delta percentage never includes a tensor that was not delta coded."""
-    run, *rest = report.load_runs(smoke.config).runs
+    run, *rest = report_runs.load_runs(smoke.config).runs
 
     def with_fallback(section: Any) -> Any:
         rows = [r.model_copy(update={"fallback_tensors": 1}) for r in section.report.rows]
@@ -1968,15 +1998,17 @@ def test_a_delta_row_that_coded_a_tensor_without_a_base_is_refused_by_the_table(
     broken = dataclasses.replace(run, compare=run.compare.model_copy(update={"checkpoints": checkpoints}))
     column = ColumnSpec(label="all %", measure="size", role=None, unit="% of raw", format="decimal1")
     with pytest.raises(ReportRefused, match=r"xor-delta/1 / all %: a delta row coded \d+ tensors without a base"):
-        report.cell([broken, *rest], RowSpec(candidate="xor-delta/1", section="delta_prev"), column)
-    report.cell([run, *rest], RowSpec(candidate="xor-delta/1", section="delta_prev"), column)
+        report_keys.cell([broken, *rest], RowSpec(candidate="xor-delta/1", section="delta_prev"), column)
+    report_keys.cell([run, *rest], RowSpec(candidate="xor-delta/1", section="delta_prev"), column)
 
 
 def test_a_mean_of_per_row_ratios_is_caught(smoke: Smoke, monkeypatch: pytest.MonkeyPatch) -> None:
     """The wrong denominator: each row's stored / raw averaged, instead of the sum of stored over the sum of raw."""
     with monkeypatch.context() as m:
         m.setattr(
-            report, "_size", lambda rows: sum(Fraction(100 * r.stored_bytes, r.raw_bytes) for r in rows) / len(rows)
+            report_keys,
+            "_size",
+            lambda rows: sum(Fraction(100 * r.stored_bytes, r.raw_bytes) for r in rows) / len(rows),
         )
         bad = mismatches(produced(smoke.config), smoke)
     assert any(b.startswith("ratio-whole-zstd") for b in bad) and any("table-lossy" in b for b in bad)
@@ -1987,7 +2019,7 @@ def test_the_first_repeat_instead_of_the_best_is_caught(smoke: Smoke, monkeypatc
     rows = section_rows([_json(smoke.dirs[v]["compare"] / "compare.json") for v in VARIANTS], "lossless", "zstd/1")
     assert any(r["encode_seconds_all"][0] != min(r["encode_seconds_all"]) for r in rows)
     with monkeypatch.context() as m:
-        m.setattr(report, "_seconds", lambda row, kind: getattr(row, f"{kind}_seconds_all")[0])
+        m.setattr(report_keys, "_seconds", lambda row, kind: getattr(row, f"{kind}_seconds_all")[0])
         bad = mismatches(produced(smoke.config), smoke)
     assert any("table-lossless" in b and "numbers.json" in b for b in bad)
     assert mismatches(produced(smoke.config), smoke) == []
@@ -2012,14 +2044,14 @@ def test_the_role_other_counts_in_every_role_and_is_named(
     files = produced(cfg)
     assert mismatches(files, smoke, copied) == []
     assert "other optimizer state" in parse_numbers(files["generated/numbers.tex"])["setup-dtypes"]
-    real = report._rows
+    real = report_keys._rows
 
     def without_other(runs: Any, section: str, candidate: str, role: str | None = None) -> Any:
         rows = real(runs, section, candidate, role)
         return [r for r in rows if r.role != "other"] if role is None else rows
 
     with monkeypatch.context() as m:
-        m.setattr(report, "_rows", without_other)
+        m.setattr(report_keys, "_rows", without_other)
         bad = mismatches(produced(cfg), smoke, copied)
     assert any(b.startswith("ratio-whole-zstd") for b in bad) and any("column 5" in b for b in bad), bad
 
@@ -2031,7 +2063,7 @@ def test_pooling_runs_with_other_thread_counts_is_caught(
     edit(copied["smoke_cpu_muon"]["compare"] / "compare.json", _threads_3)
     cfg = config_for(smoke, copied, tmp_path)
     with monkeypatch.context() as m:
-        m.setattr(report, "one", lambda values, what: next(iter(values))[0])
+        m.setattr(report_keys, "one", lambda values, what: next(iter(values))[0])
         assert produced(cfg)["generated/table-lossless.tex"]
     with pytest.raises(ReportRefused, match="thread counts differ"):
         produced(cfg)
@@ -2061,18 +2093,18 @@ def perturb(path: Path) -> None:
 
 
 def _min_baseline(run: Any) -> Any:
-    values = [report._lossless(run, fw, "original_b", "max_abs") for fw in ("hf", "lightning")]
-    return report.Value(min(v.exact for v in values if isinstance(v.exact, Fraction)), "min", ())
+    values = [report_keys._lossless(run, fw, "original_b", "max_abs") for fw in ("hf", "lightning")]
+    return report_format.Value(min(v.exact for v in values if isinstance(v.exact, Fraction)), "min", ())
 
 
 @pytest.mark.parametrize(
     ("key", "mutation"),
     [
-        ("resume-maxdiff-hf", partial(report._lossless, framework="hf", name="original_b", field="max_abs")),
-        ("resume-maxdiff-hf", partial(report._lossless, framework="lightning", name="jabara", field="max_abs")),
+        ("resume-maxdiff-hf", partial(report_keys._lossless, framework="hf", name="original_b", field="max_abs")),
+        ("resume-maxdiff-hf", partial(report_keys._lossless, framework="lightning", name="jabara", field="max_abs")),
         (
             "resume-maxdiff-lightning",
-            partial(report._lossless, framework="lightning", name="jabara", field="final_abs"),
+            partial(report_keys._lossless, framework="lightning", name="jabara", field="final_abs"),
         ),
         ("resume-maxdiff-baseline", _min_baseline),
     ],
@@ -2093,7 +2125,7 @@ def test_resume_keys_tell_runs_frameworks_and_steps_apart(
     assert len({numbers[k] for k in ("resume-maxdiff-hf", "resume-maxdiff-lightning", "resume-maxdiff-baseline")}) == 3
     assert mismatches(produced(cfg), smoke, copied) == []
     with monkeypatch.context() as m:
-        m.setitem(report.RUN, key, mutation)
+        m.setitem(report_keys.KEYS, key, dataclasses.replace(report_keys.KEYS[key], compute=mutation))
         bad = mismatches(produced(cfg), smoke, copied)
     assert any(b.startswith(f"{key}:") for b in bad), bad
     assert mismatches(produced(cfg), smoke, copied) == []
@@ -2101,9 +2133,9 @@ def test_resume_keys_tell_runs_frameworks_and_steps_apart(
 
 def test_several_models_get_keys_of_their_own(smoke: Smoke) -> None:
     """The smoke runs again, as a second model: pooled keys count both, `-<model>` keys each one."""
-    runs = report.load_runs(smoke.config).runs
+    runs = report_runs.load_runs(smoke.config).runs
 
-    def renamed(model: str) -> list[report.Run]:
+    def renamed(model: str) -> list[report_runs.Run]:
         return [
             dataclasses.replace(
                 r, train=r.train.model_copy(update={"config": r.train.config.model_copy(update={"model": model})})
@@ -2156,6 +2188,13 @@ def test_the_spec_names_the_papers_keys_and_every_key_has_a_function(tmp_path: P
     path.write_text(spec.model_copy(update={"keys": spec.keys[1:]}).model_dump_json(), encoding="utf-8")
     with pytest.raises(ValueError, match="setup-models"):
         load_spec(path)
+
+
+def test_a_run_key_reads_the_stage_its_name_starts_with() -> None:
+    """A run without that stage gets no copy of the key, so a key filed under the wrong stage would vanish or fail."""
+    prefixes = {"resume": ("resume-", "quant-resume-"), "overhead": ("save-", "load-")}
+    run_keys = [k.key for k in load_spec().keys if k.scope == "run"]
+    assert run_keys and all(k.startswith(prefixes[report_keys.KEYS[k].reads]) for k in run_keys)
 
 
 @pytest.mark.parametrize(
