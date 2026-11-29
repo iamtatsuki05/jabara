@@ -29,6 +29,7 @@ from pydantic import BaseModel, ValidationError
 from jabara_experiments.common import environment
 from jabara_experiments.common.config import load_cli_config
 from jabara_experiments.common.results import sha256_file
+from jabara_experiments.llm import compare as compare_stage
 from jabara_experiments.llm import report
 from jabara_experiments.llm.compare import CompareConfig, run_compare
 from jabara_experiments.llm.overhead import OverheadConfig, run_overhead
@@ -46,6 +47,7 @@ from jabara_experiments.llm.report import (
 )
 from jabara_experiments.llm.resume import ResumeConfig, ResumeResult, loss_diffs, run_resume
 from jabara_experiments.llm.train import TrainConfig, run_train
+from jabara_experiments.vision.train import VisionTrainConfig, run_vision_train
 
 from .conftest import REPO
 
@@ -60,7 +62,15 @@ THIRD = ("smoke_cpu_third", "smoke_cpu_third_muon")
 OTHER_INIT = {"hidden_size": 48, "intermediate_size": 96}
 THIRD_INIT = {"hidden_size": 24, "intermediate_size": 48, "num_hidden_layers": 3}
 STAGES: tuple[report.Stage, ...] = ("train", "compare", "resume", "overhead")
-# The 30 inline keys of the paper's NUMBERS-NEEDED.md, which its scripts/check_numbers.py requires numbers.tex to hold,
+VISION = "vision/smoke_cpu"  # the name the report gives the vision run: its train directory's name, under vision/
+# The vision keys and the pooled keys they mirror.
+VISION_TWINS = {
+    "vision-num-checkpoints": "setup-num-checkpoints",
+    "vision-ratio-whole-best-codec": "ratio-whole-best-codec",
+    "vision-ratio-whole-best": "ratio-whole-best",
+    "vision-ratio-whole-zstd": "ratio-whole-zstd",
+}
+# The 35 inline keys of the paper's NUMBERS-NEEDED.md, which its scripts/check_numbers.py requires numbers.tex to hold,
 # no more and no fewer.
 PAPER_KEYS = {
     "setup-models",
@@ -77,14 +87,19 @@ PAPER_KEYS = {
     "ratio-whole-zstd",
     "delta-interval",
     "ratio-weight-delta",
+    "vision-num-checkpoints",
+    "vision-ratio-whole-best-codec",
+    "vision-ratio-whole-best",
+    "vision-ratio-whole-zstd",
     "exact-tensors",
     "total-tensors",
     "resume-steps",
     "resume-maxdiff-hf",
     "resume-maxdiff-lightning",
     "resume-maxdiff-baseline",
-    "quant-resume-codec",
-    "quant-resume-loss-diff",
+    "resume-restored-tensors-hf",
+    "quant-resume-maxdiff-log",
+    "quant-resume-maxdiff-linear",
     "save-checkpoint-gb",
     "save-seconds-plain",
     "save-seconds-jabara",
@@ -114,6 +129,7 @@ class Smoke:
     config_file: Path
     config: ReportConfig
     dirs: dict[str, dict[str, Path]]
+    vision: dict[str, Path]
 
 
 def _clean_tree(m: pytest.MonkeyPatch) -> None:
@@ -135,9 +151,24 @@ def _config(stage: str, variant: str) -> Path:
     return REPO / f"config/llm/{stage}/run_{stage}/{variant}.json"
 
 
+def _vision_config(stage: str, variant: str = "smoke_cpu") -> Path:
+    script = "vision_train" if stage == "train" else stage
+    return REPO / f"config/vision/{stage}/run_{script}/{variant}.json"
+
+
+def _vision_dirs(root: Path) -> dict[str, Path]:
+    """The vision smoke run's train and compare directories."""
+    return {s: root / "vision" / s / "smoke_cpu" for s in ("train", "compare")}
+
+
 def _committed(cls: type[M], stage: str, variant: str, /, **fields: Any) -> M:
     """The committed config with `fields` replaced."""
     return cls.model_validate({**_json(_config(stage, variant)), **fields})
+
+
+def _vision_committed(cls: type[M], stage: str, /, **fields: Any) -> M:
+    """The committed vision smoke config with `fields` replaced."""
+    return cls.model_validate({**_json(_vision_config(stage)), **fields})
 
 
 @pytest.fixture(scope="session")
@@ -159,7 +190,7 @@ def smoke_runs(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPath
                 request.getfixturevalue("zstd_cli"),
             )
     raw = _json(config_file)
-    return Smoke(root, config_file, ReportConfig.model_validate(raw), _smoke_dirs(root))
+    return Smoke(root, config_file, ReportConfig.model_validate(raw), _smoke_dirs(root), _vision_dirs(root))
 
 
 @pytest.fixture
@@ -185,7 +216,15 @@ def _test_configs(m: pytest.MonkeyPatch, root: Path) -> None:
     a fresh process sees only the committed ones (`test_the_script_refuses_runs_no_committed_config_describes`)."""
     real = report.committed_configs
 
-    def committed(stage: report.Stage, commit: str) -> dict[str, BaseModel | str]:
+    def committed(stage: report.Stage, commit: str, pipeline: report.Pipeline = "llm") -> dict[str, BaseModel | str]:
+        if pipeline == "vision":
+            path = root / "configs" / "vision" / stage / "smoke_cpu.json"
+            saved: dict[str, BaseModel | str] = {
+                f"tests: configs/vision/{stage}/smoke_cpu.json": report.VISION_CONFIGS[stage].model_validate_json(
+                    path.read_bytes()
+                )
+            }
+            return {**real(stage, commit, pipeline), **saved}
         saved = {
             f"tests: configs/{stage}/{v}.json": report.STAGE_CONFIGS[stage].model_validate_json(
                 (root / "configs" / stage / f"{v}.json").read_bytes()
@@ -212,6 +251,12 @@ def _build_smoke(root: Path, tiny_model: Path, text_file: Path, zstd_cli: str) -
 
     def save(stage: str, variant: str, config: M) -> M:
         path = root / "configs" / stage / f"{variant}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(config.model_dump_json(), encoding="utf-8")
+        return config
+
+    def save_vision(stage: str, config: M) -> M:
+        path = root / "configs" / "vision" / stage / "smoke_cpu.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(config.model_dump_json(), encoding="utf-8")
         return config
@@ -251,8 +296,20 @@ def _build_smoke(root: Path, tiny_model: Path, text_file: Path, zstd_cli: str) -
             run_resume(save("resume", variant, _committed(ResumeConfig, "resume", base, **fields)))
             fields = {"train_result": train, "out_dir": d["overhead"], "work_dir": root / "work" / variant}
             run_overhead(save("overhead", variant, _committed(OverheadConfig, "overhead", base, **fields)))
+        # The vision smoke run: the committed configs, synthetic images, with the output moved under root. Its compare
+        # runs the same conditions as the language-model smoke compares (the committed configs say threads 2 and
+        # repeats 2 in both); zstd level 19 on the 89 MB tar of a ResNet-18 checkpoint is left out, as in test_vision.
+        vision = _vision_dirs(root)
+        m.setattr(compare_stage, "ZSTD_LEVELS", (3,))
+        # It saves 2 checkpoints, where each language-model run saves 3: a vision key read from a language-model run
+        # (or the other way round) then has another value.
+        vision_train = _vision_committed(VisionTrainConfig, "train", out_dir=vision["train"], steps=4, saves=2)
+        run_vision_train(save_vision("train", vision_train))
+        fields = {"train_result": vision["train"] / "train.json", "out_dir": vision["compare"], "zstd": zstd_cli}
+        run_compare(save_vision("compare", _vision_committed(CompareConfig, "compare", **fields)))
         raw = json.loads(_config("report", "smoke_cpu").read_text(encoding="utf-8"))
         raw["runs"] = [{s: str(p) for s, p in dirs[v].items()} for v in VARIANTS]
+        raw["vision"] = {s: str(p) for s, p in vision.items()}
         raw["out_dir"] = str(root / "out")
         report.run_report(ReportConfig.model_validate(raw))
     (root / "report.json").write_text(json.dumps(raw), encoding="utf-8")
@@ -389,9 +446,19 @@ def expected_run_keys(resumed: Any, measured: Any, quant_codec: str) -> dict[str
     return out
 
 
-def expected_keys(smoke: Smoke, dirs: dict[str, dict[str, Path]]) -> dict[str, tuple[Any, str]]:
+def expected_vision_keys(compare: Any) -> dict[str, tuple[Any, str]]:
+    """The vision keys: the pooled keys of the same names, recomputed from the vision run's compare.json alone."""
+    pooled = expected_pooled([compare])
+    checkpoints = len(compare["checkpoints"])
+    pooled["setup-num-checkpoints"] = (checkpoints, str(checkpoints))
+    return {key: pooled[twin] for key, twin in VISION_TWINS.items()}
+
+
+def expected_keys(
+    smoke: Smoke, dirs: dict[str, dict[str, Path]], vision: Path | None = None
+) -> dict[str, tuple[Any, str]]:
     compares = [_json(dirs[v]["compare"] / "compare.json") for v in VARIANTS]
-    out: dict[str, tuple[Any, str]] = {}
+    out: dict[str, tuple[Any, str]] = expected_vision_keys(_json((vision or smoke.vision["compare"]) / "compare.json"))
     for variant, suffix in zip(VARIANTS, ("", "-muon")):
         resumed = _json(dirs[variant]["resume"] / "resume.json")
         measured = _json(dirs[variant]["overhead"] / "overhead.json")
@@ -518,18 +585,39 @@ def parse_table(text: str) -> list[list[str]]:
     return [[c.strip() for c in line.removesuffix("\\\\").split("&")] for line in text.splitlines() if line.strip()]
 
 
-def mismatches(files: dict[str, str], smoke: Smoke, dirs: dict[str, dict[str, Path]] | None = None) -> list[str]:
+def vision_provenance_problems(data: Any) -> list[str]:
+    """A vision key must name the vision compare.json and no other result, and the pooled key it mirrors must not name
+    a vision file: where a value cannot tell a vision run from a language-model run (both pick the same codec), the
+    provenance can."""
+    vision = data["config"]["vision"]
+    if vision is None:
+        return []
+    own = f"{vision['compare']}/compare.json"
+    vision_files = {f"{vision[s]}/{s}.json" for s in ("train", "compare")}
+    keys = {k["key"]: {f.split(": ")[0] for f in k["fields"]} for k in data["keys"]}
+    bad = [f"{k}: names {sorted(keys[k])}, not {own}" for k in VISION_TWINS if keys[k] != {own}]
+    bad += [f"{t}: names the vision file {own}" for t in VISION_TWINS.values() if keys[t] & vision_files]
+    return bad
+
+
+def mismatches(
+    files: dict[str, str],
+    smoke: Smoke,
+    dirs: dict[str, dict[str, Path]] | None = None,
+    vision: Path | None = None,
+) -> list[str]:
     """Where the report's files differ from the recomputation: the formatted text in the .tex files and the unrounded
     number in numbers.json, for every table cell and every key `expected_keys` recomputes."""
     bad = []
     numbers = parse_numbers(files["generated/numbers.tex"]) | parse_numbers(files["generated/numbers-extra.tex"])
     unrounded = {k["key"]: k["number"] for k in json.loads(files["numbers.json"])["keys"]}
     dirs = dirs or smoke.dirs
-    for key, (value, text) in expected_keys(smoke, dirs).items():
+    for key, (value, text) in expected_keys(smoke, dirs, vision).items():
         if numbers.get(key) != text:
             bad.append(f"{key}: {numbers.get(key)!r}, recomputed {text!r}")
         if isinstance(value, float) and not math.isclose(unrounded[key], value, rel_tol=1e-9, abs_tol=1e-300):
             bad.append(f"{key}: numbers.json {unrounded[key]!r}, recomputed {value!r}")
+    bad += vision_provenance_problems(json.loads(files["numbers.json"]))
     cells = expected_cells([_json(dirs[v]["compare"] / "compare.json") for v in VARIANTS])
     tables = {t["name"]: t for t in json.loads(files["numbers.json"])["tables"]}
     for name, rows in cells.items():
@@ -569,7 +657,8 @@ def test_the_report_of_the_smoke_runs_matches_a_recomputation_from_the_result_fi
         assert numbers[key] == "0"
     assert numbers["exact-tensors"] == numbers["total-tensors"]
     assert numbers["setup-num-runs"] == "2" and numbers["setup-optimizers"] == "AdamW and Muon"
-    assert numbers["delta-interval"] == "2" and numbers["quant-resume-codec"] == "quant8-log/1"
+    assert numbers["delta-interval"] == "2"
+    assert parse_numbers(files["generated/numbers-extra.tex"])["quant-resume-codec"] == "quant8-log/1"
     assert numbers["setup-threads"] == "2" and numbers["setup-repeats"] == "2"
     params = _json(smoke.dirs["smoke_cpu"]["train"] / "train.json")["parameters"]
     assert re.fullmatch(rf"tiny-llama\d* \({fmt1(params / 1e6)}M parameters, random init\)", numbers["setup-models"])
@@ -644,7 +733,8 @@ def test_every_key_has_a_definition_unit_and_provenance(smoke: Smoke) -> None:
     assert "resume-maxdiff-hf-muon" in keys and "quant-resume-err-momentum-log-muon" in keys
     assert "quant-resume-err-momentum-log" not in keys and "load-seconds-plain-cold" not in keys
     assert {s["sha256"] for s in data["sources"] if s["stage"] == "compare"} == {
-        sha256_file(smoke.dirs[v]["compare"] / "compare.json") for v in VARIANTS
+        sha256_file(d / "compare.json")
+        for d in [*(smoke.dirs[v]["compare"] for v in VARIANTS), smoke.vision["compare"]]
     }
 
 
@@ -706,7 +796,10 @@ def test_the_report_is_the_same_when_run_again(smoke: Smoke, tmp_path: Path) -> 
 def test_each_result_names_the_committed_config_it_matched(smoke: Smoke) -> None:
     sources = json.loads(written(smoke.config.out_dir)["numbers.json"])["sources"]
     matched = {(s["run"], s["stage"]): s["config_file"] for s in sources if s["stage"] != "examples"}
-    assert matched == {(v, s): f"tests: configs/{s}/{v}.json" for v in VARIANTS for s in STAGES}
+    assert matched == {
+        **{(v, s): f"tests: configs/{s}/{v}.json" for v in VARIANTS for s in STAGES},
+        **{(VISION, s): f"tests: configs/vision/{s}/smoke_cpu.json" for s in ("train", "compare")},
+    }
 
 
 def test_the_committed_configs_are_read_at_the_commit(smoke_runs: Smoke, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -722,6 +815,22 @@ def test_the_committed_configs_are_read_at_the_commit(smoke_runs: Smoke, monkeyp
             check=True,
         ).stdout.split()
         assert sorted(configs) == sorted(listed) and all(isinstance(c, BaseModel) for c in configs.values())
+
+
+def test_the_committed_vision_configs_are_read_at_the_commit(smoke_runs: Smoke) -> None:
+    commit = smoke_commit(smoke_runs)
+    stages: tuple[tuple[report.Stage, str], ...] = (("train", "run_vision_train"), ("compare", "run_compare"))
+    for stage, script in stages:
+        configs = report.committed_configs(stage, commit, "vision")
+        listed = subprocess.run(
+            ["git", "ls-tree", "--name-only", commit, f"config/vision/{stage}/{script}/"],
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.split()
+        assert listed and sorted(configs) == sorted(listed)
+        assert all(isinstance(c, BaseModel) for c in configs.values())
 
 
 def test_a_committed_config_that_is_not_json_is_named_not_raised(
@@ -926,6 +1035,7 @@ def test_comparisons_with_different_allocators_are_refused(
 def test_the_allocator_key_says_what_each_comparison_recorded(
     smoke: Smoke,
     copied: dict[str, dict[str, Path]],
+    vision_copied: dict[str, Path],
     tmp_path: Path,
     allocator: Any,
     removed: list[str],
@@ -934,12 +1044,13 @@ def test_the_allocator_key_says_what_each_comparison_recorded(
 ) -> None:
     """Only glibc and the macOS system allocator, whose tunables the stage removes, are said to run with their
     defaults; a removed variable is named."""
-    for variant in VARIANTS:
+    # The vision run's comparison is one of the comparisons: the report refuses one that ran under another allocator.
+    for path in (*(copied[v]["compare"] for v in VARIANTS), vision_copied["compare"]):
         edit(
-            copied[variant]["compare"] / "compare.json",
+            path / "compare.json",
             lambda d: d.update(isolation={**d["isolation"], "allocator": allocator, "removed_variables": removed}),
         )
-    files = produced(config_for(smoke, copied, tmp_path))
+    files = produced(config_for(smoke, copied, tmp_path, vision={s: str(p) for s, p in vision_copied.items()}))
     assert parse_numbers(files["generated/numbers-extra.tex"])["setup-allocator"] == english
     assert parse_numbers(files["generated/numbers-ja.tex"])["setup-allocator"] == japanese
 
@@ -1004,13 +1115,14 @@ def test_a_result_from_another_commit_is_refused(
 
 
 def test_results_from_a_commit_the_repository_lacks_are_refused(
-    smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path
+    smoke: Smoke, copied: dict[str, dict[str, Path]], vision_copied: dict[str, Path], tmp_path: Path
 ) -> None:
     missing = "0" * 40
     for variant in VARIANTS:
         for stage in STAGES:
             set_commit(copied, variant, stage, missing, tmp_path)
-    refused(config_for(smoke, copied, tmp_path), rf"has no commit {missing}")
+    vision = set_vision_commit(smoke, tmp_path, vision_copied, missing)
+    refused(config_for(smoke, copied, tmp_path, vision=vision), rf"has no commit {missing}")
 
 
 def test_a_run_no_committed_config_describes_is_refused(
@@ -1092,7 +1204,8 @@ def test_a_run_may_list_train_and_compare_only_when_its_model_is_not_the_primary
 ) -> None:
     two = {k.key: k.value for k in build(smoke.config)[0].keys}
     cfg = with_other(smoke, tmp_path)
-    report_, runs = build(cfg)
+    report_, loaded = build(cfg)
+    runs = loaded.runs
     three = {k.key: k.value for k in report_.keys}
     compares = [_json(smoke.dirs[v]["compare"] / "compare.json") for v in VARIANTS]
     compares.append(_json(_other_dirs(smoke.root)["compare"] / "compare.json"))
@@ -1227,9 +1340,9 @@ def test_the_definitions_of_run_keys_name_the_model_and_optimizer_they_come_from
     """With several models a reader of numbers.json sees from the definition alone that a key without a model suffix
     is the primary model's, and which optimizer's run it is."""
     cfg, _ = with_secondary_models(smoke, tmp_path)
-    report_, runs = build(cfg)
+    report_, loaded = build(cfg)
     keys = {k.key: k for k in report_.keys}
-    name = runs[0].model_name
+    name = loaded.runs[0].model_name
     for suffix, optimizer in (("", "AdamW"), ("-muon", "Muon")):
         for base in ("resume-maxdiff-hf", "save-seconds-plain", "load-seconds-jabara", "save-checkpoint-gb"):
             assert f" From the {optimizer} run of {name}, the primary model." in keys[base + suffix].definition, base
@@ -1293,7 +1406,7 @@ def test_the_listed_stages_of_a_train_and_compare_run_are_checked_as_strictly_as
 def test_a_model_with_two_runs_of_one_optimizer_is_refused(smoke: Smoke, tmp_path: Path) -> None:
     """The other model's keys name its run of each optimizer, so there can be only one."""
     cfg = with_other(smoke, tmp_path)
-    runs = report.load_runs(cfg)
+    runs = report.load_runs(cfg).runs
     twice = [*runs, dataclasses.replace(runs[2], name="again")]
     problems = report._run_list_problems(cfg, twice)
     assert any("a model needs at most one run per optimizer" in p for p in problems), problems
@@ -1369,6 +1482,456 @@ def test_a_lossless_resume_that_diverged_is_refused(
     )
 
 
+# --- the vision run ------------------------------------------------------------------------------------------------
+
+
+def _vision_numbers(files: dict[str, str]) -> dict[str, str]:
+    return parse_numbers(files["generated/numbers.tex"])
+
+
+def _loaded(smoke: Smoke) -> tuple[list[report.Run], report.VisionRun]:
+    """The smoke report's language-model runs and its vision run."""
+    loaded = report.load_runs(smoke.config)
+    assert loaded.vision is not None
+    return loaded.runs, loaded.vision
+
+
+@pytest.fixture
+def vision_copied(smoke: Smoke, tmp_path: Path) -> dict[str, Path]:
+    """The vision run's compare result copied to `tmp_path`, so a test can break it; its train directory stays."""
+    target = tmp_path / "vision-results" / "compare" / "smoke_cpu"
+    target.mkdir(parents=True)
+    shutil.copy(smoke.vision["compare"] / "compare.json", target)
+    return {"train": smoke.vision["train"], "compare": target}
+
+
+def with_vision(smoke: Smoke, tmp_path: Path, vision: dict[str, Path] | None, **fields: Any) -> ReportConfig:
+    """The smoke report config with the vision run's directories replaced (`None`: no vision run)."""
+    raw = smoke.config.model_dump(mode="json")
+    raw.update(
+        vision=None if vision is None else {s: str(p) for s, p in vision.items()}, out_dir=str(tmp_path / "out")
+    )
+    return ReportConfig.model_validate({**raw, **fields})
+
+
+def edit_vision_train(
+    smoke: Smoke, tmp_path: Path, vision: dict[str, Path], change: Any, checkpoints: bool = False
+) -> dict[str, Path]:
+    """The vision run's train.json copied to `tmp_path` and changed (with its checkpoints too when `checkpoints`, so
+    a test can change one), and the copied compare.json repointed at the copy as it is now."""
+    target = tmp_path / "vision-results" / "train" / "smoke_cpu"
+    if checkpoints:
+        shutil.copytree(vision["train"], target)
+        edit(target / "train.json", lambda d: d["config"].update(out_dir=str(target)))
+    else:
+        target.mkdir(parents=True)
+        shutil.copy(vision["train"] / "train.json", target)
+    edit(target / "train.json", change)
+    data, sha = _json(target / "train.json"), sha256_file(target / "train.json")
+
+    def repoint(result: Any) -> None:
+        result.update(train=data, train_sha256=sha)
+        result["config"].update(train_result=str(target / "train.json"))
+
+    edit(vision["compare"] / "compare.json", repoint)
+    return {"train": target, "compare": vision["compare"]}
+
+
+def set_vision_commit(smoke: Smoke, tmp_path: Path, vision_copied: dict[str, Path], commit: str) -> dict[str, str]:
+    """Record `commit` in the vision run's copied train.json and compare.json; the `vision` entry of a report config."""
+    vision = edit_vision_train(smoke, tmp_path, vision_copied, lambda d: d["environment"].update(git_commit=commit))
+    edit(vision["compare"] / "compare.json", lambda d: d["environment"].update(git_commit=commit))
+    return {s: str(p) for s, p in vision.items()}
+
+
+def test_the_vision_keys_come_from_the_vision_comparison_alone(smoke: Smoke) -> None:
+    """Every vision key is recomputed from the raw compare.json of the vision run; the fixture gives the vision run
+    other tensor sizes and another checkpoint count than the language-model runs, so a vision key that read
+    language-model results, or a language-model key that read the vision run, would differ."""
+    files = written(smoke.config.out_dir)
+    assert mismatches(files, smoke) == []
+    keys = {k["key"]: k for k in json.loads(files["numbers.json"])["keys"]}
+    vision = _json(smoke.vision["compare"] / "compare.json")
+    language = [_json(smoke.dirs[v]["compare"] / "compare.json") for v in VARIANTS]
+
+    def raw(compares: list[Any]) -> int:
+        return sum(r["raw_bytes"] for r in section_rows(compares, "lossless", "zstd/1"))
+
+    assert raw([vision]) != raw(language)
+    assert len(vision["checkpoints"]) != sum(len(c["checkpoints"]) for c in language)
+    for key, twin in VISION_TWINS.items():
+        assert keys[key]["in_paper"] and keys[key]["file"] == "numbers.tex", key
+        if keys[key]["number"] is not None:
+            assert not math.isclose(keys[key]["number"], keys[twin]["number"], rel_tol=1e-9), key
+        # The provenance names the vision compare.json and no language-model file.
+        sources = {f.split(": ")[0] for f in keys[key]["fields"]}
+        assert sources == {os.path.relpath(smoke.vision["compare"] / "compare.json", smoke.config.out_dir)}, key
+        assert not {f.split(": ")[0] for f in keys[twin]["fields"]} & sources, twin
+    numbers = _vision_numbers(files)
+    assert numbers["vision-num-checkpoints"] == str(len(vision["checkpoints"]))
+
+
+def test_a_vision_run_changes_no_other_key(smoke: Smoke, tmp_path: Path) -> None:
+    """Pooled keys, run keys, tables: the same values with and without the vision run; only the vision keys and the
+    provenance of the keys of the shared measurement conditions differ."""
+    with_, without = (build(with_vision(smoke, tmp_path, vision))[0] for vision in (dict(smoke.vision), None))
+    assert [k.key for k in with_.keys if k.key.startswith("vision-")] == list(VISION_TWINS)
+    assert not [k for k in without.keys if k.key.startswith("vision-")]
+    assert {k.key: (k.value, k.number) for k in with_.keys if not k.key.startswith("vision-")} == {
+        k.key: (k.value, k.number) for k in without.keys
+    }
+    assert with_.tables == without.tables
+    assert with_.config.vision is not None and without.config.vision is None
+    assert any(s.run == VISION for s in with_.sources) and not any(s.run == VISION for s in without.sources)
+
+
+@pytest.mark.parametrize("key", list(VISION_TWINS))
+def test_pooling_the_vision_run_into_a_language_model_key_is_caught(
+    smoke: Smoke, monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    twin, vision = VISION_TWINS[key], _loaded(smoke)[1]
+    with monkeypatch.context() as m:
+        m.setitem(report.POOLED, twin, lambda runs: report.COMPARED[twin]([*runs, vision]))
+        bad = mismatches(produced(smoke.config), smoke)
+    assert any(b.startswith(f"{twin}:") for b in bad), bad
+    assert mismatches(produced(smoke.config), smoke) == []
+
+
+def test_pooling_the_vision_run_into_a_table_is_caught(smoke: Smoke, monkeypatch: pytest.MonkeyPatch) -> None:
+    vision, real = _loaded(smoke)[1], report.compute_tables
+    pooled: Any = real  # the mutation hands the tables a list that holds the vision run too
+    with monkeypatch.context() as m:
+        m.setattr(report, "compute_tables", lambda spec, runs: pooled(spec, [*runs, vision]))
+        bad = mismatches(produced(smoke.config), smoke)
+    assert any(b.startswith("table-lossless") for b in bad) and any(b.startswith("table-lossy") for b in bad), bad
+    assert mismatches(produced(smoke.config), smoke) == []
+
+
+@pytest.mark.parametrize("key", list(VISION_TWINS))
+def test_reading_a_vision_key_from_a_language_model_run_is_caught(
+    smoke: Smoke, monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    twin, run = VISION_TWINS[key], _loaded(smoke)[0][0]
+    with monkeypatch.context() as m:
+        m.setitem(report.VISION, key, lambda vision: report.COMPARED[twin]([run]))
+        bad = mismatches(produced(smoke.config), smoke)
+    assert any(b.startswith(f"{key}:") for b in bad), bad
+    assert mismatches(produced(smoke.config), smoke) == []
+
+
+@pytest.mark.parametrize("fault", ["missing", "failed", "stale", "dirty", "other-commit", "uncommitted-config"])
+def test_the_vision_comparison_is_checked_as_strictly_as_any_other(
+    smoke: Smoke, tmp_path: Path, vision_copied: dict[str, Path], fault: str
+) -> None:
+    path = vision_copied["compare"] / "compare.json"
+    patterns: tuple[str, ...]
+    if fault == "missing":
+        path.unlink()
+        patterns = (rf"{re.escape(str(path))}: missing",)
+    elif fault == "failed":
+        failed = path.rename(path.with_name("compare.failed.json"))
+        patterns = (rf"{re.escape(str(failed))}: the compare stage failed",)
+    elif fault == "stale":
+        edit(path, lambda d: d.update(train_sha256="0" * 64))
+        patterns = (rf"{re.escape(str(path))}: stale, .*train\.json: SHA-256 differs",)
+    elif fault == "dirty":
+        edit(path, lambda d: d["environment"].update(git_dirty=True))
+        patterns = (rf"{re.escape(str(path))}: measured on a dirty tree",)
+    elif fault == "other-commit":
+        edit(path, lambda d: d["environment"].update(git_commit="1" * 40))
+        patterns = (r"the results come from 2 commits", rf"{'1' * 40} in {re.escape(str(path))}[;.]")
+    else:
+        edit(path, lambda d: d["config"].update(repeats=3))
+        patterns = (
+            (
+                rf"{re.escape(str(path))}: run {VISION}: its compare config matches no config committed at "
+                rf"{smoke_commit(smoke)} in config/vision/compare/run_compare/; the closest, "
+                r"tests: configs/vision/compare/smoke_cpu\.json, differs in repeats \(recorded 3, committed 2\)\."
+            ),
+        )
+    refused(with_vision(smoke, tmp_path, vision_copied), *patterns)
+
+
+@pytest.mark.parametrize("fault", ["missing", "failed", "stale", "dirty", "other-commit", "uncommitted-config"])
+def test_the_vision_training_is_checked_as_strictly_as_any_other(
+    smoke: Smoke, tmp_path: Path, vision_copied: dict[str, Path], fault: str
+) -> None:
+    patterns: tuple[str, ...]
+    if fault == "missing":
+        nowhere = {**vision_copied, "train": tmp_path / "nowhere"}
+        patterns = (rf"{re.escape(str(nowhere['train'] / 'train.json'))}: missing",)
+    elif fault == "failed":
+        failed = tmp_path / "failed-train"
+        failed.mkdir()
+        (failed / "train.failed.json").write_text("{}", encoding="utf-8")
+        nowhere = {**vision_copied, "train": failed}
+        patterns = (rf"{re.escape(str(failed / 'train.failed.json'))}: the train stage failed",)
+    else:
+        changes: dict[str, Any] = {
+            "stale": lambda d: None,
+            "dirty": lambda d: d["environment"].update(git_dirty=True),
+            "other-commit": lambda d: d["environment"].update(git_commit="1" * 40),
+            "uncommitted-config": lambda d: d["config"].update(lr=0.02),
+        }
+        nowhere = edit_vision_train(smoke, tmp_path, vision_copied, changes[fault], checkpoints=fault == "stale")
+        train = nowhere["train"] / "train.json"
+        if fault == "stale":
+            checkpoint = nowhere["train"] / "step-000002" / "model.safetensors"
+            data = checkpoint.read_bytes()
+            checkpoint.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+            patterns = (rf"{re.escape(str(train))}: stale, .*model\.safetensors: SHA-256 differs",)
+        elif fault == "dirty":
+            patterns = (rf"{re.escape(str(train))}: measured on a dirty tree",)
+        elif fault == "other-commit":
+            patterns = (r"the results come from 2 commits", rf"{'1' * 40} in {re.escape(str(train))}[;.]")
+        else:
+            patterns = (
+                (
+                    rf"{re.escape(str(train))}: run {VISION}: its train config matches no config committed at "
+                    rf"{smoke_commit(smoke)} in config/vision/train/run_vision_train/; the closest, "
+                    r"tests: configs/vision/train/smoke_cpu\.json, differs in lr \(recorded 0\.02, committed 0\.05\)\."
+                ),
+            )
+    refused(with_vision(smoke, tmp_path, nowhere), *patterns)
+
+
+def test_a_vision_entry_that_names_language_model_results_is_refused(smoke: Smoke, tmp_path: Path) -> None:
+    """A vision entry is read as a vision train.json, and its compare must have read that train.json."""
+    language = smoke.dirs["smoke_cpu"]
+    refused(
+        with_vision(smoke, tmp_path, {"train": language["train"], "compare": language["compare"]}),
+        rf"{re.escape(str(language['train'] / 'train.json'))}: does not validate as VisionTrainResult",
+    )
+    refused(
+        with_vision(smoke, tmp_path, {"train": smoke.vision["train"], "compare": language["compare"]}),
+        rf"{re.escape(str(language['compare'] / 'compare.json'))}: reads {re.escape(str(language['train']))}.*train\.json, "
+        rf"not {re.escape(str(smoke.vision['train']))}.*train\.json",
+    )
+
+
+def _section_env(change: Callable[[dict[str, Any]], None]) -> Callable[[Any], None]:
+    def edit_section(compare: Any) -> None:
+        change(compare["checkpoints"][1]["sections"][0]["report"]["environment"])
+
+    return edit_section
+
+
+# What the paper states once, for every measurement: the vision run's comparison must agree on each. The candidates per
+# process (a field that can only be 1) cannot differ in a result that validates.
+CONDITIONS = {
+    "threads": (_section_env(lambda e: e.update(threads=3)), r"thread counts differ", r"3 in "),
+    "repeats": (_section_env(lambda e: e.update(repeats=3)), r"repeats differ", r"3 in "),
+    "spin": (_section_env(lambda e: e.update(spin_seconds=0.5)), r"spin lengths differ", r"0\.5 in "),
+    "cpu": (
+        lambda d: d["environment"].update(cpu_model="Another CPU"),
+        r"CPU models and counts differ",
+        "Another CPU",
+    ),
+    "allocator": (
+        lambda d: d["isolation"]["allocator"].update(libc="glibc", version="1.0"),
+        r"allocators differ",
+        r"glibc",
+    ),
+}
+
+
+@pytest.mark.parametrize("condition", list(CONDITIONS))
+def test_a_vision_comparison_measured_under_other_conditions_is_refused(
+    smoke: Smoke,
+    tmp_path: Path,
+    vision_copied: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    condition: str,
+) -> None:
+    """The paper states one thread count, one repeat count and one CPU for every codec measurement, the vision run's
+    included, so the vision comparison joins the comparison of the language-model runs in `Context.compared`. Without
+    that (the mutation), the report accepts it."""
+    change, what, shown = CONDITIONS[condition]
+    path = vision_copied["compare"] / "compare.json"
+    edit(path, change)
+    cfg = with_vision(smoke, tmp_path, vision_copied)
+    with monkeypatch.context() as m:
+        m.setattr(report.Context, "compared", property(lambda self: self.runs))
+        assert produced(cfg)["generated/numbers.tex"]
+    with pytest.raises(ReportRefused, match=what) as e:
+        produced(cfg)
+    assert re.search(shown, str(e.value)) and str(path) in str(e.value), str(e.value)
+
+
+def test_the_vision_run_has_to_be_measured_at_the_commit_of_every_other_result(
+    smoke: Smoke, tmp_path: Path, vision_copied: dict[str, Path]
+) -> None:
+    """The vision train.json is one of the results that must share the commit."""
+    nowhere = edit_vision_train(smoke, tmp_path, vision_copied, lambda d: d["environment"].update(git_commit="2" * 40))
+    refused(with_vision(smoke, tmp_path, nowhere), r"the results come from 2 commits", rf"{'2' * 40} in .*train\.json")
+
+
+def test_a_report_config_without_a_vision_run_emits_no_vision_key(smoke: Smoke, tmp_path: Path) -> None:
+    files = produced(with_vision(smoke, tmp_path, None))
+    assert not [k for k in parse_numbers(files["generated/numbers.tex"]) if k.startswith("vision-")]
+    assert not [k for k in parse_numbers(files["generated/numbers-extra.tex"]) if k.startswith("vision-")]
+    data = json.loads(files["numbers.json"])
+    assert data["config"]["vision"] is None and not any(s["run"].startswith("vision") for s in data["sources"])
+    assert "## Vision run" not in files["summary.md"]
+
+
+def test_a_report_at_a_newer_commit_reads_the_results_of_an_older_one(
+    smoke: Smoke,
+    copied: dict[str, dict[str, Path]],
+    vision_copied: dict[str, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The commit rule: every result records one commit, and the committed configs and the extension table are read at
+    that commit, not at the checkout's. Here every result of the smoke runs, the vision run's included, records the
+    parent of the checked-out commit, and the report reads them at the checked-out one."""
+    older = subprocess.run(
+        ["git", "rev-parse", "--verify", "-q", "HEAD~1^{commit}"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    if not older or older == smoke_commit(smoke):
+        pytest.skip("the checkout has no commit before the one the smoke results record")
+    for variant in VARIANTS:
+        for stage in STAGES:
+            set_commit(copied, variant, stage, older, tmp_path)
+    vision = set_vision_commit(smoke, tmp_path, vision_copied, older)
+    cfg = config_for(smoke, copied, tmp_path, vision=vision)
+    # The copies of train.json moved the run's directories, so the configs the results record are no longer the ones the
+    # fixture saved; they count as committed too. The committed configs are still read at the results' commit.
+    relocated: dict[tuple[str, str], list[BaseModel]] = {}
+    for variant in VARIANTS:
+        for stage in STAGES:
+            recorded = _json(copied[variant][stage] / f"{stage}.json")["config"]
+            relocated.setdefault(("llm", stage), []).append(report.STAGE_CONFIGS[stage].model_validate(recorded))
+    for stage in ("train", "compare"):
+        recorded = _json(Path(vision[stage]) / f"{stage}.json")["config"]
+        relocated.setdefault(("vision", stage), []).append(report.VISION_CONFIGS[stage].model_validate(recorded))
+    previous = report.committed_configs
+    read_at: list[str] = []
+
+    def committed(stage: report.Stage, commit: str, pipeline: report.Pipeline = "llm") -> dict[str, BaseModel | str]:
+        read_at.append(commit)
+        extra = {f"tests: relocated {pipeline} {stage} {i}": c for i, c in enumerate(relocated[(pipeline, stage)])}
+        return {**previous(stage, commit, pipeline), **extra}
+
+    monkeypatch.setattr(report, "committed_configs", committed)
+    now = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True, check=True).stdout
+    assert older != now.strip()
+    report_, _ = build(cfg)
+    assert set(read_at) == {older}
+    keys = {k.key: k.value for k in report_.keys}
+    assert keys["setup-commit"] == older
+    assert {s.git_commit for s in report_.sources} == {older}
+    here = {k["key"]: k["value"] for k in json.loads(written(smoke.config.out_dir)["numbers.json"])["keys"]}
+    assert {k: v for k, v in keys.items() if k != "setup-commit"} == {
+        k: v for k, v in here.items() if k != "setup-commit"
+    }
+
+
+# --- the cited set ---------------------------------------------------------------------------------------------------
+
+
+def test_the_cited_set_is_the_papers_and_the_keys_it_no_longer_cites_stay_as_extra_keys(smoke: Smoke) -> None:
+    """Derived from the paper's NUMBERS-NEEDED.md (PAPER_KEYS, 35 keys) and the specification as it was on main (30
+    cited keys): seven added, two kept as extra keys, none deleted."""
+    on_main = PAPER_KEYS - {
+        "resume-restored-tensors-hf",
+        "quant-resume-maxdiff-log",
+        "quant-resume-maxdiff-linear",
+        *VISION_TWINS,
+    } | {"quant-resume-codec", "quant-resume-loss-diff"}
+    assert len(PAPER_KEYS) == 35 and len(on_main) == 30
+    files = written(smoke.config.out_dir)
+    cited, extra = parse_numbers(files["generated/numbers.tex"]), parse_numbers(files["generated/numbers-extra.tex"])
+    assert set(cited) == PAPER_KEYS
+    assert {"quant-resume-codec", "quant-resume-loss-diff"} <= set(extra) and not set(extra) & PAPER_KEYS
+    assert smoke.config.quant_resume_codec == "quant8-log/1"
+    assert extra["quant-resume-loss-diff"] == cited["quant-resume-maxdiff-log"]
+    # Every newly cited key, from the raw result JSON.
+    resumed = _json(smoke.dirs["smoke_cpu"]["resume"] / "resume.json")
+    (jabara,) = (r for r in resumed["hf"]["runs"] if r["name"] == "jabara")
+    assert cited["resume-restored-tensors-hf"] == f"{jabara['restored_state']['tensors']:,}"
+    assert jabara["restored_state"]["identical"] is True and jabara["restored_state"]["differing"] == []
+    runs = {r["name"]: r for r in resumed["hf"]["runs"]}
+    first = resumed["config"]["from_step"] + 1
+    assert cited["quant-resume-maxdiff-log"] == fmt_loss(_loss_diff(runs, "quant8-log/1", first)[0])
+    assert cited["quant-resume-maxdiff-linear"] == fmt_loss(_loss_diff(runs, "quant8-linear/1", first)[0])
+
+
+def test_a_resume_whose_lossless_run_restored_a_different_tensor_is_refused(
+    smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path
+) -> None:
+    """resume-restored-tensors-hf is cited in the sentence 'all N restored tensors were identical': the stage's checks
+    refuse any resume.json for which that is false, so the report never prints N beside a difference."""
+    path = copied["smoke_cpu"]["resume"] / "resume.json"
+    result = ResumeResult.model_validate_json(path.read_bytes())
+    runs = [
+        r.model_copy(
+            update={
+                "restored_state": r.restored_state.model_copy(update={"differing": ["a.weight"], "identical": False})
+            }
+        )
+        if r.name == "jabara"
+        else r
+        for r in result.hf.runs
+    ]
+    path.write_text(result.model_copy(update={"hf": result.hf.model_copy(update={"runs": runs})}).model_dump_json())
+    refused(
+        config_for(smoke, copied, tmp_path),
+        rf"{re.escape(str(path))}: failed: .*hf jabara: restored tensors differ from the saved state: \['a\.weight'\]",
+    )
+
+
+def test_a_diverged_quantizer_run_keeps_its_marker_and_the_report_says_so(
+    smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The paper's sentence expects a number. A diverged run prints the marker, never a number that hides the
+    divergence, and the report says so in summary.md and its log, naming the cited key, so that the lead rewords the
+    sentence."""
+    summary = (smoke.config.out_dir / "summary.md").read_text(encoding="utf-8")
+    assert "## Warnings" not in summary
+    path = copied["smoke_cpu"]["resume"] / "resume.json"
+    result = ResumeResult.model_validate_json(path.read_bytes())
+    runs = [
+        r.model_copy(update={"loss": [r.loss[0], math.nan, *r.loss[2:]]}) if r.name == "quant8-log/1" else r
+        for r in result.hf.runs
+    ]
+    end = result.config.from_step + result.config.resume_steps
+    hf = result.hf.model_copy(
+        update={"runs": runs, "diffs": loss_diffs(runs, result.hf.loss_before, result.train.loss[:end])}
+    )
+    path.write_text(result.model_copy(update={"hf": hf}).model_dump_json(), encoding="utf-8")
+    cfg = config_for(smoke, copied, tmp_path)
+    with caplog.at_level("WARNING", logger="jabara_experiments.llm.report"):
+        report.run_report(cfg)
+    files = written(cfg.out_dir)
+    assert mismatches(files, smoke, copied) == []
+    marker = parse_numbers(files["generated/numbers.tex"])["quant-resume-maxdiff-log"]
+    assert re.fullmatch(r"diverged at step \d+(, after differing by at most .*)?", marker), marker
+    keys = {k["key"]: k for k in json.loads(files["numbers.json"])["keys"]}
+    assert keys["quant-resume-maxdiff-log"]["diverged"] is True and keys["quant-resume-maxdiff-log"]["number"] is None
+    assert keys["quant-resume-maxdiff-linear"]["diverged"] is False and keys["resume-maxdiff-hf"]["diverged"] is False
+    summary = files["summary.md"]
+    assert summary.index("## Warnings") < summary.index("## Runs")
+    assert "THE PAPER CITES `quant-resume-maxdiff-log` AND ITS VALUE IS NOT A NUMBER" in summary
+    assert "`quant-resume-loss-diff` (not cited by the paper)" in summary
+    assert "quant-resume-maxdiff-linear" not in summary.split("## Runs")[0]
+    logged = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert any("THE PAPER CITES `quant-resume-maxdiff-log`" in m for m in logged), logged
+
+
+def test_the_text_keys_of_the_paper_are_in_japanese_unless_they_are_codec_ids(smoke: Smoke) -> None:
+    """numbers-ja.tex holds every cited text key whose value is a phrase; the two codec ids stay as they are."""
+    spec = load_spec()
+    text_keys = {k.key for k in spec.keys if k.in_paper and k.format == "text"}
+    ja = parse_numbers(written(smoke.config.out_dir)["generated/numbers-ja.tex"])
+    assert text_keys - set(ja) == {"ratio-whole-best-codec", "vision-ratio-whole-best-codec"}
+    assert set(report.JAPANESE_KEYS) - text_keys == {"setup-allocator"}
+
+
 # --- the checks have teeth: each mutation of the code is caught, and the unmutated code passes again ------------
 
 
@@ -1386,7 +1949,7 @@ def test_swapped_role_columns_are_caught(smoke: Smoke) -> None:
 def test_a_delta_row_that_coded_a_tensor_without_a_base_is_refused_by_the_table(smoke: Smoke) -> None:
     """`compare` writes compare.failed.json for such a row and the report refuses that file; the cell checks the rows
     it sums as well, so a delta percentage never includes a tensor that was not delta coded."""
-    run, *rest = report.load_runs(smoke.config)
+    run, *rest = report.load_runs(smoke.config).runs
 
     def with_fallback(section: Any) -> Any:
         rows = [r.model_copy(update={"fallback_tensors": 1}) for r in section.report.rows]
@@ -1532,7 +2095,7 @@ def test_resume_keys_tell_runs_frameworks_and_steps_apart(
 
 def test_several_models_get_keys_of_their_own(smoke: Smoke) -> None:
     """The smoke runs again, as a second model: pooled keys count both, `-<model>` keys each one."""
-    runs = report.load_runs(smoke.config)
+    runs = report.load_runs(smoke.config).runs
 
     def renamed(model: str) -> list[report.Run]:
         return [
@@ -1668,6 +2231,15 @@ def test_report_configs_read_the_runs_of_the_stage_configs(variant: str, monkeyp
         assert run.resume == load_cli_config(ResumeConfig, _config("resume", name)).out_dir
         overhead = load_cli_config(OverheadConfig, _config("overhead", name))
         assert run.overhead == overhead.out_dir and sorted(cfg.page_cache) == sorted(overhead.page_cache)
+    # The vision run: the paper cites the vision keys, so its report config and the smoke one name the run; the partial
+    # smollm2_135m report names none.
+    if variant == "smollm2_135m":
+        assert cfg.vision is None
+        return
+    name = "smoke_cpu" if variant == "smoke_cpu" else "resnet18_cifar10_sgd"
+    assert cfg.vision is not None
+    assert cfg.vision.train == load_cli_config(VisionTrainConfig, _vision_config("train", name)).out_dir
+    assert cfg.vision.compare == load_cli_config(CompareConfig, _vision_config("compare", name)).out_dir
 
 
 def test_the_paper_report_lists_the_papers_runs_with_the_primary_model_first() -> None:

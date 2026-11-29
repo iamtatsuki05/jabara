@@ -12,8 +12,13 @@ and `Fraction`s of the recorded floats), formats each value once (`format_value`
 - `numbers.json`: every key and cell with its value, unit, format, definition, and provenance (the result files and
   fields it is computed from and the formula), and every result file read with its SHA-256.
 - `summary.md`: the same for a human.
-- `site/data/`: every `BenchReport` of every `compare.json`, unchanged, and a `manifest.json` that labels them
-  measured, in the format the results page under `web/` reads.
+- `site/data/`: every `BenchReport` of every language-model `compare.json`, unchanged, and a `manifest.json` that
+  labels them measured, in the format the results page under `web/` reads.
+
+A report config may also name one vision run (`ReportConfig.vision`: its train and compare directories). Its result
+files go through the same checks as every other result, and its comparison conditions must equal those of the
+language-model runs, but it enters no language-model table and no pooled language-model key: only the `vision-*`
+keys read it.
 
 The report refuses (`ReportRefused`) before it writes anything when a result file is missing, failed, does not
 validate, is stale, was measured on a dirty tree, or disagrees with the others, and then removes `out_dir`. A report
@@ -37,7 +42,7 @@ from decimal import ROUND_HALF_UP, Decimal, localcontext
 from fractions import Fraction
 from functools import partial
 from pathlib import Path
-from typing import Any, Literal, TypeVar
+from typing import Any, Literal, Protocol, TypeVar
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
@@ -50,6 +55,7 @@ from jabara_experiments.llm.compare import QUANTIZERS, CompareConfig, CompareRes
 from jabara_experiments.llm.overhead import OverheadConfig, OverheadResult, PageCache
 from jabara_experiments.llm.resume import LossDiff, ResumeConfig, ResumeResult
 from jabara_experiments.llm.train import TrainConfig, TrainResult
+from jabara_experiments.vision.train import VisionTrainConfig, VisionTrainResult
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +101,8 @@ EXTRA_TEX = "numbers-extra.tex"
 
 Optimizer = Literal["adamw", "muon"]
 Format = Literal["text", "count", "decimal1", "integer", "sci2", "loss", "yesno"]
-Scope = Literal["global", "pooled", "run"]
+Scope = Literal["global", "pooled", "run", "vision"]
+Pipeline = Literal["llm", "vision"]
 Measure = Literal["size", "encode_mb_per_s", "decode_mb_per_s", "max_abs_err"]
 Machine = Literal["comparison", "overhead"]
 Stage = Literal["train", "compare", "resume", "overhead"]
@@ -111,10 +118,12 @@ class ReportRefused(RuntimeError):
 
 class KeySpec(Frozen):
     """One inline key. `scope`: `global` (the measurement conditions, the config, the repository), `pooled` (over
-    every run, or every run of one model), `run` (the AdamW run of the primary model, and with `-muon` the Muon run).
-    `optimizers` lists the runs a `run` key exists for; `page_cache` names the state a key needs the report config to
-    declare; `per_model: false` keeps a pooled key from getting per-model copies. `machine` names the machine whose
-    speed the value measures or which it describes: the one of the comparisons or the one of the overhead stage."""
+    every language-model run, or every run of one model), `run` (the AdamW run of the primary model, and with `-muon`
+    the Muon run), `vision` (the vision run of the report config alone, mirroring a pooled key; not emitted when the
+    config names no vision run). `optimizers` lists the runs a `run` key exists for; `page_cache` names the state a key
+    needs the report config to declare; `per_model: false` keeps a pooled key from getting per-model copies. `machine`
+    names the machine whose speed the value measures or which it describes: the one of the comparisons or the one of
+    the overhead stage."""
 
     key: str
     scope: Scope
@@ -161,7 +170,12 @@ def load_spec(path: Path = SPEC_FILE) -> ReportSpec:
     keys = [k.key for k in spec.keys]
     if len(set(keys)) != len(keys):
         raise ValueError(f"{path}: duplicate keys")
-    computed = {**{k: "global" for k in GLOBAL}, **{k: "pooled" for k in POOLED}, **{k: "run" for k in RUN}}
+    computed = {
+        **{k: "global" for k in GLOBAL},
+        **{k: "pooled" for k in POOLED},
+        **{k: "run" for k in RUN},
+        **{k: "vision" for k in VISION},
+    }
     declared = {k.key: k.scope for k in spec.keys}
     if computed != declared:
         diff = sorted(set(computed.items()) ^ set(declared.items()))
@@ -380,6 +394,13 @@ class RunDirs(Frozen):
         return tuple(s for s in MODELS if getattr(self, s) is not None)
 
 
+class VisionDirs(Frozen):
+    """The result directories of the vision run: its train and compare stages, the two the vision pipeline has."""
+
+    train: Path = Field(description="Directory of the vision run's train.json.")
+    compare: Path = Field(description="Directory of its compare.json.")
+
+
 class ReportConfig(Frozen):
     runs: list[RunDirs] = Field(
         min_length=1,
@@ -387,7 +408,12 @@ class ReportConfig(Frozen):
         "primary model: it needs one AdamW and one Muon run, each with all four stages. Another model needs at most "
         "one run per optimizer, and each of its runs may list only train and compare.",
     )
-    quant_resume_codec: str = Field(description="The lossy codec the paper's quant-resume sentence names.")
+    vision: VisionDirs | None = Field(
+        default=None,
+        description="The vision run (train and compare directories), for the vision-* keys only: it enters no "
+        "language-model table or pooled key. Omit it for a report without vision keys.",
+    )
+    quant_resume_codec: str = Field(description="The lossy codec of quant-resume-codec and quant-resume-loss-diff.")
     page_cache: list[PageCache] = Field(
         min_length=1, description="Page cache states every overhead.json must hold load samples of, no more, no fewer."
     )
@@ -460,6 +486,51 @@ class Run:
         return re.sub(r"[^a-z0-9]+", "-", self.model_name.lower()).strip("-")
 
 
+class Compared(Protocol):
+    """What the keys and cells that read a `compare.json` need of a run: a language-model `Run` or the `VisionRun`."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def paths(self) -> dict[Stage, Path]: ...
+
+    @property
+    def shown(self) -> dict[Stage, str]: ...
+
+    @property
+    def compare(self) -> CompareResult: ...
+
+    def result(self, stage: Stage) -> RunResult: ...
+
+
+@dataclass(frozen=True)
+class VisionRun:
+    """The validated results of the vision run, as `Run` holds those of a training run, with `train` and `compare`
+    only."""
+
+    name: str
+    paths: dict[Stage, Path]
+    shown: dict[Stage, str]
+    sha256: dict[Stage, str]
+    train: VisionTrainResult
+    compare: CompareResult
+    configs: dict[Stage, str] | None = None
+
+    def result(self, stage: Stage) -> RunResult:
+        result: RunResult = getattr(self, stage)
+        return result
+
+
+@dataclass(frozen=True)
+class Loaded:
+    """Every run of a report config, validated: the language-model runs in the order the config lists them, and the
+    vision run when it names one."""
+
+    runs: list[Run]
+    vision: VisionRun | None = None
+
+
 def _compare_failures(result: CompareResult) -> list[str]:
     return [b for ckpt in result.checkpoints for b in compare.failures(ckpt)]
 
@@ -481,9 +552,15 @@ STAGE_CONFIGS: dict[Stage, type[BaseModel]] = {
     "resume": ResumeConfig,
     "overhead": OverheadConfig,
 }
+VISION_CONFIGS: dict[Stage, type[BaseModel]] = {"train": VisionTrainConfig, "compare": CompareConfig}
 
 
-def _read(stage: Stage, directory: Path, problems: list[str]) -> RunResult | None:
+def _read(
+    stage: Stage, directory: Path, problems: list[str], model: type[RunResult] | None = None
+) -> RunResult | None:
+    """The validated result of `stage` in `directory`, as `model` (the stage's model unless the caller names the
+    vision train result); `None`, with a problem, when it is missing, failed, invalid, or stale."""
+    model = model or MODELS[stage]
     path, failed = directory / f"{stage}.json", directory / f"{stage}.failed.json"
     if failed.exists():
         problems.append(f"{failed}: the {stage} stage failed; {path.name} must exist and {failed.name} must not")
@@ -492,9 +569,9 @@ def _read(stage: Stage, directory: Path, problems: list[str]) -> RunResult | Non
         problems.append(f"{path}: missing")
         return None
     try:
-        result = read_result(path, MODELS[stage])
+        result = read_result(path, model)
     except ValidationError as e:
-        problems.append(f"{path}: does not validate as {MODELS[stage].__name__}: {e.errors()[0]['msg']}")
+        problems.append(f"{path}: does not validate as {model.__name__}: {e.errors()[0]['msg']}")
         return None
     except StaleResultError as e:
         changed = "; ".join(str(e).splitlines()[1:])
@@ -507,16 +584,18 @@ def _read(stage: Stage, directory: Path, problems: list[str]) -> RunResult | Non
     return result
 
 
+def _reads_train(stage: Stage, directory: Path, result: RunResult, train_dir: Path, problems: list[str]) -> None:
+    """A problem when the result of `stage` read another train.json than the run's."""
+    assert isinstance(result, (CompareResult, ResumeResult, OverheadResult))
+    train_path = train_dir / "train.json"
+    if result.config.train_result.resolve() != train_path.resolve():
+        problems.append(f"{directory / f'{stage}.json'}: reads {result.config.train_result}, not {train_path}")
+
+
 def _chain(run_dirs: RunDirs, results: dict[Stage, RunResult], problems: list[str]) -> None:
     """Each declared stage read this run's train.json, as it is now, and the resume stage ran the configured codecs."""
-    train_path = run_dirs.train / "train.json"
     for stage in run_dirs.stages()[1:]:
-        result = results[stage]
-        assert isinstance(result, (CompareResult, ResumeResult, OverheadResult))
-        if result.config.train_result.resolve() != train_path.resolve():
-            problems.append(
-                f"{getattr(run_dirs, stage) / f'{stage}.json'}: reads {result.config.train_result}, not {train_path}"
-            )
+        _reads_train(stage, getattr(run_dirs, stage), results[stage], run_dirs.train, problems)
     if run_dirs.resume is None:
         return
     resumed = results["resume"]
@@ -541,20 +620,43 @@ def _location_problems(cfg: ReportConfig) -> list[str]:
     numbers.json and summary.md would print."""
     private = {getpass.getuser(), Path.home().name}
     problems = []
-    for run_dirs in cfg.runs:
-        for stage in run_dirs.stages():
-            directory = getattr(run_dirs, stage)
-            shown = relative_to_output(directory, cfg)
-            if private & set(Path(shown).parts):
-                problems.append(
-                    f"{directory}: relative to out_dir {cfg.out_dir} it is {shown}, which names your user or home "
-                    "directory, and numbers.json and summary.md would print it; put the result directories and "
-                    "out_dir under one directory, such as data/outputs of the repository"
-                )
+    directories = [getattr(run_dirs, stage) for run_dirs in cfg.runs for stage in run_dirs.stages()]
+    if cfg.vision is not None:
+        directories += [cfg.vision.train, cfg.vision.compare]
+    for directory in directories:
+        shown = relative_to_output(directory, cfg)
+        if private & set(Path(shown).parts):
+            problems.append(
+                f"{directory}: relative to out_dir {cfg.out_dir} it is {shown}, which names your user or home "
+                "directory, and numbers.json and summary.md would print it; put the result directories and "
+                "out_dir under one directory, such as data/outputs of the repository"
+            )
     return problems
 
 
-def load_runs(cfg: ReportConfig) -> list[Run]:
+def _load_vision(cfg: ReportConfig, problems: list[str]) -> VisionRun | None:
+    """The vision run `cfg` names, read as every other run is; `None` when it names none or a file has a problem."""
+    dirs = cfg.vision
+    if dirs is None:
+        return None
+    train = _read("train", dirs.train, problems, VisionTrainResult)
+    compared = _read("compare", dirs.compare, problems)
+    if train is None or compared is None:
+        return None
+    assert isinstance(train, VisionTrainResult) and isinstance(compared, CompareResult)
+    _reads_train("compare", dirs.compare, compared, dirs.train, problems)
+    paths: dict[Stage, Path] = {"train": dirs.train / "train.json", "compare": dirs.compare / "compare.json"}
+    return VisionRun(
+        name=f"vision/{dirs.train.name}",  # a language-model run may have the same directory name, as the smoke runs do
+        paths=paths,
+        shown={s: relative_to_output(p, cfg) for s, p in paths.items()},
+        sha256={s: sha256_file(p) for s, p in paths.items()},
+        train=train,
+        compare=compared,
+    )
+
+
+def load_runs(cfg: ReportConfig) -> Loaded:
     """Every run of `cfg`, validated. Raises `ReportRefused` naming every file that is missing, failed, does not
     validate, is stale, was measured on a dirty tree, or disagrees with its run or with the run list."""
     problems = _location_problems(cfg)
@@ -584,15 +686,16 @@ def load_runs(cfg: ReportConfig) -> list[Run]:
                 overhead=measured,
             )
         )
+    vision = _load_vision(cfg, problems)
     if not problems:
         problems += _run_list_problems(cfg, runs)
     if not problems:
-        problems += _commit_problems(runs)
+        problems += _commit_problems(runs, vision)
     if not problems:
-        runs = _with_configs(runs, problems)
+        runs, vision = _with_configs(runs, vision, problems)
     if problems:
         raise ReportRefused("the report refuses to write anything:\n" + "\n".join(f"- {p}" for p in problems))
-    return runs
+    return Loaded(runs, vision)
 
 
 def _run_list_problems(cfg: ReportConfig, runs: list[Run]) -> list[str]:
@@ -635,11 +738,12 @@ def _run_list_problems(cfg: ReportConfig, runs: list[Run]) -> list[str]:
     return problems
 
 
-def _commit_problems(runs: list[Run]) -> list[str]:
-    """Every result of every run records one commit, which the repository has: the commit the report cites, and the
-    commit whose extension table it reads."""
+def _commit_problems(runs: list[Run], vision: VisionRun | None) -> list[str]:
+    """Every result of every run, the vision run's included, records one commit, which the repository has: the commit
+    the report cites, and the commit whose extension table it reads."""
     by_commit: dict[str, list[str]] = {}
-    for r in runs:
+    everyone: list[Run | VisionRun] = [*runs, *([vision] if vision else [])]
+    for r in everyone:
         for stage in r.paths:
             by_commit.setdefault(r.result(stage).environment.git_commit, []).append(str(r.paths[stage]))
     if len(by_commit) > 1:
@@ -661,17 +765,20 @@ def _commit_problems(runs: list[Run]) -> list[str]:
     return []
 
 
-def config_dir(stage: Stage) -> str:
-    return f"config/llm/{stage}/run_{stage}/"
+def config_dir(stage: Stage, pipeline: Pipeline = "llm") -> str:
+    script = "vision_train" if (pipeline, stage) == ("vision", "train") else stage
+    return f"config/{pipeline}/{stage}/run_{script}/"
 
 
-def committed_configs(stage: Stage, commit: str) -> dict[str, BaseModel | str]:
-    """Every config file of `stage` committed at `commit`, by its path in the repository, validated as the stage's
-    script validates it (environment variables in `work_dir` expanded here), or the reason it does not validate."""
+def committed_configs(stage: Stage, commit: str, pipeline: Pipeline = "llm") -> dict[str, BaseModel | str]:
+    """Every config file of `stage` of `pipeline` committed at `commit`, by its path in the repository, validated as
+    the stage's script validates it (environment variables in `work_dir` expanded here), or the reason it does not
+    validate."""
+    models = STAGE_CONFIGS if pipeline == "llm" else VISION_CONFIGS
     out: dict[str, BaseModel | str] = {}
-    for path in (_git("ls-tree", "--name-only", commit, config_dir(stage)) or b"").decode().splitlines():
+    for path in (_git("ls-tree", "--name-only", commit, config_dir(stage, pipeline)) or b"").decode().splitlines():
         try:
-            out[path] = STAGE_CONFIGS[stage].model_validate(json.loads(committed_file(commit, path)))
+            out[path] = models[stage].model_validate(json.loads(committed_file(commit, path)))
         except ValidationError as e:
             out[path] = "; ".join(f"{'.'.join(map(str, err['loc']))}: {err['msg']}" for err in e.errors())
         except ValueError as e:  # not JSON
@@ -679,41 +786,57 @@ def committed_configs(stage: Stage, commit: str) -> dict[str, BaseModel | str]:
     return out
 
 
-def _with_configs(runs: list[Run], problems: list[str]) -> list[Run]:
-    """`runs` with the committed config file each result's config equals; a problem for each result whose config
-    equals none: the paper's numbers must be reproducible from committed configs."""
+def _matched_configs(
+    r: Compared,
+    commit: str,
+    committed: dict[Stage, dict[str, BaseModel | str]],
+    pipeline: Pipeline,
+    problems: list[str],
+) -> dict[Stage, str]:
+    """The committed config file each result of `r` equals; a problem for each result whose config equals none: the
+    paper's numbers must be reproducible from committed configs."""
+    matched: dict[Stage, str] = {}
+    for stage in r.paths:
+        result = r.result(stage)
+        assert isinstance(result, (TrainResult, VisionTrainResult, CompareResult, ResumeResult, OverheadResult))
+        recorded = result.config.model_dump(mode="json")
+        files = {p: c.model_dump(mode="json") for p, c in committed[stage].items() if isinstance(c, BaseModel)}
+        same = sorted(p for p, c in files.items() if c == recorded)
+        if same:
+            matched[stage] = same[0]
+            continue
+        message = f"{r.paths[stage]}: run {r.name}: its {stage} config matches no config committed at {commit} in "
+        message += config_dir(stage, pipeline)
+        if files:
+            closest = min(files, key=lambda p: (len(_differing(recorded, files[p])), p))
+            diffs = ", ".join(
+                f"{f} (recorded {json.dumps(recorded[f])}, committed {json.dumps(files[closest][f])})"
+                for f in _differing(recorded, files[closest])
+            )
+            message += f"; the closest, {closest}, differs in {diffs}"
+        invalid = [f"{p} ({c})" for p, c in committed[stage].items() if isinstance(c, str)]
+        if invalid:
+            message += f"; these do not validate here: {', '.join(invalid)}"
+        problems.append(
+            message + ". The paper's numbers must be reproducible from committed configs: commit the config the "
+            "run used, or run the stage again with a committed config and no command-line overrides"
+        )
+    return matched
+
+
+def _with_configs(
+    runs: list[Run], vision: VisionRun | None, problems: list[str]
+) -> tuple[list[Run], VisionRun | None]:
+    """`runs` and `vision` with the committed config file each result's config equals, read at the commit the
+    results record (not at the checkout's commit): the paper's numbers must be reproducible from committed configs."""
     commit = measured_commit(runs)
     committed = {stage: committed_configs(stage, commit) for stage in MODELS}
-    out = []
-    for r in runs:
-        matched: dict[Stage, str] = {}
-        for stage in r.paths:
-            result = r.result(stage)
-            assert isinstance(result, (TrainResult, CompareResult, ResumeResult, OverheadResult))
-            recorded = result.config.model_dump(mode="json")
-            files = {p: c.model_dump(mode="json") for p, c in committed[stage].items() if isinstance(c, BaseModel)}
-            same = sorted(p for p, c in files.items() if c == recorded)
-            if same:
-                matched[stage] = same[0]
-                continue
-            message = f"{r.paths[stage]}: run {r.name}: its {stage} config matches no config committed at {commit} in "
-            message += config_dir(stage)
-            if files:
-                closest = min(files, key=lambda p: (len(_differing(recorded, files[p])), p))
-                diffs = ", ".join(
-                    f"{f} (recorded {json.dumps(recorded[f])}, committed {json.dumps(files[closest][f])})"
-                    for f in _differing(recorded, files[closest])
-                )
-                message += f"; the closest, {closest}, differs in {diffs}"
-            invalid = [f"{p} ({c})" for p, c in committed[stage].items() if isinstance(c, str)]
-            if invalid:
-                message += f"; these do not validate here: {', '.join(invalid)}"
-            problems.append(
-                message + ". The paper's numbers must be reproducible from committed configs: commit the config the "
-                "run used, or run the stage again with a committed config and no command-line overrides"
-            )
-        out.append(replace(r, configs=matched))
-    return out
+    out = [replace(r, configs=_matched_configs(r, commit, committed, "llm", problems)) for r in runs]
+    if vision is None:
+        return out, None
+    committed_vision = {stage: committed_configs(stage, commit, "vision") for stage in VISION_CONFIGS}
+    matched = _matched_configs(vision, commit, committed_vision, "vision", problems)
+    return out, replace(vision, configs=matched)
 
 
 def _differing(a: dict[str, Any], b: dict[str, Any]) -> list[str]:
@@ -751,10 +874,17 @@ def _by_model(runs: Sequence[Run]) -> dict[str, list[Run]]:
 
 @dataclass(frozen=True)
 class Context:
-    """What a global key reads: the runs and the report config."""
+    """What a global key reads: the runs, the report config, and the vision run when the config names one (which
+    only the keys of the measurement conditions and the commit read)."""
 
     runs: list[Run]
     config: ReportConfig
+    vision: VisionRun | None = None
+
+    @property
+    def compared(self) -> list[Compared]:
+        """Every run with a compare.json, the vision run last: the comparisons that share one set of conditions."""
+        return [*self.runs, *([self.vision] if self.vision else [])]
 
 
 T = TypeVar("T")
@@ -774,7 +904,7 @@ def one(values: Iterable[tuple[T, str]], what: str) -> T:
     return pairs[0][0]
 
 
-def _rows(runs: Sequence[Run], section: str, candidate: str, role: str | None = None) -> list[BenchRow]:
+def _rows(runs: Sequence[Compared], section: str, candidate: str, role: str | None = None) -> list[BenchRow]:
     rows = [
         row
         for run in runs
@@ -790,7 +920,9 @@ def _rows(runs: Sequence[Run], section: str, candidate: str, role: str | None = 
     return rows
 
 
-def _row_fields(runs: Sequence[Run], section: str, candidate: str, role: str | None, names: str) -> tuple[str, ...]:
+def _row_fields(
+    runs: Sequence[Compared], section: str, candidate: str, role: str | None, names: str
+) -> tuple[str, ...]:
     where = f"candidate={candidate}" + (f",role={role}" if role else "")
     return tuple(
         f"{r.shown['compare']}: checkpoints[*].sections[name={section}].report.rows[{where}].{names}" for r in runs
@@ -814,7 +946,7 @@ def _mb_per_s(rows: Sequence[BenchRow], kind: Literal["encode", "decode"], what:
     return Fraction(sum(r.raw_bytes for r in rows)) / sum(Fraction(s) for s in seconds if s is not None) / 10**6
 
 
-def cell(runs: Sequence[Run], row: RowSpec, column: ColumnSpec) -> Value:
+def cell(runs: Sequence[Compared], row: RowSpec, column: ColumnSpec) -> Value:
     """One table cell over every checkpoint of `runs`."""
     rows = _rows(runs, row.section, row.candidate, column.role)
     what = f"table cell {row.candidate} / {column.label}"
@@ -890,7 +1022,7 @@ def _raw_gb(runs: list[Run]) -> Value:
     return Value(Fraction(sum(r.raw_bytes for r in rows), 10**9), "sum(raw_bytes) / 1e9", fields)
 
 
-def _best_codec(runs: list[Run]) -> str:
+def _best_codec(runs: Sequence[Compared]) -> str:
     sizes = {c: _size(_rows(runs, "lossless", c)) for c in NO_BASE}
     best = min(sizes.values())
     winners = [c for c, s in sizes.items() if s == best]
@@ -899,12 +1031,12 @@ def _best_codec(runs: list[Run]) -> str:
     return winners[0]
 
 
-def _best_codec_value(runs: list[Run]) -> Value:
+def _best_codec_value(runs: Sequence[Compared]) -> Value:
     fields = sum((_row_fields(runs, "lossless", c, None, "{stored_bytes,raw_bytes}") for c in NO_BASE), ())
     return Value(_best_codec(runs), f"argmin over {list(NO_BASE)} of sum(stored_bytes) / sum(raw_bytes)", fields)
 
 
-def _whole(runs: list[Run], candidate: str | None) -> Value:
+def _whole(runs: Sequence[Compared], candidate: str | None) -> Value:
     codec = candidate or _best_codec(runs)
     return cell(runs, RowSpec(candidate=codec, section="lossless"), _ALL_SIZE)
 
@@ -937,25 +1069,57 @@ def _archive_sum(runs: list[Run], field: Literal["identical", "tensors"]) -> Val
     return Value(total, f"sum({field})", fields)
 
 
+def _num_checkpoints(runs: Sequence[Compared]) -> Value:
+    return Value(
+        sum(len(r.compare.checkpoints) for r in runs),
+        "sum(len(checkpoints))",
+        tuple(f"{r.shown['compare']}: checkpoints" for r in runs),
+    )
+
+
+# The pooled keys that read nothing but compare.json, so they are also computed for the vision run alone.
+COMPARED: dict[str, Callable[[Sequence[Compared]], Value]] = {
+    "setup-num-checkpoints": _num_checkpoints,
+    "ratio-whole-best-codec": _best_codec_value,
+    "ratio-whole-best": partial(_whole, candidate=None),
+    "ratio-whole-zstd": partial(_whole, candidate="zstd/1"),
+}
+
 POOLED: dict[str, Callable[[list[Run]], Value]] = {
     "setup-models": _models_text,
     "setup-optimizers": _optimizers_text,
     "setup-num-runs": lambda runs: Value(len(runs), "number of runs", ("report config: runs",)),
-    "setup-num-checkpoints": lambda runs: Value(
-        sum(len(r.compare.checkpoints) for r in runs),
-        "sum(len(checkpoints))",
-        tuple(f"{r.shown['compare']}: checkpoints" for r in runs),
-    ),
+    "setup-num-checkpoints": COMPARED["setup-num-checkpoints"],
     "setup-dtypes": _dtypes_text,
     "setup-raw-gb": _raw_gb,
-    "ratio-whole-best-codec": _best_codec_value,
-    "ratio-whole-best": partial(_whole, candidate=None),
-    "ratio-whole-zstd": partial(_whole, candidate="zstd/1"),
+    "ratio-whole-best-codec": COMPARED["ratio-whole-best-codec"],
+    "ratio-whole-best": COMPARED["ratio-whole-best"],
+    "ratio-whole-zstd": COMPARED["ratio-whole-zstd"],
     "delta-interval": _delta_interval,
     "ratio-weight-delta": _weight_delta,
     "exact-tensors": partial(_archive_sum, field="identical"),
     "total-tensors": partial(_archive_sum, field="tensors"),
 }
+
+
+# Vision keys: the pooled keys of a comparison, computed over the vision run alone with the same functions, so a
+# vision key and its language-model twin cannot differ in definition.
+VISION_TWINS = {
+    "vision-num-checkpoints": "setup-num-checkpoints",
+    "vision-ratio-whole-best-codec": "ratio-whole-best-codec",
+    "vision-ratio-whole-best": "ratio-whole-best",
+    "vision-ratio-whole-zstd": "ratio-whole-zstd",
+}
+
+
+def _of_vision(twin: str) -> Callable[[VisionRun], Value]:
+    def compute(vision: VisionRun) -> Value:
+        return COMPARED[twin]([vision])
+
+    return compute
+
+
+VISION: dict[str, Callable[[VisionRun], Value]] = {key: _of_vision(twin) for key, twin in VISION_TWINS.items()}
 
 
 # Run keys: one run, the AdamW run of the primary model or its Muon run.
@@ -1106,7 +1270,7 @@ NEEDS_CONFIG = {"quant-resume-loss-diff", "quant-resume-loss-finaldiff"}
 def _sections(ctx: Context) -> list[tuple[Any, str]]:
     return [
         (s.report.environment, f"{r.paths['compare']} step {ckpt.step} {s.name}")
-        for r in ctx.runs
+        for r in ctx.compared
         for ckpt in r.compare.checkpoints
         for s in ckpt.sections
     ]
@@ -1119,16 +1283,16 @@ def _with_overhead(ctx: Context) -> list[Run]:
 
 def _threads(ctx: Context) -> Value:
     values = [(env.threads, where) for env, where in _sections(ctx)]
-    values += [(r.compare.config.threads, f"{r.paths['compare']} config") for r in ctx.runs]
+    values += [(r.compare.config.threads, f"{r.paths['compare']} config") for r in ctx.compared]
     values += [(r.measured.config.threads, f"{r.paths['overhead']} config") for r in _with_overhead(ctx)]
     fields = sum(
         (
             (
                 f"{r.shown['compare']}: checkpoints[*].sections[*].report.environment.threads",
                 f"{r.shown['compare']}: config.threads",
-                *((f"{r.shown['overhead']}: config.threads",) if r.overhead is not None else ()),
+                *((f"{r.shown['overhead']}: config.threads",) if "overhead" in r.paths else ()),
             )
-            for r in ctx.runs
+            for r in ctx.compared
         ),
         (),
     )
@@ -1137,46 +1301,49 @@ def _threads(ctx: Context) -> Value:
 
 def _repeats(ctx: Context) -> Value:
     values = [(env.repeats, where) for env, where in _sections(ctx)]
-    fields = tuple(f"{r.shown['compare']}: checkpoints[*].sections[*].report.environment.repeats" for r in ctx.runs)
+    fields = tuple(
+        f"{r.shown['compare']}: checkpoints[*].sections[*].report.environment.repeats" for r in ctx.compared
+    )
     return Value(one(values, "repeats"), "the one value of every repeats", fields)
 
 
 def _spin(ctx: Context) -> Value:
     values = [(env.spin_seconds, where) for env, where in _sections(ctx)]
     fields = tuple(
-        f"{r.shown['compare']}: checkpoints[*].sections[*].report.environment.spin_seconds" for r in ctx.runs
+        f"{r.shown['compare']}: checkpoints[*].sections[*].report.environment.spin_seconds" for r in ctx.compared
     )
     return Value(Fraction(one(values, "spin lengths")) * 1000, "spin_seconds * 1000", fields)
 
 
 def _isolation(ctx: Context) -> Value:
-    values = [(r.compare.isolation.candidates_per_process, str(r.paths["compare"])) for r in ctx.runs]
-    fields = tuple(f"{r.shown['compare']}: isolation.candidates_per_process" for r in ctx.runs)
+    values = [(r.compare.isolation.candidates_per_process, str(r.paths["compare"])) for r in ctx.compared]
+    fields = tuple(f"{r.shown['compare']}: isolation.candidates_per_process" for r in ctx.compared)
     return Value(one(values, "candidates per process"), "the one value of every candidates_per_process", fields)
 
 
 def _allocator(ctx: Context, words: Words = ENGLISH) -> Value:
     values = [
         ((r.compare.isolation.allocator, r.compare.isolation.removed_variables), str(r.paths["compare"]))
-        for r in ctx.runs
+        for r in ctx.compared
     ]
     allocator, removed = one(values, "allocators")
     text = words.allocator[allocator.libc].format(version=allocator.version)
     if removed:
         text += words.removed.format(names=words.join(removed))
-    fields = tuple(f"{r.shown['compare']}: isolation.{{allocator,removed_variables}}" for r in ctx.runs)
+    fields = tuple(f"{r.shown['compare']}: isolation.{{allocator,removed_variables}}" for r in ctx.compared)
     return Value(text, "the allocator's words for isolation.allocator, and isolation.removed_variables", fields)
 
 
 def _cpu(ctx: Context, words: Words = ENGLISH) -> Value:
     values = [((env.cpu_model, env.cpu_count), where) for env, where in _sections(ctx)]
     values += [
-        ((r.compare.environment.cpu_model, r.compare.environment.cpu_count), str(r.paths["compare"])) for r in ctx.runs
+        ((r.compare.environment.cpu_model, r.compare.environment.cpu_count), str(r.paths["compare"]))
+        for r in ctx.compared
     ]
     model, count = one(values, "CPU models and counts")
     if model is None or count is None:
         raise ReportRefused(
-            f"{', '.join(str(r.paths['compare']) for r in ctx.runs)}: the CPU model or count is unknown"
+            f"{', '.join(str(r.paths['compare']) for r in ctx.compared)}: the CPU model or count is unknown"
         )
     fields = sum(
         (
@@ -1184,7 +1351,7 @@ def _cpu(ctx: Context, words: Words = ENGLISH) -> Value:
                 f"{r.shown['compare']}: environment.{{cpu_model,cpu_count}}",
                 f"{r.shown['compare']}: checkpoints[*].sections[*].report.environment.{{cpu_model,cpu_count}}",
             )
-            for r in ctx.runs
+            for r in ctx.compared
         ),
         (),
     )
@@ -1222,7 +1389,7 @@ def _overhead_filesystem(ctx: Context) -> Value:
 
 
 def _commit(ctx: Context) -> Value:
-    fields = tuple(f"{r.shown[s]}: environment.git_commit" for r in ctx.runs for s in r.paths)
+    fields = tuple(f"{r.shown[s]}: environment.git_commit" for r in ctx.compared for s in r.paths)
     return Value(measured_commit(ctx.runs), "the one git commit of every result", fields)
 
 
@@ -1279,7 +1446,8 @@ class Key(BaseModel, frozen=True):
     """One emitted key of numbers.json. `number` is the unrounded value as a float (`null` for text, yes/no, and a
     divergence, whose `value` says where it diverged). `machine` is `KeySpec.machine`. `two_significant_digits` is
     true when `value` has two significant digits because the key's format would print the value as zero. `value_ja`
-    is the value in Japanese, written to numbers-ja.tex, for a key of `JAPANESE_KEYS`."""
+    is the value in Japanese, written to numbers-ja.tex, for a key of `JAPANESE_KEYS`. `diverged` is true when `value`
+    is a divergence marker, not a number."""
 
     key: str
     value: str
@@ -1291,6 +1459,7 @@ class Key(BaseModel, frozen=True):
     file: str
     machine: Machine | None
     two_significant_digits: bool
+    diverged: bool
     definition: str
     formula: str
     fields: list[str]
@@ -1339,6 +1508,7 @@ class ConfigRecord(BaseModel, frozen=True):
     """The report config as numbers.json records it: the run directories relative to the output directory."""
 
     runs: list[dict[str, str]]
+    vision: dict[str, str] | None
     quant_resume_codec: str
     page_cache: list[PageCache]
 
@@ -1371,22 +1541,28 @@ def _key(spec: KeySpec, name: str, value: Value, note: str, japanese: Value | No
         file=NUMBERS_TEX if spec.in_paper and name == spec.key else EXTRA_TEX,
         machine=spec.machine,
         two_significant_digits=two_significant_digits(value.exact, spec.format),
+        diverged=isinstance(value.exact, Diverged),
         definition=spec.definition + note,
         formula=value.formula,
         fields=list(value.fields),
     )
 
 
-def compute_keys(spec: ReportSpec, runs: list[Run], cfg: ReportConfig) -> list[Key]:
+def compute_keys(spec: ReportSpec, runs: list[Run], cfg: ReportConfig, vision: VisionRun | None = None) -> list[Key]:
     """Every key the spec lists, with its copies: `-muon` for the Muon run of a run key and, when the runs cover
-    several models, `-<model>` for each model's runs."""
-    ctx = Context(runs=runs, config=cfg)
+    several models, `-<model>` for each model's runs. The `vision-*` keys are computed from `vision` alone, and exist
+    only when there is one."""
+    ctx = Context(runs=runs, config=cfg, vision=vision)
     models = _by_model(runs)
     primary = models[runs[0].model]
     several = len(models) > 1
     out = []
     for k in spec.keys:
         if k.page_cache is not None and k.page_cache not in cfg.page_cache:
+            continue
+        if k.scope == "vision":
+            if vision is not None:
+                out.append(_key(k, k.key, VISION[k.key](vision), ""))
             continue
         japanese = JAPANESE_KEYS[k.key](ctx) if k.key in JAPANESE_KEYS else None
         if k.scope == "global":
@@ -1459,9 +1635,10 @@ def compute_tables(spec: ReportSpec, runs: list[Run]) -> list[Table]:
     return tables
 
 
-def _sources(runs: list[Run]) -> list[Source]:
+def _sources(runs: list[Run], vision: VisionRun | None) -> list[Source]:
     out = []
-    for r in runs:
+    everyone: list[Run | VisionRun] = [*runs, *([vision] if vision else [])]
+    for r in everyone:
         for stage in r.paths:
             result = r.result(stage)
             env = result.environment
@@ -1497,23 +1674,27 @@ def _sources(runs: list[Run]) -> list[Source]:
     return out
 
 
-def build(cfg: ReportConfig, spec: ReportSpec | None = None) -> tuple[Report, list[Run]]:
+def build(cfg: ReportConfig, spec: ReportSpec | None = None) -> tuple[Report, Loaded]:
     """numbers.json for `cfg` and the runs it read, computed in memory. Raises `ReportRefused` as `load_runs` and the
     keys say."""
     spec = spec or load_spec()
-    runs = load_runs(cfg)
+    loaded = load_runs(cfg)
+    runs, vision = loaded.runs, loaded.vision
     return Report(
         spec=spec.source,
         conventions=spec.conventions,
         config=ConfigRecord(
             runs=[{s: relative_to_output(getattr(d, s), cfg) for s in d.stages()} for d in cfg.runs],
+            vision=None
+            if cfg.vision is None
+            else {s: relative_to_output(getattr(cfg.vision, s), cfg) for s in ("train", "compare")},
             quant_resume_codec=cfg.quant_resume_codec,
             page_cache=cfg.page_cache,
         ),
-        sources=_sources(runs),
-        keys=compute_keys(spec, runs, cfg),
+        sources=_sources(runs, vision),
+        keys=compute_keys(spec, runs, cfg, vision),
         tables=compute_tables(spec, runs),
-    ), runs
+    ), loaded
 
 
 # --- the files -----------------------------------------------------------------------------------------------------
@@ -1541,7 +1722,23 @@ def _md(value: str) -> str:
     return value.replace("|", "\\|")
 
 
-def summary_md(report: Report, runs: list[Run]) -> str:
+def divergence_warnings(report: Report) -> list[str]:
+    """One line per key whose value is a divergence marker, not a number. A key the paper cites says so first: the
+    paper's sentence was written for a number, so its author must reword it."""
+    return [
+        (
+            f"THE PAPER CITES `{k.key}` AND ITS VALUE IS NOT A NUMBER: {k.value}. A lossy resume diverged; the "
+            "sentence that uses the key must be reworded."
+            if k.in_paper
+            else f"`{k.key}` (not cited by the paper): {k.value}."
+        )
+        for k in report.keys
+        if k.diverged
+    ]
+
+
+def summary_md(report: Report, loaded: Loaded) -> str:
+    runs, vision = loaded.runs, loaded.vision
     lines = [
         "# Paper numbers",
         "",
@@ -1550,6 +1747,10 @@ def summary_md(report: Report, runs: list[Run]) -> str:
             "and the formula it comes from. Do not edit."
         ),
         "",
+    ]
+    if warnings := divergence_warnings(report):
+        lines += ["## Warnings", "", *(f"- **{w}**" for w in warnings), ""]
+    lines += [
         "## Runs",
         "",
         "| run | model | optimizer | checkpoints | device | commit |",
@@ -1560,6 +1761,20 @@ def summary_md(report: Report, runs: list[Run]) -> str:
             f"| {r.name} | {r.model_name} | {OPTIMIZER_NAMES[r.optimizer]} | {len(r.compare.checkpoints)} | "
             f"{r.train.environment.device} | {r.compare.environment.git_commit[:12]} |"
         )
+    if vision is not None:
+        lines += [
+            "",
+            "## Vision run",
+            "",
+            "Read by the `vision-*` keys only; it is in no table and no other key.",
+            "",
+            "| run | optimizer | checkpoints | device | commit |",
+            "|---|---|---|---|---|",
+            (
+                f"| {vision.name} | SGD | {len(vision.compare.checkpoints)} | {vision.train.environment.device} | "
+                f"{vision.compare.environment.git_commit[:12]} |"
+            ),
+        ]
     lines += ["", "## Keys", "", "| key | value | unit | file | definition |", "|---|---|---|---|---|"]
     for k in report.keys:
         lines.append(f"| `{k.key}` | `{_md(k.value)}` | {k.unit} | {k.file} | {_md(k.definition)} |")
@@ -1574,7 +1789,8 @@ def summary_md(report: Report, runs: list[Run]) -> str:
 
 
 def site_files(runs: list[Run]) -> dict[str, str]:
-    """`site/data/` for the results page: every BenchReport of every compare.json, unchanged, and a manifest that
+    """`site/data/` for the results page: every BenchReport of every language-model compare.json (the results page
+    shows the language-model runs the tables cover, so the vision run has no file here), unchanged, and a manifest that
     labels each one measured and says where and how it was measured. These files are published, so they hold no
     path: the run's directory name and the SHA-256 of its compare.json name the source, and a model loaded from a
     local directory (no Hub revision) is named by the directory's name only."""
@@ -1607,7 +1823,7 @@ def site_files(runs: list[Run]) -> dict[str, str]:
     return files
 
 
-def outputs(report: Report, runs: list[Run]) -> dict[str, str]:
+def outputs(report: Report, loaded: Loaded) -> dict[str, str]:
     """Every file of the report, by its path under `out_dir`."""
     out = {
         f"generated/{NUMBERS_TEX}": numbers_tex(report.keys, NUMBERS_TEX),
@@ -1615,9 +1831,9 @@ def outputs(report: Report, runs: list[Run]) -> dict[str, str]:
         f"generated/{JA_TEX}": numbers_ja_tex(report.keys),
         **{f"generated/{t.file}": table_tex(t) for t in report.tables},
         "numbers.json": report.model_dump_json(indent=1) + "\n",
-        "summary.md": summary_md(report, runs),
+        "summary.md": summary_md(report, loaded),
     }
-    out.update({f"site/data/{name}": text for name, text in site_files(runs).items()})
+    out.update({f"site/data/{name}": text for name, text in site_files(loaded.runs).items()})
     return out
 
 
@@ -1659,8 +1875,8 @@ def run_report(cfg: ReportConfig) -> Report:
     for leftover in (new, old):
         shutil.rmtree(leftover, ignore_errors=True)
     try:
-        report, runs = build(cfg)
-        files = outputs(report, runs)
+        report, loaded = build(cfg)
+        files = outputs(report, loaded)
         for name, text in files.items():
             path = new / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -1677,6 +1893,8 @@ def run_report(cfg: ReportConfig) -> Report:
         shutil.rmtree(new, ignore_errors=True)
         shutil.rmtree(old, ignore_errors=True)
     logger.info("wrote %d files under %s", len(files), out_dir)
+    for warning in divergence_warnings(report):
+        logger.warning("%s", warning)
     return report
 
 

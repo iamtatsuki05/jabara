@@ -21,6 +21,10 @@
       "compare": "data/outputs/llm/compare/qwen2_5_0_5b_adamw"
     }
   ],
+  "vision": {
+    "train": "data/outputs/vision/train/resnet18_cifar10_sgd",
+    "compare": "data/outputs/vision/compare/resnet18_cifar10_sgd"
+  },
   "quant_resume_codec": "quant8-log/1",
   "page_cache": ["warm", "cold"],
   "out_dir": "data/outputs/llm/report/paper"
