@@ -9,6 +9,7 @@ import threading
 import time
 import tracemalloc
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from importlib.metadata import version
 from pathlib import Path
 
@@ -348,6 +349,34 @@ def test_threads_that_code_a_timed_pass_spin_right_before_it_and_outside_its_clo
         assert {who for _, who in inside} <= set(spinners)  # every thread that codes the pass has just spun
     assert set(spun) == {0.25} and report.environment.spin_seconds == 0.25
     assert all(t == 1.0 for r in report.rows for t in r.encode_seconds_all + (r.decode_seconds_all or []))
+
+
+def test_every_thread_spins_busy_at_the_same_time_and_without_holding_the_gil(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The real spin on a pool of 2 and the caller. With a switch interval longer than the spin, a spin that held the
+    # GIL would keep it until it returned, so the spins would run one after another instead of overlapping. Each
+    # thread's CPU time shows that it worked, not slept or returned; the bound is a small share of a core, so a
+    # loaded machine still meets it.
+    seconds = 0.5
+    spans: list[tuple[float, float, float]] = []
+    real_spin = bench._spin
+
+    def spin(s: float) -> None:
+        start, cpu = time.perf_counter(), time.thread_time()
+        real_spin(s)
+        spans.append((start, time.perf_counter(), time.thread_time() - cpu))
+
+    monkeypatch.setattr(bench, "SPIN_SECONDS", seconds)
+    monkeypatch.setattr(bench, "_spin", spin)
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(20 * seconds)
+    try:
+        with ThreadPoolExecutor(2) as pool:
+            bench._load_threads(pool)
+    finally:
+        sys.setswitchinterval(interval)
+    assert len(spans) == 3
+    assert max(start for start, _, _ in spans) < min(stop for _, stop, _ in spans)
+    assert min(cpu for _, _, cpu in spans) > seconds / 20
 
 
 # Each fault scenario redefines `on_submit` (what the pool runs for its n-th submission, or raise) or `on_spin`
