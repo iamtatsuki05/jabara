@@ -25,6 +25,12 @@ from jabara.bench import compare as bench_compare
 from jabara.files import load_records
 from jabara.types import TensorMeta, TensorRecord
 from jabara_experiments.common import environment
+from jabara_experiments.common.checkpoints import (
+    MODEL_FILE,
+    OPTIMIZER_FILE,
+    checkpoint_dir,
+    expected_bit_reproducible,
+)
 from jabara_experiments.common.environment import RunEnvironment
 from jabara_experiments.common.results import StaleResultError, read_result, sha256_file
 from jabara_experiments.llm import compare
@@ -42,16 +48,7 @@ from jabara_experiments.llm.compare import (
     tar_zstd,
     write_records,
 )
-from jabara_experiments.llm.train import (
-    MODEL_FILE,
-    OPTIMIZER_FILE,
-    TrainConfig,
-    TrainResult,
-    build_optimizers,
-    checkpoint_dir,
-    expected_bit_reproducible,
-    run_train,
-)
+from jabara_experiments.llm.train import TrainConfig, TrainResult, build_optimizers, run_train
 
 from .conftest import REPO, baseline_stream, make_train_config
 
@@ -144,6 +141,22 @@ def test_train_reruns_when_a_checkpoint_changed(train_config: TrainConfig) -> No
     target.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
     run_train(train_config)
     assert target.read_bytes() == original
+
+
+def test_a_download_that_fails_the_pinned_hash_never_gets_the_dataset_name(
+    train_config: TrainConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    downloads: list[str] = []
+
+    def fetch(url: str, path: Path) -> None:
+        downloads.append(url)
+        Path(path).write_bytes(b"not the text")
+
+    monkeypatch.setattr("urllib.request.urlretrieve", fetch)
+    cfg = train_config.model_copy(update={"dataset_path": tmp_path / "raw" / "text.txt"})
+    with pytest.raises(ValueError, match="SHA-256"):
+        run_train(cfg)
+    assert downloads == [cfg.dataset_url] and not list(cfg.dataset_path.parent.iterdir())
 
 
 def test_compare_rows_are_exact_and_totals_add_up(
@@ -439,7 +452,7 @@ def test_an_interrupted_training_leaves_no_older_result(
     def interrupted(*args: object) -> None:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr("jabara_experiments.llm.train._save", interrupted)
+    monkeypatch.setattr("jabara_experiments.common.checkpoints.save_checkpoint", interrupted)
     with pytest.raises(KeyboardInterrupt):
         run_train(train_config.model_copy(update={"lr": 2e-3}))
     assert not (train_config.out_dir / "train.json").exists()
@@ -513,10 +526,10 @@ def test_random_init_refuses_a_field_the_model_config_lacks(train_config: TrainC
 def test_the_environment_records_the_cuda_determinism_switches() -> None:
     """`run_train` sets them only for `cuda`; they are process-wide, so this runs in a fresh process."""
     code = (
-        "from jabara_experiments.llm.train import _deterministic_cuda\n"
+        "from jabara_experiments.common.checkpoints import deterministic_cuda\n"
         "from jabara_experiments.common.environment import run_environment\n"
         "before = run_environment('cpu', None)\n"
-        "_deterministic_cuda()\n"
+        "deterministic_cuda()\n"
         "print(before.model_dump_json(), run_environment('cpu', None).model_dump_json(), sep='\\n')\n"
     )
     out = subprocess.run([sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True, check=True).stdout

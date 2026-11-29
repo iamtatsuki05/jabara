@@ -15,6 +15,7 @@ from jabara.bench import BenchReport, candidates_for
 from jabara.bench import compare as bench_compare
 from jabara.files import load_records
 from jabara.types import TensorRecord
+from jabara_experiments.common.checkpoints import MODEL_FILE, OPTIMIZER_FILE, checkpoint_dir
 from jabara_experiments.common.config import load_cli_config
 from jabara_experiments.common.results import StaleResultError, read_result, sha256_file
 from jabara_experiments.llm import compare as compare_stage
@@ -27,7 +28,6 @@ from jabara_experiments.llm.compare import (
     failures,
     run_compare,
 )
-from jabara_experiments.llm.train import MODEL_FILE, OPTIMIZER_FILE, checkpoint_dir
 from jabara_experiments.vision import train as vision
 from jabara_experiments.vision.train import (
     Cifar10,
@@ -299,7 +299,7 @@ def test_an_interrupted_training_leaves_no_older_result(tmp_path: Path, monkeypa
     def interrupted(*args: object) -> None:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(vision, "_save", interrupted)
+    monkeypatch.setattr("jabara_experiments.common.checkpoints.save_checkpoint", interrupted)
     with pytest.raises(KeyboardInterrupt):
         run_vision_train(cfg.model_copy(update={"lr": 0.01}))
     assert not (cfg.out_dir / "train.json").exists()

@@ -30,24 +30,12 @@ from pydantic import Field, PositiveInt, model_validator
 from jabara.container import Archive
 from jabara.files import SUFFIX
 from jabara.schemas import OptimizerSchema
+from jabara_experiments.common.checkpoints import CheckpointFile, expected_bit_reproducible
 from jabara_experiments.common.config import Frozen
-from jabara_experiments.common.environment import run_environment
-from jabara_experiments.common.results import (
-    RunResult,
-    StaleResultError,
-    finished,
-    read_result,
-    run_key,
-    sha256_file,
-    write_result,
-)
-from jabara_experiments.llm.train import (
-    CheckpointFile,
-    TrainResult,
-    _deterministic_cuda,
-    _tokens,
-    expected_bit_reproducible,
-)
+from jabara_experiments.common.environment import RunEnvironment
+from jabara_experiments.common.results import RunResult, sha256_file
+from jabara_experiments.common.stage import Stage, check_environment_unchanged, read_input, run_stage
+from jabara_experiments.llm.train import TrainResult, _tokens
 
 if TYPE_CHECKING:
     import torch
@@ -56,8 +44,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-RESULT_FILE = "resume.json"
-FAILED_FILE = "resume.failed.json"
 EXACT = ("original_a", "original_b", "jabara")
 FRAMEWORKS = ("hf", "lightning")
 
@@ -221,8 +207,9 @@ class FrameworkResume(Frozen):
 class ResumeResult(RunResult):
     """`train` is the `train.json` whose config was run, with SHA-256 `train_sha256`. `pinned_batch_sha256[s - 1]`
     is the SHA-256 of the batch the training stage draws for step `s`. `expected_bit_reproducible` is
-    `train.expected_bit_reproducible(environment)`: whether this stage's own run is expected to repeat its numbers,
-    from its device and the determinism switches in effect when it started, which can differ from `train`'s."""
+    `checkpoints.expected_bit_reproducible(environment)`: whether this stage's own run is expected to repeat its
+    numbers, from its device and the determinism switches in effect when it started, which can differ from
+    `train`'s."""
 
     config: ResumeConfig
     expected_bit_reproducible: bool
@@ -539,48 +526,34 @@ def failures(result: ResumeResult) -> list[str]:
 
 
 def run_resume(cfg: ResumeConfig) -> ResumeResult:
-    """Run both frameworks as the module docstring says and write `resume.json` in `cfg.out_dir`. Skipped when that
-    file records the same run key (config, environment identity, and the SHA-256 of `train.json`) and `train.json` is
-    unchanged; otherwise `resume.json`, `resume.failed.json`, and the `hf` and `lightning` directories are deleted
-    before the run. When `failures` finds anything, it writes `resume.failed.json` instead and raises
-    `RuntimeError`."""
-    train_sha256 = sha256_file(cfg.train_result)
-    train = read_result(cfg.train_result, TrainResult)
+    """Run both frameworks as the module docstring says: the `resume` stage of `cfg.out_dir` (see `run_stage`). The run
+    key covers the SHA-256 of `train.json`. A run first deletes the `hf` and `lightning` directories of
+    `cfg.out_dir`."""
+    train, train_sha256 = read_input(cfg.train_result, TrainResult)
     t = train.config
     if cfg.from_step + cfg.resume_steps > t.steps:
         raise ValueError(f"from_step + resume_steps passes step {t.steps}, the last step of {cfg.train_result}")
-    if t.device == "cuda":
-        _deterministic_cuda()
-    path, failed = cfg.out_dir / RESULT_FILE, cfg.out_dir / FAILED_FILE
-    environment = run_environment(t.device, t.seed)
-    key = run_key(cfg, environment, train_sha256)
-    done = finished(path, ResumeResult, key)
-    if done is not None:
-        return done
-    failed.unlink(missing_ok=True)
-    for framework in FRAMEWORKS:
-        shutil.rmtree(cfg.out_dir / framework, ignore_errors=True)
-    tokens, _ = _tokens(t)
-    from jabara_experiments.llm.frameworks import pinned_batch_sha256
 
-    result = ResumeResult(
-        run_key=key,
-        environment=environment,
-        config=cfg,
-        expected_bit_reproducible=expected_bit_reproducible(environment),
-        train=train,
-        train_sha256=train_sha256,
-        pinned_batch_sha256=pinned_batch_sha256(tokens, t, cfg.from_step + cfg.resume_steps),
-        hf=run_hf(cfg, train, tokens),
-        lightning=run_lightning(cfg, train, tokens),
+    def compute(environment: RunEnvironment, key: str) -> ResumeResult:
+        for framework in FRAMEWORKS:
+            shutil.rmtree(cfg.out_dir / framework, ignore_errors=True)
+        tokens, _ = _tokens(t)
+        from jabara_experiments.llm.frameworks import pinned_batch_sha256
+
+        result = ResumeResult(
+            run_key=key,
+            environment=environment,
+            config=cfg,
+            expected_bit_reproducible=expected_bit_reproducible(environment),
+            train=train,
+            train_sha256=train_sha256,
+            pinned_batch_sha256=pinned_batch_sha256(tokens, t, cfg.from_step + cfg.resume_steps),
+            hf=run_hf(cfg, train, tokens),
+            lightning=run_lightning(cfg, train, tokens),
+        )
+        check_environment_unchanged(environment)
+        return result
+
+    return run_stage(
+        Stage("resume", ResumeResult, failures), cfg, cfg.out_dir, t.device, t.seed, [train_sha256], compute
     )
-    if run_environment(t.device, t.seed).identity() != environment.identity():
-        raise RuntimeError("the environment changed during the run, a determinism switch or the thread count included")
-    if stale := result.stale_files():
-        raise StaleResultError("inputs changed during the run:\n" + "\n".join(stale))
-    bad = failures(result)
-    if bad:
-        write_result(failed, result)
-        raise RuntimeError("resume failed:\n" + "\n".join(bad))
-    write_result(path, result)
-    return result
