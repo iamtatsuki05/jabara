@@ -116,6 +116,10 @@ jobs:
       - name: Build
         run: npm run build
 
+      # The Pages deployment serves the site under /<repository>/; this fails on a link that leaves that path.
+      - name: Build under a sub-path and check its links
+        run: npm run build:base && npm run check:links
+
   # Its own job: the demo downloads Pyodide from a CDN, and a CDN outage must not fail the type-check and unit tests.
   web-e2e:
     runs-on: ubuntu-latest
@@ -153,3 +157,7 @@ jobs:
 
       - name: Run the demo in a browser
         run: npx playwright test
+
+      # The same test against a build served only under /jabara/, so a root-relative URL gets a 404 and fails.
+      - name: Run the demo in a browser under a sub-path
+        run: npm run e2e:base

@@ -63,6 +63,8 @@ html_theme_options = {
 }
 
 # A link on every page to the same page of the Japanese site, which is built into ja/ of this site (docs/ja/conf.py).
+# The deployed documentation sits one level below the project page; the sidebar links back to it. That link is
+# relative to the deployed layout, so it does not resolve in a stand-alone local build.
 templates_path = ["_templates"]
 html_sidebars = {
     "**": [
@@ -71,6 +73,7 @@ html_sidebars = {
         "sidebar/scroll-start.html",
         "sidebar/navigation.html",
         "language-switch.html",
+        "project-link.html",
         "sidebar/scroll-end.html",
     ],
 }

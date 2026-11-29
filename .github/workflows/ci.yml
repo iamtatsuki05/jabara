@@ -1,9 +1,10 @@
 name: CI
 
+# A push to main does not trigger this workflow directly: pages.yml calls it, so the tests and the docs build run
+# once per push and the deployment waits for them.
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_call:
 
 jobs:
   tests:
@@ -38,3 +39,50 @@ jobs:
 
       - name: Run the doctest blocks
         run: uv run --group docs sphinx-build -W --keep-going -b doctest docs docs/_build/doctest
+
+      # Pages deploys this build (pages.yml) and the site job below checks it inside the deployed layout.
+      - name: Upload the built site
+        uses: actions/upload-artifact@v4
+        with:
+          name: docs-html
+          path: docs/_build/html
+          include-hidden-files: false
+          if-no-files-found: error
+
+  # The documentation as it sits in the deployed site: under docs/ of the web build, served under /jabara/.
+  site:
+    needs: docs
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Download the built documentation
+        uses: actions/download-artifact@v4
+        with:
+          name: docs-html
+          path: docs/_build/html
+
+      - name: Build, assemble and check the site under a sub-path
+        run: npm run build:base && npm run assemble:site && npm run check:site
+
+      # The Repository and Design links resolve because the repository is public. Offline the check is skipped; here
+      # (CI=true) an unreachable network fails it.
+      - name: Check the external links of the site
+        run: npm run check:external

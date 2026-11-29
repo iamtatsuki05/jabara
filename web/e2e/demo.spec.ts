@@ -20,7 +20,7 @@ const expected = JSON.parse(
 ) as Row[]
 
 async function loadLibrary(page: Page): Promise<void> {
-  await page.goto('/demo/')
+  await page.goto('demo/')
   await page.getByRole('button', { name: 'Load the library' }).click()
   await expect(page.locator('#load-status')).toContainText('Ready.', { timeout: 150_000 })
 }
@@ -28,7 +28,7 @@ async function loadLibrary(page: Page): Promise<void> {
 test('a preset comparison in the browser matches the host library byte for byte', async ({ page }) => {
   const requested: string[] = []
   page.on('request', (r) => requested.push(r.url()))
-  await page.goto('/demo/')
+  await page.goto('demo/')
   // Nothing is downloaded before the visitor asks.
   expect(requested.some((u) => u.includes('pyodide') || u.endsWith('.whl'))).toBe(false)
 
@@ -67,7 +67,7 @@ test('a preset comparison in the browser matches the host library byte for byte'
 })
 
 test('a file over the limit is refused before it is read', async ({ page }) => {
-  await page.goto('/demo/')
+  await page.goto('demo/')
   await page.getByLabel('Your own file').check()
   const big = join(mkdtempSync(join(tmpdir(), 'jabara-e2e-')), 'big.safetensors')
   writeFileSync(big, '')
@@ -77,7 +77,7 @@ test('a file over the limit is refused before it is read', async ({ page }) => {
 })
 
 test('a file with a tensor over the cap is refused from its header', async ({ page }) => {
-  await page.goto('/demo/')
+  await page.goto('demo/')
   await page.getByLabel('Your own file').check()
   const header = Buffer.from(JSON.stringify({ embed: { dtype: 'F16', shape: [32_000, 256], data_offsets: [0, 16_384_000] } }))
   const length = Buffer.alloc(8)
@@ -87,14 +87,14 @@ test('a file with a tensor over the cap is refused from its header', async ({ pa
 })
 
 test('a file that is not safetensors is named as such', async ({ page }) => {
-  await page.goto('/demo/')
+  await page.goto('demo/')
   await page.getByLabel('Your own file').check()
   await page.locator('#file').setInputFiles({ name: 'notes.safetensors', mimeType: 'text/plain', buffer: Buffer.from('this is just some text') })
   await expect(page.locator('#file-error')).toContainText('not a safetensors file')
 })
 
 test('a dropped folder is named as unreadable', async ({ page }) => {
-  await page.goto('/demo/')
+  await page.goto('demo/')
   await page.getByLabel('Your own file').check()
   // Playwright cannot drop a folder; Chromium's DevTools protocol drops one as the operating system would.
   const folder = mkdtempSync(join(tmpdir(), 'jabara-e2e-folder-'))
@@ -117,7 +117,7 @@ test('a click on Load while the page is still starting is not lost', async ({ pa
     await route.continue()
   })
   await page.route('**/cdn.jsdelivr.net/**', (route) => route.abort())
-  await page.goto('/demo/', { waitUntil: 'domcontentloaded' })
+  await page.goto('demo/', { waitUntil: 'domcontentloaded' })
   const load = page.getByRole('button', { name: 'Load the library' })
   await expect(load).toBeDisabled()
   await expect(page.locator('#file')).toBeDisabled()
@@ -129,7 +129,7 @@ test('a click on Load while the page is still starting is not lost', async ({ pa
 
 test('blocking the runtime download shows a message and a way to retry', async ({ page }) => {
   await page.route('**/cdn.jsdelivr.net/**', (route) => route.abort())
-  await page.goto('/demo/')
+  await page.goto('demo/')
   await page.getByRole('button', { name: 'Load the library' }).click()
   await expect(page.locator('#problem-title')).toContainText('Python runtime did not load')
   await expect(page.getByRole('button', { name: 'Try again' }).first()).toBeFocused()
@@ -177,7 +177,7 @@ test('a dropped safetensors file runs with roles taken from its names', async ({
 })
 
 test('the limits do not present the rows of one run as independent timings', async ({ page }) => {
-  await page.goto('/demo/')
+  await page.goto('demo/')
   const limits = page.locator('#limits')
   await expect(limits).toContainText('the rows of a run are not independent measurements')
   await expect(limits).toContainText('only with times from the same browser and device')
@@ -203,7 +203,7 @@ test('a long file name does not widen the page', async ({ page }) => {
 
 test('keyboard focus stays on the controls and the end of a run is announced', async ({ page }) => {
   const focused = () => page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName)
-  await page.goto('/demo/')
+  await page.goto('demo/')
   await page.getByRole('button', { name: 'Load the library' }).focus()
   await page.keyboard.press('Enter')
   expect(await focused()).toBe('load')
