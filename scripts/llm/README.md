@@ -193,7 +193,7 @@ first.
 Why one candidate per process: candidates that share a `compare` call change each other's times through the memory
 allocator, which no process can reset (`DESIGN.md`, "Comparison"). The stage writes the checkpoint's tensors (and
 the base checkpoint's, for a delta section) to a file in a temporary directory under `out_dir`, then runs `repeats`
-rounds of processes, `python -m jabara_experiments.llm.compare`. A round runs each candidate once, in the section's
+rounds of processes, `python -m jabara_experiments.llm.isolation`. A round runs each candidate once, in the section's
 order in even rounds and reversed in odd rounds, as `compare` orders its own rounds, so a drift in the machine's
 speed spreads over the candidates. Each process reads the tensors into memory of its own and runs `compare` with
 one candidate and `repeats=1`. The processes' allocator keeps its default settings, because a user's save and load
