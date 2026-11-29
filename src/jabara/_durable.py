@@ -39,7 +39,8 @@ def replace(tmp: str | os.PathLike[str], final: str | os.PathLike[str]) -> None:
     """
     with Path(tmp).open("r+b") as f:
         os.fsync(f.fileno())
-    Path(tmp).replace(final)
+    # Python 3.10's Path.replace calls the os.replace pathlib bound at import, which a patched os.replace never sees.
+    os.replace(tmp, final)  # noqa: PTH105 - see above
     if os.name == "posix":
         fd = os.open(Path(os.path.abspath(final)).parent, os.O_RDONLY)
         try:
