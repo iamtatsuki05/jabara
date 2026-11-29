@@ -10,6 +10,7 @@ import pytest
 import torch
 from safetensors.numpy import save_file
 
+from jabara._durable import writing
 from jabara.container import write_archive
 from jabara.files import compress_file, decompress_file
 from jabara.formats.safetensors import read_safetensors, write_safetensors
@@ -64,3 +65,36 @@ def test_file_is_on_disk_before_its_name_and_name_before_return(
     name = write(tmp_path)
     i = os_calls.index(f"rename {name}")
     assert os_calls[i - 1] == "fsync file" and os_calls[i + 1] == "fsync dir"
+
+
+def test_interrupted_write_leaves_the_old_file_and_no_temporary_file(tmp_path: Path) -> None:
+    final = tmp_path / "a.bin"
+    final.write_bytes(b"old")
+    with pytest.raises(KeyboardInterrupt), writing(final) as tmp:
+        tmp.write_bytes(b"half")
+        raise KeyboardInterrupt
+    assert [p.name for p in tmp_path.iterdir()] == ["a.bin"] and final.read_bytes() == b"old"
+
+
+def test_failed_rename_leaves_the_old_file_and_no_temporary_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        raise PermissionError(dst)
+
+    final = tmp_path / "a.bin"
+    final.write_bytes(b"old")
+    monkeypatch.setattr(os, "replace", refused)
+    with pytest.raises(PermissionError), writing(final) as tmp:
+        tmp.write_bytes(b"new")
+    assert [p.name for p in tmp_path.iterdir()] == ["a.bin"] and final.read_bytes() == b"old"
+
+
+def test_written_file_gets_the_name_and_the_mode_of_a_new_file(tmp_path: Path) -> None:
+    plain = tmp_path / "plain"
+    plain.touch()
+    with writing(tmp_path / "a.bin") as tmp:
+        tmp.write_bytes(b"new")
+    assert [p.name for p in sorted(tmp_path.iterdir())] == ["a.bin", "plain"]
+    assert (tmp_path / "a.bin").read_bytes() == b"new"
+    assert (tmp_path / "a.bin").stat().st_mode == plain.stat().st_mode

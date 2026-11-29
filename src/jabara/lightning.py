@@ -10,6 +10,7 @@ from fsspec.core import split_protocol
 from lightning.pytorch.plugins.io import CheckpointIO
 
 from jabara.assign import Assigner
+from jabara.container import _check_threads
 from jabara.schemas import OptimizerSchema
 from jabara.torch import load_state, save_state
 from jabara.types import Role
@@ -40,8 +41,7 @@ class JabaraCheckpointIO(CheckpointIO):
     """
 
     def __init__(self, *, threads: int | None = None, assign: Assigner | None = None) -> None:
-        if threads is not None and threads < 1:
-            raise ValueError(f"threads must be at least 1, got {threads}")
+        _check_threads(threads)
         self.threads = threads
         self.assign = assign
 

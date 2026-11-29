@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from jabara.assign import Assigner
+from jabara.container import _check_threads
 from jabara.files import SUFFIX, compress_dir, decompress_file
 
 if TYPE_CHECKING:
@@ -95,8 +96,7 @@ def check_arguments(args: TrainingArguments, *, threads: int | None = None) -> N
     """
     from transformers.trainer_utils import HubStrategy
 
-    if threads is not None and threads < 1:
-        raise ValueError(f"threads must be at least 1, got {threads}")
+    _check_threads(threads)
     if args.push_to_hub and args.hub_strategy in (HubStrategy.CHECKPOINT, HubStrategy.ALL_CHECKPOINTS):
         raise ValueError(
             f"hub_strategy={args.hub_strategy.value!r} uploads checkpoint folders in the background, "
