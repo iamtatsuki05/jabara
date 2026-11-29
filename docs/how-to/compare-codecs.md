@@ -97,7 +97,7 @@ The report has no memory number.
 
 ## Measure each candidate in its own process for numbers you publish
 
-Candidates in one call can change each other's times. One cause, found before the busy loop existed, is the memory allocator: the memory that one candidate frees decides how many new pages the next one must fault in. The spin before each timed pass changes how much candidates affect each other, toward no effect for some candidates and away from it for others, so it does not make one call fair. On one Linux machine with 8 threads and all cores loaded before each pass, `zipnn/1` encoded about 15% faster when `zstd/1` shared the call than alone. A process cannot reset its allocator. For numbers that you publish, run each candidate in a process of its own. Each `jabara bench` command is one process, so name one candidate per command:
+Candidates in one call can change each other's times. One cause, found before the busy loop existed, is the memory allocator: the memory that one candidate frees decides how many new pages the next one must fault in. The busy loop before each timed pass changes how much candidates affect each other, toward no effect for some candidates and away from it for others, so it does not make one call fair. [DESIGN.md, "Comparison"](https://github.com/iamtatsuki05/jabara/blob/main/DESIGN.md#comparison-jabarabench) gives the sizes of these effects measured on one machine, with and without the busy loop. A process cannot reset its allocator. For numbers that you publish, run each candidate in a process of its own. Each `jabara bench` command is one process, so name one candidate per command:
 
 ```console
 $ jabara bench checkpoint-1000/model.safetensors --candidates zstd/1 --repeats 3
