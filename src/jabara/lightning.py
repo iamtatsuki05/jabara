@@ -86,5 +86,5 @@ class JabaraCheckpointIO(CheckpointIO):
     def remove_checkpoint(self, path: str | os.PathLike[str]) -> None:
         """Delete the file at `path` if it exists."""
         local = Path(_local(path))
-        if local.exists():
+        if os.path.exists(local):
             local.unlink()

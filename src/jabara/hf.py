@@ -61,7 +61,7 @@ def _keep_mtime(directory: str) -> Iterator[None]:
 
 @contextmanager
 def _restored(directory: str | None, pattern: str, threads: int | None) -> Iterator[None]:
-    if directory is None or not Path(directory).is_dir():
+    if directory is None or not os.path.isdir(directory):
         yield
         return
     restored: list[Path] = []

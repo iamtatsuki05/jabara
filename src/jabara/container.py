@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from types import TracebackType
-from typing import Annotated, Any, BinaryIO, Generic, Literal, TypeVar
+from typing import TYPE_CHECKING, Annotated, Any, BinaryIO, Generic, Literal, TypeVar
 
 import numpy as np
 from pydantic import BaseModel, Field, JsonValue, NonNegativeInt, ValidationError, model_validator
@@ -43,6 +43,9 @@ _TRAILER = 8 + 4 + len(MAGIC_END)  # index length, index crc, end magic
 CHUNK_SIZE = 16 << 20
 #: The largest raw chunk the format allows, in bytes (256 MiB).
 MAX_CHUNK_SIZE = 256 << 20
+
+if TYPE_CHECKING:
+    from typing_extensions import Self
 
 T = TypeVar("T")
 R = TypeVar("R")
@@ -226,7 +229,7 @@ class _Workers:
         self.pool = ThreadPoolExecutor(threads) if threads > 1 else None
         self.window = 2 * threads if self.pool is not None else 1
 
-    def __enter__(self) -> _Workers:  # noqa: PYI034
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(
@@ -625,7 +628,7 @@ def write_archive(
     if base is not None and base.index.base is not None:
         raise BaseMismatchError(f"{base.path}: a delta archive cannot be used as a base")
     # Compared by inode, not by name, so neither a symlink nor another spelling of the path gets past it.
-    if base is not None and Path(final).exists() and os.path.samestat(Path(final).stat(), os.fstat(base._f.fileno())):  # noqa: SLF001 - Archive and write_archive share this module
+    if base is not None and os.path.exists(final) and os.path.samestat(Path(final).stat(), os.fstat(base._f.fileno())):  # noqa: SLF001 - Archive and write_archive share this module
         raise ValueError(f"{final}: is the base archive {base.path}; the new archive would replace the base it needs")
     entries: list[TensorEntry] = []
     with _Workers(n_threads) as workers, _durable.writing(final) as tmp, tmp.open("wb") as f:
@@ -822,7 +825,7 @@ class Archive:
             end = offset + length
         return index, crc
 
-    def __enter__(self) -> Archive:  # noqa: PYI034
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(
