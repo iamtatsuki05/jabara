@@ -877,12 +877,12 @@ def test_bench_text_is_faithful_to_the_report(model: Path, capsys: Capture) -> N
 
 
 def row(**overrides: object) -> BenchRow:
-    fields: dict[str, object] = dict(  # noqa: C408
+    fields: dict[str, object] = dict(  # noqa: C408 - keyword arguments, laid out like the model's fields
         candidate="c/1", role="weight", codecs=[], raw_bytes=100, stored_bytes=50, encode_seconds=0.001,
         encode_seconds_all=[0.001], decode_seconds=0.002, decode_seconds_all=[0.002], decode_error=None,
         lossless=True, needs_base=False, check_decode=False, bit_exact=True, max_abs_err=None, fallback_tensors=0,
     )  # fmt: skip
-    return BenchRow(**{**fields, **overrides})  # type: ignore[arg-type]
+    return BenchRow.model_validate({**fields, **overrides})
 
 
 def test_a_failed_decode_shows_the_failure_not_a_time() -> None:

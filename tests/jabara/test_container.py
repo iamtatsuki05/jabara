@@ -428,12 +428,12 @@ def test_truncated_and_tiny_files(tmp_path: Path) -> None:
             Archive.open(tmp_path / name)
 
 
-def rewrite_index(path: Path, edit: object) -> None:
+def rewrite_index(path: Path, edit: Callable[[dict[str, Any]], object]) -> None:
     raw = path.read_bytes()
     n = struct.unpack("<Q", raw[-len(MAGIC_END) - 12 : -len(MAGIC_END) - 4])[0]
     start = len(raw) - len(MAGIC_END) - 12 - n
     index = json.loads(raw[start : start + n])
-    edit(index)  # type: ignore[operator]
+    edit(index)
     blob = json.dumps(index).encode()
     path.write_bytes(raw[:start] + blob + struct.pack("<QI", len(blob), zlib.crc32(blob)) + MAGIC_END)
 

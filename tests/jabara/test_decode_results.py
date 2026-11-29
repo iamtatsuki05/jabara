@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
@@ -200,7 +201,7 @@ class _Shaped(Codec):
     ) -> bytes | bytearray | memoryview:
         if self.shape == "good":
             return bytes(payload)
-        return _shaped(self.shape, payload)  # type: ignore[return-value]
+        return _shaped(self.shape, payload)  # type: ignore[return-value]  # the results decode must refuse
 
 
 @register_codec
@@ -295,6 +296,6 @@ def test_the_result_check_copies_nothing() -> None:
     codec = get_codec("zstd/1")
     n = 8 << 20
     for out in (bytes(n), bytearray(n), np.empty(n, dtype=np.uint8).data):
-        checked, peak = traced_peak(lambda out=out: _checked_result(codec, out, "t"))  # type: ignore[misc]
+        checked, peak = traced_peak(partial(_checked_result, codec, out, "t"))
         assert checked is out
         assert peak < n // 64, peak

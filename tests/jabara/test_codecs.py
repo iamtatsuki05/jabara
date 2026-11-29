@@ -85,7 +85,7 @@ def test_codec_ids_lists_builtins() -> None:
 
 def test_codec_base_is_abstract() -> None:
     with pytest.raises(TypeError):
-        Codec()  # type: ignore[abstract]
+        Codec()  # type: ignore[abstract]  # instantiating the abstract base is what is tested
 
 
 def test_codec_flags() -> None:

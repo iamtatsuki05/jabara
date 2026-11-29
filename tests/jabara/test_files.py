@@ -317,7 +317,7 @@ def test_directory_with_a_malformed_torch_file_is_left_as_it_was(tmp_path: Path)
 
 
 def archive_with_source(path: Path, source: object, records: list[TensorRecord] | None = None) -> None:
-    write_archive(path, records or [], source=source)  # type: ignore[arg-type]
+    write_archive(path, records or [], source=source)  # type: ignore[arg-type]  # sources the writer must refuse
 
 
 @pytest.mark.parametrize(
