@@ -241,10 +241,15 @@ uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/
 - `bit_exact`: デコード結果が入力とバイト単位で一致したか。`max_abs_err`: 非可逆な行の最大絶対誤差で、単位はテンソル自身の値と同じ（デコードが失敗した行では `null`）。
 - `fallback_tensors`: 差分の候補がベースなしで符号化したテンソルの数。書き出された `compare.json` では常に 0 である。
 
-デコードの秒数はコーデックだけでなくアロケータの状態にも左右される。エンコード直後の最初の計測デコードは、後の回よりかなり遅くなることがある。
-セクションの `report.environment` はプロセスのものである。`repeats` は候補一つあたりのプロセスの数、`load_average_1m` は最初のプロセスのもの、
-`optional_packages` はいずれかのプロセスで読み込まれたパッケージすべてである。
-デコードのスループットを示すときは、実行の `repeats`（各レポートの `environment.repeats`）と、
+一つのプロセスが測るのは、一つのチェックポイントの一つのセクションにおける一つの候補で、ロールごとに計測する符号化とデコードが一回ずつである。
+その前にプロセスは、スレッドプールの起動時にプールの全スレッドを空回りさせ、ウォームアップ（候補の各コーデックで 64 KiB の切れ端を一回処理する）を行い、
+そのロールについて計測しない符号化を一回と、計測しない符号化とデコードのラウンドを一回行う。
+計測する符号化とデコードは、それぞれのスレッドが `environment.spin_seconds` のあいだ空回りした直後に始まる。
+したがって表が示すのは、同じ処理を計測せずに一回行った直後のプロセスでのコーデックであり、新しいプロセスの最初の保存ではない。
+セクションの `report.environment` はプロセスのものである。`repeats` は候補一つあたりのプロセスの数で、
+行の `repeats` 個の秒数は、この一つの状態をプロセスごとに一回ずつ測った標本であり、一つのプロセスでの後の回ではない。
+`load_average_1m` は最初のプロセスのもの、`optional_packages` はいずれかのプロセスで読み込まれたパッケージすべてである。
+スループットを示すときは、実行の `repeats`（各レポートの `environment.repeats`）と、
 実行したコード（`environment.git_commit`、`git_dirty`、`code_sha256`）を添える。
 
 `totals` は候補ごとに一つで、セクション内の全ロールをまとめる。
@@ -526,10 +531,10 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/pape
 | `setup-dtypes` | `numbers.tex` | pooled | text | `text` | Dtypes of the tensors as stored in the checkpoint files, per role, from CheckpointComparison.dtypes of every checkpoint, e.g. 'FP32 weights, FP32 Adam moments and FP32 step counters'. |
 | `setup-raw-gb` | `numbers.tex` | pooled | GB | `decimal1` | Raw size of every tensor of every checkpoint: the sum of raw_bytes of the zstd/1 rows of the lossless sections, / 1e9. The report refuses when the candidates of a section disagree on a role's raw_bytes. |
 | `setup-threads` | `numbers.tex` | global | threads | `count` | Thread count of every jabara bench comparison (BenchReport.environment.threads of every section of every compare.json) and of attach in the save and load measurement (OverheadConfig.threads). The report refuses when they differ. |
-| `setup-repeats` | `numbers.tex` | global | count | `count` | Timed passes per row of every jabara bench comparison (BenchReport.environment.repeats of every section). The report refuses when they differ. |
+| `setup-repeats` | `numbers.tex` | global | count | `count` | Timed passes per row of every jabara bench comparison (BenchReport.environment.repeats of every section), each from a process of its own (see setup-candidates-per-process). The report refuses when they differ. |
 | `setup-cpu` | `numbers.tex` | global, comparison machine | text | `text` | CPU model and logical CPU count of the machine that ran the comparisons (RunEnvironment.cpu_model and cpu_count of every compare.json, and BenchEnvironment.cpu_model and cpu_count of every section). The report refuses when they differ or the model is unknown. Amended: os.cpu_count() counts logical CPUs, so the value says logical CPUs, not cores. |
 | `setup-spin-ms` | `numbers-extra.tex` | global | ms | `integer` | Added: how long the threads that code each timed pass of every jabara bench comparison were kept busy, untimed, right before it (BenchReport.environment.spin_seconds of every section, * 1000). The report refuses when they differ. |
-| `setup-candidates-per-process` | `numbers-extra.tex` | global | candidates | `count` | Added: candidates per process of every jabara bench comparison (CompareResult.isolation.candidates_per_process): each timed pass of a section ran in a fresh process of its own with one candidate, in rounds that reverse the candidate order every other round. The report refuses when they differ. |
+| `setup-candidates-per-process` | `numbers-extra.tex` | global | candidates | `count` | Added: candidates per process of every jabara bench comparison (CompareResult.isolation.candidates_per_process): each timed pass of a section ran in a fresh process of its own with one candidate, in rounds that reverse the candidate order every other round. A process runs one candidate on one checkpoint in one section, with one timed encode and one timed decode per role; before them it spins its pool threads as the pool starts, runs the warm-up on a 64 KiB slice, and runs one untimed encode and one untimed encode and decode round of the role, and each timed pass starts right after its threads spun. The seconds therefore describe a codec in a process that has just done one untimed pass of the same work, not the first save of a fresh process. The report refuses when they differ. |
 | `setup-allocator` | `numbers-extra.tex` | global | text | `text` | Added: the memory allocator of the comparison processes, as every process reported it (CompareResult.isolation.allocator): glibc malloc with the glibc version on Linux, the macOS system allocator with the macOS version, said to run with its default settings because the processes get no MALLOC_*, GLIBC_TUNABLES or Malloc* variable and no LD_PRELOAD or DYLD_INSERT_LIBRARIES; any of these that was set where the stage ran is named as removed (isolation.removed_variables). On another system it names no allocator and claims no setting. The compare stage refuses to run when ld.so.preload, the loader's system-wide preload list lists a library. numbers-ja.tex holds the same in Japanese. The report refuses when they differ. |
 | `setup-commit` | `numbers-extra.tex` | global | text | `text` | Git commit of the code that produced every result the report reads (RunEnvironment.git_commit of every stage that every run lists, each from a clean tree: train.json, compare.json, resume.json and overhead.json, and a run that lists train and compare only contributes those two). The report refuses when they disagree or the repository lacks the commit. |
 | `overhead-cpu` | `numbers-extra.tex` | global, overhead machine | text | `text` | CPU model and logical CPU count of the machine that ran the save and load measurement (RunEnvironment.cpu_model and cpu_count of every overhead.json). The report refuses when the overhead results differ or the model is unknown. It need not equal setup-cpu: the overhead stage runs on the machine of the training device. |

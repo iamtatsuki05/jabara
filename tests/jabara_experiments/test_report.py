@@ -1693,3 +1693,18 @@ def test_the_readme_key_table_is_generated_from_the_spec(readme: str) -> None:
         "report-keys markers with the output of: uv run python -c 'from jabara_experiments.llm.report import "
         'key_table_markdown; print(key_table_markdown(), end="")\''
     )
+
+
+def test_the_readmes_and_the_definitions_say_what_one_process_measures() -> None:
+    """Each timed pass follows an untimed pass of the same work in its process: the docs and the emitted definitions
+    must not describe the seconds as a first save, nor as later passes of one process."""
+    english = (REPO / "scripts" / "llm" / "README.md").read_text(encoding="utf-8")
+    japanese = (REPO / "scripts" / "llm" / "README_JA.md").read_text(encoding="utf-8")
+    spec = {k.key: k.definition for k in load_spec().keys}
+    claim = "a process that has just done one untimed pass of the same work, not the first save of a fresh process"
+    assert claim in english and claim in spec["setup-candidates-per-process"]
+    assert (
+        "同じ処理を計測せずに一回行った直後のプロセス" in japanese and "新しいプロセスの最初の保存ではない" in japanese
+    )
+    assert "each from a process of its own" in spec["setup-repeats"]
+    assert "first timed decode after an encode" not in english and "エンコード直後の最初の計測デコード" not in japanese
