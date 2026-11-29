@@ -55,8 +55,9 @@ WARMUP_PASSES = 1
 #: The largest slice of a tensor, in bytes, that the warm-up before the first row codes with each codec.
 WARMUP_BYTES = 1 << 16
 #: Seconds that every thread about to code a timed pass spends busy, untimed, right before the pass. See DESIGN.md,
-#: "Comparison": on one machine a 100 ms load of all cores before each pass removed the effect of the other candidates
-#: of a call on the time of two codecs, and 30 ms did not. This spin reduces that effect; it does not remove it.
+#: "Comparison": on one machine a 100 ms load of all cores by threads of their own removed the effect of the other
+#: candidates of a call on the time of two codecs, and 30 ms did not. This spin narrowed the spread of a candidate
+#: measured alone there; it moved the effect of the other candidates in both directions.
 SPIN_SECONDS = 0.1
 OPTIONAL_PACKAGES = ("torch", "zipnn")
 # What a spinning thread checksums: the buffer of the measurement behind SPIN_SECONDS. zlib.crc32 releases the GIL;
