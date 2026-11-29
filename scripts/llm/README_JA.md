@@ -187,7 +187,7 @@ uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/
 候補ごとにプロセスを分ける理由: 一つの `compare` の呼び出しに入った候補どうしは、メモリアロケータを通じて互いの時間を変える。
 プロセスは自分のアロケータを元に戻せない（`DESIGN.md` の "Comparison"）。
 このステージは、チェックポイントのテンソルを（差分のセクションではベースのチェックポイントのテンソルも）`out_dir` の下の一時ディレクトリのファイルに書き、
-`python -m jabara_experiments.llm.compare` のプロセスを `repeats` ラウンド実行する。
+`python -m jabara_experiments.llm.isolation` のプロセスを `repeats` ラウンド実行する。
 一つのラウンドでは各候補を一回ずつ、偶数番目のラウンドではセクションの順に、奇数番目のラウンドでは逆順に実行する。
 `compare` 自身のラウンドと同じ順序なので、マシンの速度の変化は候補に分散する。
 各プロセスはテンソルを自分のメモリに読み込み、候補を一つ、`repeats=1` として `compare` を実行する。

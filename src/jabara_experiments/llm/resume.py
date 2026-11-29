@@ -38,6 +38,8 @@ from jabara_experiments.common.stage import Stage, check_environment_unchanged, 
 from jabara_experiments.llm.train import TrainResult, _tokens
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import torch
 
     from jabara_experiments.llm.frameworks import Loaded
@@ -307,34 +309,50 @@ def optimizer_errors(state: object, reference: object) -> dict[str, float]:
     return dict(sorted(out.items()))
 
 
-def _resumed(
-    name: str,
-    arm: str,
-    read: list[Path],
-    loaded: Loaded,
-    saved: dict[str, str],
-    reference: Loaded | None,
-    batches: list[str],
-    loss: list[float],
-) -> ResumedRun:
-    if loaded.sha256 is None or loaded.tensors is None:
-        raise RuntimeError(f"{name}: training never began")
-    return ResumedRun(
-        name=name,
-        checkpoint=arm,
-        jabara=arm != "original",
-        read_archives=read,
-        loaded_state_sha256=loaded.sha256,
-        restored_state=RestoredState.of(loaded.tensors, saved),
-        optimizer_max_abs_err=optimizer_errors(loaded.optimizer, (reference or loaded).optimizer),
-        batch_sha256=batches,
-        loss=loss,
-    )
-
-
 def _resume_plan(arms: list[str]) -> list[tuple[str, str]]:
     """(run, checkpoint arm): `original` twice, then every other arm once."""
     return [("original_a", "original"), ("original_b", "original")] + [(a, a) for a in arms if a != "original"]
+
+
+def _resume_runs(
+    framework: str,
+    checkpoints: list[SavedCheckpoint],
+    saved_tensors: dict[str, str],
+    resume: Callable[[str, str, Path], tuple[Loaded, list[str], list[float]]],
+) -> list[ResumedRun]:
+    """The runs of `_resume_plan`, in its order: `resume(name, arm, path)` trains a fresh run from the checkpoint at
+    `path` and returns what it loaded, its batches, and its losses. The first run is the `reference` of the
+    optimizer errors."""
+    from jabara_experiments.llm.frameworks import archive_reads, free_memory
+
+    paths = {c.arm: c.path for c in checkpoints}
+    runs: list[ResumedRun] = []
+    reference: Loaded | None = None
+    for name, arm in _resume_plan(list(paths)):
+        free_memory()
+        with archive_reads() as read:
+            loaded, batches, loss = resume(name, arm, paths[arm])
+        if loaded.sha256 is None or loaded.tensors is None:
+            raise RuntimeError(f"{name}: training never began")
+        reference = reference or loaded
+        runs.append(
+            ResumedRun(
+                name=name,
+                checkpoint=arm,
+                jabara=arm != "original",
+                read_archives=read,
+                loaded_state_sha256=loaded.sha256,
+                restored_state=RestoredState.of(loaded.tensors, saved_tensors),
+                optimizer_max_abs_err=optimizer_errors(loaded.optimizer, reference.optimizer),
+                batch_sha256=batches,
+                loss=loss,
+            )
+        )
+        logger.info("%s: resumed %s", framework, name)
+        # Its optimizer copy would otherwise stay in memory through the next run; `reference` keeps the first.
+        del loaded
+    free_memory()
+    return runs
 
 
 def checkpoint_of(run: str) -> str:
@@ -347,7 +365,7 @@ def run_hf(cfg: ResumeConfig, train: TrainResult, tokens: torch.Tensor) -> Frame
 
     from jabara.assign import CodecChoice, RoleAssigner
     from jabara.hf import attach, detach
-    from jabara_experiments.llm.frameworks import HFRun, archive_reads, free_memory
+    from jabara_experiments.llm.frameworks import HFRun
 
     t, root = train.config, cfg.out_dir / "hf"
     end = cfg.from_step + cfg.resume_steps
@@ -376,22 +394,15 @@ def run_hf(cfg: ResumeConfig, train: TrainResult, tokens: torch.Tensor) -> Frame
         raise RuntimeError("hf: the Trainer's state changed while it saved the checkpoints")
     loss_before, batches_before = first.loss(), first.batches.sha256
     del first
-    paths = {c.arm: c.path for c in checkpoints}
-    runs: list[ResumedRun] = []
-    reference: Loaded | None = None
-    for name, arm in _resume_plan(list(paths)):
-        free_memory()
+
+    def resume(name: str, arm: str, path: Path) -> tuple[Loaded, list[str], list[float]]:
         run = HFRun(t, tokens, end, root / "runs" / name.replace("/", "_"))
         if arm != "original":
             attach(run.trainer, threads=cfg.threads)
-        with archive_reads() as read:
-            run.trainer.train(resume_from_checkpoint=str(paths[arm]))
-        loss = run.loss(after=cfg.from_step)
-        runs.append(_resumed(name, arm, read, run.loaded, saved_tensors, reference, run.batches.sha256, loss))
-        reference = reference or run.loaded
-        logger.info("hf: resumed %s", name)
-        del run
-    free_memory()
+        run.trainer.train(resume_from_checkpoint=str(path))
+        return run.loaded, run.batches.sha256, run.loss(after=cfg.from_step)
+
+    runs = _resume_runs("hf", checkpoints, saved_tensors, resume)
     return FrameworkResume(
         framework="hf",
         framework_version=transformers.__version__,
@@ -408,13 +419,7 @@ def run_lightning(cfg: ResumeConfig, train: TrainResult, tokens: torch.Tensor) -
     import lightning as L
 
     from jabara.lightning import JabaraCheckpointIO
-    from jabara_experiments.llm.frameworks import (
-        LightningRun,
-        archive_reads,
-        free_memory,
-        lightning_batches,
-        lightning_trainer,
-    )
+    from jabara_experiments.llm.frameworks import LightningRun, lightning_batches, lightning_trainer
 
     t, root = train.config, cfg.out_dir / "lightning"
     end = cfg.from_step + cfg.resume_steps
@@ -431,21 +436,14 @@ def run_lightning(cfg: ResumeConfig, train: TrainResult, tokens: torch.Tensor) -
     loss_before, batches_before = first.loss, first.batches.sha256
     del first, trainer
     checkpoints = [_saved(arm, path) for arm, path in paths.items()]
-    runs: list[ResumedRun] = []
-    reference: Loaded | None = None
-    for name, arm in _resume_plan(list(paths)):
-        free_memory()
+
+    def resume(name: str, arm: str, path: Path) -> tuple[Loaded, list[str], list[float]]:
         module = LightningRun(t, tokens)
         plugins = [JabaraCheckpointIO(threads=cfg.threads)] if arm != "original" else None
-        with archive_reads() as read:
-            lightning_trainer(t, end, plugins).fit(module, lightning_batches(end), ckpt_path=str(paths[arm]))
-        runs.append(
-            _resumed(name, arm, read, module.loaded, saved_tensors, reference, module.batches.sha256, module.loss)
-        )
-        reference = reference or module.loaded
-        logger.info("lightning: resumed %s", name)
-        del module
-    free_memory()
+        lightning_trainer(t, end, plugins).fit(module, lightning_batches(end), ckpt_path=str(path))
+        return module.loaded, module.batches.sha256, module.loss
+
+    runs = _resume_runs("lightning", checkpoints, saved_tensors, resume)
     return FrameworkResume(
         framework="lightning",
         framework_version=L.__version__,

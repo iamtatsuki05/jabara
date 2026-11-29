@@ -13,8 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from jabara.assign import Assigner, CodecChoice, DefaultAssigner, UniformAssigner
-from jabara.bench import compare
+from jabara.bench import candidates_for, compare
 from jabara.types import TensorMeta, TensorRecord
 
 OUT = Path(__file__).resolve().parents[1] / "public" / "data" / "bench-synthetic.json"
@@ -48,16 +47,9 @@ def main() -> None:
     rng = np.random.default_rng(0)
     base_records, base_weights = checkpoint(rng, None)
     records, _ = checkpoint(rng, base_weights)
-    fallback = CodecChoice(codec_id="bytegroup-zstd/1")
-    candidates: dict[str, Assigner] = {
-        "raw/1": UniformAssigner(CodecChoice(codec_id="raw/1")),
-        "zstd/1": UniformAssigner(CodecChoice(codec_id="zstd/1")),
-        "bytegroup-zstd/1": DefaultAssigner(),
-        "xor-delta/1": UniformAssigner(CodecChoice(codec_id="xor-delta/1", fallback=fallback)),
-        "sub-delta/1": UniformAssigner(CodecChoice(codec_id="sub-delta/1", fallback=fallback)),
-        "quant8-linear/1": UniformAssigner(CodecChoice(codec_id="quant8-linear/1")),
-        "quant8-log/1": UniformAssigner(CodecChoice(codec_id="quant8-log/1")),
-    }
+    candidates = candidates_for(
+        ["raw/1", "zstd/1", "bytegroup-zstd/1", "xor-delta/1", "sub-delta/1", "quant8-linear/1", "quant8-log/1"]
+    )
     report = compare(records, candidates, base=base_records, threads=1, repeats=9)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(report.model_dump_json(indent=2) + "\n")
