@@ -1,14 +1,21 @@
 # Jabara site
 
-The project page, the results viewer (`results/`), and the live demo (`demo/`). The demo runs the library in the
-browser through Pyodide, single-threaded in a module Web Worker. It needs no cross-origin isolation, so it works
-without response headers that GitHub Pages cannot set.
+The project page, the results viewer (`results/`), and the live demo (`demo/`), built with Astro into static pages.
+The pages live in `src/pages/`, share the layout in `src/layouts/Base.astro` (the navigation, the footer, and the
+head: icons, manifest, canonical URL, Open Graph and Twitter tags), and one stylesheet, `src/style.css`, which holds
+the design tokens. The demo and the results viewer are plain TypeScript modules that each page loads. The demo runs
+the library in the browser through Pyodide, single-threaded in a module Web Worker. It needs no cross-origin
+isolation, so it works without response headers that GitHub Pages cannot set.
+
+`index.html` is not a page: it holds the blocks that `scripts/gen_site_data.py` generates from the library (the
+install lines, the three code samples, the codec table), and `src/pages/index.astro` places them.
 
 ```bash
 npm ci
 npm run dev          # development server at /
 npm test             # unit tests
 npm run e2e          # builds, then runs the demo test at / and again under /jabara/
+npm run icons        # renders the PNG icons and og.png from public/favicon.svg and the fonts (outputs are committed)
 ```
 
 ## Deployment
@@ -22,10 +29,13 @@ uploads `_site/` as the Pages artifact. Pull requests never deploy. The site is 
 `https://iamtatsuki05.github.io/jabara/`, the documentation at `https://iamtatsuki05.github.io/jabara/docs/` and
 its Japanese version at `https://iamtatsuki05.github.io/jabara/docs/ja/`.
 
-`JABARA_BASE` is read by `vite.config.js`. Unset, it is `./` and every page is relative, which is how local
-development and the default tests run. With it set, Vite rewrites the asset URLs of every page to
-`/<repository>/assets/...`, and `404.html` takes its links from the same base, because Pages serves it for missing
-paths at any depth.
+`JABARA_BASE` is read by `astro.config.mjs`. Unset, it is `/`, which is how local development and the default tests
+run. With it set, Astro writes the asset URLs of every page as `/<repository>/assets/...`, and `404.html` takes its
+links from the same base, because Pages serves it for missing paths at any depth. The links between the other pages
+stay relative, so that a page opened from a file can point them at the published site.
+
+The fonts (Syne, Onest, JetBrains Mono) are served from `public/fonts/`, each with its SIL Open Font License; the site
+loads nothing from a third-party host except Pyodide from cdn.jsdelivr.net.
 
 ### One-time repository setting
 
@@ -41,7 +51,7 @@ The site is public even when the repository is private, and Pages for a private 
 
 ```bash
 npm run build:base   # builds dist-base with base /jabara/
-npm run check:links  # fails on a link that leaves /jabara/ or has no file
+npm run check:links  # fails on a link that leaves /jabara/ or has no file, and on a head tag or icon that is missing
 node scripts/serve-subpath.mjs dist-base /jabara/ 4173   # open http://127.0.0.1:4173/jabara/
 npm run e2e:base     # builds, checks links, and runs the demo test against that server
 

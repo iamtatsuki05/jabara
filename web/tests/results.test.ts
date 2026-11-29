@@ -1,8 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { resolve } from 'node:path'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, inject, it, vi } from 'vitest'
 import { environment } from './fixtures'
-import page from '../results/index.html?raw'
 import type { BenchReport, BenchRow } from '../src/bench'
 import { init, renderReport, show } from '../src/results'
 import shipped from '../public/data/bench-synthetic.json'
@@ -51,7 +50,9 @@ function serve(files: Record<string, unknown>): void {
 const entry = (file: string, synthetic = true) => ({ file, title: file, synthetic, note: 'a note' })
 
 beforeEach(() => {
-  document.body.innerHTML = page.slice(page.indexOf('<body>') + 6, page.indexOf('</body>')).replace(/<script[\s\S]*?<\/script>/g, '')
+  const body = new DOMParser().parseFromString(inject('pages').results, 'text/html').body
+  body.querySelectorAll('script').forEach((s) => s.remove())
+  document.body.innerHTML = body.innerHTML
 })
 
 describe('results viewer', () => {
@@ -183,7 +184,7 @@ describe('timings in the demo', () => {
     const coarse = row({ encode_seconds: 0, encode_seconds_all: [0.001, 0, 0], decode_seconds: 0.05, decode_seconds_all: [0.05, 0.06] })
     renderReport({ bench: 1, environment, rows: [coarse] }, { timing })
     const [encode, decode] = cells()
-    expect(encode.textContent).toBe('below timer resolution')
+    expect(encode.querySelector('.val')!.textContent).toBe('below timer resolution')
     expect(decode.textContent).toContain('20 MB/s')
     expect(decode.textContent).toContain('best 50 ms')
   })

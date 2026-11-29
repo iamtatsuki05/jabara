@@ -1,0 +1,210 @@
+---
+import Base from '../../layouts/Base.astro'
+---
+
+<Base
+  title="Run Jabara in your browser"
+  description="Run the Jabara library in your browser on a small training checkpoint, or on a safetensors file of your own, and see what each codec stores and whether every bit comes back. Nothing is uploaded."
+  path="demo/"
+  root="../"
+  current="demo"
+  bodyClass="demo app"
+>
+  <Fragment slot="head">
+    <!-- Opened from a file, a browser refuses the site's stylesheet and module script, and every relative link leads to
+         a missing file. These inline parts still apply: the style below lays out the notice, and the classic script
+         shows it and points the links at the published site. -->
+    <style is:inline>
+      :root {
+        --file-paper: oklch(96% 0.009 82);
+        --file-ink: oklch(19% 0.006 60);
+        --file-code: oklch(92.5% 0.012 82);
+        --file-bad: oklch(48% 0.17 25);
+        --file-font: system-ui, sans-serif;
+        --file-space-2xs: 4px;
+        --file-space-xs: 8px;
+        --file-space-sm: 12px;
+        --file-space-md: 16px;
+        --file-space-lg: 24px;
+      }
+      .from-file body { margin: 0; font: 16px/1.6 var(--file-font); background: var(--file-paper); color: var(--file-ink); }
+      .from-file .skip, .from-file .mark, .from-file .site-foot { display: none; }
+      .from-file .site-nav { display: flex; flex-wrap: wrap; gap: var(--file-space-2xs) var(--file-space-lg); max-width: 64rem; margin: 0 auto; padding: var(--file-space-md); border-bottom: 2px solid var(--file-ink); }
+      .from-file .site-nav ul { display: flex; flex-wrap: wrap; gap: var(--file-space-2xs) var(--file-space-lg); margin: 0; padding: 0; list-style: none; }
+      .from-file .brand { margin-right: auto; font-weight: 700; text-decoration: none; color: inherit; }
+      #from-file { max-width: 64rem; margin: var(--file-space-lg) auto; padding: 0 var(--file-space-md); }
+      #from-file > div { padding: var(--file-space-md) var(--file-space-lg); border-top: 2px solid var(--file-bad); }
+      #from-file p { margin: 0 0 var(--file-space-xs); }
+      #from-file pre { margin: 0; padding: var(--file-space-sm); overflow-x: auto; background: var(--file-code); }
+    </style>
+    <script is:inline>
+      if (location.protocol === 'file:') {
+        document.documentElement.classList.add('from-file')
+        document.addEventListener('DOMContentLoaded', function () {
+          var site = 'https://iamtatsuki05.github.io/jabara/demo/'
+          document.getElementById('from-file').hidden = false
+          document.querySelector('main').hidden = true
+          document.querySelectorAll('a[href]').forEach(function (a) {
+            var href = a.getAttribute('href')
+            if (!/^[a-z]+:/i.test(href) && href.charAt(0) !== '#') a.href = new URL(href, site).href
+          })
+        })
+      }
+    </script>
+  </Fragment>
+
+  <div id="from-file" role="alert" slot="before-main" hidden>
+    <div>
+      <p><strong>This page was opened from a file, so the demo cannot run. It must be served over HTTP.</strong></p>
+      <p>
+        A browser does not let a page opened from disk start the Python runtime or read the checkpoints beside it.
+        Open the published demo at <a href="https://iamtatsuki05.github.io/jabara/demo/">iamtatsuki05.github.io/jabara/demo/</a>,
+        or serve the site from a clone of the repository:
+      </p>
+      <pre translate="no"><code>cd web
+npm ci
+npm run build
+npm run preview</code></pre>
+      <p>and open the address that <code translate="no">npm run preview</code> prints. The links on this page lead to the published site.</p>
+    </div>
+  </div>
+
+  <main id="main" class="needs-server">
+    <div class="container">
+      <section class="hero" aria-labelledby="h-demo">
+        <div class="hero-main">
+          <h1 id="h-demo">Compress a training checkpoint in your browser</h1>
+          <p class="lead">
+            Jabara is a Python library that compresses training checkpoints: the model weights and the optimizer state.
+            Each kind of tensor can get its own codec. Press the button to run the real library on a small checkpoint on
+            your device, and see how many bytes each codec stores and whether it decodes to the same bytes.
+          </p>
+
+          <noscript><p class="error">The demo needs JavaScript.</p></noscript>
+
+          <div class="cta">
+            <button type="button" id="run" class="primary big" aria-describedby="consent" disabled>Run the demo</button>
+            <p id="consent" class="consent">Starting…</p>
+          </div>
+
+          <div id="problem" class="banner caution" role="alert" hidden>
+            <p><strong id="problem-title"></strong></p>
+            <p id="problem-hint"></p>
+            <p id="problem-detail" class="detail"></p>
+          </div>
+
+          <ol id="steps" class="steps" aria-label="Progress"></ol>
+          <p id="status" class="status" role="status" aria-live="polite"></p>
+        </div>
+
+        <details id="advanced" class="advanced">
+          <summary>Your own file, the other checkpoint, or other codecs</summary>
+          <div class="advanced-body card">
+            <div class="advanced-input">
+              <fieldset class="choices" id="inputs">
+                <legend>Checkpoint</legend>
+              </fieldset>
+              <p id="preset-note" class="notes-line"></p>
+              <div id="drop" class="drop">
+                <label for="file">Drop a <code translate="no">.safetensors</code> file here, or <span class="link-like">choose one</span></label>
+                <input type="file" id="file" accept=".safetensors" disabled />
+                <p class="notes-line" id="drop-note"></p>
+              </div>
+              <p id="file-error" class="error" role="alert"></p>
+              <p id="file-hint" class="notes-line"></p>
+            </div>
+            <div id="candidates"></div>
+          </div>
+        </details>
+
+        <figure class="anatomy card" aria-labelledby="h-anatomy">
+          <figcaption id="h-anatomy">What a training checkpoint holds</figcaption>
+          <div class="anatomy-diagram" aria-hidden="true">
+            <span class="block role-1">Weights</span>
+            <span class="block role-2">First moment</span>
+            <span class="block role-3">Second moment</span>
+            <span class="block role-4"></span>
+          </div>
+          <dl class="role-list" id="role-list">
+            <div data-role="weight"><dt><span class="swatch role-1"></span>Weights</dt><dd>The model's parameters: what you need to run the model.</dd></div>
+            <div data-role="adam_m"><dt><span class="swatch role-2"></span>First moment</dt><dd>Adam's running average of each weight's gradient. One value per weight.</dd></div>
+            <div data-role="adam_v"><dt><span class="swatch role-3"></span>Second moment</dt><dd>Adam's running average of each weight's squared gradient. One value per weight, never negative.</dd></div>
+            <div data-role="step"><dt><span class="swatch role-4"></span>Step counter</dt><dd>How many updates the optimizer has made. A few bytes.</dd></div>
+          </dl>
+          <p class="anatomy-note">
+            Adam keeps two values for every weight, so the optimizer state is twice the size of the weights when they
+            share a dtype. The parts hold different kinds of numbers, so Jabara records the role of each tensor and can
+            give each role its own codec.
+          </p>
+        </figure>
+      </section>
+
+      <section id="results" class="results-area" aria-labelledby="h-results">
+        <div class="results-head">
+          <h2 id="h-results" tabindex="-1">Result</h2>
+          <p id="result-line" class="result-line"></p>
+        </div>
+
+        <div id="verdict" class="verdict" data-state="waiting">
+          <span class="verdict-icon" aria-hidden="true"></span>
+          <div>
+            <p id="verdict-title" class="verdict-title"></p>
+            <p id="verdict-text" class="verdict-text"></p>
+          </div>
+        </div>
+
+        <div class="chart-card card">
+          <div class="parts" id="parts"></div>
+          <div class="view-switch" id="view" role="radiogroup" aria-label="Show"></div>
+          <p id="chart-caption" class="chart-caption"></p>
+          <div id="chart" class="chart"></div>
+          <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+        </div>
+
+        <details id="full" class="more">
+          <summary>Every role in a table, with encode and decode times and the environment</summary>
+          <div class="banner" role="note">
+            <p>
+              Times are measured in this browser, on this device, through Pyodide on one thread. They are slower than
+              native code and are not the speed of the library itself. Browsers also round their clocks; a time too
+              short for this browser's clock is not shown.
+            </p>
+          </div>
+          <p id="outcome-summary" class="notes-line"></p>
+          <p class="notes-line">
+            Stored is the sum of the chunk payloads over the raw tensor bytes; smaller is better. A role under 1 KiB is
+            listed in a note and not charted. A lossy row shows the largest error it introduced.
+          </p>
+          <p id="throughput-note" class="notes-line"></p>
+          <div id="caution" hidden><p id="caution-text"></p></div>
+          <div id="roles"></div>
+          <section id="environment" hidden>
+            <h3>Environment</h3>
+            <dl id="env" class="env"></dl>
+            <p id="env-note" class="notes-line"></p>
+          </section>
+        </details>
+      </section>
+
+      <section class="about" aria-labelledby="h-about">
+        <h2 id="h-about">About this demo</h2>
+        <details class="more">
+          <summary>What runs here</summary>
+          <p id="about"></p>
+        </details>
+        <details class="more">
+          <summary>Limits</summary>
+          <ul id="limits"></ul>
+        </details>
+        <details class="more">
+          <summary>Units and the clock</summary>
+          <p id="units"></p>
+        </details>
+      </section>
+    </div>
+  </main>
+</Base>
+
+<script>
+  import '../../demo-main'
+</script>

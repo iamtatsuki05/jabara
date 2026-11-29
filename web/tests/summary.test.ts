@@ -1,5 +1,4 @@
-import { describe, expect, it } from 'vitest'
-import page from '../demo/index.html?raw'
+import { describe, expect, inject, it } from 'vitest'
 import type { BenchReport, BenchRow } from '../src/bench'
 import { CODEC_INFO, ROLE_INFO } from '../src/demo/codecs'
 import { OPTIMIZER_ROLES, CODECS } from '../src/demo/registry.generated'
@@ -38,7 +37,7 @@ describe('the registries the page names things from', () => {
   })
 
   it('says the same about each role in the static page as in the result', () => {
-    const doc = new DOMParser().parseFromString(page, 'text/html')
+    const doc = new DOMParser().parseFromString(inject('pages').demo, 'text/html')
     const items = [...doc.querySelectorAll<HTMLElement>('#role-list > div')]
     expect(items.length).toBe(4)
     for (const item of items) {
@@ -154,7 +153,7 @@ describe('the chart', () => {
 describe('the page opened from a file', () => {
   /** The page as a browser at `url` builds it: its inline script runs, then the document finishes loading. */
   const open = (url: string) => {
-    const doc = new DOMParser().parseFromString(page, 'text/html')
+    const doc = new DOMParser().parseFromString(inject('pages').demo, 'text/html')
     const script = [...doc.querySelectorAll('script:not([src])')].map((s) => s.textContent).join('\n')
     new Function('location', 'document', script)(new URL(url), doc)
     doc.dispatchEvent(new Event('DOMContentLoaded'))

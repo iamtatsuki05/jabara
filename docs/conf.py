@@ -56,6 +56,9 @@ exclude_patterns = ["_build", "_generated", "_templates", "ja", "README.md"]
 
 html_theme = "furo"
 html_title = "Jabara"
+# The site's icon, so that the documentation and the project page share one. An absolute path, because docs/ja/conf.py
+# reuses this file from another directory.
+html_favicon = str(DOCS.parent / "web" / "public" / "favicon.svg")
 html_theme_options = {
     "source_repository": "https://github.com/iamtatsuki05/jabara",
     "source_branch": "main",
