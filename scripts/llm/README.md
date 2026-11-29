@@ -509,7 +509,7 @@ report.
 A diverged quantizer run makes the paper's sentence for `quant-resume-maxdiff-log` or `quant-resume-maxdiff-linear`
 ungrammatical ("differed by at most diverged at step 3"). The report still writes the marker and then says so: a
 `Warnings` section at the top of `summary.md` and a `WARNING` log line name each such key (stating whether the paper
-cites it), so that the sentence is reworded. The report does not try to word the sentence for either case.
+cites it), so that the sentence is reworded. In `numbers.tex` a cited marker is wrapped in `\textcolor{red}{\textbf{...}}`, so the PDF shows it in red, as it shows a missing key; `numbers.json` keeps the plain text. The report still exits 0. The report does not try to word the sentence for either case.
 
 A value that is not zero is never printed as zero. When one decimal place or a whole number would print it as `0.0`
 or `0`, it is printed with two significant digits, half up, instead: 0.0432 s prints as `0.043`, and 0.4 MB/s as

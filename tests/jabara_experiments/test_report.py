@@ -578,7 +578,8 @@ def expected_setup_keys(compares: list[Any], dirs: dict[str, dict[str, Path]]) -
 def parse_numbers(text: str) -> dict[str, str]:
     keys = re.findall(r"^\\jbrset\{([^}]+)\}\{(.*)\}$", text, re.MULTILINE)
     assert len(keys) == len({k for k, _ in keys}), "a key is set twice"
-    return dict(keys)
+    # A diverged cited key is wrapped in red; the recomputation compares the text inside.
+    return {k: re.sub(r"^\\textcolor\{red\}\{\\textbf\{(.*)\}\}$", r"\1", v) for k, v in keys}
 
 
 def parse_table(text: str) -> list[list[str]]:
@@ -1909,9 +1910,14 @@ def test_a_diverged_quantizer_run_keeps_its_marker_and_the_report_says_so(
         report.run_report(cfg)
     files = written(cfg.out_dir)
     assert mismatches(files, smoke, copied) == []
-    marker = parse_numbers(files["generated/numbers.tex"])["quant-resume-maxdiff-log"]
-    assert re.fullmatch(r"diverged at step \d+(, after differing by at most .*)?", marker), marker
     keys = {k["key"]: k for k in json.loads(files["numbers.json"])["keys"]}
+    marker = keys["quant-resume-maxdiff-log"]["value"]
+    assert re.fullmatch(r"diverged at step \d+(, after differing by at most .*)?", marker), marker
+    # In the PDF the marker is red and bold, as a missing key is red, and the paper compiles it with the packages it has.
+    lines = files["generated/numbers.tex"].splitlines()
+    assert f"\\jbrset{{quant-resume-maxdiff-log}}{{\\textcolor{{red}}{{\\textbf{{{marker}}}}}}}" in lines
+    assert [line for line in lines if "\\textcolor" in line] == [line for line in lines if "maxdiff-log}" in line]
+    assert "\\textcolor" not in files["generated/numbers-extra.tex"]
     assert keys["quant-resume-maxdiff-log"]["diverged"] is True and keys["quant-resume-maxdiff-log"]["number"] is None
     assert keys["quant-resume-maxdiff-linear"]["diverged"] is False and keys["resume-maxdiff-hf"]["diverged"] is False
     summary = files["summary.md"]
