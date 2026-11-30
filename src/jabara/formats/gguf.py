@@ -90,7 +90,9 @@ def _spans(path: Path, raw: mmap.mmap) -> list[Span]:
     r.at = 4
     (version,) = r.take("<I")
     if version not in _VERSIONS:
-        raise r.bad(f"version {version}; Jabara reads versions 2 and 3")
+        swapped = int.from_bytes(version.to_bytes(4, "little"), "big")
+        why = "a big-endian GGUF file" if swapped in _VERSIONS else f"version {version}"
+        raise r.bad(f"{why}; Jabara reads little-endian GGUF of versions 2 and 3")
     n_tensors, n_kv = r.take("<QQ")
     alignment = 32
     for _ in range(n_kv):
@@ -109,6 +111,8 @@ def _spans(path: Path, raw: mmap.mmap) -> list[Span]:
         kind, offset = r.take("<IQ")
         entries.append((name, kind, dims, offset))
     data = -(-r.at // alignment) * alignment
+    if not entries:  # a file of metadata alone (a vocabulary, say): all of it is the remainder
+        return []
     ordered = sorted(entries, key=lambda e: e[3])
     ends = [data + e[3] for e in ordered[1:]] + [len(raw)]
     spans = []

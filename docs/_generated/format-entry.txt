@@ -11,18 +11,27 @@ def array_span(raw: mmap.mmap, start: int, end: int, name: str, bad: Callable[[s
     with role `other` for a dtype Jabara does not carry (its bytes are kept as they are)."""
     if raw[start : start + 6] != _MAGIC or end - start < 10:  # noqa: PLR2004 - the magic, version, and length
         raise bad(f"{name} is not a .npy array")
-    size = 2 if raw[start + 6] == 1 else 4  # the header length is a uint16 in version 1, a uint32 later
+    version = raw[start + 6]
+    if version not in _VERSIONS:
+        raise bad(f"{name} is a .npy array of version {version}, which Jabara does not know")
+    size = 2 if version == 1 else 4  # the header length is a uint16 in version 1, a uint32 later
     begin = start + 8 + size + int.from_bytes(raw[start + 8 : start + 8 + size], "little")
+    if begin > end:
+        raise bad(f"{name} has a .npy header longer than the array")
     try:
         header = ast.literal_eval(raw[start + 8 + size : begin].decode("latin1"))
         dtype, shape = np.dtype(header["descr"]), tuple(int(n) for n in header["shape"])
-    except (ValueError, TypeError, KeyError, SyntaxError, MemoryError, RecursionError) as e:
+        fortran = bool(header.get("fortran_order"))
+    except (ValueError, TypeError, KeyError, SyntaxError, MemoryError, RecursionError, OverflowError) as e:
         raise bad(f"{name} has a .npy header that does not parse ({type(e).__name__})") from e
     known = dtype_name(dtype)
-    if known is None or int(np.prod(shape)) * dtype.itemsize != end - begin:
+    if known is None or any(n < 0 for n in shape) or int(np.prod(shape)) * dtype.itemsize != end - begin:
         meta = TensorMeta(name=name, dtype="uint8", shape=(end - begin,), role="other")
     else:
-        meta = TensorMeta(name=name, dtype=known, shape=shape, role="weight" if known in FLOAT_DTYPES else "other")
+        # A Fortran-order array is recorded with its shape but its bytes in column order: no role invites a lossy
+        # codec that would read them in row order.
+        role = "weight" if known in FLOAT_DTYPES and not fortran else "other"
+        meta = TensorMeta(name=name, dtype=known, shape=shape, role=role)
     return Span(begin, end, meta)
 
 

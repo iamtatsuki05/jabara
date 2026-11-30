@@ -75,8 +75,8 @@ def stored_members(
     try:
         with zipfile.ZipFile(path) as z:
             infos = z.infolist()
-    except (zipfile.BadZipFile, ValueError) as e:
-        raise bad(str(e)) from e
+    except Exception as e:  # zipfile raises BadZipFile, NotImplementedError, OverflowError, ... for a damaged zip
+        raise bad(f"{type(e).__name__}: {e}") from e
     if compressed := [i.filename for i in infos if i.compress_type != zipfile.ZIP_STORED]:
         raise bad(f"{', '.join(compressed[:3])} is compressed in the zip; {why_stored}")
     central = _central_crc_positions(raw, bad)

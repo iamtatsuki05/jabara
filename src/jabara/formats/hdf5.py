@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib
 import io
+import mmap
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,8 @@ from jabara.formats.splice import Checksum, Span
 from jabara.types import FLOAT_DTYPES, TensorMeta
 
 _KERAS_WEIGHTS = "model.weights.h5"
+# Where Keras 3 (`optimizer/`) and legacy Keras (`optimizer_weights/`) keep the optimizer state.
+_OPTIMIZER = ("optimizer/", "optimizer_weights/")
 
 
 def _h5py() -> Any:  # noqa: ANN401 - h5py ships no types; it is an optional dependency loaded here
@@ -35,6 +38,34 @@ def _h5py() -> Any:  # noqa: ANN401 - h5py ships no types; it is an optional dep
         return importlib.import_module("h5py")
     except ImportError as e:
         raise MissingDependencyError("reading an HDF5 file needs h5py: pip install 'jabara[hdf5]'") from e
+
+
+class _Window(io.RawIOBase):
+    """A read-only file object over `raw[start:end]`, so that h5py reads a zip member without a copy of it."""
+
+    def __init__(self, raw: mmap.mmap, start: int, end: int) -> None:
+        self.raw, self.start, self.end, self.at = raw, start, end, start
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self.at - self.start
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        base = {io.SEEK_SET: self.start, io.SEEK_CUR: self.at, io.SEEK_END: self.end}[whence]
+        self.at = max(self.start, base + offset)
+        return self.tell()
+
+    def readinto(self, buffer: Any) -> int:  # noqa: ANN401 - a writable buffer of any kind
+        view = memoryview(buffer).cast("B")
+        n = max(0, min(len(view), self.end - self.at))
+        view[:n] = self.raw[self.at : self.at + n]
+        self.at += n
+        return n
 
 
 def _dataset_spans(file: object, base: int, bad: Callable[[str], ArchiveFormatError]) -> list[Span]:
@@ -62,15 +93,15 @@ def _dataset_spans(file: object, base: int, bad: Callable[[str], ArchiveFormatEr
         if dtype is None or int(np.prod(obj.shape)) * obj.dtype.itemsize != size:
             meta = TensorMeta(name=name, dtype="uint8", shape=(size,), role="other")
         else:
-            role = "weight" if dtype in FLOAT_DTYPES and not name.startswith("optimizer/") else "other"
+            role = "weight" if dtype in FLOAT_DTYPES and not name.startswith(_OPTIMIZER) else "other"
             meta = TensorMeta(name=name, dtype=dtype, shape=tuple(obj.shape), role=role)
         spans.append(Span(base + offset, base + offset + size, meta))
 
     try:
         with h5py.File(file, "r") as f:
             f.visititems(visit)
-    except OSError as e:
-        raise bad(f"h5py does not open it ({e})") from e
+    except Exception as e:  # h5py raises OSError, RuntimeError, KeyError, OverflowError, ... for a damaged file
+        raise bad(f"h5py does not read it ({type(e).__name__}: {' '.join(str(e).split())})") from e
     if refused:
         raise bad(
             f"dataset {refused[0]!r} is chunked, compressed, or stored elsewhere, so its bytes are not in one place"
@@ -120,7 +151,7 @@ class Keras(CheckpointFormat):
         weights = members.get(_KERAS_WEIGHTS)
         if weights is None:
             raise bad(f"no {_KERAS_WEIGHTS}")
-        spans = _dataset_spans(io.BytesIO(raw[weights.start : weights.end]), weights.start, bad)
+        spans = _dataset_spans(_Window(raw, weights.start, weights.end), weights.start, bad)
         return Split(*splice.cut(path, raw, spans, [Checksum(weights.start, weights.end, weights.crc_at)]))
 
     def join(

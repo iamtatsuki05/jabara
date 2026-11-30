@@ -50,12 +50,11 @@ const bibtex = `@misc{okada2026jabara,
         </p>
         <p>
           It reads a file through a registry of checkpoint formats: safetensors, the <code>torch.save</code> files of
-          Transformers, Accelerate, PyTorch Lightning, DeepSpeed, and Megatron-LM, NumPy <code>.npy</code> and
-          <code>.npz</code>, GGUF, and Keras <code>.keras</code> and HDF5 files. Each format is one class that cuts the
-          tensors out of the file and puts them back, so a lossless archive restores the file byte for byte, and a new
-          format is one more class. The
-          <NewTabLink href="../docs/reference/formats.html">formats reference</NewTabLink> lists them, with the formats
-          that Jabara does not take and why.
+          Transformers, Accelerate, PyTorch Lightning, DeepSpeed, and Megatron-LM, NumPy <code>.npy</code> and <code>.npz</code>,
+          GGUF, and Keras <code>.keras</code> and HDF5 files. Each format is one class that cuts the tensors out of the
+          file and puts them back, so a lossless archive restores the file byte for byte, and a new format is one more
+          class. The <NewTabLink href="../docs/reference/formats.html">formats reference</NewTabLink> lists them, with
+          the formats that Jabara does not take and why.
         </p>
         <p>
           From Python, <code>save_state</code> and <code>load_state</code> in <code>jabara.torch</code> store and restore

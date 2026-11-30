@@ -1,4 +1,4 @@
-<!-- translated-from: blob 17ce80382c72 -->
+<!-- translated-from: blob bd0c7780a4fe -->
 # Jabara
 
 [English](README.md) / 日本語
@@ -37,10 +37,11 @@ extra は次のとおり。詳しくは[インストール](https://iamtatsuki05
 - `lightning`: PyTorch Lightning のプラグイン
 - `zipnn`: `zipnn/1` コーデック
 - `yaml`: YAML の設定ファイル
+- `hdf5`: HDF5 と Keras のファイル
 
 ## クイックスタート
 
-チェックポイントのディレクトリを圧縮し、検証し、復元する。`compress` は、各 `*.safetensors` ファイルと `optimizer.pt` を検証済みの `.jbr` アーカイブに置き換え、ほかのファイルは変更しない。Accelerate、PyTorch Lightning、DeepSpeed、Megatron-LM が `torch.save` で書いたファイルも unpickle せずに受け取り、NumPy の `.npy` と `.npz`、GGUF、Keras の `.keras` と HDF5 のファイルも受け取る。形式はそれぞれレジストリの一つのクラスで、可逆なアーカイブからはファイルがバイト単位で同一に復元される（[チェックポイントのファイル形式](https://iamtatsuki05.github.io/jabara/docs/ja/reference/formats.html)を参照）。
+チェックポイントのディレクトリを圧縮し、検証し、復元する。`compress` は、各 `*.safetensors` ファイルと `optimizer.pt` を検証済みの `.jbr` アーカイブに置き換え、ほかのファイルは変更しない。Accelerate、PyTorch Lightning、DeepSpeed、Megatron-LM が `torch.save` で書いたファイルも unpickle せずに受け取り、ファイルを指定すれば、NumPy の `.npy` と `.npz`、GGUF、Keras の `.keras` と HDF5 のファイルも受け取る。形式はそれぞれレジストリの一つのクラスで、可逆なアーカイブからはファイルがバイト単位で同一に復元される（[チェックポイントのファイル形式](https://iamtatsuki05.github.io/jabara/docs/ja/reference/formats.html)を参照）。
 
 ```console
 $ jabara compress checkpoint-1000

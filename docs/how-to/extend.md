@@ -56,7 +56,7 @@ A schema sets the role of each tensor from its path in the nested state. Subclas
 
 ## Add a checkpoint file format
 
-A format takes a checkpoint file apart into tensors and puts it back together, so that `compress_file`, `decompress_file`, and `load_records` take the file. Subclass `CheckpointFormat`, set `kind`, `names`, `in_directory`, and `frameworks`, implement `split` and `join`, and register the class with `@register_format`. The built-in format for NumPy's `.npy` files is the whole of one entry. A `.npy` file holds a text header and then the bytes of one array. The `Npy` class is 17 non-blank lines, and the two functions it calls to read the header are 24 more (a test checks both counts):
+A format takes a checkpoint file apart into tensors and puts it back together, so that `compress_file`, `decompress_file`, and `load_records` take the file. Subclass `CheckpointFormat`, set `kind`, `names`, `in_directory`, and `frameworks`, implement `split` and `join`, and register the class with `@register_format`. The built-in format for NumPy's `.npy` files is the whole of one entry. A `.npy` file holds a text header and then the bytes of one array. The `Npy` class is 17 non-blank lines, and the two functions it calls to read the header are 33 more (a test checks both counts):
 
 ```{literalinclude} ../_generated/format-entry.txt
 :language: python

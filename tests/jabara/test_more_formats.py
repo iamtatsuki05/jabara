@@ -14,6 +14,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 
 from jabara.assign import CodecChoice, UniformAssigner
 from jabara.container import Archive
@@ -63,20 +64,25 @@ def round_trip(path: Path) -> dict[str, tuple[str, tuple[int, ...], str]]:
     ],
     ids=["float32", "int64", "fortran", "scalar", "big-endian", "empty"],
 )
-def test_a_npy_file_comes_back_byte_for_byte(array: np.ndarray, tmp_path: Path) -> None:
+def test_a_npy_file_comes_back_byte_for_byte(array: NDArray[Any], tmp_path: Path) -> None:
     path = tmp_path / "array.npy"
     np.save(path, array)
     ((dtype, shape, role),) = round_trip(path).values()
     if array.dtype.byteorder == ">":
         assert (dtype, role) == ("uint8", "other")
     else:
-        assert (shape, role) == (array.shape, "weight" if array.dtype.kind == "f" else "other")
+        fortran = array.ndim > 1 and array.flags.f_contiguous and not array.flags.c_contiguous
+        assert (shape, role) == (array.shape, "weight" if array.dtype.kind == "f" and not fortran else "other")
 
 
 def test_a_npy_file_in_header_version_2_comes_back(tmp_path: Path) -> None:
     path = tmp_path / "array.npy"
-    with path.open("wb") as f:
-        np.lib.format.write_array(f, np.arange(8, dtype="<f8"), version=(2, 0))
+    header = b"{'descr': '<f8', 'fortran_order': False, 'shape': (8,), }"
+    header += b" " * (-(len(header) + 13) % 64) + b"\n"  # version 2: a 4-byte header length
+    path.write_bytes(
+        b"\x93NUMPY\x02\x00" + len(header).to_bytes(4, "little") + header + np.arange(8, dtype="<f8").tobytes()
+    )
+    assert np.array_equal(np.load(path), np.arange(8, dtype="<f8"))
     assert round_trip(path) == {"array": ("float64", (8,), "weight")}
 
 
@@ -261,3 +267,76 @@ def test_without_h5py_an_hdf5_file_is_refused_with_the_extra_to_install(
     with pytest.raises(MissingDependencyError, match=r"pip install 'jabara\[hdf5\]'"):
         compress_file(path)
     assert path.exists()
+
+
+def test_a_gguf_file_of_metadata_alone_comes_back(tmp_path: Path) -> None:
+    path = tmp_path / "vocab.gguf"
+    gguf(path, [])
+    assert round_trip(path) == {}
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        b"{'descr': '<f4', 'fortran_order': False, 'shape': (1e999,), }",
+        b"{'descr': '<f4', 'fortran_order': False, 'shape': (-1,), }",
+        b"{'descr': " + b"[" * 2000 + b"]" * 2000 + b"}",
+    ],
+    ids=["infinite", "negative", "deep"],
+)
+def test_a_hostile_npy_header_is_refused_or_kept_as_bytes(header: bytes, tmp_path: Path) -> None:
+    path = tmp_path / "array.npy"
+    padded = header + b" " * (-(len(header) + 11) % 64) + b"\n"
+    raw = b"\x93NUMPY\x01\x00" + len(padded).to_bytes(2, "little") + padded + b"\0" * 4
+    path.write_bytes(raw)
+    try:
+        assert round_trip(path)["array"][0::2] == ("uint8", "other")
+    except ArchiveFormatError:
+        assert path.read_bytes() == raw
+
+
+def test_a_fortran_order_array_gets_no_role_that_invites_a_lossy_codec(tmp_path: Path) -> None:
+    path = tmp_path / "array.npy"
+    np.save(path, np.asfortranarray(rng.standard_normal((4, 6)).astype("<f4")))
+    assert round_trip(path) == {"array": ("float32", (4, 6), "other")}
+
+
+def test_a_damaged_zip_of_any_kind_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "weights.npz"
+    np.savez(path, w=np.ones(8, "<f4"))
+    raw = bytearray(path.read_bytes())
+    at = raw.rfind(b"PK\x01\x02")
+    raw[at + 6] = 0xFF  # "version needed to extract": zipfile raises NotImplementedError for it
+    path.write_bytes(bytes(raw))
+    with pytest.raises(ArchiveFormatError):
+        compress_file(path)
+    assert path.read_bytes() == bytes(raw)
+
+
+@needs_h5py
+def test_a_damaged_hdf5_file_is_refused_in_one_error(tmp_path: Path) -> None:
+    path = tmp_path / "model.weights.h5"
+    keras_weights(path)
+    raw = bytearray(path.read_bytes())
+    for at in range(96, 2048, 7):  # metadata after the superblock: h5py raises whatever it raises
+        raw[at] ^= 0xFF
+    path.write_bytes(bytes(raw))
+    try:
+        compress_file(path)
+    except ArchiveFormatError:
+        assert path.read_bytes() == bytes(raw)
+    else:  # the damage missed every structure h5py reads: the file still comes back as it was
+        decompress_file(path.with_name(path.name + SUFFIX))
+        assert path.read_bytes() == bytes(raw)
+
+
+@needs_h5py
+def test_legacy_keras_optimizer_weights_get_the_role_other(tmp_path: Path) -> None:
+    path = tmp_path / "model.h5"
+    with h5py.File(path, "w") as f:
+        f.create_dataset("model_weights/dense/kernel", data=np.ones((4, 4), "<f4"))
+        f.create_dataset("optimizer_weights/Adam/m", data=np.ones((4, 4), "<f4"))
+    assert round_trip(path) == {
+        "model_weights/dense/kernel": ("float32", (4, 4), "weight"),
+        "optimizer_weights/Adam/m": ("float32", (4, 4), "other"),
+    }

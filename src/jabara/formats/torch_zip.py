@@ -185,9 +185,10 @@ def _layout(path: Path, raw: mmap.mmap) -> tuple[list[_Storage], list[str]]:
 
 
 def _names_and_roles(path: Path, sizes: dict[str, int]) -> dict[str, tuple[str, str, tuple[int, ...] | None]]:
-    """`sizes` holds the byte size of each storage by key, in the order `data.pkl` names them first. For each key, the path of the first tensor that views it (keys joined by `/`, as `save_state`
-    names them), its role by `OptimizerSchema`, and the tensor's shape when it covers the whole storage. Raises
-    `RuntimeError` with the reason when `torch.load(weights_only=True)` cannot read the file."""
+    """`sizes` holds the byte size of each storage by key, in the order `data.pkl` names them first. For each key,
+    the path of the first tensor that views it (keys joined by `/`, as `save_state` names them), its role by
+    `OptimizerSchema`, and the tensor's shape when it covers the whole storage. Raises `RuntimeError` with the reason
+    when `torch.load(weights_only=True)` cannot read the file."""
     try:
         import torch
     except ImportError as e:

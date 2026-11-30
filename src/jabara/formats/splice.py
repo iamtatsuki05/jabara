@@ -23,6 +23,7 @@ from jabara.errors import ArchiveFormatError
 from jabara.types import TensorMeta, TensorRecord
 
 _U32 = 4
+_READ = 1 << 24  # bytes read at a time to checksum a member again
 
 
 class Span(NamedTuple):
@@ -71,6 +72,10 @@ def cut(
     """The records, the `source`, and the remainder for tensors at `spans`. `ArchiveFormatError` for spans that
     overlap or run past the end of the file, or a tensor whose bytes do not match its dtype and shape."""
     ordered = sorted(spans, key=lambda s: s.start)
+    names = [s.meta.name for s in ordered]
+    if len(set(names)) != len(names):
+        twice = next(n for n in names if names.count(n) > 1)
+        raise ArchiveFormatError(f"{path}: two tensors are named {twice!r}")
     last = 0
     for s in ordered:
         if s.start < last or s.end > len(raw) or s.end - s.start != s.meta.nbytes:
@@ -93,6 +98,20 @@ def cut(
     return records, source.model_dump(mode="json"), bytes(remainder)
 
 
+def _in_order(source: Source) -> bool:
+    """Whether the tensors sit in file order without overlap, and every range and CRC position is inside the file;
+    a lossy restore, which checks no whole-file CRC-32, relies on it."""
+    last = 0
+    for start, length, crc_at in source.storages:
+        if start < last or any(at + _U32 > source.size for at in crc_at):
+            return False
+        last = start + length
+    return last <= source.size and all(
+        start + length <= source.size and all(at + _U32 <= source.size for at in crc_at)
+        for start, length, crc_at in source.members
+    )
+
+
 def join(source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: Path, *, exact: bool) -> None:
     """Write the file at `out` from what `cut` returned. With `exact`, check the whole file's CRC-32; without, write
     the new CRC-32 of each tensor and each checksummed range where the file records it."""
@@ -100,7 +119,7 @@ def join(source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes
         parsed = Source.model_validate(source)
     except ValidationError as e:
         raise ArchiveFormatError(f"{out}: the archive's source is malformed ({e})") from e
-    if parsed.size != len(remainder) + sum(n for _, n, _ in parsed.storages):
+    if parsed.size != len(remainder) + sum(n for _, n, _ in parsed.storages) or not _in_order(parsed):
         raise ArchiveFormatError(f"{out}: the archive's source does not fit the stored bytes")
     with _durable.writing(out) as tmp, tmp.open("w+b") as f:
         written = taken = running = 0
@@ -128,7 +147,9 @@ def join(source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes
         # Lossy tensors changed some bytes; the checksums the file keeps must follow them.
         for start, length, crc_at in parsed.members:
             f.seek(start)
-            value = zlib.crc32(f.read(length))
+            value = 0
+            for _ in range(0, length, _READ):
+                value = zlib.crc32(f.read(min(_READ, start + length - f.tell())), value)
             patches += [(at, value) for at in crc_at]
         for at, value in patches:
             f.seek(at)

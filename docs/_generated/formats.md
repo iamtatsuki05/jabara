@@ -27,10 +27,10 @@
 
 | Format | Class | Class lines | Module lines |
 | --- | --- | --- | --- |
-| `gguf` | {py:class}`jabara.formats.gguf.Gguf` | 18 | 138 |
-| `hdf5` | {py:class}`jabara.formats.hdf5.Hdf5` | 16 | 103 |
-| `keras` | {py:class}`jabara.formats.hdf5.Keras` | 21 | 103 |
-| `npy` | {py:class}`jabara.formats.npy.Npy` | 17 | 84 |
-| `npz` | {py:class}`jabara.formats.npy.Npz` | 23 | 84 |
+| `gguf` | {py:class}`jabara.formats.gguf.Gguf` | 18 | 142 |
+| `hdf5` | {py:class}`jabara.formats.hdf5.Hdf5` | 16 | 126 |
+| `keras` | {py:class}`jabara.formats.hdf5.Keras` | 21 | 126 |
+| `npy` | {py:class}`jabara.formats.npy.Npy` | 17 | 94 |
+| `npz` | {py:class}`jabara.formats.npy.Npz` | 23 | 94 |
 | `safetensors` | {py:class}`jabara.formats.safetensors.Safetensors` | 26 | 136 |
-| `torch-zip` | {py:class}`jabara.formats.torch_zip.TorchZip` | 48 | 259 |
+| `torch-zip` | {py:class}`jabara.formats.torch_zip.TorchZip` | 48 | 260 |
