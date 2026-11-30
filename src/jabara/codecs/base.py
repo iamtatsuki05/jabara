@@ -3,21 +3,44 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import ClassVar
+from typing import ClassVar, Literal
 
 from pydantic import BaseModel
 
-from jabara.types import TensorMeta
+from jabara.types import DTYPE_ITEMSIZE, TensorMeta
 
 
 class NoParams(BaseModel, frozen=True, extra="forbid"):
     """The parameters of a codec that takes none."""
 
 
+class Work(BaseModel, frozen=True, extra="forbid"):
+    """A paper, a specification, or a library."""
+
+    kind: Literal["paper", "specification", "implementation"]
+    title: str
+    #: As the source lists them, in its order; for a library, its author or owner as its own page names them.
+    authors: tuple[str, ...]
+    #: The year of the publication, or of the release of a library that jabara uses.
+    year: int
+    url: str
+
+
+class Reference(BaseModel, frozen=True, extra="forbid"):
+    """A work a codec builds on, and how. `jabara codecs` and the codec reference list them."""
+
+    #: "wraps": the codec calls this library. "describes": the work describes the method or the format of a library
+    #: the codec wraps. "related": the work has the same idea; the codec is this project's own and does not reproduce
+    #: the work's method.
+    relation: Literal["wraps", "describes", "related"]
+    work: Work
+
+
 class Codec(ABC):
-    """Base class of every codec. A subclass sets `id` and `lossless`, optionally `needs_ref` and `Params`, and
-    implements `encode` and `decode` for one chunk of one tensor. A codec with threads of its own also overrides
-    `with_threads`.
+    """Base class of every codec. A subclass sets `id` and `lossless`, optionally `needs_ref`, `Params`, `dtypes`,
+    `extra` and `references`, and implements `encode` and `decode` for one chunk of one tensor. A codec with threads
+    of its own also overrides `with_threads`. The first sentence of the class docstring is the codec's one-line
+    description in `jabara codecs --long`.
     """
 
     #: `<name>/<version>`, the key in the registry and in the archive index. Change the version when the payload
@@ -29,6 +52,13 @@ class Codec(ABC):
     needs_ref: ClassVar[bool] = False
     #: The pydantic model of the codec's parameters (frozen, `extra="forbid"`). `NoParams` for a codec without any.
     Params: ClassVar[type[BaseModel]] = NoParams
+    #: The dtypes the codec encodes; any other raises `UnsupportedDtypeError`. Every dtype unless a subclass narrows it.
+    dtypes: ClassVar[frozenset[str]] = frozenset(DTYPE_ITEMSIZE)
+    #: The jabara extra that installs the package the codec imports on first use, or None. The package's top-level
+    #: module has the extra's name.
+    extra: ClassVar[str | None] = None
+    #: What the codec builds on. Empty for a codec that cites nothing.
+    references: ClassVar[tuple[Reference, ...]] = ()
 
     def __init__(self, params: BaseModel | None = None) -> None:
         self.params = params or self.Params()

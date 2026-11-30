@@ -3,6 +3,7 @@ import Base from '../layouts/Base.astro'
 import CodeBlock from '../components/CodeBlock.astro'
 import Icon from '../components/Icon.astro'
 import NewTabLink from '../components/NewTabLink.astro'
+import { markNewTab } from '../new-tab'
 import generated from '../../index.html?raw'
 
 /** One block that web/scripts/gen_site_data.py wrote between its markers in web/index.html. */
@@ -87,6 +88,8 @@ const samples = [
           <p>
             Lossless coders, differences against an earlier checkpoint, and quantization all implement one codec
             interface, so you use, compare, and add codecs in the same way. The table is generated from the codec registry.
+            Its last column names the library a codec wraps, the work that describes that library's method or format,
+            and related work for the codecs that are this project's own and do not reproduce a published method.
           </p>
           <p>
             A codec that needs a base codes a tensor as its difference from the same tensor of an earlier checkpoint. <code>zipnn/1</code> needs the <code>zipnn</code> extra and raises <code>MissingDependencyError</code> without it. To write an archive with a lossy codec, pass <code>allow_lossy=True</code>. Without it, <code>write_archive</code> raises <code>LossyNotAllowedError</code>. <code>jabara.bench.compare</code> runs lossy candidates too and reports the error of each, so the results page has lossy rows for which no archive was written.
@@ -98,9 +101,9 @@ const samples = [
           <table id="codecs">
             <caption class="sr-only">Built-in codecs</caption>
             <thead>
-              <tr><th scope="col">Codec</th><th scope="col">Type</th><th scope="col">Needs a base</th></tr>
+              <tr><th scope="col">Codec</th><th scope="col">Type</th><th scope="col">Needs a base</th><th scope="col">Builds on</th></tr>
             </thead>
-            <tbody set:html={block('codecs')} />
+            <tbody set:html={markNewTab(block('codecs'))} />
           </table>
         </div>
       </div>

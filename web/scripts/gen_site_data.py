@@ -26,8 +26,9 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from jabara._codec_list import byline
 from jabara.bench import BenchReport
-from jabara.codecs import codec_ids, get_codec
+from jabara.codecs import Codec, codec_ids, get_codec
 from jabara.schemas import OptimizerSchema
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -153,13 +154,26 @@ def sample_html(name: str) -> str:
     )
 
 
+def references_cell(codec: Codec) -> str:
+    """What the codec builds on: `wraps <a>python-zstandard</a>`, one per reference. A library is named by its title,
+    a paper or a specification by its authors and year. The links are plain `<a href>`, which the page's markNewTab
+    turns into new-tab links."""
+    parts = []
+    for r in codec.references:
+        work = r.work
+        label = work.title if work.kind == "implementation" else f"{byline(work)} {work.year}"
+        parts.append(f'{r.relation} <a href="{html.escape(work.url)}">{html.escape(label, quote=False)}</a>')
+    return "<br>".join(parts) or "none"
+
+
 def codec_rows() -> str:
     rows = []
     for codec_id in builtin_codec_ids():
         codec = get_codec(codec_id)
         rows.append(
             f'<tr><th scope="row"><code>{html.escape(codec_id, quote=False)}</code></th>'
-            f"<td>{'lossless' if codec.lossless else 'lossy'}</td><td>{'yes' if codec.needs_ref else 'no'}</td></tr>"
+            f"<td>{'lossless' if codec.lossless else 'lossy'}</td><td>{'yes' if codec.needs_ref else 'no'}</td>"
+            f"<td>{references_cell(codec)}</td></tr>"
         )
     return "\n".join(rows)
 

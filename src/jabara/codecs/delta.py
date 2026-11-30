@@ -7,14 +7,16 @@ from typing import Any
 import numpy as np
 from pydantic import BaseModel, JsonValue
 
-from jabara.codecs.base import Codec
+from jabara.codecs._references import LMC, ULPACK, ZIPNN_PAPER
+from jabara.codecs.base import Codec, Reference
 from jabara.codecs.registry import get_codec, register_codec
 from jabara.errors import MissingBaseError, UnsupportedDtypeError
-from jabara.types import TensorMeta
+from jabara.types import DTYPE_ITEMSIZE, TensorMeta
 
 Array = np.ndarray[Any, Any]
 # numpy's widest unsigned integer, uint64.
 _MAX_ITEMSIZE = 8
+_SUB_DTYPES = frozenset(d for d, size in DTYPE_ITEMSIZE.items() if size <= _MAX_ITEMSIZE)
 
 
 class DeltaParams(BaseModel, frozen=True, extra="forbid"):
@@ -73,6 +75,8 @@ class XorDeltaCodec(_DeltaCodec):
     """Codes the bitwise XOR of the chunk and the same chunk of the base, with the inner codec. Accepts every dtype."""
 
     id = "xor-delta/1"
+    # ZipNN codes the delta of two models as their XOR; LMC studies the XOR of consecutive checkpoint snapshots.
+    references = (Reference(relation="related", work=ZIPNN_PAPER), Reference(relation="related", work=LMC))
 
     def _diff(self, data: Array, ref: Array) -> Array:
         return data ^ ref
@@ -88,9 +92,13 @@ class SubDeltaCodec(_DeltaCodec):
     """
 
     id = "sub-delta/1"
+    dtypes = _SUB_DTYPES
+    # ULPack differences the bit patterns of a checkpoint and a reference checkpoint as integers (after mapping
+    # them to monotonic keys, which this codec does not).
+    references = (Reference(relation="related", work=ULPACK),)
 
     def _view(self, buf: memoryview | bytes | bytearray, meta: TensorMeta) -> Array:
-        if meta.itemsize > _MAX_ITEMSIZE:
+        if meta.dtype not in self.dtypes:
             raise UnsupportedDtypeError(f"{self.id}: no unsigned integer of {meta.itemsize} bytes for {meta.dtype}")
         return np.frombuffer(buf, dtype=f"<u{meta.itemsize}")
 

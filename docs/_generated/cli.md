@@ -106,14 +106,17 @@ delta codecs join them. --candidates a,b,c names codecs instead, lossy ones incl
 ### `jabara codecs`
 
 ```text
-jabara codecs [-h]
+jabara codecs [-h] [--long] [--json] [ID]
 ```
 
-List the registered codec ids.
+List the registered codecs: their ids, or with --long, --json or an ID what each is and builds on.
 
 | Argument | Description |
 | --- | --- |
 | `-h, -H, --help` | print the short (-h) or the full help and exit |
+| `ID` | show everything about this codec |
+| `--long` | show each codec's properties and references (also --long=true or --long=false) |
+| `--json` | print JSON: a list of codecs, or one codec for an ID (also --json=true or --json=false) |
 
 ### `jabara help`
 
