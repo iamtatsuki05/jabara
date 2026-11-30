@@ -1,5 +1,6 @@
 // Serve the assembled site under its base path, as GitHub Pages does, and fetch what the link check cannot see:
-// the documentation entry page and a deep page load, their stylesheets and scripts return 200, the search index is
+// the documentation entry page and a deep page load, their stylesheets and scripts return 200, the font files those
+// stylesheets name are served under the base and set both sites in the site's fonts, the search index is
 // reachable, and the directory redirects behave. Run check-links.mjs on the same directory for the links.
 // Usage: node scripts/check-site.mjs <dir> </base/>
 import { spawn } from 'node:child_process'
@@ -42,21 +43,41 @@ try {
     }
   }
 
-  const loaded = new Set()
+  // Every file a stylesheet names with url() (the font files) must be served under the base. Returns the font
+  // families the stylesheet declares with @font-face.
+  const fontFiles = new Set()
+  const checkStylesheet = async (sheet, css) => {
+    for (const [, , value] of css.matchAll(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g)) {
+      if (value.startsWith('data:') || value.startsWith('#')) continue
+      const url = new URL(value, sheet)
+      expect(url.origin === origin && url.pathname.startsWith(base), `${sheet.pathname}: url(${value}) leaves ${base}`)
+      if (url.origin !== origin || fontFiles.has(url.pathname)) continue
+      fontFiles.add(url.pathname)
+      const res = await get(url.pathname)
+      expect(res.status === 200, `${sheet.pathname}: url(${value}) answered ${res.status}`)
+    }
+    return [...css.matchAll(/@font-face\s*\{[^}]*?font-family:\s*['"]?([^'";}]+)/g)].map(([, family]) => family.trim())
+  }
+
+  const loaded = new Map()
+  const pageFonts = new Map()
   const loadPage = async (path) => {
     const res = await get(path)
     expect(res.status === 200, `${path} answered ${res.status}`)
     if (res.status !== 200) return ''
     const html = await res.text()
+    const families = new Set()
     for (const [, value] of html.matchAll(/<(?:link rel="stylesheet"[^>]*?href|script[^>]*?src)="([^"]+)"/g)) {
       const url = new URL(value, `${origin}${path}`)
       if (url.origin !== origin) continue
       if (!loaded.has(url.pathname)) {
-        loaded.add(url.pathname)
         const asset = await get(url.pathname)
         expect(asset.status === 200, `${path}: ${url.pathname} answered ${asset.status}`)
+        loaded.set(url.pathname, asset.status === 200 && url.pathname.endsWith('.css') ? await checkStylesheet(url, await asset.text()) : [])
       }
+      for (const family of loaded.get(url.pathname)) families.add(family)
     }
+    pageFonts.set(path, families)
     return html
   }
 
@@ -82,6 +103,12 @@ try {
   expect(target(await loadPage(docs), docs, 'ja') === docsJa, `${docs} does not link to ${docsJa}`)
   expect(target(await loadPage(docsJa), docsJa, 'en') === docs, `${docsJa} does not link to ${docs}`)
   expect(deepJaHtml.includes('href="../../../index.html"'), `${deepJa} has no link to the project page`)
+  // Both documentation sites are set in the site's fonts, whose files the web build serves (web/src/pages/fonts.css.ts).
+  for (const page of [docs, deep, docsJa, deepJa]) {
+    for (const family of ['BIZ UDPGothic', 'JetBrains Mono']) {
+      expect(pageFonts.get(page)?.has(family), `${page} loads no @font-face for ${family}`)
+    }
+  }
   for (const path of [`${docsJa}search.html`, `${docsJa}searchindex.js`]) {
     expect((await get(path)).status === 200, `${path} is not served`)
   }
@@ -114,7 +141,7 @@ try {
   expect((await get(`${base}docs/_sources/index.md.txt`)).status === 200, 'docs/_sources is not served')
   expect((await get(`${docs}.doctrees/`)).status === 404, 'docs/.doctrees is in the artifact')
   expect((await get(`${docs}.buildinfo`)).status === 404, 'docs/.buildinfo is in the artifact')
-  console.log(`${readmeLinks} README links served; ${loaded.size} stylesheets and scripts served with 200 across the documentation pages`)
+  console.log(`${readmeLinks} README links served; ${loaded.size} stylesheets and scripts and ${fontFiles.size} files they name served with 200 across the documentation pages`)
 } finally {
   server.kill()
 }

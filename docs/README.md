@@ -42,6 +42,7 @@ Files that are not pages:
 
 - `_ext/jabara_reference.py` generates the reference fragments and is the Sphinx extension that refreshes them.
 - `_generated/` holds the generated fragments. Pages include them, and Sphinx does not read them as pages. They hold the text of the code itself (argparse help, docstrings, JSON schemas), so a translation includes the same files.
+- `_templates/base.html` and `_static/font-rules.css` set the pages in the fonts of the project page (see Fonts below).
 - `_snippets/` holds scripts that pages include with `literalinclude` and that the tests run. The guides for the Trainer and Lightning import `tiny_trainer.py` and `tiny_lightning.py` from it in their `{testcode}` blocks (the doctest setup puts the folder on `sys.path`); `make_next_checkpoint.py` writes `checkpoint-1100/` for the delta guide.
 
 ## Build
@@ -55,6 +56,10 @@ $ uv run --group docs sphinx-build -W --keep-going -b doctest docs docs/_build/d
 ```
 
 The English site is written to `docs/_build/html` and the Japanese site to `docs/_build/html/ja`. Git ignores both. Build the English site first, because the Japanese output sits inside its output folder. Internal cross references are checked by the HTML build, where a missing target is a warning and `-W` makes it an error. A `linkcheck` build would add nothing: it does not fetch external URLs, which keeps the build independent of the network, and the HTML build already fails on a broken internal link or anchor.
+
+### Fonts
+
+The documentation uses the fonts of the project page: BIZ UDPGothic for text and JetBrains Mono for code, with the same fallbacks. `conf.py` names them in furo's font stacks. The font files are not in `docs/`. `_templates/base.html` (and `ja/_templates/base.html`) link `fonts.css` at the root of the deployed site, which the web build writes from the files it already serves (`web/src/pages/fonts.css.ts`). A local build therefore needs no Node. It has no `fonts.css`, so its pages show these fonts only where they are installed and the system fonts of the stacks elsewhere. `_static/font-rules.css` stops the browser from faking a bold or an italic, because neither font has an italic and BIZ UDPGothic has only the weights 400 and 700. As on the project page, emphasis is bold. `web/scripts/check-site.mjs` fails when a page of either site loads no font face of the two families, or names a font file that the assembled site does not serve under its base path.
 
 ### Links from the top-level README
 
