@@ -11,12 +11,43 @@ from typing import Any
 
 import numpy as np
 import pytest
+from filelock import FileLock, Timeout
 
 from jabara_experiments.llm.train import TrainConfig
 
 REPO = Path(__file__).resolve().parents[2]
 
 WORDS = ["the", "checkpoint", "optimizer", "state", "weight", "moment", "step", "loss", "delta"]
+
+
+def shared_temp(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A directory every pytest-xdist worker of this session sees: the parent of the workers' base temporary
+    directories. Without xdist it is the base directory itself, because its parent outlives the session and a result
+    built there would be reused by the next one."""
+    base = tmp_path_factory.getbasetemp()
+    return base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
+
+
+def build_once(out: Path, build: Callable[[], object], *, wait: bool = True) -> bool:
+    """Run `build`, which writes `out`, once per test session across pytest-xdist workers, under a file lock beside
+    `out`. A marker beside `out`, written after `build` returns, says that it finished; without the marker `out` is
+    removed and built again, so a build that failed half way is never read. Returns whether `out` is built, which is
+    False only without `wait`, when another worker holds the lock."""
+    done = out.with_name(f"{out.name}.done")
+    if done.exists():
+        return True
+    out.parent.mkdir(parents=True, exist_ok=True)
+    lock = FileLock(str(out.with_name(f"{out.name}.lock")))
+    try:
+        lock.acquire(timeout=-1 if wait else 0)
+    except Timeout:
+        return False
+    with lock:
+        if not done.exists():
+            shutil.rmtree(out, ignore_errors=True)
+            build()
+            done.touch()
+    return True
 
 
 @pytest.fixture(scope="session")
@@ -112,14 +143,18 @@ def baseline_stream(directory: Path, names: list[str]) -> bytes:
     return buf.getvalue()
 
 
-@pytest.fixture
-def builtin_codecs(monkeypatch: pytest.MonkeyPatch) -> None:
+def only_builtin_codecs(m: pytest.MonkeyPatch) -> None:
     """Only Jabara's own codecs in the registry: tests/jabara registers broken test codecs in the same process, and
     the compare stage runs every registered codec."""
     from jabara.codecs import registry
 
     builtin = {i: c for i, c in registry._CODECS.items() if c.__module__.startswith("jabara.codecs.")}
-    monkeypatch.setattr(registry, "_CODECS", builtin)
+    m.setattr(registry, "_CODECS", builtin)
+
+
+@pytest.fixture
+def builtin_codecs(monkeypatch: pytest.MonkeyPatch) -> None:
+    only_builtin_codecs(monkeypatch)
 
 
 class Restores:

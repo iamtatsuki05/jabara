@@ -56,7 +56,9 @@ jobs:
 
   # The experiment tests take most of the suite's time, so they run in shards. Together the shards select every test
   # of tests/jabara_experiments once: test_llm.py is split by -k into a complementary pair, test_report.py is one
-  # shard because its tests share one session fixture, and the rest is the directory without those two files.
+  # shard because its tests share one session fixture, and the rest is the directory without those two files. The
+  # llm-rerun shard holds the tests that run a stage again (to skip, rerun, fail, or be interrupted), the longest of the
+  # file.
   test-experiments:
     if: inputs.experiments
     name: test-experiments (${{ matrix.python-version }}, ${{ matrix.shard }})
@@ -71,12 +73,14 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.10", "3.13"]
-        shard: [llm-compare, llm-other, report, rest]
+        shard: [llm-rerun, llm-other, report, rest]
         include:
-          - shard: llm-compare
-            args: tests/jabara_experiments/test_llm.py -k 'compare'
+          - shard: llm-rerun
+            args: tests/jabara_experiments/test_llm.py -k 'skips or reruns or interrupted or failed_compare or inputs_changed'
           - shard: llm-other
-            args: tests/jabara_experiments/test_llm.py -k 'not compare'
+            args: >-
+              tests/jabara_experiments/test_llm.py
+              -k 'not (skips or reruns or interrupted or failed_compare or inputs_changed)'
           - shard: report
             args: tests/jabara_experiments/test_report.py
           - shard: rest

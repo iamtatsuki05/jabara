@@ -50,18 +50,36 @@ from jabara_experiments.llm.compare import (
 from jabara_experiments.llm.isolation import TIMINGS, compare_isolated, merge, write_records
 from jabara_experiments.llm.train import TrainConfig, TrainResult, build_optimizers, run_train
 
-from .conftest import REPO, baseline_stream, make_train_config
+from .conftest import REPO, baseline_stream, build_once, make_train_config, only_builtin_codecs, shared_temp
 
 LOSSLESS = ["bytegroup-zstd/1", "raw/1", "zipnn/1", "zstd/1"]
 DELTAS = ["xor-delta/1", "sub-delta/1"]
 
 
-@pytest.fixture(scope="module", params=["adamw", "muon"])
+@pytest.fixture(scope="session", params=["adamw", "muon"])
 def trained(
     request: pytest.FixtureRequest, tiny_model: Path, text_file: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> TrainResult:
-    out = tmp_path_factory.mktemp(f"train-{request.param}")
-    return run_train(make_train_config(tiny_model, text_file, out, optimizer=request.param))
+    """One training run per optimizer, built once per session and shared by the pytest-xdist workers (see
+    `build_once`). Tests must not change its files; every worker's `read_result` checks their SHA-256."""
+    out = shared_temp(tmp_path_factory) / f"llm-train-{request.param}"
+    build_once(out, lambda: run_train(make_train_config(tiny_model, text_file, out, optimizer=request.param)))
+    return read_result(out / "train.json", TrainResult)
+
+
+@pytest.fixture(scope="session")
+def compared(trained: TrainResult, zstd_cli: str, tmp_path_factory: pytest.TempPathFactory) -> CompareResult:
+    """The compare stage on `trained` with one timed pass, built and shared like `trained`, for the tests that only
+    read its result. Tests that change its inputs, interrupt it, or check when it runs again run their own."""
+    out = shared_temp(tmp_path_factory) / f"llm-compare-{trained.config.optimizer}"
+
+    def build() -> None:
+        with pytest.MonkeyPatch.context() as m:
+            only_builtin_codecs(m)
+            run_compare(compare_config(trained, out, zstd_cli, repeats=1))
+
+    build_once(out, build)
+    return read_result(out / "compare.json", CompareResult)
 
 
 def compare_config(trained: TrainResult, out_dir: Path, zstd: str, repeats: int = 2) -> CompareConfig:
@@ -222,12 +240,11 @@ def test_compare_rows_are_exact_and_totals_add_up(
 
 
 def test_bf16_cast_rows_are_lossy_and_carry_the_cast_error(
-    trained: TrainResult, zstd_cli: str, builtin_codecs: None, tmp_path: Path
+    trained: TrainResult, compared: CompareResult, builtin_codecs: None
 ) -> None:
     from safetensors.torch import load_file
 
-    result = run_compare(compare_config(trained, tmp_path, zstd_cli, repeats=1))
-    for c, ckpt in zip(trained.checkpoints, result.checkpoints, strict=True):
+    for c, ckpt in zip(trained.checkpoints, compared.checkpoints, strict=True):
         weights = load_file(checkpoint_dir(trained.config.out_dir, c.step) / MODEL_FILE)
         error = max(float((w.to(torch.bfloat16).float() - w).abs().max()) for w in weights.values())
         assert error > 0
@@ -251,12 +268,9 @@ def test_bf16_cast_rows_are_lossy_and_carry_the_cast_error(
         assert '"lossless":true' not in ckpt.bf16_cast.model_dump_json()
 
 
-def test_compare_records_dtypes_and_archive_round_trips(
-    trained: TrainResult, zstd_cli: str, builtin_codecs: None, tmp_path: Path
-) -> None:
-    result = run_compare(compare_config(trained, tmp_path, zstd_cli, repeats=1))
+def test_compare_records_dtypes_and_archive_round_trips(trained: TrainResult, compared: CompareResult) -> None:
     roles = ["adam_m", "adam_v", "step", "weight"] + (["muon_momentum"] if trained.config.optimizer == "muon" else [])
-    for i, (c, ckpt) in enumerate(zip(trained.checkpoints, result.checkpoints, strict=True)):
+    for i, (c, ckpt) in enumerate(zip(trained.checkpoints, compared.checkpoints, strict=True)):
         assert ckpt.dtypes == {role: ["float32"] for role in sorted(roles)}
         tensors = len(load_records(checkpoint_dir(trained.config.out_dir, c.step)))
         expected: list[tuple[str, int | None]] = [(codec, None) for codec in LOSSLESS]
@@ -296,16 +310,14 @@ def _stored_by_candidate(report: BenchReport) -> dict[str, int]:
 
 
 def test_compare_numbers_match_a_recomputation_from_the_files(
-    trained: TrainResult, zstd_cli: str, builtin_codecs: None, tmp_path: Path
+    trained: TrainResult, compared: CompareResult, zstd_cli: str, builtin_codecs: None
 ) -> None:
     """Delta rows, file sizes, and the tar | zstd baseline recomputed from the checkpoint files with the library's
     own loader, `tarfile`, and the zstd command line tool, not with the compare stage's helpers."""
-    cfg = compare_config(trained, tmp_path, zstd_cli, repeats=1)
-    result = run_compare(cfg)
     dirs = [checkpoint_dir(trained.config.out_dir, c.step) for c in trained.checkpoints]
     records = [load_records(d) for d in dirs]
     expected_bases = [(None, None), (0, None), (1, 0)]
-    for i, ckpt in enumerate(result.checkpoints):
+    for i, ckpt in enumerate(compared.checkpoints):
         by_name: dict[str, Section] = {s.name: s for s in ckpt.sections}
         for name, base_index in zip(("delta_prev", "delta_first"), expected_bases[i], strict=True):
             if base_index is None:
@@ -323,7 +335,7 @@ def test_compare_numbers_match_a_recomputation_from_the_files(
         for row in ckpt.tar_zstd:
             assert row.files_bytes == sum(f.bytes for f in files) == on_disk
             assert row.tar_bytes == len(stream)
-            cmd = [zstd_cli, f"-{row.level}", f"-T{cfg.threads}", "-q", "-c"]
+            cmd = [zstd_cli, f"-{row.level}", f"-T{compared.config.threads}", "-q", "-c"]
             assert row.stored_bytes == len(subprocess.run(cmd, input=stream, capture_output=True, check=True).stdout)
 
 
@@ -352,10 +364,8 @@ def test_the_baseline_is_a_function_of_file_names_and_contents(zstd_cli: str, tm
     )
 
 
-def test_failures_finds_a_lossless_row_that_is_not_exact(
-    trained: TrainResult, zstd_cli: str, builtin_codecs: None, tmp_path: Path
-) -> None:
-    ckpt = run_compare(compare_config(trained, tmp_path, zstd_cli, repeats=1)).checkpoints[0]
+def test_failures_finds_a_lossless_row_that_is_not_exact(compared: CompareResult) -> None:
+    ckpt = compared.checkpoints[0]
     section = ckpt.sections[0]
     row = section.report.rows[0]
     broken_report = section.report.model_copy(update={"rows": [row.model_copy(update={"bit_exact": False})]})
