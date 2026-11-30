@@ -221,7 +221,8 @@ class _Parser(Tap):
 
     # Tap builds its subparsers from this class with Tap.__init__'s own keyword arguments, so every one passes through.
     def __init__(self, **kwargs: Any) -> None:  # noqa: ANN401 - forwarded to Tap.__init__, which types them
-        super().__init__(allow_abbrev=False, add_help=False, underscores_to_dashes=True, **kwargs)
+        kwargs.setdefault("underscores_to_dashes", True)  # Tap hands it on to the subparsers it builds
+        super().__init__(allow_abbrev=False, add_help=False, **kwargs)
 
     def configure(self) -> None:
         ArgumentParser.add_argument(self, "-h", "--help", action=_HelpSpelling, help="show this help and exit")
@@ -248,12 +249,12 @@ class _Command(_Parser):
 
 
 class _Archives(_Command):
-    """The arguments of the commands that work on the archives of a PATH."""
+    """What the commands that work on the archives of a PATH share. Each declares its own attributes, in the order of
+    its `arguments`: Tap lists inherited ones in another order when it cannot read the source."""
 
-    path: Positional[PathArg]
-    threads: PositiveInt | None = None
-    base: PathArg | None = None
-    recursive: bool = False
+    if TYPE_CHECKING:
+        recursive: bool
+        base: PathArg | None
 
     def process_args(self) -> None:
         if self.recursive and self.base is not None:
@@ -272,6 +273,10 @@ class Compress(_Archives):
     compressed and changes nothing.
     """
 
+    path: Positional[PathArg]
+    threads: PositiveInt | None = None
+    base: PathArg | None = None
+    recursive: bool = False
     keep: bool = False
     dry_run: bool = False
     delta: Literal["first"] | None = None
@@ -280,10 +285,10 @@ class Compress(_Archives):
         self.add_argument(
             "path", metavar="PATH", help="a file, a checkpoint directory, or with --recursive their parent"
         )
-        self.switch("keep", "keep the input files")
         self.add_argument("--threads", metavar="N", help="worker threads (default: up to 8)")
         self.add_argument("--base", metavar="BASE", help="an archive of an earlier checkpoint, or its directory")
         self.switch("recursive", "take every checkpoint directory in PATH, one level down")
+        self.switch("keep", "keep the input files")
         self.switch("dry-run", "print what would be compressed, with its size on disk, and change nothing")
         self.add_argument(
             "--delta",
@@ -384,16 +389,20 @@ class Decompress(_Archives):
     its base is not restored before that sibling.
     """
 
+    path: Positional[PathArg]
+    threads: PositiveInt | None = None
+    base: PathArg | None = None
+    recursive: bool = False
     keep: bool = False
 
     def arguments(self) -> None:
         self.add_argument(
             "path", metavar="PATH", help="an archive, a checkpoint directory, or with --recursive their parent"
         )
-        self.switch("keep", "keep the input files")
         self.add_argument("--threads", metavar="N", help="worker threads (default: up to 8)")
         self.add_argument("--base", metavar="BASE", help="an archive of an earlier checkpoint, or its directory")
         self.switch("recursive", "take every checkpoint directory in PATH, one level down")
+        self.switch("keep", "keep the input files")
 
     @_guard
     def run(self) -> None:
@@ -487,6 +496,11 @@ class Verify(_Archives):
     --recursive, PATH holds several checkpoint directories: every archive of each is checked, a delta archive against
     the archives of the other checkpoints that it names, and a failure does not stop the others.
     """
+
+    path: Positional[PathArg]
+    threads: PositiveInt | None = None
+    base: PathArg | None = None
+    recursive: bool = False
 
     def arguments(self) -> None:
         self.add_argument("path", metavar="PATH", help="an archive or a directory, or with --recursive their parent")
