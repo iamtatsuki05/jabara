@@ -19,7 +19,7 @@ Claude Code then loads the skill when a task matches its description, such as co
 
 These hold for every command, and `tests/jabara/test_agent_contract.py` checks them:
 
-- No command prompts, opens a pager, or reads standard input. Every input is an argument.
+- No command prompts or reads standard input. Every input is an argument. Every command writes to standard output and standard error and returns, except that `jabara man` opens the `man` pager when standard output is a terminal; when it is not, `jabara man compress` prints the roff source of the page to standard output and exits 0. An agent should use `jabara help COMMAND` instead.
 - Results go to standard output, and errors and warnings to standard error. The output is the same with or without a terminal, except that on Python 3.14 and later the usage errors are coloured on a terminal; `NO_COLOR=1` turns that off.
 - The exit status is 0 on success, 1 when the command failed or refused, and 2 for a usage error. With status 1, standard error ends with one line, `jabara: <message>`, which names the file, and standard output is empty, except that `verify` on a directory has already printed `ok` for the archives before the one that failed, and a `--recursive` run has printed the lines of the checkpoints it finished. With status 2, no command ran, and standard error holds the usage line and an error line; bare `jabara` prints the short overview instead, with no error line.
 - A command that fails or refuses leaves every file as it was. `compress` and `decompress` on a directory are all or nothing. With `--recursive` each checkpoint is all or nothing, and the run stops at the first failure: the checkpoints before it stay done.

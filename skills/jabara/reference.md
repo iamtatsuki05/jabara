@@ -5,7 +5,7 @@ agent needs to run the command without a terminal and to read its results.
 
 ## The command contract
 
-No command prompts, pages, or reads standard input. Start with `jabara help COMMAND`: it prints what the command reads, writes, and prints, with examples. `jabara -h` and `COMMAND -h` print a short form.
+No command prompts or reads standard input, and every command writes to standard output and standard error and returns; only `jabara man` opens `man` as a pager, and only when standard output is a terminal. Start with `jabara help COMMAND`: it prints what the command reads, writes, and prints, with examples. `jabara -h` and `COMMAND -h` print a short form.
 
 | Command | Writes | Deletes | Standard output |
 | --- | --- | --- | --- |
@@ -15,7 +15,7 @@ No command prompts, pages, or reads standard input. Start with `jabara help COMM
 | `ls PATH [--json] [--recursive]` | nothing | nothing | one summary line per archive, then one line per tensor; `--json`: see below |
 | `export-weights ARCHIVE OUT` | `OUT`, which must not exist | nothing | nothing |
 | `bench PATH [--json] [--base BASE] [--repeats N] [--threads N] [--candidates a,b,c]` | nothing (in memory) | nothing | a header line and one line per codec and role; `--json`: one line |
-| `codecs` | nothing | nothing | one codec id per line |
+| `codecs [ID] [--long] [--json]` | nothing | nothing | one codec id per line; `--long`, `--json`, or an `ID`: what each codec is, its properties, and references |
 | `help [COMMAND]` | nothing | nothing | the full help of `jabara` or of `COMMAND` |
 | `man [COMMAND]` | nothing | nothing | the manual page as roff source; on a terminal it opens `man` instead, so an agent should use `help` |
 

@@ -120,7 +120,7 @@ USAGE = [
     ("compress", ""),
     ("compress", "--no-such-flag", "ckpt"),
     ("verify", "--threads", "0", "arch"),
-    ("codecs", "extra"),
+    ("codecs", "--no-such-flag"),
 ]
 
 
