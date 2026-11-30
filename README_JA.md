@@ -1,21 +1,20 @@
-<!-- translated-from: blob 0c94d74c6507 -->
+<!-- translated-from: blob 0cab40c44cfc -->
 # Jabara
 
 [English](README.md) / 日本語
 
-Jabara は、学習チェックポイントに含まれるモデルの重みとオプティマイザ状態を圧縮する。可逆符号化器、以前のチェックポイントとの差分、量子化器はどれも一つのコーデックインタフェースを実装している。既定では、すべてのテンソルをビット単位で同一に復元し、読み出すたびに CRC-32 を検査する。非可逆なコーデックでアーカイブを書くのは、利用者が明示的に選んだときだけである。
+Jabara は、学習チェックポイント（モデルの重みとオプティマイザ状態）を圧縮する。可逆符号化器も、以前のチェックポイントとの差分も、量子化器も、一つのインタフェースを持つコーデックとして実装している。既定では、すべてのテンソルをビット単位で同一に復元し、読み出すたびに CRC-32 を検査する。非可逆なコーデックを使うのは、利用者が明示的に選んだときだけである。
 
 ![ライブデモの結果。小さなチェックポイントについて、各コーデックの保存サイズを重み・一次モーメント・二次モーメントに分けた棒で示す。可逆な 5 コーデックにはビット単位で一致した印が、非可逆な 2 コーデックには最大誤差が付く。](docs/assets/readme-demo.png)
 
-- **ライブデモ:** https://iamtatsuki05.github.io/jabara/demo/ （ライブラリをブラウザ内で実行する。何もアップロードしない）
+- **ライブデモ:** https://iamtatsuki05.github.io/jabara/demo/ （ブラウザ内で動き、何もアップロードしない）
 - **プロジェクトページ:** https://iamtatsuki05.github.io/jabara/
 - **結果ビューア:** https://iamtatsuki05.github.io/jabara/results/
 - **ドキュメント:** [English](https://iamtatsuki05.github.io/jabara/docs/) / [日本語](https://iamtatsuki05.github.io/jabara/docs/ja/)
-- **設計文書:** [DESIGN.md](DESIGN.md)
 
 ## インストール
 
-Jabara はまだ PyPI にない。Python 3.10 以降の仮想環境に、クローンからインストールする。
+Python 3.10 以降が必要である。Jabara はまだ PyPI にないので、クローンから仮想環境にインストールする。
 
 ```console
 $ git clone https://github.com/iamtatsuki05/jabara
@@ -25,9 +24,9 @@ $ source .venv/bin/activate
 $ pip install ".[torch]"
 ```
 
-uv を使う場合は、最後の三行の代わりに、クローンで `uv sync --no-dev --extra torch` を実行し、`source .venv/bin/activate` を実行する。
+uv を使う場合は、最後の三行を `uv sync --no-dev --extra torch` と `source .venv/bin/activate` に置き換える。
 
-extra には次のものがある。詳しくは[インストール](https://iamtatsuki05.github.io/jabara/docs/ja/getting-started/installation.html)を参照。
+extra は次のとおり。詳しくは[インストール](https://iamtatsuki05.github.io/jabara/docs/ja/getting-started/installation.html)を参照。
 
 - `torch`: PyTorch の状態と `.pt` ファイル
 - `hf`: Hugging Face の `Trainer` のアダプタ
@@ -36,7 +35,7 @@ extra には次のものがある。詳しくは[インストール](https://iam
 
 ## クイックスタート
 
-チェックポイントのディレクトリを圧縮し、検証し、復元する。`compress` は、各 `*.safetensors` ファイルと `optimizer.pt` を、検証済みの `.jbr` アーカイブに置き換え、ほかのファイルには触れない。
+チェックポイントのディレクトリを圧縮し、検証し、復元する。`compress` は、各 `*.safetensors` ファイルと `optimizer.pt` を検証済みの `.jbr` アーカイブに置き換え、ほかのファイルは変更しない。
 
 ```console
 $ jabara compress checkpoint-1000
@@ -65,7 +64,7 @@ save_state(optimizer.state_dict(), "optimizer.jbr")
 optimizer.load_state_dict(load_state("optimizer.jbr"))
 ```
 
-[チュートリアル](https://iamtatsuki05.github.io/jabara/docs/ja/getting-started/tutorial.html)では、この二つを順に説明している。
+二つの例は[チュートリアル](https://iamtatsuki05.github.io/jabara/docs/ja/getting-started/tutorial.html)で詳しく説明している。
 
 ## コーデック
 
@@ -80,20 +79,19 @@ optimizer.load_state_dict(load_state("optimizer.jbr"))
 | `zipnn/1` | 可逆 | いいえ |
 | `zstd/1` | 可逆 | いいえ |
 
-ベースを必要とするコーデックは、テンソルを、以前のアーカイブにある同じテンソルとの差分として保存する。dtype、パラメータ、非可逆なコーデックの誤差の上限は、[コーデックのリファレンス](https://iamtatsuki05.github.io/jabara/docs/ja/reference/codecs.html)にある。
+ベースが必要なコーデックは、各テンソルを、以前のアーカイブにある同じテンソルとの差分として保存する。dtype、パラメータ、非可逆なコーデックの誤差の上限は[コーデックのリファレンス](https://iamtatsuki05.github.io/jabara/docs/ja/reference/codecs.html)にある。
 
 ## Jabara を拡張する
 
-拡張点は、どれも抽象基底クラスである。Jabara を拡張するには、そのどれかのサブクラスを作る。ほかのコードを変更する必要はない。以下の各例は完全なスクリプトで、テストがすべて実行する。
+Jabara を拡張するには、次の抽象基底クラスのどれかのサブクラスを作る。ほかのコードは変更しない。各例は完全なスクリプトで、テストがすべて実行する。
 
-- `Codec` は、一つのテンソルの一つのチャンクをバイト列に変換し、元に戻す。例: [examples/extend/custom_codec.py](examples/extend/custom_codec.py)。
-- パラメータを検証する `Codec`。例: [examples/extend/codec_with_params.py](examples/extend/codec_with_params.py)。
-- `Assigner` は、各テンソルのコーデックを選ぶ。例: [examples/extend/custom_assigner.py](examples/extend/custom_assigner.py)。
-- `StateSchema` は、各テンソルのパス（入れ子の状態のどこにあるか）から役割を決める。例: [examples/extend/custom_schema.py](examples/extend/custom_schema.py)。
+- `Codec` は、一つのテンソルの一つのチャンクをバイト列に変換し、元に戻す。例は [examples/extend/custom_codec.py](examples/extend/custom_codec.py)、パラメータを検証するものは [examples/extend/codec_with_params.py](examples/extend/codec_with_params.py)。
+- `Assigner` は、各テンソルのコーデックを選ぶ。例は [examples/extend/custom_assigner.py](examples/extend/custom_assigner.py)。
+- `StateSchema` は、入れ子の状態の中のパスから各テンソルの役割を決める。例は [examples/extend/custom_schema.py](examples/extend/custom_schema.py)。
 
 ## ドキュメント
 
-ドキュメントは [iamtatsuki05.github.io/jabara/docs/ja](https://iamtatsuki05.github.io/jabara/docs/ja/) で公開している。Sphinx のサイトで、ページには MyST のディレクティブが使われていて、GitHub では生のテキストとして表示されるので、公開しているサイトで読むこと。
+ドキュメントは[公開サイト](https://iamtatsuki05.github.io/jabara/docs/ja/)で読む。GitHub は MyST のソースを生のテキストとして表示する。
 
 - [インストール](https://iamtatsuki05.github.io/jabara/docs/ja/getting-started/installation.html)と[チュートリアル](https://iamtatsuki05.github.io/jabara/docs/ja/getting-started/tutorial.html)
 - [コマンドラインのリファレンス](https://iamtatsuki05.github.io/jabara/docs/ja/reference/cli.html)
@@ -102,9 +100,9 @@ optimizer.load_state_dict(load_state("optimizer.jbr"))
 - [Python API](https://iamtatsuki05.github.io/jabara/docs/ja/reference/api.html)
 - [DESIGN.md](DESIGN.md)（英語）は、データの形とモジュールの境界を定めている。
 
-オフラインで読むときや、ドキュメントの変更を確かめるときは、クローンで `uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html` を実行してビルドし、`docs/_build/html/index.html` を開く。日本語のサイトは、同じフォルダに `uv run --group docs sphinx-build -W --keep-going -b html docs/ja docs/_build/html/ja` でビルドし、`docs/_build/html/ja/index.html` を開く。ソースの構成とテストの方法は、[docs/README.md](docs/README.md)（英語）に書いてある。
+サイトをクローンからビルドするには、`uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html` を実行し、`docs/_build/html/index.html` を開く。日本語サイトのビルド方法とソースのテスト方法は [docs/README.md](docs/README.md)（英語）にある。
 
-Jabara の開発では、クローンで `uv sync` を実行して `dev` グループのロックされた依存関係をインストールし、`uv run tox` でテスト、ruff、mypy を実行する。
+Jabara を開発するときは、クローンで `uv sync` を実行してロックされた `dev` グループをインストールし、`uv run tox` でテスト、ruff、mypy を実行する。
 
 ## ライセンス
 

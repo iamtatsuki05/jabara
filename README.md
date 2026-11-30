@@ -2,19 +2,18 @@
 
 English / [日本語](README_JA.md)
 
-Jabara compresses training checkpoints: model weights and optimizer state. Lossless coders, differences against an earlier checkpoint, and quantizers all implement one codec interface. By default it restores every tensor bit for bit, checks a CRC-32 on every read, and writes an archive with a lossy codec only when you opt in.
+Jabara compresses training checkpoints: model weights and optimizer state. Lossless coders, deltas against an earlier checkpoint, and quantizers all implement one codec interface. By default every tensor restores bit for bit, every read checks a CRC-32, and an archive gets a lossy codec only when you opt in.
 
 ![The result of the live demo: for a small checkpoint, the stored size of each codec as a bar split into weights, first moment and second moment, with five lossless codecs marked bit-exact and two lossy codecs marked with their largest error.](docs/assets/readme-demo.png)
 
-- **Live demo:** https://iamtatsuki05.github.io/jabara/demo/ (runs the library in your browser; nothing is uploaded)
+- **Live demo:** https://iamtatsuki05.github.io/jabara/demo/ (runs in your browser and uploads nothing)
 - **Project page:** https://iamtatsuki05.github.io/jabara/
 - **Results viewer:** https://iamtatsuki05.github.io/jabara/results/
 - **Documentation:** [English](https://iamtatsuki05.github.io/jabara/docs/) / [日本語](https://iamtatsuki05.github.io/jabara/docs/ja/)
-- **Design document:** [DESIGN.md](DESIGN.md)
 
 ## Install
 
-Jabara is not on PyPI yet. Install it from a clone into a virtual environment, with Python 3.10 or newer:
+Jabara needs Python 3.10 or newer and is not on PyPI yet. Install it from a clone into a virtual environment:
 
 ```console
 $ git clone https://github.com/iamtatsuki05/jabara
@@ -24,7 +23,7 @@ $ source .venv/bin/activate
 $ pip install ".[torch]"
 ```
 
-With uv, run `uv sync --no-dev --extra torch` in the clone and `source .venv/bin/activate` instead of the last three lines.
+With uv, replace the last three lines with `uv sync --no-dev --extra torch` and `source .venv/bin/activate`.
 
 The extras are `torch` (PyTorch state and `.pt` files), `hf` (the Hugging Face `Trainer` adapter), `lightning` (the PyTorch Lightning plugin), and `zipnn` (the `zipnn/1` codec). See [Installation](https://iamtatsuki05.github.io/jabara/docs/getting-started/installation.html).
 
@@ -59,7 +58,7 @@ save_state(optimizer.state_dict(), "optimizer.jbr")
 optimizer.load_state_dict(load_state("optimizer.jbr"))
 ```
 
-The [tutorial](https://iamtatsuki05.github.io/jabara/docs/getting-started/tutorial.html) walks through both.
+The [tutorial](https://iamtatsuki05.github.io/jabara/docs/getting-started/tutorial.html) explains both examples.
 
 ## Codecs
 
@@ -74,31 +73,30 @@ The [tutorial](https://iamtatsuki05.github.io/jabara/docs/getting-started/tutori
 | `zipnn/1` | lossless | no |
 | `zstd/1` | lossless | no |
 
-A codec that needs a base stores a tensor as its difference from the same tensor in an earlier archive. The [codec reference](https://iamtatsuki05.github.io/jabara/docs/reference/codecs.html) gives the dtypes, the parameters, and the error bounds of the lossy codecs.
+A codec that needs a base stores each tensor as its difference from the same tensor in an earlier archive. The [codec reference](https://iamtatsuki05.github.io/jabara/docs/reference/codecs.html) gives the dtypes, the parameters, and the error bounds of the lossy codecs.
 
 ## Extend Jabara
 
-Each extension point is an abstract base class. To extend Jabara, subclass one of them. No other code changes. Each example below is a complete script, and a test runs all of them.
+To extend Jabara, subclass one of these abstract base classes. You change no other code. Each example is a complete script, and a test runs all of them.
 
-- `Codec` turns one chunk of one tensor into bytes and back. Example: [examples/extend/custom_codec.py](examples/extend/custom_codec.py).
-- `Codec` with a validated parameter. Example: [examples/extend/codec_with_params.py](examples/extend/codec_with_params.py).
-- `Assigner` chooses the codec for each tensor. Example: [examples/extend/custom_assigner.py](examples/extend/custom_assigner.py).
-- `StateSchema` names the role of each tensor from its path in the nested state. Example: [examples/extend/custom_schema.py](examples/extend/custom_schema.py).
+- `Codec` turns one chunk of one tensor into bytes and back: [examples/extend/custom_codec.py](examples/extend/custom_codec.py), and with a validated parameter, [examples/extend/codec_with_params.py](examples/extend/codec_with_params.py).
+- `Assigner` chooses the codec for each tensor: [examples/extend/custom_assigner.py](examples/extend/custom_assigner.py).
+- `StateSchema` names the role of each tensor from its path in the nested state: [examples/extend/custom_schema.py](examples/extend/custom_schema.py).
 
 ## Documentation
 
-The documentation is published at [iamtatsuki05.github.io/jabara/docs](https://iamtatsuki05.github.io/jabara/docs/). It is a Sphinx site, and its pages use MyST directives that GitHub shows as raw text, so read them on the published site.
+Read the documentation on the [published site](https://iamtatsuki05.github.io/jabara/docs/). GitHub shows its MyST sources as raw text.
 
 - [Installation](https://iamtatsuki05.github.io/jabara/docs/getting-started/installation.html) and the [tutorial](https://iamtatsuki05.github.io/jabara/docs/getting-started/tutorial.html)
 - [Command line reference](https://iamtatsuki05.github.io/jabara/docs/reference/cli.html)
 - [Built-in codecs](https://iamtatsuki05.github.io/jabara/docs/reference/codecs.html)
 - [Archive format](https://iamtatsuki05.github.io/jabara/docs/reference/archive-format.html) and [JSON schemas](https://iamtatsuki05.github.io/jabara/docs/reference/schemas.html)
 - [Python API](https://iamtatsuki05.github.io/jabara/docs/reference/api.html)
-- [DESIGN.md](DESIGN.md) fixes the data shapes and module boundaries.
+- [DESIGN.md](DESIGN.md) sets the data shapes and module boundaries.
 
-To read it offline or to check a change to it, build the site from the clone with `uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html` and open `docs/_build/html/index.html`. Build the Japanese site into the same folder with `uv run --group docs sphinx-build -W --keep-going -b html docs/ja docs/_build/html/ja`, and open `docs/_build/html/ja/index.html`. [docs/README.md](docs/README.md) describes the sources and how they are tested.
+To build the site from the clone, run `uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html` and open `docs/_build/html/index.html`. [docs/README.md](docs/README.md) gives the Japanese build and explains how the sources are tested.
 
-To work on Jabara, run `uv sync` in the clone to install the locked dependencies of the `dev` group, and `uv run tox` to run the tests, ruff, and mypy.
+To work on Jabara, run `uv sync` in the clone to install the locked `dev` group, then `uv run tox` to run the tests, ruff, and mypy.
 
 ## License
 
