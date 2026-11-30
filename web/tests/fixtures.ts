@@ -1,7 +1,7 @@
 import type { BenchReport } from '../src/bench'
 
 export const environment: BenchReport['environment'] = {
-  jabara: '0.0.1',
+  jabara: '0.1.0',
   python: '3.13',
   platform: 'test',
   machine: 'arm64',

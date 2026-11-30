@@ -1,6 +1,6 @@
 name: Tests
 
-# The one definition of the test suite, shared by ci.yml and (later) the release workflow.
+# The one definition of the test suite, shared by ci.yml and release.yml.
 on:
   workflow_call:
 

@@ -1,0 +1,21 @@
+# Changelog
+
+Notable changes to the `jabara` package, the `jabara` command, the site, and the docs.
+Each version is a [GitHub release](https://github.com/iamtatsuki05/jabara/releases). Jabara is not on PyPI.
+
+## [0.1.0] - 2026-11-30
+
+First release.
+
+- Compresses the weights and optimizer state of a training checkpoint into `.jbr` archives. By default every tensor comes back bit for bit, and every read checks a CRC-32 per chunk.
+- Eight codecs behind one `Codec` interface: `raw/1`, `zstd/1`, `bytegroup-zstd/1`, and `zipnn/1` (lossless); `xor-delta/1` and `sub-delta/1` (lossless, as a difference from the same tensor in an earlier archive); `quant8-linear/1` and `quant8-log/1` (lossy, used only when the caller opts in, with the largest error of each tensor recorded in the archive).
+- `jabara.torch.save_state` and `load_state` store a nested PyTorch state, such as an optimizer's `state_dict()`, in an archive that is read without unpickling.
+- The `jabara` command: `compress`, `decompress`, `verify`, `ls`, `export-weights`, `bench`, and `codecs`. `compress` works on one file or on a checkpoint directory, where it replaces each `*.safetensors` file and `optimizer.pt` with a verified archive.
+- Adapters: `jabara.hf.attach` compresses each checkpoint a Hugging Face `Trainer` saves and restores it on resume, and `jabara.lightning.JabaraCheckpointIO` writes PyTorch Lightning checkpoints as archives.
+- `jabara.bench.compare` runs a set of codecs on the same tensors and reports the stored size, the encode and decode throughput, and whether each round trip is exact.
+- Extension points: a new codec, a rule that picks the codec of each tensor, or the tensor roles of another optimizer is one subclass of `Codec`, `Assigner`, or `StateSchema`.
+- A live demo that runs the library in the browser with Pyodide, on a small preset checkpoint or a `.safetensors` file of your own, without uploading it; a results viewer for `jabara.bench` reports; and a project page.
+- Documentation in English and Japanese: installation, a tutorial, how-to guides (Hugging Face `Trainer`, PyTorch Lightning, a plain PyTorch loop, choosing codecs, delta checkpoints, lossy codecs, exporting weights, comparing codecs, extending Jabara), explanations, and a reference for the command, the codecs, the archive format, the JSON schemas, and the Python API.
+- The official transformers `run_clm.py`, PyTorch ImageNet, and Lightning ImageNet examples with Jabara added in fenced blocks. CI checks that the rest of each file is identical to upstream.
+
+[0.1.0]: https://github.com/iamtatsuki05/jabara/releases/tag/v0.1.0

@@ -1,0 +1,72 @@
+name: Release
+
+# Creates the GitHub release v<version> when a push to main carries a [project].version in pyproject.toml that has no
+# release yet. Its notes are the version's CHANGELOG.md section and the PRs merged since the previous tag
+# (scripts/release_notes.py). For a version that is already released, only the first job runs. Nothing goes to PyPI.
+on:
+  push:
+    branches: [main]
+
+# A later push waits for this run instead of racing it to create the same release. GitHub keeps only the newest
+# waiting run, so of two version bumps merged while one run is in progress, the older is never released.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      missing: ${{ steps.check.outputs.missing }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # python3 and not `uv run`: reading one TOML field needs none of the project's dependencies.
+      - name: Read the version and look for its release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if found=$(gh release view "v$version" --json tagName 2>&1); then
+            echo "missing=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Release v$version exists; nothing to do."
+          elif [ "$found" = "release not found" ]; then
+            echo "missing=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "$found"
+            exit 1
+          fi
+
+  # Runs only when a release is due, so an ordinary push to main does not run the suite a second time (pages.yml
+  # runs it too).
+  tests:
+    needs: check
+    if: needs.check.outputs.missing == 'true'
+    uses: ./.github/workflows/tests.yml
+
+  release:
+    needs: [check, tests]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Fails, before anything is created, when CHANGELOG.md has no section for the version.
+      - name: Write the release notes
+        run: python3 scripts/release_notes.py --repo "$GITHUB_REPOSITORY" --version "$VERSION" --target "$GITHUB_SHA" > "$RUNNER_TEMP/release-notes.md"
+
+      - name: Create the release
+        run: gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file "$RUNNER_TEMP/release-notes.md" --latest

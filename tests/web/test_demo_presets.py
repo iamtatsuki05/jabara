@@ -65,11 +65,19 @@ SCRIPT = WEB / "scripts" / "make_demo_presets.py"
 
 
 @pytest.fixture(scope="module")
-def fresh(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], Path]:
-    """A fresh run of the script into a temporary directory: its presets.json contents and the directory."""
+def fresh(manifest: dict[str, Any], tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], Path]:
+    """A fresh run of the script into a temporary directory: its presets.json contents and the directory.
+
+    An archive's index names the library version that wrote it, so the run writes the version recorded in the
+    committed presets; a version bump alone does not make them stale.
+    """
+    with Archive.open(PRESETS / manifest["presets"][0]["file"]) as archive:
+        writer = archive.index.writer
     script = load_script(SCRIPT)
     directory = tmp_path_factory.mktemp("presets")
-    return script.write(directory), directory
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("jabara.container.__version__", writer.removeprefix("jabara "))
+        return script.write(directory), directory
 
 
 def test_presets_were_made_by_the_committed_script(manifest: dict[str, Any]) -> None:

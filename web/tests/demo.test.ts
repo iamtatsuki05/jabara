@@ -249,7 +249,7 @@ describe('environment', () => {
   const rows = environmentRows(environment, { userAgent: 'Mozilla/5.0 (test)', hardwareConcurrency: 8 }, 0.001)
   const labels = rows.map(([label]) => label)
   it('shows the browser and the versions of the runtime and the library', () => {
-    expect(Object.fromEntries(rows)).toMatchObject({ 'Browser (user agent)': 'Mozilla/5.0 (test)', jabara: '0.0.1', Python: '3.13', numpy: '2' })
+    expect(Object.fromEntries(rows)).toMatchObject({ 'Browser (user agent)': 'Mozilla/5.0 (test)', jabara: '0.1.0', Python: '3.13', numpy: '2' })
     expect(labels).toContain('Pyodide')
   })
   it('states the measured tick of the clock', () => {
