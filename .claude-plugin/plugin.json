@@ -1,0 +1,8 @@
+{
+  "name": "jabara",
+  "description": "A skill for compressing, verifying, and restoring training checkpoints with the jabara command",
+  "author": { "name": "Tatsuki Okada" },
+  "homepage": "https://iamtatsuki05.github.io/jabara/",
+  "repository": "https://github.com/iamtatsuki05/jabara",
+  "license": "MIT"
+}

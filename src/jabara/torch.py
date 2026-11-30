@@ -6,8 +6,10 @@ Imports torch lazily. See DESIGN.md, "Torch layer".
 from __future__ import annotations
 
 import os
+import tempfile
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from pydantic import JsonValue
@@ -15,6 +17,7 @@ from pydantic import JsonValue
 from jabara.assign import Assigner
 from jabara.container import Archive, ArchiveInfo, write_archive
 from jabara.errors import ArchiveFormatError, UnsupportedDtypeError, UnsupportedStateError
+from jabara.formats.torch_zip import TorchZip
 from jabara.schemas import OptimizerSchema, StateSchema
 from jabara.skeleton import flatten, unflatten
 from jabara.types import DTYPE_ITEMSIZE, TensorMeta, TensorRecord
@@ -134,6 +137,22 @@ def _device(map_location: object) -> torch.device:
     return device
 
 
+def _load_torch_zip(archive: Archive, device: torch.device, threads: int | None) -> object:
+    import torch
+
+    from jabara.files import restore  # noqa: PLC0415 - jabara.files imports this module
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "state.pt"
+        restore(archive, out, threads=threads)
+        try:
+            return torch.load(out, map_location=device, weights_only=True)
+        except Exception as e:
+            raise ArchiveFormatError(
+                f"{archive.path}: the torch file in it does not load with weights_only=True ({type(e).__name__})"
+            ) from e
+
+
 def load_state(
     path: str | os.PathLike[str],
     *,
@@ -141,19 +160,25 @@ def load_state(
     threads: int | None = None,
     base: Archive | Sequence[Archive] | None = None,
 ) -> object:
-    """Read an archive that `save_state` wrote and return the same nested state, with every tensor on
+    """Read an archive that `save_state` wrote, or that `compress_file` wrote from a torch file, and return the same
+    nested state, with every tensor on
     the device `map_location` names (None is CPU), `nn.Parameter` leaves as `nn.Parameter`, `requires_grad` as saved,
     and every `OrderedDict` with the `_metadata` it had (a module `state_dict` loads with its module versions). A
-    delta archive needs `base`, the open archive it was written against. Raises `ValueError` for a `map_location`
-    that is not None, a `str`, or a `torch.device`, or that names the meta device, before the archive is opened, and
-    `ArchiveFormatError` for an archive that `save_state` did not write.
+    delta archive needs `base`, the open archive it was written against. An archive of a torch file is restored to a
+    temporary file and read with `torch.load(weights_only=True)`, which refuses a file that holds other objects than
+    tensors and plain values. Raises `ValueError` for a `map_location` that is not None, a `str`, or a
+    `torch.device`, or that names the meta device, before the archive is opened, and `ArchiveFormatError` for an
+    archive of anything else.
     """
     import torch
 
     device = _device(map_location)
     with Archive.open(path, base=base) as archive:
         if archive.index.source != SOURCE:
-            raise ArchiveFormatError(f"{path}: not an archive written by save_state")
+            source = archive.index.source
+            if isinstance(source, dict) and source.get("kind") == TorchZip.kind:
+                return _load_torch_zip(archive, device, threads)
+            raise ArchiveFormatError(f"{path}: not an archive written by save_state or of a torch file")
         metas = [archive.meta(name) for name in archive.names()]
         tensors = {}
         with closing(archive._read_many([m.name for m in metas if m.nbytes], threads=threads)) as decoded:  # noqa: SLF001 - package-internal: Archive keeps its batched read out of the public API

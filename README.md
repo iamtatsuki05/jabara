@@ -29,11 +29,11 @@ $ pip install ".[torch]"
 
 With uv, replace the last three lines with `uv sync --no-dev --extra torch` and `source .venv/bin/activate`.
 
-The extras are `torch` (PyTorch state and `.pt` files), `hf` (the Hugging Face `Trainer` adapter), `lightning` (the PyTorch Lightning plugin), and `zipnn` (the `zipnn/1` codec). See [Installation](https://iamtatsuki05.github.io/jabara/docs/getting-started/installation.html).
+The extras are `torch` (PyTorch state, and the tensor names and roles of `.pt` files), `hf` (the Hugging Face `Trainer` adapter), `lightning` (the PyTorch Lightning plugin), and `zipnn` (the `zipnn/1` codec). See [Installation](https://iamtatsuki05.github.io/jabara/docs/getting-started/installation.html).
 
 ## Quickstart
 
-Compress a checkpoint directory, check it, and restore it. `compress` replaces each `*.safetensors` file and `optimizer.pt` with a verified `.jbr` archive and leaves the other files alone.
+Compress a checkpoint directory, check it, and restore it. `compress` replaces each `*.safetensors` file and `optimizer.pt` with a verified `.jbr` archive and leaves the other files alone. It also takes the files that Accelerate, PyTorch Lightning, DeepSpeed, and Megatron-LM write with `torch.save`, without unpickling them (see [Checkpoint file formats](https://iamtatsuki05.github.io/jabara/docs/reference/formats.html)).
 
 ```console
 $ jabara compress checkpoint-1000
@@ -92,7 +92,7 @@ To extend Jabara, subclass one of these abstract base classes. You change no oth
 Read the documentation on the [published site](https://iamtatsuki05.github.io/jabara/docs/). GitHub shows its MyST sources as raw text.
 
 - [Installation](https://iamtatsuki05.github.io/jabara/docs/getting-started/installation.html) and the [tutorial](https://iamtatsuki05.github.io/jabara/docs/getting-started/tutorial.html)
-- [Command-line reference](https://iamtatsuki05.github.io/jabara/docs/reference/cli.html)
+- [Command-line reference](https://iamtatsuki05.github.io/jabara/docs/reference/cli.html), and [Use Jabara from an AI agent](https://iamtatsuki05.github.io/jabara/docs/how-to/use-from-an-agent.html) with the agent skill in [skills/jabara/](skills/jabara/SKILL.md)
 - [Built-in codecs](https://iamtatsuki05.github.io/jabara/docs/reference/codecs.html)
 - [Archive format](https://iamtatsuki05.github.io/jabara/docs/reference/archive-format.html) and [JSON schemas](https://iamtatsuki05.github.io/jabara/docs/reference/schemas.html)
 - [Python API](https://iamtatsuki05.github.io/jabara/docs/reference/api.html)

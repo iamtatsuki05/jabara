@@ -1,4 +1,4 @@
-<!-- translated-from: blob 0d9a6e42ed73 -->
+<!-- translated-from: blob 9230cad8feae -->
 # Jabara
 
 [English](README.md) / 日本語
@@ -32,14 +32,14 @@ uv を使う場合は、最後の三行を `uv sync --no-dev --extra torch` と 
 
 extra は次のとおり。詳しくは[インストール](https://iamtatsuki05.github.io/jabara/docs/ja/getting-started/installation.html)を参照。
 
-- `torch`: PyTorch の状態と `.pt` ファイル
+- `torch`: PyTorch の状態と、`.pt` ファイルのテンソルの名前と役割
 - `hf`: Hugging Face の `Trainer` のアダプタ
 - `lightning`: PyTorch Lightning のプラグイン
 - `zipnn`: `zipnn/1` コーデック
 
 ## クイックスタート
 
-チェックポイントのディレクトリを圧縮し、検証し、復元する。`compress` は、各 `*.safetensors` ファイルと `optimizer.pt` を検証済みの `.jbr` アーカイブに置き換え、ほかのファイルは変更しない。
+チェックポイントのディレクトリを圧縮し、検証し、復元する。`compress` は、各 `*.safetensors` ファイルと `optimizer.pt` を検証済みの `.jbr` アーカイブに置き換え、ほかのファイルは変更しない。Accelerate、PyTorch Lightning、DeepSpeed、Megatron-LM が `torch.save` で書いたファイルも、unpickle せずに受け取る（[チェックポイントのファイル形式](https://iamtatsuki05.github.io/jabara/docs/ja/reference/formats.html)を参照）。
 
 ```console
 $ jabara compress checkpoint-1000
@@ -98,7 +98,7 @@ Jabara を拡張するには、次の抽象基底クラスのどれかのサブ�
 ドキュメントは[公開サイト](https://iamtatsuki05.github.io/jabara/docs/ja/)で読む。GitHub は MyST のソースを生のテキストとして表示する。
 
 - [インストール](https://iamtatsuki05.github.io/jabara/docs/ja/getting-started/installation.html)と[チュートリアル](https://iamtatsuki05.github.io/jabara/docs/ja/getting-started/tutorial.html)
-- [コマンドラインのリファレンス](https://iamtatsuki05.github.io/jabara/docs/ja/reference/cli.html)
+- [コマンドラインのリファレンス](https://iamtatsuki05.github.io/jabara/docs/ja/reference/cli.html)、[AI エージェントから Jabara を使う](https://iamtatsuki05.github.io/jabara/docs/ja/how-to/use-from-an-agent.html)（エージェント用のスキルは [skills/jabara/](skills/jabara/SKILL.md)）
 - [組み込みコーデック](https://iamtatsuki05.github.io/jabara/docs/ja/reference/codecs.html)
 - [アーカイブ形式](https://iamtatsuki05.github.io/jabara/docs/ja/reference/archive-format.html)と [JSON スキーマ](https://iamtatsuki05.github.io/jabara/docs/ja/reference/schemas.html)
 - [Python API](https://iamtatsuki05.github.io/jabara/docs/ja/reference/api.html)

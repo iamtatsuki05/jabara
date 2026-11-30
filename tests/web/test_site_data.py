@@ -48,9 +48,12 @@ def test_codec_table_lists_every_builtin_codec_with_its_kind(gen: ModuleType) ->
         codec = get_codec(codec_id)
         row = (
             f'<tr><th scope="row"><code>{codec_id}</code></th>'
-            f"<td>{'lossless' if codec.lossless else 'lossy'}</td><td>{'yes' if codec.needs_ref else 'no'}</td></tr>"
+            f"<td>{'lossless' if codec.lossless else 'lossy'}</td><td>{'yes' if codec.needs_ref else 'no'}</td>"
+            f"<td>{gen.references_cell(codec)}</td></tr>"
         )
         assert row in page
+        for reference in codec.references:
+            assert f'{reference.relation} <a href="{reference.work.url}"' in row
 
 
 def test_install_section_is_from_source_until_the_package_is_published(

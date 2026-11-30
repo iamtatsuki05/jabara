@@ -23,7 +23,7 @@ from jabara.container import Archive
 from jabara.errors import ArchiveFormatError, RolesUnknownWarning
 from jabara.files import REMAINDER, SUFFIX, compress_dir, compress_file, decompress_file, load_records
 from jabara.formats import CheckpointFormat, Split, format_of_file, register_format
-from jabara.torch import save_state
+from jabara.torch import load_state, save_state
 from tests.jabara.statecmp import assert_same_state
 
 DATA = Path(__file__).parent / "data"
@@ -330,3 +330,17 @@ def test_without_torch_a_torch_file_is_still_compressed_and_restored(
         compress_file(path)
     decompress_file(path.with_name(path.name + SUFFIX))
     assert sha(path) == before
+
+
+def test_load_state_reads_the_archive_of_a_torch_file(tmp_path: Path) -> None:
+    _, opt, _ = trained()
+    path = tmp_path / "optimizer.pt"
+    torch.save(opt.state_dict(), path)
+    compress_file(path)
+    assert_same_state(load_state(path.with_name(path.name + SUFFIX)), opt.state_dict())
+    name, obj, _ = LAYOUTS["megatron"]
+    torch.save(obj, tmp_path / name)
+    with pytest.warns(RolesUnknownWarning):
+        compress_file(tmp_path / name)
+    with pytest.raises(ArchiveFormatError, match="does not load with weights_only=True"):
+        load_state(tmp_path / (name + SUFFIX))

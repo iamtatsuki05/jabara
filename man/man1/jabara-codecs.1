@@ -1,16 +1,41 @@
 .TH JABARA-CODECS 1 2026-11-30 "jabara 0.1.0" "Jabara Manual"
 .nh
 .SH NAME
-jabara\-codecs \- List the registered codec ids.
+jabara\-codecs \- List the registered codecs: their ids, or with \-\-long, \-\-json
+or an ID what each is and builds on.
 .SH SYNOPSIS
 .B jabara codecs
-[\-h]
+[\-h] [\-\-long] [\-\-json] [ID]
 .SH DESCRIPTION
-It prints the id of every registered codec, one per line, in name order.
+Without an argument it prints the id of every registered codec, one per line,
+in name order.
+.PP
+With \-\-long it prints a block per codec: what it does, its type (lossless or
+lossy), whether it needs a base, the dtypes it encodes, its parameters and
+their defaults, the jabara extra it needs and whether that is installed here,
+and the works it builds on. With ID it prints all of that for one codec, with
+the codec's full description. \-\-json prints the same as JSON.
+.PP
+Each work is marked with how the codec relates to it. 'wraps': the codec calls
+this library. 'describes': the work describes the method or the format of a
+library the codec wraps. 'related': the work has the same idea; the codec is
+this project's own and does not reproduce its method.
+.SH ARGUMENTS
+.TP
+\fIID\fR
+show everything about this codec.
 .SH OPTIONS
 .TP
 \fB\-h\fR, \fB\-H\fR, \fB\-\-help\fR
 print the short (\-h) or the full help and exit.
+.TP
+\fB\-\-long\fR
+show each codec's properties and references (also \-\-long=true or
+\-\-long=false).
+.TP
+\fB\-\-json\fR
+print JSON: a list of codecs, or one codec for an ID (also \-\-json=true or
+\-\-json=false).
 .SH EXIT STATUS
 .TP
 .B 0
@@ -34,6 +59,15 @@ sub\-delta/1
 xor\-delta/1
 zipnn/1
 zstd/1
+.fi
+.RE
+.PP
+.RS 4
+.nf
+$ jabara codecs raw/1
+raw/1: Stores the bytes unchanged.
+
+type: lossless; needs no base; dtypes: every dtype; parameters: none
 .fi
 .RE
 .SH SEE ALSO

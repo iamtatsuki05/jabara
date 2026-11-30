@@ -8,5 +8,16 @@ A codec turns one chunk of one tensor into bytes and back. Its id has the form `
 - A codec that needs a base codes a tensor as its difference from the tensor with the same name, dtype, and shape in an earlier archive, the base. When the base has no such tensor, the writer uses the `fallback` of the `CodecChoice`, or raises `MissingBaseError` if there is none. Reading a delta tensor without its base raises `MissingBaseError`.
 - `get_codec(codec_id, params)` checks `params` against the codec's `Params` model and raises `pydantic.ValidationError` for an unknown or invalid parameter. A delta codec also builds its inner codec, so an unknown `inner` raises `UnknownCodecError`, and an inner codec that is lossy or needs a base raises `ValueError`.
 
+Each codec section names the works the codec builds on, and how it relates to each. "wraps" means that the codec calls this library. "describes" means that the work describes the method or the format of a library that the codec wraps. "related" means that the work has the same idea, and the codec is this project's own and does not reproduce the work's method.
+
+`jabara codecs` prints the codec ids. `jabara codecs --long` adds what this page gives for each codec and whether its extra is installed, `jabara codecs ID` shows one codec, and `--json` prints the same as JSON:
+
+```console
+$ jabara codecs raw/1
+raw/1: Stores the bytes unchanged.
+
+type: lossless; needs no base; dtypes: every dtype; parameters: none
+```
+
 ```{include} ../_generated/codecs.md
 ```

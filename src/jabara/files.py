@@ -140,10 +140,13 @@ def _refuse_base_as_output(out: Path, bases: list[Archive]) -> None:
             raise ValueError(f"{out}: is the base archive {b.path}; the new archive would replace the base it needs")
 
 
-def _restore(archive: Archive, fmt: CheckpointFormat, out: Path, threads: int | None) -> None:
-    """Write the file `archive` was made from with its format's `join`."""
+def restore(archive: Archive, out: Path, *, threads: int | None = None) -> None:
+    """Write the file that `archive`, an open archive of a file in a registered format, was made from, at `out`.
+    Raises `ArchiveFormatError` for an archive of no registered format."""
     source = archive.index.source
-    assert isinstance(source, dict)  # format_of_kind found its kind in it
+    fmt = format_of_kind(source.get("kind") if isinstance(source, dict) else None)
+    if fmt is None or not isinstance(source, dict):
+        raise ArchiveFormatError(f"{archive.path}: not an archive of a file in a registered format")
     remainder_name = source.get("remainder")
     names = [n for n in archive.names() if n != remainder_name]
     remainder = b""
@@ -172,8 +175,8 @@ def decompress_file(
         raise FileExistsError(f"{out}: already exists")
     with open_bases(base) as bases, Archive.open(src, base=bases) as archive:
         kind = _kind(archive)
-        if (fmt := format_of_kind(kind)) is not None:
-            _restore(archive, fmt, out, threads)
+        if format_of_kind(kind) is not None:
+            restore(archive, out, threads=threads)
         elif kind == "torch":  # an archive that 0.1.0 wrote from a torch file through save_state
             import torch
 
@@ -481,8 +484,8 @@ def export_weights(archive_path: str | os.PathLike[str], out: str | os.PathLike[
     """Write the tensors with role "weight" as a safetensors file."""
     out = Path(out)
     with Archive.open(archive_path) as archive:
-        if (fmt := format_of_kind(_kind(archive))) is not None and fmt.kind == "safetensors":
-            _restore(archive, fmt, out, None)
+        if _kind(archive) == "safetensors":
+            restore(archive, out)
             return
         names = [n for n in archive.names() if archive.meta(n).role == "weight"]
         if not names:

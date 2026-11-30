@@ -25,14 +25,15 @@ from tests.jabara.test_cli import changed_copy, sha, tree
 from tests.jabara.test_files import write_safetensors_file
 
 SWITCH, COUNT, PATH, VALUE = "switch", "count", "path", "value"
-SPEC: dict[str, tuple[int, dict[str, str]]] = {
-    "compress": (1, {"keep": SWITCH, "threads": COUNT, "base": PATH}),
-    "decompress": (1, {"keep": SWITCH, "threads": COUNT, "base": PATH}),
-    "ls": (1, {"json": SWITCH}),
-    "verify": (1, {"threads": COUNT, "base": PATH}),
-    "export-weights": (2, {}),
-    "bench": (1, {"json": SWITCH, "base": PATH, "repeats": COUNT, "threads": COUNT, "candidates": VALUE}),
-    "codecs": (0, {}),
+# Each command: the fewest and the most positional arguments it takes, and its flags.
+SPEC: dict[str, tuple[tuple[int, int], dict[str, str]]] = {
+    "compress": ((1, 1), {"keep": SWITCH, "threads": COUNT, "base": PATH}),
+    "decompress": ((1, 1), {"keep": SWITCH, "threads": COUNT, "base": PATH}),
+    "ls": ((1, 1), {"json": SWITCH}),
+    "verify": ((1, 1), {"threads": COUNT, "base": PATH}),
+    "export-weights": ((2, 2), {}),
+    "bench": ((1, 1), {"json": SWITCH, "base": PATH, "repeats": COUNT, "threads": COUNT, "candidates": VALUE}),
+    "codecs": ((0, 1), {"long": SWITCH, "json": SWITCH}),
 }
 HELP, USAGE = "help", "usage"
 
@@ -55,6 +56,8 @@ SEEDS = [
     ["export-weights", BASE, "out.safetensors"],
     ["bench", "ckpt", "--repeats", "1", "--candidates", "raw/1,zstd/1", "--json"],
     ["codecs"],
+    ["codecs", "--long"],
+    ["codecs", "raw/1", "--json"],
 ]
 POOL = [
     *SPEC,
@@ -77,7 +80,7 @@ def reading(argv: list[str]) -> str | list[str]:
         return USAGE
     if not argv or argv[0] not in SPEC:
         return USAGE
-    n_positional, flags = SPEC[argv[0]]
+    (fewest, most), flags = SPEC[argv[0]]
     positionals: list[str] = []
     values: dict[str, str | bool] = {}
     rest = iter(argv[1:])
@@ -104,7 +107,7 @@ def reading(argv: list[str]) -> str | list[str]:
         if flags[name] == PATH and not value:  # 4
             return USAGE
         values[name] = value
-    if len(positionals) != n_positional:  # 4
+    if not fewest <= len(positionals) <= most:  # 4
         return USAGE
     canonical = [argv[0], *positionals]
     for name, given in values.items():

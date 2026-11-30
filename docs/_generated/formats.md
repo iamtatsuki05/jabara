@@ -13,4 +13,4 @@
 | Format | Class | Module | Non-blank lines |
 | --- | --- | --- | --- |
 | `safetensors` | {py:class}`jabara.formats.safetensors.Safetensors` | `jabara.formats.safetensors` | 136 |
-| `torch-zip` | {py:class}`jabara.formats.torch_zip.TorchZip` | `jabara.formats.torch_zip` | 360 |
+| `torch-zip` | {py:class}`jabara.formats.torch_zip.TorchZip` | `jabara.formats.torch_zip` | 368 |
