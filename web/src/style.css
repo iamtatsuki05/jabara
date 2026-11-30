@@ -1,20 +1,6 @@
 /* ---------------------------------------------------------------- tokens */
 
 @font-face {
-  font-family: 'Syne';
-  src: url('/fonts/syne.woff2') format('woff2');
-  font-weight: 400 800;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: 'Onest';
-  src: url('/fonts/onest.woff2') format('woff2');
-  font-weight: 100 900;
-  font-display: swap;
-}
-
-@font-face {
   font-family: 'JetBrains Mono';
   src: url('/fonts/jetbrains-mono.woff2') format('woff2');
   font-weight: 100 800;
@@ -45,8 +31,8 @@
   --text-section: clamp(1.875rem, 1.6vw + 1.3rem, 2.75rem);
   --text-display: clamp(2.375rem, 2.6vw + 1.6rem, 3.75rem);
 
-  --font-display: 'Syne', ui-sans-serif, system-ui, sans-serif;
-  --font-body: 'Onest', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'BIZ UDPGothic', ui-sans-serif, system-ui, sans-serif;
+  --font-body: 'BIZ UDPGothic', ui-sans-serif, system-ui, sans-serif;
   --font-code: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --tracking-display: -0.025em;
 
@@ -281,10 +267,10 @@ p + p {
   margin-top: var(--space-sm);
 }
 
-/* Onest has no italic and the page never fakes one: emphasis is a step of weight and the full ink. */
+/* BIZ UDPGothic has no italic and the page never fakes one: emphasis is a step of weight and the full ink. */
 em {
   font-style: normal;
-  font-weight: 500;
+  font-weight: 700;
   color: var(--color-ink);
 }
 

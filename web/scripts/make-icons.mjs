@@ -13,6 +13,8 @@ if (!readFileSync(join(PUBLIC, 'favicon.svg'), 'utf8').includes('M8 7l4 4 4-4 4 
   throw new Error('public/favicon.svg no longer matches the mark this script draws')
 }
 const font = (file) => pathToFileURL(join(PUBLIC, 'fonts', file)).href
+const gothic = (weight) =>
+  pathToFileURL(join(PUBLIC, '..', 'node_modules', '@fontsource', 'biz-udpgothic', 'files', `biz-udpgothic-latin-${weight}-normal.woff2`)).href
 
 // The light colours of the mark; a PNG cannot follow the visitor's colour scheme.
 const TILE = '#ad411c'
@@ -34,15 +36,15 @@ const mark = (scale) => `
 
 const card = `
   <style>
-    @font-face { font-family: Syne; src: url(${font('syne.woff2')}); font-weight: 400 800; }
-    @font-face { font-family: Onest; src: url(${font('onest.woff2')}); font-weight: 100 900; }
+    @font-face { font-family: Gothic; src: url(${gothic(400)}); font-weight: 400; }
+    @font-face { font-family: Gothic; src: url(${gothic(700)}); font-weight: 700; }
     @font-face { font-family: Mono; src: url(${font('jetbrains-mono.woff2')}); font-weight: 100 800; }
     html, body { margin: 0; }
     body { width: 1200px; height: 630px; box-sizing: border-box; padding: 64px 72px 56px; background: ${PAPER}; color: ${INK};
-           font-family: Onest; display: flex; flex-direction: column; }
-    .brand { display: flex; align-items: center; gap: 20px; font: 700 44px/1 Syne; letter-spacing: -0.02em; }
+           font-family: Gothic; display: flex; flex-direction: column; }
+    .brand { display: flex; align-items: center; gap: 20px; font: 700 44px/1 Gothic; letter-spacing: -0.02em; }
     .brand .m { width: 64px; height: 64px; }
-    h1 { margin: 56px 0 0; max-width: 15ch; font: 700 66px/1.04 Syne; letter-spacing: -0.03em; }
+    h1 { margin: 56px 0 0; max-width: 15ch; font: 700 66px/1.04 Gothic; letter-spacing: -0.03em; }
     .foot { margin-top: auto; padding-top: 22px; border-top: 2px solid ${INK}; display: flex; align-items: center; gap: 40px; }
     .parts { display: flex; gap: 3px; width: 520px; height: 26px; }
     .parts span { flex: 1; }

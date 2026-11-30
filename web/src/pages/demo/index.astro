@@ -129,7 +129,7 @@ npm run preview</code></pre>
             <div data-role="weight"><dt><span class="swatch role-1"></span>Weights</dt><dd>The model's parameters: what you need to run the model.</dd></div>
             <div data-role="adam_m"><dt><span class="swatch role-2"></span>First moment</dt><dd>Adam's running average of each weight's gradient. One value per weight.</dd></div>
             <div data-role="adam_v"><dt><span class="swatch role-3"></span>Second moment</dt><dd>Adam's running average of each weight's squared gradient. One value per weight, never negative.</dd></div>
-            <div data-role="step"><dt><span class="swatch role-4"></span>Step counter</dt><dd>How many updates the optimizer has made. A few bytes.</dd></div>
+            <div data-role="step"><dt><span class="swatch role-4"></span>Step counter</dt><dd>How many updates the optimizer has made. A few bytes: the thin bar is wider than its true share.</dd></div>
           </dl>
           <p class="anatomy-note">
             Adam keeps two values for every weight, so the optimizer state is twice the size of the weights when they

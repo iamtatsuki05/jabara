@@ -75,7 +75,7 @@ export const ROLE_INFO: Readonly<Record<string, RoleInfo>> = {
     blurb: "Adam's running average of each weight's squared gradient. One value per weight, never negative.",
     slot: 3,
   },
-  step: { label: 'Step counter', blurb: 'How many updates the optimizer has made. A few bytes.', slot: 4 },
+  step: { label: 'Step counter', blurb: 'How many updates the optimizer has made. A few bytes: the thin bar is wider than its true share.', slot: 4 },
   momentum: { label: 'Momentum', blurb: "SGD's momentum buffer, a running sum of past gradients. One value per weight.", slot: 5 },
   adam_vmax: { label: 'Largest second moment', blurb: 'The largest second moment so far, kept by AMSGrad. One value per weight.', slot: 6 },
 }
