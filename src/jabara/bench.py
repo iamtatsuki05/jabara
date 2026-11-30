@@ -57,7 +57,7 @@ from jabara.types import TensorMeta, TensorRecord, as_memoryview
 WARMUP_PASSES = 1
 #: The largest slice of a tensor, in bytes, that the warm-up before the first row codes with each codec.
 WARMUP_BYTES = 1 << 16
-#: Seconds that every thread about to code a timed pass spends busy, untimed, right before the pass. See DESIGN.md,
+#: Seconds that every thread about to code a timed pass stays busy, untimed, right before the pass. See DESIGN.md,
 #: "Comparison": on one machine a 100 ms load of all cores by threads of their own removed the effect of the other
 #: candidates of a call on the time of two codecs, and 30 ms did not. This spin narrowed the spread of a candidate
 #: measured alone there; it moved the effect of the other candidates in both directions.
@@ -465,7 +465,7 @@ def _row(run: _Run) -> BenchRow:
 def candidates_for(names: Sequence[str] | None = None, *, with_base: bool = False) -> dict[str, Assigner]:
     """Candidates keyed by codec id, each applied to float tensors with `UniformAssigner`.
 
-    Without `names`, every registered lossless codec that needs no ref, plus the delta codecs if `with_base`,
+    Without `names`, every registered lossless codec that needs no base, plus the delta codecs if `with_base`,
     except a codec whose optional package is missing (its encode of one float32 value raises
     `MissingDependencyError`): that one is skipped with a `UserWarning` naming it. Named codecs are used as given,
     lossy ones included, and a missing package raises when `compare` runs them. A delta codec stores a tensor the

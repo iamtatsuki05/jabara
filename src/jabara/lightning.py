@@ -40,7 +40,7 @@ class JabaraCheckpointIO(CheckpointIO):
 
     Every `OrderedDict` that carries `_metadata`, wherever it sits in the checkpoint (the module `state_dict`,
     the averaged model of `StochasticWeightAveraging`), comes back with it, as `save_state` keeps it; other values
-    must be tensors, plain JSON values, or dicts, lists and tuples of them, or saving raises `UnsupportedStateError`.
+    must be tensors, plain JSON values, or dicts, lists, and tuples of them, or saving raises `UnsupportedStateError`.
     """
 
     def __init__(self, *, threads: int | None = None, assign: Assigner | None = None) -> None:

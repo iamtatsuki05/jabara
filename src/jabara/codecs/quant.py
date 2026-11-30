@@ -1,7 +1,7 @@
-"""Lossy 8-bit codecs: quant8-linear/1 and quant8-log/1.
+"""Lossy 8-bit codecs: `quant8-linear/1` and `quant8-log/1`.
 
-Both work per chunk on the values widened to float64 and store, per chunk, a table of at most 256
-reconstruction values in the tensor's own dtype, then the Zstandard-coded 8-bit codes that index it.
+Both work per chunk on the values widened to float64 and store a table of at most 256 reconstruction
+values in the tensor's own dtype, then the Zstandard-compressed 8-bit codes that index it.
 Decoding is a table lookup on the stored bytes, with no floating-point arithmetic, so a payload decodes
 to the same bytes on every machine. NaN, infinities, and a range that overflows float64 raise
 `NonFiniteError`; nothing is clamped.
@@ -115,14 +115,15 @@ class Quant8LinearCodec(_Quant8):
     decodes to ``+0.0`` or to a nonzero value within the bound, so no zero decodes to ``-0.0``.
 
     Payload: the table size in bytes (uint16), the table (entry ``c`` is ``lo + c * scale`` kept inside
-    ``[min, max]`` and rounded to the dtype, for ``c`` up to the largest code used), then the Zstandard-coded codes.
+    ``[min, max]`` and rounded to the dtype, for ``c`` up to the largest code used), then the
+    Zstandard-compressed codes.
     """
 
     id = "quant8-linear/1"
 
     def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
-        """Return the table followed by the Zstandard-coded codes. Raises `UnsupportedDtypeError` for a dtype that
-        is not a float, and `NonFiniteError` for NaN, an infinity, or a range that overflows float64.
+        """Return the table followed by the Zstandard-compressed codes. Raises `UnsupportedDtypeError` for a
+        dtype that is not a float, and `NonFiniteError` for NaN, an infinity, or a range that overflows float64.
         """
         values = self._values(data, meta)
         codes: Array = np.zeros(values.size, dtype=np.uint8)
@@ -162,14 +163,15 @@ class Quant8LogCodec(_Quant8):
     as for the linear codec, ``abs(x - x_hat) <= m * abs(x) * (exp(step / 2) - 1) + 2**-40 * abs(x) + tiny``.
     No decoded magnitude leaves ``[min, max]`` of the nonzero magnitudes. Exact zeros, including ``-0.0``, and every sign are kept
     exactly. Payload: the table size in bytes (uint16), the table of magnitudes in the dtype (entry 0 is zero),
-    the packed sign plane (``ceil(n / 8)`` bytes), then the Zstandard-coded codes.
+    the packed sign plane (``ceil(n / 8)`` bytes), then the Zstandard-compressed codes.
     """
 
     id = "quant8-log/1"
 
     def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
-        """Return the table, the sign plane, and the Zstandard-coded codes. Raises `UnsupportedDtypeError` for a
-        dtype that is not a float, and `NonFiniteError` for NaN, an infinity, or a range that overflows float64.
+        """Return the table, the sign plane, and the Zstandard-compressed codes. Raises
+        `UnsupportedDtypeError` for a dtype that is not a float, and `NonFiniteError` for NaN, an infinity, or a
+        range that overflows float64.
         """
         values = self._values(data, meta)
         signs = np.packbits(np.signbit(values)).tobytes()

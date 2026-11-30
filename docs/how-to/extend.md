@@ -12,10 +12,10 @@ A codec turns one chunk of one tensor into bytes and back. Subclass `Codec`, set
 
 - `id` is `<name>/<version>`. The archive stores it, and a reader looks up the codec by it. Change the version when the payload format changes. `register_codec` raises `ValueError` for an id that is already registered, so import a module that registers a codec only once.
 - `meta` gives the tensor's dtype, shape, and role, so the codec can choose a strategy from them. `data` and `payload` are `memoryview` objects, and `encode` returns `bytes`.
-- `decode` returns `bytes`, a new `bytearray`, or a `memoryview` of unsigned bytes (format `B`, one contiguous dimension) over a new buffer, which the caller then owns. Any other type raises `TypeError` that names the codec, and so does a memoryview that is not one-dimensional, of format `B`, and contiguous, such as `arr.data` of a `float32` array or a strided view.
-- A codec that builds its output in a `bytearray` or a numpy array can return it without a copy. This matters on the thread pool, because a copy of a whole chunk holds the GIL, and the pool's threads then copy one chunk at a time.
-- A lossless codec must return, from `decode(encode(x))`, the same bytes as `x` for every chunk whose length is a multiple of `meta.itemsize`, including a chunk of length zero. `decode` receives `raw_length`, the length of the bytes that it must return.
-- Jabara codes chunks on a thread pool, the chunks of different tensors together, and several threads can call one codec instance at the same time. Keep no per-call state on `self`.
+- `decode` returns `bytes`, a new `bytearray`, or a `memoryview` of unsigned bytes (format `B`, one contiguous dimension) over a new buffer, which the caller then owns. Any other type raises `TypeError` that names the codec, and so does a `memoryview` that is not one-dimensional, of format `B`, and contiguous, such as `arr.data` of a `float32` array or a strided view.
+- A codec that builds its output in a `bytearray` or a NumPy array can return it without a copy. This matters on the thread pool, because a copy of a whole chunk holds the GIL, and the pool's threads then copy one chunk at a time.
+- For a lossless codec, `decode(encode(x))` must return the same bytes as `x` for every chunk whose length is a multiple of `meta.itemsize`, including a chunk of length zero. `decode` receives `raw_length`, the length of the bytes that it must return.
+- Jabara codes chunks on a thread pool, the chunks of different tensors at the same time, and several threads can call one codec instance at the same time. Keep no per-call state on `self`.
 - A lossy codec sets `lossless = False` and must be deterministic: the same payload always decodes to the same bytes. The writer then needs `allow_lossy=True` (see {doc}`lossy`).
 - A delta codec sets `needs_ref = True` and receives the same chunk of the base tensor as `ref` (see {doc}`delta-checkpoints`).
 
@@ -30,7 +30,7 @@ A codec declares its settings as a nested `Params` model, a pydantic `BaseModel`
 ```
 
 - Give every field of `Params` a default. A `CodecChoice` that leaves a parameter out gets the default.
-- `CodecChoice.params` is a JSON object that `CodecChoice` does not check. `write_archive` builds the codec of each tensor from the choice, and the `Params` model checks the object then. An unknown name or a value of the wrong type raises `pydantic.ValidationError`. The script tries both after the round trip.
+- `CodecChoice.params` is a JSON object that `CodecChoice` does not check. `write_archive` builds the codec of each tensor from the choice, and the `Params` model checks the object at that point. An unknown name or a value of the wrong type raises `pydantic.ValidationError`. The script tries both after the round trip.
 - The archive index stores the full parameters of each tensor, with the defaults filled in, so a reader builds the codec from the index alone. The script reads `params` from `archive.index_by_name`.
 - `params: Params` in the class body only tells a type checker the type of `self.params`.
 

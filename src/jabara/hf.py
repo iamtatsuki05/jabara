@@ -1,12 +1,12 @@
 """Compress the checkpoints of one Hugging Face `Trainer` instance. See DESIGN.md, "Adapters".
 
 This adapter relies on private `Trainer` methods that transformers does not keep stable: `_save_checkpoint`,
-`_load_from_checkpoint`, `_load_optimizer_and_scheduler` and `_load_best_model`, and on the checkpoint file
+`_load_from_checkpoint`, `_load_optimizer_and_scheduler`, and `_load_best_model`, and on the checkpoint file
 names `model*.safetensors` and `optimizer.pt`. The tests cover transformers 5.20.2 (Python 3.10) and 5.24.1;
-`pyproject.toml` allows `>=5.0`, so other releases are untested. A transformers release that renames or
-re-signs one of these methods breaks `attach`.
+`pyproject.toml` allows `>=5.0`, so other releases are untested. A transformers release that renames one of
+these methods or changes its signature breaks `attach`.
 
-An interrupted save (an `Exception`, `KeyboardInterrupt` or `SystemExit` raised after the Trainer has written
+An interrupted save (an `Exception`, `KeyboardInterrupt`, or `SystemExit` raised after the Trainer has written
 the checkpoint) leaves every `*.safetensors` file and `optimizer.pt` as its original, as its original beside a
 verified archive, or as that archive alone, with no temporary file:
 
@@ -16,9 +16,9 @@ verified archive, or as that archive alone, with no temporary file:
   the checkpoint needs Jabara.
 
 A resume with Jabara attached reads each state as the Trainer saved it, using an original where there is one,
-and leaves the directory as it found it, also when the resume itself is interrupted (DESIGN.md lists what a
+and leaves the directory as it found it, even when the resume itself is interrupted (DESIGN.md lists what a
 hard crash leaves). It never deletes an original beside its archive, so such an original stays until the
-Trainer saves that step again, which leaves the checkpoint compressed, or rotates it away.
+Trainer saves that step again, which leaves the checkpoint compressed, or deletes it as an old checkpoint.
 """
 
 from __future__ import annotations

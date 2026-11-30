@@ -1,4 +1,4 @@
-"""Role schemas: name the role of each tensor from its path in the nested state. See DESIGN.md."""
+"""State schemas: set the role of each tensor from its path in the nested state. See DESIGN.md."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from jabara.types import Role
 
 
 class StateSchema(ABC):
-    """Names the role of each tensor from its path in the nested state. Subclass it and implement `role`."""
+    """Sets the role of each tensor from its path in the nested state. Subclass it and implement `role`."""
 
     @abstractmethod
     def role(self, path: tuple[object, ...]) -> Role:

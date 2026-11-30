@@ -1,4 +1,4 @@
-% translated-from: blob 88a063e63b7f
+% translated-from: blob 34e2029c1e67
 # チュートリアル: チェックポイントを圧縮して復元する
 
 このチュートリアルでは、小さなチェックポイントのディレクトリを `jabara` コマンドで圧縮し、中身を確認し、検証し、復元する。そのあと、`save_state` と `load_state` を使って、同じことを Python から行う。
