@@ -16,7 +16,7 @@ const bibtex = `@misc{okada2026jabara,
 
 <Base
   title="About Jabara"
-  description="What Jabara is, why it exists, how a checkpoint becomes an archive, what the repository contains, what Jabara does not do, its license, and how to cite it."
+  description="What Jabara is, who it is for, how a checkpoint becomes an archive, what the repository contains, what Jabara does not do, its license, and how to cite it."
   path="about/"
   root="../"
   current="about"
@@ -61,12 +61,22 @@ const bibtex = `@misc{okada2026jabara,
       </div>
     </section>
 
-    <section class="container about-section" aria-labelledby="h-why">
-      <h2 id="h-why">Why it exists</h2>
+    <section class="container about-section" aria-labelledby="h-who">
+      <h2 id="h-who">Who it is for</h2>
       <div class="about-text">
         <p>
           A checkpoint holds more than the model. With Adam, every weight has two moment tensors of its shape, <code>exp_avg</code> and <code>exp_avg_sq</code>. When all three use one dtype, the optimizer state takes about
-          twice the space of the weights, and a run saves such a checkpoint again and again.
+          twice the space of the weights. A run saves such a checkpoint again and again, and a sweep of N runs that each keep K checkpoints stores N × K of them.
+        </p>
+        <p>Jabara is for checkpoints that you keep and read back later:</p>
+        <ul>
+          <li>The checkpoints of seed sweeps and hyperparameter searches. Jabara compresses each one on its own. Runs that start from the same pretrained weights can also store their weights as a delta against those weights, but how much that saves has not been measured.</li>
+          <li>Long runs on preemptible or time-limited machines, which save often and resume from the archives with every tensor bit for bit.</li>
+          <li>Intermediate checkpoints kept for analysis, such as probing or picking the best step afterwards, which need the exact tensors.</li>
+          <li>Runs that someone else resumes, which a release of the weights alone does not allow.</li>
+        </ul>
+        <p>
+          It is not a format to serve a model from. A framework cannot memory-map an archive, so Jabara decodes it before the framework reads it, and saves and loads take longer than without Jabara. <NewTabLink href="../docs/explanation/use-cases.html">Who Jabara is for</NewTabLink> gives the measured sizes and costs, and <NewTabLink href="../docs/explanation/archivers.html">Jabara and general-purpose archivers</NewTabLink> compares it with <code>tar</code>, <code>zip</code>, <code>gzip</code>, and <code>zstd</code>.
         </p>
         <p>
           Lossless coders, differences between checkpoints, and quantization are known methods, and Jabara adds no new
