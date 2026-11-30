@@ -3,6 +3,7 @@ JSON of the result files, against the paper checker's rules, and against broken 
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import getpass
 import hashlib
@@ -15,7 +16,8 @@ import socket
 import statistics
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+import time
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import partial
@@ -23,7 +25,6 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 import pytest
-from filelock import FileLock
 from pydantic import BaseModel, ValidationError
 
 from jabara.bench import BenchRow
@@ -41,7 +42,7 @@ from jabara_experiments.llm.resume import ResumeConfig, ResumeResult, loss_diffs
 from jabara_experiments.llm.train import TrainConfig, run_train
 from jabara_experiments.vision.train import VisionTrainConfig, run_vision_train
 
-from .conftest import REPO
+from .conftest import REPO, build_once, only_builtin_codecs, shared_temp
 
 M = TypeVar("M", bound=BaseModel)
 
@@ -132,13 +133,6 @@ def _clean_tree(m: pytest.MonkeyPatch) -> None:
     m.setattr(environment, "_git", lambda *args: "" if args[0] == "status" else real(*args))
 
 
-def _builtin_codecs(m: pytest.MonkeyPatch) -> None:
-    from jabara.codecs import registry
-
-    builtin = {i: c for i, c in registry._CODECS.items() if c.__module__.startswith("jabara.codecs.")}
-    m.setattr(registry, "_CODECS", builtin)
-
-
 def _config(stage: str, variant: str) -> Path:
     return REPO / f"config/llm/{stage}/run_{stage}/{variant}.json"
 
@@ -165,22 +159,19 @@ def _vision_committed(cls: type[M], stage: str, /, **fields: object) -> M:
 
 @pytest.fixture(scope="session")
 def smoke_runs(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Smoke:
-    """The smoke runs and their report, built once per test session. pytest-xdist workers share the parent of their
-    base temporary directories; the first worker to take the lock builds the runs there and the others wait for it.
+    """The smoke runs and their report, built once per test session. The pytest-xdist workers share the build out: each
+    takes the parts (`_smoke_parts`) that no other worker has taken and whose inputs are built, until all are built.
     Tests must not change these files: `copied` gives a test copies to break."""
-    base = tmp_path_factory.getbasetemp()
-    shared = base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
-    root = shared / "report-smoke"
+    root = shared_temp(tmp_path_factory) / "report-smoke"
+    parts = _smoke_parts(
+        root,
+        request.getfixturevalue("tiny_model"),
+        request.getfixturevalue("text_file"),
+        request.getfixturevalue("zstd_cli"),
+    )
+    while [name for name in parts if not _build_part(parts, name)]:
+        time.sleep(1)
     config_file = root / "report.json"
-    with FileLock(str(shared / "report-smoke.lock")):
-        if not config_file.exists():  # written last, so a build that failed half way is built again
-            shutil.rmtree(root, ignore_errors=True)
-            _build_smoke(
-                root,
-                request.getfixturevalue("tiny_model"),
-                request.getfixturevalue("text_file"),
-                request.getfixturevalue("zstd_cli"),
-            )
     raw = _json(config_file)
     return Smoke(root, config_file, ReportConfig.model_validate(raw), _smoke_dirs(root), _vision_dirs(root))
 
@@ -235,78 +226,113 @@ def _smoke_dirs(root: Path) -> dict[str, dict[str, Path]]:
     return {v: {s: root / s / v for s in STAGES} for v in VARIANTS}
 
 
-def _build_smoke(root: Path, tiny_model: Path, text_file: Path, zstd_cli: str) -> None:
+@dataclass(frozen=True)
+class _Part:
+    """One stage of one smoke run: `build` writes `out` once the parts named in `needs` are built."""
+
+    out: Path
+    build: Callable[[], object]
+    needs: tuple[str, ...] = ()
+
+
+def _build_part(parts: dict[str, _Part], name: str) -> bool:
+    """Whether part `name` is built, after building it here if its inputs are built and no other worker holds it."""
+    part = parts[name]
+    return all(_build_part(parts, n) for n in part.needs) and build_once(part.out, part.build, wait=False)
+
+
+def _smoke_parts(root: Path, tiny_model: Path, text_file: Path, zstd_cli: str) -> dict[str, _Part]:
     """The committed smoke configs of the four stages, AdamW and Muon, with the Hub model and the downloaded text
     replaced by local files and every output under `root`; then the committed smoke report config, with the same
-    directories."""
-    local = {"model": str(tiny_model), "revision": None, "dataset_path": text_file}
-    local["dataset_sha256"] = sha256_file(text_file)
-    dirs = _smoke_dirs(root)
+    directories. Every run reads the model and the text from one copy under root/inputs, whichever worker builds it:
+    the report counts runs whose model paths differ as runs of different models."""
+    inputs = root / "inputs"
+    vision = _vision_dirs(root)
+    local = {"revision": None, "dataset_path": inputs / text_file.name, "dataset_sha256": sha256_file(text_file)}
+    # variant: the committed config it starts from, its model under inputs/, and the fields its random_init replaces.
+    # The second model (a copy of the local model under another name) runs train and compare only; the third model
+    # runs all four stages, with AdamW and with Muon.
+    runs: dict[str, tuple[str, str, dict[str, int]]] = {
+        **{v: (v, tiny_model.name, {}) for v in VARIANTS},
+        OTHER: ("smoke_cpu", "other-model", OTHER_INIT),
+        THIRD[0]: ("smoke_cpu", "third-model", THIRD_INIT),
+        THIRD[1]: ("smoke_cpu_muon", "third-model", THIRD_INIT),
+    }
 
-    def save(stage: str, variant: str, config: M) -> M:
-        path = root / "configs" / stage / f"{variant}.json"
+    def saved(path: Path, config: M) -> M:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(config.model_dump_json(), encoding="utf-8")
         return config
 
-    def save_vision(stage: str, config: M) -> M:
-        path = root / "configs" / "vision" / stage / "smoke_cpu.json"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(config.model_dump_json(), encoding="utf-8")
-        return config
+    def copy_inputs() -> None:
+        inputs.mkdir(parents=True)
+        shutil.copy(text_file, inputs / text_file.name)
+        for model in (tiny_model.name, "other-model", "third-model"):
+            shutil.copytree(tiny_model, inputs / model)
 
-    with pytest.MonkeyPatch.context() as m:
-        _clean_tree(m)
-        _builtin_codecs(m)
-        _test_configs(m, root)
-        for variant, d in dirs.items():
-            train = d["train"] / "train.json"
-            run_train(save("train", variant, _committed(TrainConfig, "train", variant, **local, out_dir=d["train"])))
-            fields = {"train_result": train, "out_dir": d["compare"], "zstd": zstd_cli}
-            run_compare(save("compare", variant, _committed(CompareConfig, "compare", variant, **fields)))
-            fields = {"train_result": train, "out_dir": d["resume"]}
-            run_resume(save("resume", variant, _committed(ResumeConfig, "resume", variant, **fields)))
-            fields = {"train_result": train, "out_dir": d["overhead"], "work_dir": root / "work" / variant}
-            run_overhead(save("overhead", variant, _committed(OverheadConfig, "overhead", variant, **fields)))
-        # A second model (a copy of the local model under another name) through train and compare only.
-        other = _other_dirs(root)
-        shutil.copytree(tiny_model, root / "models" / "other-model")
-        fields = {**local, "model": str(root / "models" / "other-model"), "out_dir": other["train"]}
-        fields["random_init"] = {**_json(_config("train", "smoke_cpu"))["random_init"], **OTHER_INIT}
-        run_train(save("train", OTHER, _committed(TrainConfig, "train", "smoke_cpu", **fields)))
-        fields = {"train_result": other["train"] / "train.json", "out_dir": other["compare"], "zstd": zstd_cli}
-        run_compare(save("compare", OTHER, _committed(CompareConfig, "compare", "smoke_cpu", **fields)))
-        # A third model through all four stages, with an AdamW and a Muon run.
-        shutil.copytree(tiny_model, root / "models" / "third-model")
-        for variant, d in _third_dirs(root).items():
-            base = "smoke_cpu_muon" if variant.endswith("_muon") else "smoke_cpu"
-            random_init = {**_json(_config("train", base))["random_init"], **THIRD_INIT}
-            fields = {**local, "model": str(root / "models" / "third-model"), "random_init": random_init}
-            run_train(save("train", variant, _committed(TrainConfig, "train", base, **fields, out_dir=d["train"])))
-            train = d["train"] / "train.json"
-            fields = {"train_result": train, "out_dir": d["compare"], "zstd": zstd_cli}
-            run_compare(save("compare", variant, _committed(CompareConfig, "compare", base, **fields)))
-            fields = {"train_result": train, "out_dir": d["resume"]}
-            run_resume(save("resume", variant, _committed(ResumeConfig, "resume", base, **fields)))
-            fields = {"train_result": train, "out_dir": d["overhead"], "work_dir": root / "work" / variant}
-            run_overhead(save("overhead", variant, _committed(OverheadConfig, "overhead", base, **fields)))
-        # The vision smoke run: the committed configs, synthetic images, with the output moved under root. Its compare
-        # runs the same conditions as the language-model smoke compares (the committed configs say threads 2 and
-        # repeats 2 in both); zstd level 19 on the 89 MB tar of a ResNet-18 checkpoint is left out, as in test_vision.
-        vision = _vision_dirs(root)
-        m.setattr(compare_stage, "ZSTD_LEVELS", (3,))
+    def stage(name: str, variant: str, cls: type[M], run: Callable[[M], object], **fields: object) -> _Part:
+        out = root / name / variant
+        if name != "train":
+            fields["train_result"] = root / "train" / variant / "train.json"
+
+        def build() -> None:
+            config = _committed(cls, name, runs[variant][0], **fields, out_dir=out)
+            with _stage_patches(root):
+                run(saved(root / "configs" / name / f"{variant}.json", config))
+
+        return _Part(out, build, ("inputs",) if name == "train" else (f"train/{variant}",))
+
+    def vision_train() -> None:
         # It saves 2 checkpoints, where each language-model run saves 3: a vision key read from a language-model run
         # (or the other way round) then has another value.
-        vision_train = _vision_committed(VisionTrainConfig, "train", out_dir=vision["train"], steps=4, saves=2)
-        run_vision_train(save_vision("train", vision_train))
+        config = _vision_committed(VisionTrainConfig, "train", out_dir=vision["train"], steps=4, saves=2)
+        with _stage_patches(root):
+            run_vision_train(saved(root / "configs" / "vision" / "train" / "smoke_cpu.json", config))
+
+    def vision_compare() -> None:
+        # The same conditions as the language-model smoke compares (the committed configs say threads 2 and repeats 2
+        # in both); zstd level 19 on the 89 MB tar of a ResNet-18 checkpoint is left out, as in test_vision.
         fields = {"train_result": vision["train"] / "train.json", "out_dir": vision["compare"], "zstd": zstd_cli}
-        run_compare(save_vision("compare", _vision_committed(CompareConfig, "compare", **fields)))
-        raw = json.loads(_config("report", "smoke_cpu").read_text(encoding="utf-8"))
-        raw["runs"] = [{s: str(p) for s, p in dirs[v].items()} for v in VARIANTS]
+        config = _vision_committed(CompareConfig, "compare", **fields)
+        with _stage_patches(root) as m:
+            m.setattr(compare_stage, "ZSTD_LEVELS", (3,))
+            run_compare(saved(root / "configs" / "vision" / "compare" / "smoke_cpu.json", config))
+
+    def build_report() -> None:
+        raw = _json(_config("report", "smoke_cpu"))
+        raw["runs"] = [{s: str(p) for s, p in _smoke_dirs(root)[v].items()} for v in VARIANTS]
         raw["vision"] = {s: str(p) for s, p in vision.items()}
         raw["out_dir"] = str(root / "out")
-        report.run_report(ReportConfig.model_validate(raw))
-    (root / "report.json").write_text(json.dumps(raw), encoding="utf-8")
+        with _stage_patches(root):
+            report.run_report(ReportConfig.model_validate(raw))
+        (root / "report.json").write_text(json.dumps(raw), encoding="utf-8")
+
+    parts = {"inputs": _Part(inputs, copy_inputs), "vision/train": _Part(vision["train"], vision_train)}
+    for variant, (base, model, init) in runs.items():
+        random_init = {**_json(_config("train", base))["random_init"], **init}
+        fields = {**local, "model": str(inputs / model), "random_init": random_init}
+        parts[f"train/{variant}"] = stage("train", variant, TrainConfig, run_train, **fields)
+    for variant in runs:
+        parts[f"compare/{variant}"] = stage("compare", variant, CompareConfig, run_compare, zstd=zstd_cli)
+    parts["vision/compare"] = _Part(vision["compare"], vision_compare, ("vision/train",))
+    for variant in (*VARIANTS, *THIRD):
+        parts[f"resume/{variant}"] = stage("resume", variant, ResumeConfig, run_resume)
+        work_dir = root / "work" / variant
+        parts[f"overhead/{variant}"] = stage("overhead", variant, OverheadConfig, run_overhead, work_dir=work_dir)
+    # Last: `_test_configs` reads the configs of every run saved by then.
+    parts["report"] = _Part(root / "out", build_report, tuple(parts))
+    return parts
+
+
+@contextlib.contextmanager
+def _stage_patches(root: Path) -> Iterator[pytest.MonkeyPatch]:
+    """What every smoke stage runs under: a clean working tree, Jabara's own codecs, and the configs the runs were
+    saved with taken for committed ones."""
+    with pytest.MonkeyPatch.context() as m:
+        _clean_tree(m)
+        only_builtin_codecs(m)
+        _test_configs(m, root)
+        yield m
 
 
 # --- an independent recomputation from the raw JSON -------------------------------------------------------------
