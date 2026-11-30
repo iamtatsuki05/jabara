@@ -1,0 +1,50 @@
+def dtype_name(dtype: np.dtype[np.generic]) -> str | None:
+    """The Jabara dtype name of a little-endian (or single-byte) NumPy dtype, or None for any other dtype."""
+    if dtype.byteorder == ">" or dtype.hasobject or dtype.fields is not None or dtype.subdtype is not None:
+        return None
+    name = dtype.name
+    return name if name in DTYPE_ITEMSIZE and np.dtype(name).itemsize == dtype.itemsize else None
+
+
+def array_span(raw: mmap.mmap, start: int, end: int, name: str, bad: Callable[[str], ArchiveFormatError]) -> Span:
+    """The array of the `.npy` bytes `raw[start:end]`, named `name`: role `weight` for a float array, and `uint8`
+    with role `other` for a dtype Jabara does not carry (its bytes are kept as they are)."""
+    if raw[start : start + 6] != _MAGIC or end - start < 10:  # noqa: PLR2004 - the magic, version, and length
+        raise bad(f"{name} is not a .npy array")
+    size = 2 if raw[start + 6] == 1 else 4  # the header length is a uint16 in version 1, a uint32 later
+    begin = start + 8 + size + int.from_bytes(raw[start + 8 : start + 8 + size], "little")
+    try:
+        header = ast.literal_eval(raw[start + 8 + size : begin].decode("latin1"))
+        dtype, shape = np.dtype(header["descr"]), tuple(int(n) for n in header["shape"])
+    except (ValueError, TypeError, KeyError, SyntaxError, MemoryError, RecursionError) as e:
+        raise bad(f"{name} has a .npy header that does not parse ({type(e).__name__})") from e
+    known = dtype_name(dtype)
+    if known is None or int(np.prod(shape)) * dtype.itemsize != end - begin:
+        meta = TensorMeta(name=name, dtype="uint8", shape=(end - begin,), role="other")
+    else:
+        meta = TensorMeta(name=name, dtype=known, shape=shape, role="weight" if known in FLOAT_DTYPES else "other")
+    return Span(begin, end, meta)
+
+
+@register_format
+class Npy(CheckpointFormat):
+    """A NumPy `.npy` file: one array."""
+
+    kind = "npy"
+    names = ("*.npy",)
+    in_directory = ()
+    frameworks = (("NumPy", "*.npy"),)
+
+    def split(self, path: Path) -> Split:
+        raw = splice.open_map(path, "a .npy file")
+
+        def bad(msg: str) -> ArchiveFormatError:
+            return ArchiveFormatError(f"{path}: {msg}")
+
+        span = array_span(raw, 0, len(raw), "array", bad)
+        return Split(*splice.cut(path, raw, [span]))
+
+    def join(
+        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: Path, *, exact: bool
+    ) -> None:
+        splice.join(source, remainder, tensors, out, exact=exact)

@@ -1,6 +1,6 @@
 # Add a codec, an assigner, a state schema, or a file format
 
-You can add a codec, an assigner, a state schema, or a checkpoint file format without changing the rest of Jabara. Each is a subclass of an abstract base class. The five examples are complete scripts in `examples/extend/` in the clone. Each defines its class, writes an archive in a temporary directory, and checks what it reads back. The repository's tests run all five.
+You can add a codec, an assigner, a state schema, or a checkpoint file format without changing the rest of Jabara. Each is a subclass of an abstract base class. The four examples of a codec, an assigner, and a state schema are complete scripts in `examples/extend/` in the clone. Each defines its class, writes an archive in a temporary directory, and checks what it reads back. The repository's tests run all four. A file format is shown with a built-in one and its test.
 
 ## Add a codec
 
@@ -56,15 +56,21 @@ A schema sets the role of each tensor from its path in the nested state. Subclas
 
 ## Add a checkpoint file format
 
-A format takes a checkpoint file apart into tensors and puts it back together, so that `compress_file`, `decompress_file`, and `load_records` take the file. Subclass `CheckpointFormat`, set `kind`, `names`, `in_directory`, and `frameworks`, implement `split` and `join`, and register the class with `@register_format`. This format takes NumPy's `.npy` files, which hold a text header and then the bytes of one array. The class is 22 non-blank lines (`examples/extend/README.md` keeps the count, and a test checks it):
+A format takes a checkpoint file apart into tensors and puts it back together, so that `compress_file`, `decompress_file`, and `load_records` take the file. Subclass `CheckpointFormat`, set `kind`, `names`, `in_directory`, and `frameworks`, implement `split` and `join`, and register the class with `@register_format`. The built-in format for NumPy's `.npy` files is the whole of one entry. A `.npy` file holds a text header and then the bytes of one array. The `Npy` class is 17 non-blank lines, and the two functions it calls to read the header are 24 more (a test checks both counts):
 
-```{literalinclude} ../../examples/extend/custom_format.py
+```{literalinclude} ../_generated/format-entry.txt
+:language: python
+```
+
+Its test writes a file with `np.save`, compresses and restores it, and compares the bytes:
+
+```{literalinclude} ../_generated/format-entry-test.txt
 :language: python
 ```
 
 - `kind` is stored in the archive index, and `decompress_file` finds the format by it, so never change it. `register_format` raises `ValueError` for a kind or a name pattern that is already registered.
-- `names` are the `fnmatch` patterns of a file that is named on its own. `in_directory` are the patterns of the files that `compress_dir` and `jabara compress DIR` take from a checkpoint directory; leave out files that a checkpoint keeps beside its tensors, such as a scheduler state.
-- `split` returns a `Split`: the tensors, in the order `join` takes their bytes back, and `source`, the JSON that `join` needs besides them, which the archive index stores. A format whose file holds other bytes than the tensors can return them as `remainder`. Jabara then stores them as one more tensor, `(remainder)`, always losslessly, and hands them back to `join`. The built-in `torch-zip` format keeps the pickle and the zip headers of a `torch.save` file that way.
-- `split` must not run code that the file holds. This one reads the `.npy` header, a Python literal, with `ast.literal_eval`, which runs no code, and refuses an array of Python objects, whose bytes would be a pickle.
-- `join(split(f))` must rebuild `f` byte for byte when the tensors come back bit for bit. `exact` tells `join` whether they did: it is false when a lossy codec stored some tensor, and a format with a checksum of its own then writes the new one, as `torch-zip` does.
-- The `jabara` command knows only the built-in formats, which {doc}`../reference/formats` lists with the size of each module. A format that your module registers works in Python code that imports the module, with `compress_file`, `decompress_file`, `compress_dir`, and `load_records`.
+- `names` are the `fnmatch` patterns of a file that is named on its own. `in_directory` are the patterns of the files that `compress_dir` and `jabara compress DIR` take from a checkpoint directory; leave out files that a checkpoint keeps beside its tensors, such as a scheduler state. `Npy` takes none, because a directory may hold `.npy` files that are data, not a checkpoint.
+- `split` finds where each tensor sits in the file as a `Span` and hands the spans to `jabara.formats.splice.cut`, which returns the records, the `source` that the archive index stores, and every other byte of the file as the `remainder`. Jabara stores the remainder as one more tensor, `(remainder)`, always losslessly. `join` hands them to `splice.join`, which writes the file back. A format can also build a `Split` itself.
+- `split` must not run code that the file holds. `Npy` reads the header, a Python literal, with `ast.literal_eval`, which runs no code. An array of Python objects is a pickle; its bytes are kept as `uint8` and never read as objects.
+- `join(split(f))` must rebuild `f` byte for byte when the tensors come back bit for bit. `exact` tells `join` whether they did: it is false when a lossy codec stored some tensor. A file with checksums of its own, such as a zip, passes where it records them to `cut` (`Span.crc_at`, `Checksum`), and `splice.join` rewrites them after a lossy restore.
+- The `jabara` command knows only the built-in formats, which {doc}`../reference/formats` lists with the size of each entry. A format that your module registers works in Python code that imports the module, with `compress_file`, `decompress_file`, `compress_dir`, and `load_records`.

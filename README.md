@@ -33,7 +33,7 @@ The extras are `torch` (PyTorch state, and the tensor names and roles of `.pt` f
 
 ## Quickstart
 
-Compress a checkpoint directory, check it, and restore it. `compress` replaces each `*.safetensors` file and `optimizer.pt` with a verified `.jbr` archive and leaves the other files alone. It also takes the files that Accelerate, PyTorch Lightning, DeepSpeed, and Megatron-LM write with `torch.save`, without unpickling them (see [Checkpoint file formats](https://iamtatsuki05.github.io/jabara/docs/reference/formats.html)).
+Compress a checkpoint directory, check it, and restore it. `compress` replaces each `*.safetensors` file and `optimizer.pt` with a verified `.jbr` archive and leaves the other files alone. It also takes the files that Accelerate, PyTorch Lightning, DeepSpeed, and Megatron-LM write with `torch.save`, without unpickling them, and NumPy `.npy` and `.npz`, GGUF, and Keras `.keras` and HDF5 files. Each format is one class in a registry, and a lossless archive restores the file byte for byte (see [Checkpoint file formats](https://iamtatsuki05.github.io/jabara/docs/reference/formats.html)).
 
 ```console
 $ jabara compress checkpoint-1000

@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
 from jabara.formats.base import CheckpointFormat, Split
+from jabara.formats.gguf import Gguf
+from jabara.formats.hdf5 import Hdf5, Keras
+from jabara.formats.npy import Npy, Npz
 from jabara.formats.registry import (
     directory_patterns,
     format_in_directory,
@@ -14,11 +19,59 @@ from jabara.formats.registry import (
 from jabara.formats.safetensors import Safetensors
 from jabara.formats.torch_zip import TorchZip
 
+
+class Unsupported(NamedTuple):
+    """A checkpoint format Jabara does not take, and why."""
+
+    framework: str
+    files: str
+    reason: str
+
+
+#: The formats people ask about that no entry takes, for the reference page.
+UNSUPPORTED: tuple[Unsupported, ...] = (
+    Unsupported(
+        "TensorFlow (tf.train.Checkpoint)",
+        "*.index, *.data-*-of-*",
+        "the index is a table of protocol buffers that only TensorFlow's reader parses",
+    ),
+    Unsupported(
+        "JAX: Orbax, TensorStore",
+        "a directory of zarr or OCDBT files",
+        "each array is split into chunks, usually compressed, over many files",
+    ),
+    Unsupported("PaddlePaddle", "*.pdparams, *.pdopt", "a plain pickle, whose arrays are found only by running it"),
+    Unsupported("MindSpore", "*.ckpt", "protocol buffers of MindSpore's own schema"),
+    Unsupported("ONNX", "*.onnx", "a protocol buffer that holds the graph; its tensors need a protobuf parser"),
+    Unsupported("Core ML", "*.mlmodel, *.mlpackage", "a protocol buffer specification with its own weight file"),
+    Unsupported(
+        "TensorRT", "*.engine, *.plan", "an engine built for one GPU and TensorRT version, in a private layout"
+    ),
+    Unsupported(
+        "PyTorch Distributed Checkpoint",
+        "*.distcp, .metadata",
+        "one zip per tensor written back to back, and a .metadata file that only pickle.load reads",
+    ),
+    Unsupported(
+        "NumPy (np.savez_compressed)",
+        "*.npz with compressed members",
+        "deflating a member again gives the original bytes only with the same zlib build",
+    ),
+    Unsupported("PyTorch before 1.6", "*.pt, *.pth", "a plain pickle, which Jabara does not run"),
+)
+
 __all__ = [
+    "UNSUPPORTED",
     "CheckpointFormat",
+    "Gguf",
+    "Hdf5",
+    "Keras",
+    "Npy",
+    "Npz",
     "Safetensors",
     "Split",
     "TorchZip",
+    "Unsupported",
     "directory_patterns",
     "format_in_directory",
     "format_of_file",
