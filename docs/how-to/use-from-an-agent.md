@@ -4,9 +4,9 @@ A coding agent runs `jabara` the way a script does: without a terminal, reading 
 
 ## Install the skill
 
-The repository ships one agent skill in [skills/jabara/](https://github.com/iamtatsuki05/jabara/tree/main/skills/jabara): `SKILL.md` and the `reference.md` that it links. It tells the agent when to use Jabara and when not to, the safe order of commands, how to read the results, and the rules that keep a checkpoint from being lost. Both files are plain Markdown, and every agent below loads this one folder; nothing is copied into other places in the repository.
+The repository ships one agent skill in [skills/jabara/](https://github.com/iamtatsuki05/jabara/tree/main/skills/jabara): `SKILL.md` and the `reference.md` that it links. It tells the agent when to use Jabara and when not to, the safe order of commands, how to read the results, and the rules that keep a checkpoint from being lost. Both files are plain Markdown, and the agents below are pointed at this one folder; nothing is copied into other places in the repository.
 
-Two files make the repository installable as a plugin: `.claude-plugin/` for Claude Code, Codex, and GitHub Copilot, and `.cursor-plugin/` for Cursor. Both point at `skills/`. An agent without a plugin system reads the skill from a folder, and `.agents/skills/` is the folder that most of them share. To use it, copy `skills/jabara/` there, for every project in `~/.agents/skills/jabara/` or for one project in `.agents/skills/jabara/`.
+Two files make the repository installable as a plugin: `.claude-plugin/` for Claude Code, Codex, and GitHub Copilot, and `.cursor-plugin/` for Cursor. Copilot's own documentation names `.github/plugin/marketplace.json` for a marketplace; Copilot CLI 1.0.117 installed from the `.claude-plugin/` one in the check below. Both point at `skills/`. An agent without a plugin system reads the skill from a folder, and `.agents/skills/` is the folder that most of them share. To use it, copy `skills/jabara/` there, for every project in `~/.agents/skills/jabara/` or for one project in `.agents/skills/jabara/`.
 
 | Agent | How the skill gets there | Checked |
 | --- | --- | --- |
@@ -14,7 +14,7 @@ Two files make the repository installable as a plugin: `.claude-plugin/` for Cla
 | Codex | plugin marketplace, or `.agents/skills/` | codex-cli 0.172.0, 2026-12-01: `codex plugin marketplace add`, `codex plugin add`, `codex plugin list` on a local checkout, with a scratch `CODEX_HOME`; the skill landed in the plugin cache |
 | GitHub Copilot CLI | plugin marketplace, or `.agents/skills/` | Copilot CLI 1.0.117, 2026-12-01: `copilot plugin marketplace add`, `copilot plugin install`, "Installed 1 skill", with a scratch home |
 | Gemini CLI | `gemini skills install` | Gemini CLI 0.38.2, 2026-12-01: `gemini skills link` and `gemini skills list` listed the skill, with a scratch home; `install` itself, which clones from GitHub, was not run |
-| Cursor | plugin marketplace, or `.agents/skills/` | not run; the manifest follows the field list in the published plugin reference, read 2026-12-01 |
+| Cursor | plugin marketplace, or `.agents/skills/` | not run; the manifest follows the field list in the plugin reference, read 2026-12-01 at the address that cursor.com redirects to (docs.grok.com) |
 | opencode, Windsurf, Cline, Goose | `.agents/skills/` or the folder in the section below | not run; the folders come from each tool's published documentation, read 2026-12-01 |
 
 "Checked" says what was run, on which version, and when. Codex, Copilot CLI, and Gemini CLI answered for the skill in this repository. The agents marked "not run" were not started, so their rows rest on documentation. The VS Code and cloud-agent surfaces of GitHub Copilot were not tried either.
@@ -53,7 +53,7 @@ Copilot also reads skills from `.github/skills/`, `.claude/skills/`, and `.agent
 ### Gemini CLI
 
 ```text
-gemini skills install https://github.com/iamtatsuki05/jabara.git --path skills/jabara
+gemini skills install https://github.com/iamtatsuki05/jabara.git --path skills/jabara --consent
 gemini skills list
 ```
 
@@ -68,7 +68,7 @@ In Cursor, open Customize, choose the option to add a plugin from a GitHub repos
 These read a skill from a folder; none of them has a manifest that the repository needs to carry.
 
 - opencode: `.agents/skills/`, `.claude/skills/`, or `.opencode/skills/` in a project, and `~/.agents/skills/` or `~/.config/opencode/skills/` for every project.
-- Windsurf: `.agents/skills/` or `.windsurf/skills/` in a project, and `~/.agents/skills/` for every project.
+- Windsurf: `.agents/skills/` or `.devin/skills/` in a project, and `~/.agents/skills/` or `~/.config/devin/skills/` for every project. `.windsurf/skills/` is the older folder.
 - Cline: `.cline/skills/` or `.claude/skills/` in a project, and `~/.cline/skills/` for every project. Cline does not list `.agents/skills/`.
 - Goose: `.agents/skills/` in a project and `~/.agents/skills/` for every project.
 

@@ -1,13 +1,13 @@
-% translated-from: blob 2f300a9079fd
+% translated-from: blob d07ddc9e0721
 # AI エージェントから Jabara を使う
 
 コーディングエージェントは、`jabara` をスクリプトと同じように実行する。端末を使わず、出力と終了ステータスを読む。このページでは、Claude Code、Codex、GitHub Copilot、Gemini CLI、Cursor、そのほか Agent Skills の形式を読むエージェントに Jabara のスキルを渡す方法、コマンドを実行するプログラムに対してコマンドが保証すること、エージェントによる作業の例を示す。
 
 ## スキルをインストールする
 
-リポジトリには、エージェント用のスキルが一つ、[skills/jabara/](https://github.com/iamtatsuki05/jabara/tree/main/skills/jabara) に入っている。`SKILL.md` と、そこからリンクされた `reference.md` である。Jabara を使うべき場面と使うべきでない場面、安全なコマンドの順序、結果の読み方、チェックポイントを失わないための規則をエージェントに伝える。どちらも普通の Markdown で、以下のどのエージェントもこの一つのフォルダを読む。リポジトリ内のほかの場所にコピーは置かない。
+リポジトリには、エージェント用のスキルが一つ、[skills/jabara/](https://github.com/iamtatsuki05/jabara/tree/main/skills/jabara) に入っている。`SKILL.md` と、そこからリンクされた `reference.md` である。Jabara を使うべき場面と使うべきでない場面、安全なコマンドの順序、結果の読み方、チェックポイントを失わないための規則をエージェントに伝える。どちらも普通の Markdown で、以下のエージェントにはこの一つのフォルダを指す。リポジトリ内のほかの場所にコピーは置かない。
 
-リポジトリをプラグインとしてインストールできるように、二つのマニフェストがある。Claude Code、Codex、GitHub Copilot 用の `.claude-plugin/` と、Cursor 用の `.cursor-plugin/` で、どちらも `skills/` を指す。プラグインの仕組みがないエージェントは、フォルダからスキルを読む。多くのエージェントが共通に読むフォルダは `.agents/skills/` である。使うには、`skills/jabara/` をそこにコピーする。すべてのプロジェクトで使うなら `~/.agents/skills/jabara/` に、一つのプロジェクトで使うなら `.agents/skills/jabara/` にコピーする。
+リポジトリをプラグインとしてインストールできるように、二つのマニフェストがある。Claude Code、Codex、GitHub Copilot 用の `.claude-plugin/` と、Cursor 用の `.cursor-plugin/` である。Copilot 自身のドキュメントは、マーケットプレイスに `.github/plugin/marketplace.json` を挙げているが、Copilot CLI 1.0.117 は、下の確認で `.claude-plugin/` のものからインストールできた。どちらも `skills/` を指す。プラグインの仕組みがないエージェントは、フォルダからスキルを読む。多くのエージェントが共通に読むフォルダは `.agents/skills/` である。使うには、`skills/jabara/` をそこにコピーする。すべてのプロジェクトで使うなら `~/.agents/skills/jabara/` に、一つのプロジェクトで使うなら `.agents/skills/jabara/` にコピーする。
 
 | エージェント | スキルを渡す方法 | 確認したこと |
 | --- | --- | --- |
@@ -15,7 +15,7 @@
 | Codex | プラグインのマーケットプレイス、または `.agents/skills/` | codex-cli 0.172.0、2026-12-01。ローカルのチェックアウトに対して `codex plugin marketplace add`、`codex plugin add`、`codex plugin list` を、一時的な `CODEX_HOME` で実行した。スキルはプラグインのキャッシュに入った |
 | GitHub Copilot CLI | プラグインのマーケットプレイス、または `.agents/skills/` | Copilot CLI 1.0.117、2026-12-01。一時的なホームで `copilot plugin marketplace add` と `copilot plugin install` を実行し、「Installed 1 skill」と出た |
 | Gemini CLI | `gemini skills install` | Gemini CLI 0.38.2、2026-12-01。一時的なホームで `gemini skills link` と `gemini skills list` を実行し、スキルが一覧に出た。GitHub から clone する `install` 自体は実行していない |
-| Cursor | プラグインのマーケットプレイス、または `.agents/skills/` | 実行していない。マニフェストは、2026-12-01 に読んだ公開のプラグインリファレンスの項目一覧に従った |
+| Cursor | プラグインのマーケットプレイス、または `.agents/skills/` | 実行していない。マニフェストは、2026-12-01 に読んだプラグインリファレンス(cursor.com から docs.grok.com にリダイレクトされる)の項目一覧に従った |
 | opencode、Windsurf、Cline、Goose | `.agents/skills/`、または下の節のフォルダ | 実行していない。フォルダは、2026-12-01 に読んだ各ツールの公開ドキュメントによる |
 
 「確認したこと」には、何を、どのバージョンで、いつ実行したかを書いた。Codex、Copilot CLI、Gemini CLI は、このリポジトリのスキルで動作を確かめた。「実行していない」のエージェントは起動していないので、その行はドキュメントだけを根拠にしている。GitHub Copilot の VS Code とクラウドエージェントも試していない。
@@ -54,7 +54,7 @@ Copilot は、リポジトリの `.github/skills/`、`.claude/skills/`、`.agent
 ### Gemini CLI
 
 ```text
-gemini skills install https://github.com/iamtatsuki05/jabara.git --path skills/jabara
+gemini skills install https://github.com/iamtatsuki05/jabara.git --path skills/jabara --consent
 gemini skills list
 ```
 
@@ -69,7 +69,7 @@ Cursor で Customize を開き、GitHub のリポジトリからプラグイン�
 これらはフォルダからスキルを読む。リポジトリが用意すべきマニフェストはない。
 
 - opencode: プロジェクトの `.agents/skills/`、`.claude/skills/`、`.opencode/skills/`。すべてのプロジェクト向けには `~/.agents/skills/` か `~/.config/opencode/skills/`。
-- Windsurf: プロジェクトの `.agents/skills/` か `.windsurf/skills/`。すべてのプロジェクト向けには `~/.agents/skills/`。
+- Windsurf: プロジェクトの `.agents/skills/` か `.devin/skills/`。すべてのプロジェクト向けには `~/.agents/skills/` か `~/.config/devin/skills/`。`.windsurf/skills/` は古いフォルダである。
 - Cline: プロジェクトの `.cline/skills/` か `.claude/skills/`。すべてのプロジェクト向けには `~/.cline/skills/`。Cline のドキュメントに `.agents/skills/` は挙がっていない。
 - Goose: プロジェクトの `.agents/skills/`。すべてのプロジェクト向けには `~/.agents/skills/`。
 

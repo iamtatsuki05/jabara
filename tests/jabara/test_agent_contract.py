@@ -286,10 +286,11 @@ def skill_name() -> str:
 
 @pytest.mark.parametrize("manifest", MANIFESTS)
 def test_every_plugin_manifest_points_at_the_one_skill(manifest: str) -> None:
-    # Claude Code, Codex, and Copilot read .claude-plugin/; Cursor reads .cursor-plugin/. Both find skills/ by
-    # default, so a manifest that names another source or a skills path would load something else or nothing.
+    # .claude-plugin/ serves Claude Code, Codex, and Copilot CLI; .cursor-plugin/ serves Cursor. Both rely on the
+    # default skills/ discovery, so a manifest that names another source or a skills path would load something else.
     data = json.loads((ROOT / manifest).read_text(encoding="utf-8"))
     assert data["name"] == skill_name()
+    assert data["plugins"]
     for plugin in data["plugins"]:
         root = (ROOT / manifest).parent.parent / plugin["source"]
         assert root.resolve() == ROOT
