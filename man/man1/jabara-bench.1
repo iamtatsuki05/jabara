@@ -6,7 +6,7 @@ safetensors or torch file, or a directory.
 .SH SYNOPSIS
 .B jabara bench
 [\-h] [\-\-json] [\-\-base BASE] [\-\-repeats N] [\-\-threads N] [\-\-candidates a,b,c]
-PATH
+[\-\-config FILE] [\-\-show\-config] PATH
 .SH DESCRIPTION
 Default candidates are the lossless codecs that need no base; with \-\-base (a
 path of the same kinds) the delta codecs join them. \-\-candidates a,b,c names
@@ -46,6 +46,13 @@ worker threads (default: up to 8). Takes a positive integer.
 \fB\-\-candidates\fR \fIa,b,c\fR
 the codecs to compare instead of the default ones. Takes a codec ids,
 comma\-separated.
+.TP
+\fB\-\-config\fR \fIFILE\fR
+read options from a .json, .yaml, .yml, or .toml file. Takes a path.
+.TP
+\fB\-\-show\-config\fR
+print the settings that would be used, as JSON, and exit (also
+\-\-show\-config=true).
 .SH EXIT STATUS
 .TP
 .B 0

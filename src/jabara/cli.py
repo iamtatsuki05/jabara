@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import json
 import os
 import sys
 import warnings
@@ -15,7 +16,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, TypedDict
 from pydantic import BaseModel, TypeAdapter
 from tap import Positional, Tap
 
-from jabara import _help, _man
+from jabara import _config, _help, _man
 from jabara.assign import Assigner
 from jabara.bench import BenchReport, BenchRow, candidates_for, compare
 from jabara.codecs import codec_ids
@@ -196,7 +197,39 @@ class _Command(_Parser):
         raise NotImplementedError
 
 
-class Compress(_Command):
+#: The destinations of `_Configured` that are not keys of a configuration file.
+_NOT_KEYS = frozenset({"config", "show_config"})
+
+
+class _Configured(_Command):
+    """A command whose options can also come from a file (see `_config`)."""
+
+    # Declared for the type checker only. Tap orders the attributes of a class by reading its source, which a .pyc-only
+    # install lacks, and then lists those of a base class first; `configure` adds both after the others instead.
+    if TYPE_CHECKING:
+        config: PathArg | None
+        show_config: bool
+
+    def configure(self) -> None:
+        super().configure()
+        self.add_argument(
+            "--config",
+            type=PathArg,
+            metavar="FILE",
+            default=None,
+            help="read options from a .json, .yaml, .yml, or .toml file",
+        )
+        text = "print the settings that would be used, as JSON, and exit"
+        self.add_argument(
+            "--show-config", action="store_true", default=False, help=f"{text} (also --show-config=true)"
+        )
+        ArgumentParser.add_argument(self, "--show-config=true", dest="show_config", action="store_true", help=SUPPRESS)
+        ArgumentParser.add_argument(
+            self, "--show-config=false", dest="show_config", action="store_false", default=False, help=SUPPRESS
+        )
+
+
+class Compress(_Configured):
     """Compress a checkpoint file, or the files it recognises in a checkpoint directory.
 
     With --base BASE (an archive of an earlier checkpoint, or the directory of one), float tensors are stored as
@@ -249,7 +282,7 @@ class Decompress(Compress):
             print(out)
 
 
-class Ls(_Command):
+class Ls(_Configured):
     """List the tensors of an archive, or of every archive in a directory. A directory without one is an error."""
 
     path: Positional[PathArg]
@@ -279,7 +312,7 @@ class Ls(_Command):
                 )
 
 
-class Verify(_Command):
+class Verify(_Configured):
     """Decode every chunk of an archive, or of every archive in a directory, and check its checksum.
 
     A directory without an archive is an error. A delta archive needs --base BASE, as for decompress.
@@ -304,7 +337,7 @@ class Verify(_Command):
                 print(f"ok {p}")
 
 
-class ExportWeights(_Command):
+class ExportWeights(_Configured):
     """Write the weight tensors of ARCHIVE as a safetensors file."""
 
     archive: Positional[PathArg]
@@ -336,7 +369,7 @@ def _candidates(names: list[str] | None, *, with_base: bool) -> dict[str, Assign
     return found
 
 
-class Bench(_Command):
+class Bench(_Configured):
     """Compare codecs in memory on the tensors of PATH: an archive, a safetensors or torch file, or a directory.
 
     Default candidates are the lossless codecs that need no base; with --base (a path of the same kinds) the
@@ -509,4 +542,19 @@ def main(argv: list[str] | None = None) -> None:
     if not isinstance(parser, _Command):
         parser.parse_args(argv)  # exits with status 2: the first argument is no command
         raise SystemExit(2)
-    parser.parse_args(argv[1:]).run()
+    args = argv[1:]
+    if isinstance(parser, _Configured):
+        try:
+            args = _config.merge(parser, args, option="config", skip=_NOT_KEYS)
+        except _config.ConfigError as e:
+            print(f"jabara: {_one_line(e)}", file=sys.stderr)
+            raise SystemExit(2) from None
+        except (JabaraError, OSError) as e:
+            print(f"jabara: {_one_line(e)}", file=sys.stderr)
+            raise SystemExit(1) from None
+    parsed = parser.parse_args(args)
+    if isinstance(parsed, _Configured) and parsed.show_config:
+        settings = {d: getattr(parsed, d) for d in _config.keys(parsed, _NOT_KEYS)}
+        print(json.dumps({"command": argv[0], "config": parsed.config, "settings": settings}, indent=2))
+        return
+    parsed.run()

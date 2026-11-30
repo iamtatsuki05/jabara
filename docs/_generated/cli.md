@@ -3,7 +3,7 @@
 ### `jabara compress`
 
 ```text
-jabara compress [-h] [--keep] [--threads N] [--base BASE] PATH
+jabara compress [-h] [--keep] [--threads N] [--base BASE] [--config FILE] [--show-config] PATH
 ```
 
 Compress a checkpoint file, or the files it recognises in a checkpoint directory.
@@ -18,11 +18,13 @@ differences from the tensors of the same name in it.
 | `--keep` | keep the input files (also --keep=true or --keep=false) |
 | `--threads N` | worker threads (default: up to 8) [positive integer] |
 | `--base BASE` | an archive of an earlier checkpoint, or its directory [path] |
+| `--config FILE` | read options from a .json, .yaml, .yml, or .toml file [path] |
+| `--show-config` | print the settings that would be used, as JSON, and exit (also --show-config=true) |
 
 ### `jabara decompress`
 
 ```text
-jabara decompress [-h] [--keep] [--threads N] [--base BASE] PATH
+jabara decompress [-h] [--keep] [--threads N] [--base BASE] [--config FILE] [--show-config] PATH
 ```
 
 Restore the original file from an archive, or every archive in a directory.
@@ -36,11 +38,13 @@ An archive written with --base needs the same --base BASE here.
 | `--keep` | keep the input files (also --keep=true or --keep=false) |
 | `--threads N` | worker threads (default: up to 8) [positive integer] |
 | `--base BASE` | an archive of an earlier checkpoint, or its directory [path] |
+| `--config FILE` | read options from a .json, .yaml, .yml, or .toml file [path] |
+| `--show-config` | print the settings that would be used, as JSON, and exit (also --show-config=true) |
 
 ### `jabara ls`
 
 ```text
-jabara ls [-h] [--json] PATH
+jabara ls [-h] [--json] [--config FILE] [--show-config] PATH
 ```
 
 List the tensors of an archive, or of every archive in a directory. A directory without one is an error.
@@ -50,11 +54,13 @@ List the tensors of an archive, or of every archive in a directory. A directory 
 | `-h, -H, --help` | print the short (-h) or the full help and exit |
 | `PATH` | an archive or a directory [path] |
 | `--json` | print JSON (also --json=true or --json=false) |
+| `--config FILE` | read options from a .json, .yaml, .yml, or .toml file [path] |
+| `--show-config` | print the settings that would be used, as JSON, and exit (also --show-config=true) |
 
 ### `jabara verify`
 
 ```text
-jabara verify [-h] [--threads N] [--base BASE] PATH
+jabara verify [-h] [--threads N] [--base BASE] [--config FILE] [--show-config] PATH
 ```
 
 Decode every chunk of an archive, or of every archive in a directory, and check its checksum.
@@ -67,11 +73,13 @@ A directory without an archive is an error. A delta archive needs --base BASE, a
 | `PATH` | an archive or a directory [path] |
 | `--threads N` | worker threads (default: up to 8) [positive integer] |
 | `--base BASE` | the base archive of a delta archive, or its directory [path] |
+| `--config FILE` | read options from a .json, .yaml, .yml, or .toml file [path] |
+| `--show-config` | print the settings that would be used, as JSON, and exit (also --show-config=true) |
 
 ### `jabara export-weights`
 
 ```text
-jabara export-weights [-h] ARCHIVE OUT
+jabara export-weights [-h] [--config FILE] [--show-config] ARCHIVE OUT
 ```
 
 Write the weight tensors of ARCHIVE as a safetensors file.
@@ -81,11 +89,13 @@ Write the weight tensors of ARCHIVE as a safetensors file.
 | `-h, -H, --help` | print the short (-h) or the full help and exit |
 | `ARCHIVE` |  [path] |
 | `OUT` | the safetensors file to write; must not exist [path] |
+| `--config FILE` | read options from a .json, .yaml, .yml, or .toml file [path] |
+| `--show-config` | print the settings that would be used, as JSON, and exit (also --show-config=true) |
 
 ### `jabara bench`
 
 ```text
-jabara bench [-h] [--json] [--base BASE] [--repeats N] [--threads N] [--candidates a,b,c] PATH
+jabara bench [-h] [--json] [--base BASE] [--repeats N] [--threads N] [--candidates a,b,c] [--config FILE] [--show-config] PATH
 ```
 
 Compare codecs in memory on the tensors of PATH: an archive, a safetensors or torch file, or a directory.
@@ -102,6 +112,8 @@ delta codecs join them. --candidates a,b,c names codecs instead, lossy ones incl
 | `--repeats N` | timed runs per codec [positive integer, default 3] |
 | `--threads N` | worker threads (default: up to 8) [positive integer] |
 | `--candidates a,b,c` | the codecs to compare instead of the default ones [codec ids, comma-separated] |
+| `--config FILE` | read options from a .json, .yaml, .yml, or .toml file [path] |
+| `--show-config` | print the settings that would be used, as JSON, and exit (also --show-config=true) |
 
 ### `jabara codecs`
 

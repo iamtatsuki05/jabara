@@ -35,6 +35,7 @@ Each optional feature needs its extra. Name it after `--extra` for uv, or in bra
 | `hf` | `torch`, `transformers`, `accelerate` | `jabara.hf`, the Hugging Face `Trainer` adapter |
 | `lightning` | `torch`, `lightning` | `jabara.lightning`, the PyTorch Lightning plugin |
 | `zipnn` | `zipnn` | the `zipnn/1` codec, which raises `MissingDependencyError` without it (`jabara bench` skips it with a notice on stderr) |
+| `yaml` | `pyyaml` | `--config` with a `.yaml` or `.yml` file; without it the command prints how to install it and exits with status 1 (see {doc}`../how-to/run-from-a-config-file`) |
 
 ## Check the installation
 

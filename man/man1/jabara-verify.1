@@ -5,7 +5,7 @@ jabara\-verify \- Decode every chunk of an archive, or of every archive in a
 directory, and check its checksum.
 .SH SYNOPSIS
 .B jabara verify
-[\-h] [\-\-threads N] [\-\-base BASE] PATH
+[\-h] [\-\-threads N] [\-\-base BASE] [\-\-config FILE] [\-\-show\-config] PATH
 .SH DESCRIPTION
 A directory without an archive is an error. A delta archive needs \-\-base BASE,
 as for decompress.
@@ -29,6 +29,13 @@ worker threads (default: up to 8). Takes a positive integer.
 .TP
 \fB\-\-base\fR \fIBASE\fR
 the base archive of a delta archive, or its directory. Takes a path.
+.TP
+\fB\-\-config\fR \fIFILE\fR
+read options from a .json, .yaml, .yml, or .toml file. Takes a path.
+.TP
+\fB\-\-show\-config\fR
+print the settings that would be used, as JSON, and exit (also
+\-\-show\-config=true).
 .SH EXIT STATUS
 .TP
 .B 0

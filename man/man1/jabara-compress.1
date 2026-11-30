@@ -5,7 +5,7 @@ jabara\-compress \- Compress a checkpoint file, or the files it recognises in a
 checkpoint directory.
 .SH SYNOPSIS
 .B jabara compress
-[\-h] [\-\-keep] [\-\-threads N] [\-\-base BASE] PATH
+[\-h] [\-\-keep] [\-\-threads N] [\-\-base BASE] [\-\-config FILE] [\-\-show\-config] PATH
 .SH DESCRIPTION
 With \-\-base BASE (an archive of an earlier checkpoint, or the directory of
 one), float tensors are stored as differences from the tensors of the same
@@ -40,6 +40,13 @@ worker threads (default: up to 8). Takes a positive integer.
 .TP
 \fB\-\-base\fR \fIBASE\fR
 an archive of an earlier checkpoint, or its directory. Takes a path.
+.TP
+\fB\-\-config\fR \fIFILE\fR
+read options from a .json, .yaml, .yml, or .toml file. Takes a path.
+.TP
+\fB\-\-show\-config\fR
+print the settings that would be used, as JSON, and exit (also
+\-\-show\-config=true).
 .SH EXIT STATUS
 .TP
 .B 0

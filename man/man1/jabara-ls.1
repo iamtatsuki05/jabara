@@ -5,7 +5,7 @@ jabara\-ls \- List the tensors of an archive, or of every archive in a
 directory. A directory without one is an error.
 .SH SYNOPSIS
 .B jabara ls
-[\-h] [\-\-json] PATH
+[\-h] [\-\-json] [\-\-config FILE] [\-\-show\-config] PATH
 .SH DESCRIPTION
 It reads the archive, or the *.jbr files of the directory, and changes no
 file.
@@ -27,6 +27,13 @@ print the short (\-h) or the full help and exit.
 .TP
 \fB\-\-json\fR
 print JSON (also \-\-json=true or \-\-json=false).
+.TP
+\fB\-\-config\fR \fIFILE\fR
+read options from a .json, .yaml, .yml, or .toml file. Takes a path.
+.TP
+\fB\-\-show\-config\fR
+print the settings that would be used, as JSON, and exit (also
+\-\-show\-config=true).
 .SH EXIT STATUS
 .TP
 .B 0

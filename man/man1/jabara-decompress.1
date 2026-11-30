@@ -5,7 +5,7 @@ jabara\-decompress \- Restore the original file from an archive, or every
 archive in a directory.
 .SH SYNOPSIS
 .B jabara decompress
-[\-h] [\-\-keep] [\-\-threads N] [\-\-base BASE] PATH
+[\-h] [\-\-keep] [\-\-threads N] [\-\-base BASE] [\-\-config FILE] [\-\-show\-config] PATH
 .SH DESCRIPTION
 An archive written with \-\-base needs the same \-\-base BASE here.
 .PP
@@ -32,6 +32,13 @@ worker threads (default: up to 8). Takes a positive integer.
 .TP
 \fB\-\-base\fR \fIBASE\fR
 an archive of an earlier checkpoint, or its directory. Takes a path.
+.TP
+\fB\-\-config\fR \fIFILE\fR
+read options from a .json, .yaml, .yml, or .toml file. Takes a path.
+.TP
+\fB\-\-show\-config\fR
+print the settings that would be used, as JSON, and exit (also
+\-\-show\-config=true).
 .SH EXIT STATUS
 .TP
 .B 0

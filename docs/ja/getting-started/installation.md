@@ -1,4 +1,4 @@
-% translated-from: blob b7816ed6297d
+% translated-from: blob f850254fd178
 # インストール
 
 Jabara には Python 3.10 以降が必要である。PyPI にはまだ公開していないので、クローンから仮想環境にインストールする。オペレーティングシステムや Homebrew が管理する Python では、仮想環境の外で `pip install .` を実行すると `externally-managed-environment` で止まる。
@@ -36,6 +36,7 @@ Windows では、`source` の行の代わりに `.venv\Scripts\activate` を実�
 | `hf` | `torch`、`transformers`、`accelerate` | Hugging Face の `Trainer` のアダプタである `jabara.hf` |
 | `lightning` | `torch`、`lightning` | PyTorch Lightning のプラグインである `jabara.lightning` |
 | `zipnn` | `zipnn` | `zipnn/1` コーデック。この extra がないと `MissingDependencyError` が発生する（`jabara bench` はこのコーデックを省き、そのことを標準エラー出力で知らせる） |
+| `yaml` | `pyyaml` | `.yaml` または `.yml` のファイルを指定する `--config`。この extra がないと、コマンドはインストールの方法を出力して終了ステータス 1 で終了する（{doc}`../how-to/run-from-a-config-file` を参照） |
 
 ## インストールの確認
 
