@@ -1,4 +1,4 @@
-% translated-from: blob 947546e9cb0b
+% translated-from: blob cd2e331d99cc
 # コマンドライン
 
 `jabara` コマンドは、チェックポイントの圧縮、復元、一覧表示、検証、比較を行う。`PATH` は、チェックポイントのファイルまたはディレクトリである。下のコマンドごとの節は、引数パーサから生成している。
@@ -47,9 +47,11 @@
 5. `--keep` と `--json` はスイッチである。`--keep`、`--keep=true`、`--keep=false` は受け付け、`--keep=0` のようなほかの値は使い方のエラーである。スイッチは別の値を取らないので、`--keep false` の `false` は、過剰な引数である。
 6. `--threads` と `--repeats` は、ASCII の数字による正の整数を、`--threads 2` や `--threads=2` の形で取る。`--candidates` は、コーデックの ID を一つ、または複数をコンマで区切って取る。同じフラグを二回指定すると、最後の値が使われる。
 
-## ヘルプ
+## ヘルプとマニュアルページ
 
 `jabara help COMMAND` は、`jabara COMMAND --help` と同じ内容を出力する。引数なしの `jabara` は、短い概要を標準エラー出力に出力し、使い方のエラーとして終了ステータス 2 で終了する。
+
+パッケージは、`jabara` と各コマンドのマニュアルページ（`jabara-compress(1)` など）を、環境の `share/man/man1` にインストールする。環境の `bin` ディレクトリが `PATH` にあれば、`man jabara` で表示できる。有効にした仮想環境や、`pipx install` でインストールした場合がこれにあたる。`uv tool install` は、マニュアルページをリンクしない。`jabara man COMMAND` は、どの環境でも同じページを表示する。標準出力が端末でなければ、ページの roff ソースを出力する。
 
 ## 終了ステータス
 

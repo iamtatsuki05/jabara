@@ -46,9 +46,11 @@ Sizes are tensor bytes, not file sizes: `<raw>` counts the bytes of the tensors,
 5. `--keep` and `--json` are switches. `--keep`, `--keep=true`, and `--keep=false` are accepted, and any other value, such as `--keep=0`, is a usage error. A switch takes no separate value, so in `--keep false` the word `false` is a surplus argument.
 6. `--threads` and `--repeats` take a positive integer in ASCII digits, as `--threads 2` or `--threads=2`. `--candidates` takes one codec id, or several separated by commas. A flag given twice takes the last value.
 
-## Help
+## Help and manual pages
 
 `jabara help COMMAND` prints the same text as `jabara COMMAND --help`. `jabara` with no argument prints the short overview on standard error and exits 2, as a usage error.
+
+The package installs a manual page for `jabara` and for each command, such as `jabara-compress(1)`, under `share/man/man1` of its environment. `man jabara` finds them when the environment's `bin` directory is on `PATH`, as in an activated virtual environment or after `pipx install`. `uv tool install` does not link them. `jabara man COMMAND` shows the same page anywhere. When standard output is not a terminal, it prints the page's roff source.
 
 ## Exit status
 

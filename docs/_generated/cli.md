@@ -127,3 +127,16 @@ Print the full help of jabara or of a command.
 | --- | --- |
 | `-h, -H, --help` | print the short (-h) or the full help and exit |
 | `COMMAND` | a command; jabara itself without it [command name] |
+
+### `jabara man`
+
+```text
+jabara man [-h] [COMMAND]
+```
+
+Show the manual page of jabara or of a command.
+
+| Argument | Description |
+| --- | --- |
+| `-h, -H, --help` | print the short (-h) or the full help and exit |
+| `COMMAND` | a command; jabara itself without it [command name] |
