@@ -1,4 +1,4 @@
-% translated-from: blob 28c8d8979c8b
+% translated-from: blob 34cfa3fa8b22
 # Python API
 
 このページは、`src/jabara` の docstring とシグネチャから生成している。モジュールは、コアの型からアダプタの順に並ぶ。

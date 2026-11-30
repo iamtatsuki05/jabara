@@ -1,4 +1,4 @@
-% translated-from: blob b7816ed6297d
+% translated-from: blob 1ccc6e8de71b
 # インストール
 
 Jabara には Python 3.10 以降が必要である。PyPI にはまだ公開していないので、クローンから仮想環境にインストールする。オペレーティングシステムや Homebrew が管理する Python では、仮想環境の外で `pip install .` を実行すると `externally-managed-environment` で止まる。
@@ -32,7 +32,7 @@ Windows では、`source` の行の代わりに `.venv\Scripts\activate` を実�
 
 | extra | インストールされるもの | 必要になる場面 |
 | --- | --- | --- |
-| `torch` | `torch` | `jabara.torch`（`save_state`、`load_state`）、`.pt` ファイルと `.pth` ファイルに対する `jabara compress` と `jabara bench`、およびそのアーカイブに対する `jabara decompress` |
+| `torch` | `torch` | `jabara.torch`（`save_state`、`load_state`）、`jabara compress` や `jabara bench` が `torch.save` のファイルを読むときのテンソルの名前と役割（ないときは `storage/<key>` という名前で、役割は `other` になる）、および Jabara 0.1.0 が torch のファイルから書いたアーカイブに対する `jabara decompress` |
 | `hf` | `torch`、`transformers`、`accelerate` | Hugging Face の `Trainer` のアダプタである `jabara.hf` |
 | `lightning` | `torch`、`lightning` | PyTorch Lightning のプラグインである `jabara.lightning` |
 | `zipnn` | `zipnn` | `zipnn/1` コーデック。この extra がないと `MissingDependencyError` が発生する（`jabara bench` はこのコーデックを省き、そのことを標準エラー出力で知らせる） |
