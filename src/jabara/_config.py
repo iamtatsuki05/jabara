@@ -160,7 +160,9 @@ def merge(parser: ArgumentParser, args: list[str], *, option: str, skip: frozens
         if not action.option_strings:
             action.nargs, action.required = "?", False
             given_positionals.append(action.dest)
-    seen = vars(ArgumentParser.parse_args(probe, args))
+    # Before Python 3.12, argparse converts the default of an omitted optional positional with the argument's type, so
+    # SUPPRESS comes back as a value; it still means "not given".
+    seen = {k: v for k, v in vars(ArgumentParser.parse_args(probe, args)).items() if v != SUPPRESS}
     if option not in seen:
         return args
     path = Path(seen[option])

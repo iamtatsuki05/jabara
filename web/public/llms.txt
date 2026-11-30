@@ -26,6 +26,7 @@ Jabara needs Python 3.10 or newer. It is not on PyPI yet, so install it from a c
 - [Delta checkpoints](https://iamtatsuki05.github.io/jabara/docs/how-to/delta-checkpoints.html): store a checkpoint as the difference against an earlier one
 - [Lossy codecs](https://iamtatsuki05.github.io/jabara/docs/how-to/lossy.html): opt in to a lossy codec and read the recorded error
 - [Export weights](https://iamtatsuki05.github.io/jabara/docs/how-to/export-weights.html): write the weights of an archive as a safetensors file
+- [Run from a config file](https://iamtatsuki05.github.io/jabara/docs/how-to/run-from-a-config-file.html): read the options of a command from a JSON, YAML, or TOML file
 - [Compare codecs](https://iamtatsuki05.github.io/jabara/docs/how-to/compare-codecs.html): run codecs on your own checkpoint with `jabara bench` and read the report
 - [Extend Jabara](https://iamtatsuki05.github.io/jabara/docs/how-to/extend.html): add a codec, an assigner, or a state schema
 - [Who Jabara is for](https://iamtatsuki05.github.io/jabara/docs/explanation/use-cases.html): the use cases, the measured sizes and costs, and what Jabara is not for
