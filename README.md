@@ -11,6 +11,10 @@ Jabara compresses training checkpoints: model weights and optimizer state. Lossl
 - **Results viewer:** https://iamtatsuki05.github.io/jabara/results/
 - **Documentation:** [English](https://iamtatsuki05.github.io/jabara/docs/) / [日本語](https://iamtatsuki05.github.io/jabara/docs/ja/)
 
+## Who it is for
+
+Jabara is for checkpoints that you keep and read back later: the checkpoints of seed and hyperparameter sweeps, intermediate checkpoints kept for analysis, and runs that resume after an interruption or that someone else resumes. Saves and loads take longer than without Jabara, and a framework cannot memory-map an archive, so it is not a format to serve a model from. [Who Jabara is for](https://iamtatsuki05.github.io/jabara/docs/explanation/use-cases.html) gives the measured sizes and costs, and [Compress the checkpoints of many runs](https://iamtatsuki05.github.io/jabara/docs/how-to/compress-many-runs.html) shows the commands for a finished sweep. [Jabara and general-purpose archivers](https://iamtatsuki05.github.io/jabara/docs/explanation/archivers.html) compares it with `tar`, `zip`, `gzip`, and `zstd`.
+
 ## Install
 
 Jabara needs Python 3.10 or newer and is not on PyPI yet. Install it from a clone into a virtual environment:
