@@ -43,9 +43,30 @@ Files for crawlers and agents:
 npm ci
 npm run dev          # development server at /
 npm test             # unit tests
-npm run e2e          # builds, then runs the demo test at / and again under /jabara/
+npm run e2e          # builds, then runs the browser tests in Chromium at / and again under /jabara/
+npm run e2e:all      # the same, then under /jabara/ in Firefox and WebKit too, as CI does
 npm run icons        # renders the PNG icons and og.png from public/favicon.svg and the fonts (outputs are committed)
 ```
+
+The browser tests in `e2e/` run in Chromium, Firefox, and WebKit, one Playwright project each. `npx playwright install
+chromium firefox webkit` installs them. `npm run e2e` runs Chromium alone, because the tests run one at a time and three
+browsers take three times as long; `npm run e2e:all` runs the set CI runs. To run one browser, pass its project, for
+example `npm run build:base && E2E_BASE=/jabara/ npx playwright test --project=webkit`. CI runs each browser in a job of
+its own: every browser against the build under `/jabara/`, the one Pages deploys, and Chromium also at `/`. The base
+path decides which URLs resolve, and that does not depend on the browser.
+
+A few tests do not run the same way in every browser:
+
+- The layout tests read the browser's own layout-shift scores only in Chromium, the one browser that reports them.
+  In every browser the page also scores each frame itself with the formula of the Layout Instability spec
+  (`e2e/shifts.ts`), against the same budget.
+- The copy test grants the clipboard permissions each browser knows: both in Chromium, `clipboard-read` in WebKit, none
+  in Firefox, which lets a page read what its own origin wrote.
+- WebKit on macOS moves Tab only between text fields and elements with a tabindex unless Option is held, as Safari does,
+  so there the keyboard tests press Option+Tab (`e2e/keyboard.ts`).
+- The dropped-folder test runs only in Chromium. Playwright can drop a folder only through Chromium's DevTools protocol.
+- The unreadable-file test changes the picked file on disk in Chromium, which then refuses to read it. Firefox and
+  WebKit read the changed bytes, so there the test deletes the file instead.
 
 ## Deployment
 
@@ -99,7 +120,7 @@ The site is public even when the repository is private, and Pages for a private 
 npm run build:base   # builds dist-base with base /jabara/
 npm run check:links  # fails on a link that leaves /jabara/ or has no file, and on a head tag or icon that is missing
 node scripts/serve-subpath.mjs dist-base /jabara/ 4173   # open http://127.0.0.1:4173/jabara/
-npm run e2e:base     # builds, checks links, and runs the demo test against that server
+npm run e2e:base     # builds, checks links, and runs the browser tests in Chromium against that server
 
 # With the documentation built (uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html):
 # (and, for the Japanese site: uv run --group docs sphinx-build -W --keep-going -b html docs/ja docs/_build/html/ja)

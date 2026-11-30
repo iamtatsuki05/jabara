@@ -1,4 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
+import { tabKey } from './keyboard'
+import { expectStill, watchShifts } from './shifts'
 
 /** The mean of the red, green and blue of the page's background, 0 to 255, however the browser writes the colour. */
 const background = (page: Page) =>
@@ -44,30 +46,27 @@ test('a choice is applied at once, kept across pages and reloads, and undone by 
 
 test('a remembered theme needs no bundle to apply, so it is in place before the first paint and moves nothing', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' })
-  await page.addInitScript(() => {
-    localStorage.setItem('jabara-theme', 'dark')
-    ;(window as unknown as { shifts: number[] }).shifts = []
-    new PerformanceObserver((list) => {
-      for (const e of list.getEntries() as (PerformanceEntry & { value: number })[]) (window as unknown as { shifts: number[] }).shifts.push(e.value)
-    }).observe({ type: 'layout-shift', buffered: true })
-  })
+  await page.addInitScript(() => localStorage.setItem('jabara-theme', 'dark'))
+  await watchShifts(page)
   // Only the inline head script runs: every module the page loads is refused.
   await page.route(/\/assets\/.*\.js$/, (route) => route.abort())
   await page.goto('./')
   expect(await isDark(page)).toBe(true)
   await page.unroute(/\/assets\/.*\.js$/)
   await page.reload({ waitUntil: 'networkidle' })
-  const shifts = await page.evaluate(() => (window as unknown as { shifts: number[] }).shifts)
-  expect(shifts.reduce((a, b) => a + b, 0), `layout shifts ${JSON.stringify(shifts)}`).toBeLessThan(0.02)
+  await expectStill(page)
 })
 
-test('the copy button copies its block from the keyboard, and says so', async ({ page, context, baseURL }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(baseURL!).origin })
+test('the copy button copies its block from the keyboard, and says so', async ({ page, context, baseURL, browserName }) => {
+  // The permissions that let the test read the clipboard back: WebKit knows only clipboard-read, and Firefox neither,
+  // because it lets a page read what a page of the same origin wrote.
+  const permissions = { chromium: ['clipboard-read', 'clipboard-write'], webkit: ['clipboard-read'], firefox: [] }[browserName]
+  await context.grantPermissions(permissions, { origin: new URL(baseURL!).origin })
   await page.goto('./')
   const box = page.locator('.install .code-box')
   const button = box.getByRole('button', { name: 'Copy the install commands' })
   await box.locator('pre').focus()
-  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press(`Shift+${tabKey(browserName)}`)
   await expect(button).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(box.getByRole('status')).toHaveText('Copied')

@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, mkdtempSync, readFileSync, truncateSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, test, type Page } from '@playwright/test'
+import { tabKey } from './keyboard'
+import { expectStill, watchShifts } from './shifts'
 
 interface Row {
   candidate: string
@@ -99,20 +101,12 @@ test('one press runs the bundled checkpoint, and the browser matches the host li
 })
 
 test('the result moves nothing on the page when it arrives', async ({ page }) => {
-  await page.addInitScript(() => {
-    ;(window as unknown as { shifts: number[] }).shifts = []
-    new PerformanceObserver((list) => {
-      for (const e of list.getEntries() as (PerformanceEntry & { value: number; hadRecentInput: boolean })[]) {
-        if (!e.hadRecentInput) (window as unknown as { shifts: number[] }).shifts.push(e.value)
-      }
-    }).observe({ type: 'layout-shift', buffered: true })
-  })
+  await watchShifts(page)
   await page.goto('demo/')
   await expect(page.getByRole('button', { name: 'Run the demo' })).toBeEnabled()
   await runDemo(page)
   await page.waitForTimeout(2000) // the bars grow and the badges appear
-  const shifts = await page.evaluate(() => (window as unknown as { shifts: number[] }).shifts)
-  expect(shifts.reduce((a, b) => a + b, 0), `layout shifts ${JSON.stringify(shifts)}`).toBeLessThan(0.02)
+  await expectStill(page)
 })
 
 test('a file over the limit is refused before it is read', async ({ page }) => {
@@ -139,7 +133,8 @@ test('a file that is not safetensors is named as such', async ({ page }) => {
   await expect(page.locator('#file-error')).toContainText('not a safetensors file')
 })
 
-test('a dropped folder is named as unreadable', async ({ page }) => {
+test('a dropped folder is named as unreadable', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'only the DevTools protocol of Chromium can drop a folder; Firefox and WebKit have none')
   await chooseOwnFile(page)
   // Playwright cannot drop a folder; Chromium's DevTools protocol drops one as the operating system would.
   const folder = mkdtempSync(join(tmpdir(), 'jabara-e2e-folder-'))
@@ -285,14 +280,16 @@ function safetensors(names: string[]): Buffer {
   return Buffer.concat([length, header, data])
 }
 
-test('a preset runs right after a file that could not be read', async ({ page }) => {
+test('a preset runs right after a file that could not be read', async ({ page, browserName }) => {
+  // Chromium refuses to read a file that changed on disk after it was picked; Firefox and WebKit read the new bytes,
+  // but no browser can read a picked file that is gone.
+  const spoil = (path: string) => (browserName === 'chromium' ? appendFileSync(path, Buffer.alloc(16)) : rmSync(path))
   await chooseOwnFile(page)
   const path = join(mkdtempSync(join(tmpdir(), 'jabara-e2e-')), 'changed.safetensors')
   writeFileSync(path, safetensors(['w']))
   await page.locator('#file').setInputFiles(path)
   await expect(page.locator('#file-hint')).toContainText('1 tensors')
-  // Chromium refuses to read a file that changed on disk after it was picked.
-  appendFileSync(path, Buffer.alloc(16))
+  spoil(path)
   await page.getByRole('button', { name: 'Run the demo' }).click()
   await expect(page.locator('#problem-title')).toContainText('could not read this file', { timeout: 150_000 })
   await page.getByRole('radio', { name: /Tiny GPT, step 100/ }).check()
@@ -305,7 +302,7 @@ test('a preset runs right after a file that could not be read', async ({ page })
   await page.locator('#file').setInputFiles(again)
   // By name: the first file stays chosen, and its hint also says 1 tensors.
   await expect(page.locator('#file-hint')).toContainText('again.safetensors, ')
-  appendFileSync(again, Buffer.alloc(16))
+  spoil(again)
   await page.getByRole('button', { name: 'Run again' }).click()
   await expect(page.locator('#problem-title')).toContainText('could not read this file')
   await expect(page.locator('#result-line')).toBeEmpty()
@@ -378,7 +375,7 @@ test('a long file name does not widen the page', async ({ page }) => {
   expect(await wide()).toBe(0)
 })
 
-test('keyboard focus stays on the button and the end of a run is announced', async ({ page }) => {
+test('keyboard focus stays on the button and the end of a run is announced', async ({ page, browserName }) => {
   const focused = () => page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName)
   await page.goto('demo/')
   await page.getByRole('button', { name: 'Run the demo' }).focus()
@@ -388,8 +385,8 @@ test('keyboard focus stays on the button and the end of a run is announced', asy
   await expect(page.getByRole('heading', { name: 'Result' })).toBeFocused()
   await expect(page.getByRole('status').filter({ hasText: 'Done.' })).toHaveText(DONE)
   // Every bar's track is reachable by keyboard and names its parts.
-  await page.keyboard.press('Tab')
-  await page.keyboard.press('Tab')
+  await page.keyboard.press(tabKey(browserName))
+  await page.keyboard.press(tabKey(browserName))
   await expect(page.locator('#chart .bar-track').first()).toBeFocused()
   await expect(page.locator('#chart .bar-track').first()).toHaveAttribute('aria-label', /Weights .* of .*KiB|MiB/)
   await expect(page.locator('#tooltip')).toBeVisible()
