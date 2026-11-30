@@ -49,7 +49,7 @@ $ jabara verify DIR                # one "ok <path>" line per archive, exit 0
 - Without restoring by hand: a Hugging Face `Trainer` with `jabara.hf.attach(trainer)` before `trainer.train(...)`;
   PyTorch Lightning with `plugins=[jabara.lightning.JabaraCheckpointIO()]`; a plain loop with
   `jabara.torch.load_state(path)`, which reads the archive of a `.pt` file (such as `optimizer.pt.jbr`) or one that
-  `save_state` wrote. `attach` cannot restore a delta archive: decompress that checkpoint with its `--base` first.
+  `save_state` wrote. `attach` restores a delta archive when its base checkpoint is a sibling directory; `attach(trainer, delta="first")` writes deltas and keeps the first checkpoint through `save_total_limit`.
 
 ## Reading the result
 

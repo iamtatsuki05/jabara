@@ -43,7 +43,16 @@ class JabaraCheckpointIO(CheckpointIO):
     must be tensors, plain JSON values, or dicts, lists, and tuples of them, or saving raises `UnsupportedStateError`.
     """
 
-    def __init__(self, *, threads: int | None = None, assign: Assigner | None = None) -> None:
+    def __init__(
+        self, *, threads: int | None = None, assign: Assigner | None = None, delta: str | None = None
+    ) -> None:
+        if delta is not None:
+            raise ValueError(
+                "JabaraCheckpointIO writes full archives only: Lightning's ModelCheckpoint rewrites last.ckpt in place "
+                "and removes the checkpoints it ranks worst, in any order, through remove_checkpoint, so a base "
+                "could not be kept safely. Use jabara.hf.attach(trainer, delta='first') or `jabara compress "
+                "--recursive --delta first` on a directory of checkpoints"
+            )
         _check_threads(threads)
         self.threads = threads
         self.assign = assign
