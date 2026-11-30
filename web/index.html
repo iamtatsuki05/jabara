@@ -126,12 +126,12 @@ assert roles == {
 <p class="source">A state schema: set the roles of an Adafactor state, whose keys differ from Adam's, and keep them in the archive. From <code>examples/extend/custom_schema.py</code>.</p>
 <!-- /generated:custom_schema -->
 <!-- generated:codecs -->
-<tr><th scope="row"><code>bytegroup-zstd/1</code></th><td>lossless</td><td>no</td></tr>
-<tr><th scope="row"><code>quant8-linear/1</code></th><td>lossy</td><td>no</td></tr>
-<tr><th scope="row"><code>quant8-log/1</code></th><td>lossy</td><td>no</td></tr>
-<tr><th scope="row"><code>raw/1</code></th><td>lossless</td><td>no</td></tr>
-<tr><th scope="row"><code>sub-delta/1</code></th><td>lossless</td><td>yes</td></tr>
-<tr><th scope="row"><code>xor-delta/1</code></th><td>lossless</td><td>yes</td></tr>
-<tr><th scope="row"><code>zipnn/1</code></th><td>lossless</td><td>no</td></tr>
-<tr><th scope="row"><code>zstd/1</code></th><td>lossless</td><td>no</td></tr>
+<tr><th scope="row"><code>bytegroup-zstd/1</code></th><td>lossless</td><td>no</td><td>related <a href="https://doi.org/10.1109/CLOUD67622.2025.00028">Hershcovitch et al. 2025</a><br>related <a href="https://arxiv.org/abs/2505.09810">Waddington and Constantinescu 2025</a><br>wraps <a href="https://github.com/indygreg/python-zstandard">python-zstandard</a></td></tr>
+<tr><th scope="row"><code>quant8-linear/1</code></th><td>lossy</td><td>no</td><td>related <a href="https://arxiv.org/abs/2511.12376">Peng et al. 2025</a><br>wraps <a href="https://github.com/indygreg/python-zstandard">python-zstandard</a></td></tr>
+<tr><th scope="row"><code>quant8-log/1</code></th><td>lossy</td><td>no</td><td>related <a href="https://arxiv.org/abs/2110.02861">Dettmers et al. 2021</a><br>wraps <a href="https://github.com/indygreg/python-zstandard">python-zstandard</a></td></tr>
+<tr><th scope="row"><code>raw/1</code></th><td>lossless</td><td>no</td><td>none</td></tr>
+<tr><th scope="row"><code>sub-delta/1</code></th><td>lossless</td><td>yes</td><td>related <a href="https://arxiv.org/abs/2610.14184">Ashok 2026</a></td></tr>
+<tr><th scope="row"><code>xor-delta/1</code></th><td>lossless</td><td>yes</td><td>related <a href="https://doi.org/10.1109/CLOUD67622.2025.00028">Hershcovitch et al. 2025</a><br>related <a href="https://arxiv.org/abs/2505.09810">Waddington and Constantinescu 2025</a></td></tr>
+<tr><th scope="row"><code>zipnn/1</code></th><td>lossless</td><td>no</td><td>wraps <a href="https://github.com/zipnn/zipnn">ZipNN: A Lossless Compression Library for AI pipelines</a><br>describes <a href="https://doi.org/10.1109/CLOUD67622.2025.00028">Hershcovitch et al. 2025</a></td></tr>
+<tr><th scope="row"><code>zstd/1</code></th><td>lossless</td><td>no</td><td>wraps <a href="https://github.com/indygreg/python-zstandard">python-zstandard</a><br>wraps <a href="https://github.com/meta/zstd">Zstandard - Fast real-time compression algorithm</a><br>describes <a href="https://www.rfc-editor.org/info/rfc8878">Collet and Kucherawy 2021</a></td></tr>
 <!-- /generated:codecs -->

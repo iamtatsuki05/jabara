@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import warnings
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
-from jabara.codecs import codec_ids, get_codec
+from jabara.codecs import Codec, codec_ids, get_codec
+from jabara.errors import UnsupportedDtypeError
+from jabara.types import DTYPE_ITEMSIZE, TensorMeta
 from tests.scripts import load_script
 
 DOCS = Path(__file__).resolve().parents[2] / "docs"
@@ -40,12 +43,37 @@ def test_every_codec_has_a_row_and_a_section() -> None:
         assert f"## `{codec_id}`" in text
 
 
+def accepted_dtypes(codec: Codec) -> list[str]:
+    """The dtype names whose chunk of four zero items `codec` encodes and decodes back without
+    `UnsupportedDtypeError`."""
+    accepted = []
+    for dtype, itemsize in DTYPE_ITEMSIZE.items():
+        meta = TensorMeta(name="probe", dtype=dtype, shape=(4,))
+        chunk = memoryview(bytes(4 * itemsize))
+        try:
+            with warnings.catch_warnings():  # zipnn/1 imports torch, which warns on import
+                warnings.simplefilter("ignore", FutureWarning)
+                payload = codec.encode(chunk, meta, chunk)
+                codec.decode(memoryview(payload), meta, len(chunk), chunk)
+        except UnsupportedDtypeError:
+            continue
+        accepted.append(dtype)
+    return accepted
+
+
 def test_dtype_probe_matches_the_documented_rules() -> None:
     # DESIGN.md, "Codec interface": the quantizers take float dtypes, zipnn/1 three of them, sub-delta/1 all but
-    # complex128. The probe must find exactly these, or the table would mislead.
+    # complex128. The probe must find exactly these, or the check below would prove nothing.
     floats = ["float16", "bfloat16", "float32", "float64"]
-    assert GEN.accepted_dtypes(get_codec("quant8-linear/1")) == floats
-    assert GEN.accepted_dtypes(get_codec("quant8-log/1")) == floats
-    assert GEN.accepted_dtypes(get_codec("zipnn/1")) == ["float16", "bfloat16", "float32"]
-    assert "complex128" not in GEN.accepted_dtypes(get_codec("sub-delta/1"))
-    assert "complex128" in GEN.accepted_dtypes(get_codec("xor-delta/1"))
+    assert accepted_dtypes(get_codec("quant8-linear/1")) == floats
+    assert accepted_dtypes(get_codec("quant8-log/1")) == floats
+    assert accepted_dtypes(get_codec("zipnn/1")) == ["float16", "bfloat16", "float32"]
+    assert "complex128" not in accepted_dtypes(get_codec("sub-delta/1"))
+    assert "complex128" in accepted_dtypes(get_codec("xor-delta/1"))
+
+
+@pytest.mark.parametrize("codec_id", BUILT_IN)
+def test_declared_dtypes_are_the_ones_the_codec_encodes(codec_id: str) -> None:
+    # The table, `jabara codecs` and the site read `Codec.dtypes`, which must not import a codec's package to answer.
+    codec = get_codec(codec_id)
+    assert sorted(codec.dtypes) == sorted(accepted_dtypes(codec))

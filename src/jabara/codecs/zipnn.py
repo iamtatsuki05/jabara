@@ -9,7 +9,8 @@ from typing import TYPE_CHECKING, Protocol
 
 from pydantic import BaseModel
 
-from jabara.codecs.base import Codec
+from jabara.codecs._references import ZIPNN, ZIPNN_PAPER
+from jabara.codecs.base import Codec, Reference
 from jabara.codecs.registry import register_codec
 from jabara.errors import MissingDependencyError, UnsupportedDtypeError
 from jabara.types import TensorMeta
@@ -62,7 +63,9 @@ def _zipnn(dtype: str, threads: int) -> _ZipNN:
 
 @register_codec
 class ZipNNCodec(Codec):
-    """Lossless. Handles float16, bfloat16, and float32. Any other dtype raises `UnsupportedDtypeError`.
+    """The zipnn package, with Zstandard as its entropy coder.
+
+    Lossless. Handles float16, bfloat16, and float32. Any other dtype raises `UnsupportedDtypeError`.
 
     The third-party `zipnn` package is imported on first use. It imports torch, so the first call loads torch into
     the process. This import hides the `FutureWarning` about `torch.jit.script` that torch issues.
@@ -74,6 +77,9 @@ class ZipNNCodec(Codec):
 
     id = "zipnn/1"
     lossless = True
+    dtypes = ZIPNN_DTYPES
+    extra = "zipnn"
+    references = (Reference(relation="wraps", work=ZIPNN), Reference(relation="describes", work=ZIPNN_PAPER))
 
     def __init__(self, params: BaseModel | None = None, *, threads: int = 1) -> None:
         super().__init__(params)
@@ -86,7 +92,7 @@ class ZipNNCodec(Codec):
         return codec
 
     def _check(self, meta: TensorMeta) -> None:
-        if meta.dtype not in ZIPNN_DTYPES:
+        if meta.dtype not in self.dtypes:
             raise UnsupportedDtypeError(f"{self.id} handles {sorted(ZIPNN_DTYPES)}, got {meta.dtype}")
 
     def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:

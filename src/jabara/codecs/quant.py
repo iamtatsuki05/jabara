@@ -15,7 +15,8 @@ from typing import Any
 import numpy as np
 from pydantic import BaseModel
 
-from jabara.codecs.base import Codec
+from jabara.codecs._references import BITSNAP, EIGHT_BIT_OPTIMIZERS, PYTHON_ZSTANDARD
+from jabara.codecs.base import Codec, Reference
 from jabara.codecs.builtin import _zstd_compress, _zstd_decompress
 from jabara.codecs.registry import register_codec
 from jabara.errors import NonFiniteError, UnsupportedDtypeError
@@ -90,9 +91,10 @@ class _Quant8(Codec):
     lossless = False
     Params = QuantParams
     params: QuantParams
+    dtypes = FLOAT_DTYPES
 
     def _values(self, data: memoryview, meta: TensorMeta) -> Array:
-        if meta.dtype not in FLOAT_DTYPES:
+        if meta.dtype not in self.dtypes:
             raise UnsupportedDtypeError(f"{self.id} handles float dtypes only, got {meta.dtype}")
         values = to_float64(data, meta.dtype)
         if not np.isfinite(values).all():
@@ -102,7 +104,9 @@ class _Quant8(Codec):
 
 @register_codec
 class Quant8LinearCodec(_Quant8):
-    """255 equal steps from the chunk minimum to its maximum; code ``c`` stands for ``lo + c * scale``.
+    """8-bit codes for 255 equal steps from the chunk minimum to its maximum.
+
+    Code ``c`` stands for ``lo + c * scale``.
 
     Per chunk, ``scale = (max - min) / 255`` (the exact quotient). With ``tiny`` the smallest positive subnormal of
     the dtype, ``abs(x - x_hat) <= m * scale / 2 + 2**-48 * max(abs(x)) + tiny``, where ``m`` is 1 for float64 and
@@ -120,6 +124,7 @@ class Quant8LinearCodec(_Quant8):
     """
 
     id = "quant8-linear/1"
+    references = (Reference(relation="related", work=BITSNAP), Reference(relation="wraps", work=PYTHON_ZSTANDARD))
 
     def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
         """Return the table followed by the Zstandard-compressed codes. Raises `UnsupportedDtypeError` for a
@@ -167,6 +172,10 @@ class Quant8LogCodec(_Quant8):
     """
 
     id = "quant8-log/1"
+    references = (
+        Reference(relation="related", work=EIGHT_BIT_OPTIMIZERS),
+        Reference(relation="wraps", work=PYTHON_ZSTANDARD),
+    )
 
     def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
         """Return the table, the sign plane, and the Zstandard-compressed codes. Raises
