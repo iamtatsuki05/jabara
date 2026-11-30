@@ -23,6 +23,7 @@ how-to/
     lossy.md
     export-weights.md
     compare-codecs.md
+    use-from-an-agent.md
     extend.md
 explanation/
     use-cases.md

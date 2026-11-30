@@ -27,6 +27,7 @@ Jabara needs Python 3.10 or newer. It is not on PyPI yet, so install it from a c
 - [Lossy codecs](https://iamtatsuki05.github.io/jabara/docs/how-to/lossy.html): opt in to a lossy codec and read the recorded error
 - [Export weights](https://iamtatsuki05.github.io/jabara/docs/how-to/export-weights.html): write the weights of an archive as a safetensors file
 - [Compare codecs](https://iamtatsuki05.github.io/jabara/docs/how-to/compare-codecs.html): run codecs on your own checkpoint with `jabara bench` and read the report
+- [Use Jabara from an AI agent](https://iamtatsuki05.github.io/jabara/docs/how-to/use-from-an-agent.html): install the agent skill, and what the command guarantees to an agent: no prompts, exit statuses, JSON output, which commands delete files
 - [Extend Jabara](https://iamtatsuki05.github.io/jabara/docs/how-to/extend.html): add a codec, an assigner, or a state schema
 - [Who Jabara is for](https://iamtatsuki05.github.io/jabara/docs/explanation/use-cases.html): the use cases, the measured sizes and costs, and what Jabara is not for
 - [Jabara and general-purpose archivers](https://iamtatsuki05.github.io/jabara/docs/explanation/archivers.html): how Jabara differs from `tar`, `zip`, `gzip`, and `zstd`, and where those tools are the better choice
@@ -44,6 +45,8 @@ Jabara needs Python 3.10 or newer. It is not on PyPI yet, so install it from a c
 
 - [Repository](https://github.com/iamtatsuki05/jabara): the source, the tests, and the examples
 - [DESIGN.md](https://github.com/iamtatsuki05/jabara/blob/main/DESIGN.md): the data shapes and module boundaries that the code follows
+- [Agent skill](https://github.com/iamtatsuki05/jabara/blob/main/skills/jabara/SKILL.md): when to use Jabara, the safe order of commands, and the rules that keep a checkpoint from being lost, for an AI agent that runs the `jabara` command
+- [AGENTS.md](https://github.com/iamtatsuki05/jabara/blob/main/AGENTS.md): notes for an AI agent that changes the Jabara code base
 
 ## Optional
 

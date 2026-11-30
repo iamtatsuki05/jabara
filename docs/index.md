@@ -29,6 +29,7 @@ how-to/delta-checkpoints
 how-to/lossy
 how-to/export-weights
 how-to/compare-codecs
+how-to/use-from-an-agent
 how-to/extend
 ```
 
