@@ -1,0 +1,131 @@
+<!doctype html>
+<!--
+  Source for social-preview.png, the GitHub social preview (1280x640). It repeats the layout and the light colours of
+  web/public/og.png (web/scripts/make-icons.mjs), so change both together. Re-render from the repository root after
+  `npm ci` in web/:
+    cd web && node -e "const {chromium}=require('@playwright/test');(async()=>{const b=await chromium.launch();const p=await b.newPage({viewport:{width:1280,height:640}});await p.goto('file://'+require('path').resolve('../docs/assets/social-preview.html'));await p.evaluate(()=>document.fonts.ready);await p.screenshot({path:'../docs/assets/social-preview.png'});await b.close()})()"
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Jabara social preview</title>
+    <style>
+      @font-face {
+        font-family: Gothic;
+        src: url(../../web/node_modules/@fontsource/biz-udpgothic/files/biz-udpgothic-latin-400-normal.woff2);
+        font-weight: 400;
+      }
+      @font-face {
+        font-family: Gothic;
+        src: url(../../web/node_modules/@fontsource/biz-udpgothic/files/biz-udpgothic-latin-700-normal.woff2);
+        font-weight: 700;
+      }
+      @font-face {
+        font-family: Mono;
+        src: url(../../web/public/fonts/jetbrains-mono.woff2);
+        font-weight: 100 800;
+      }
+
+      :root {
+        --tile: #cb3000;
+        --fold: #fefdfa;
+        --paper: #f9f5ec;
+        --ink: #0e1838;
+        --muted: #545d75;
+      }
+
+      html,
+      body {
+        margin: 0;
+      }
+
+      body {
+        width: 1280px;
+        height: 640px;
+        box-sizing: border-box;
+        padding: 72px 80px 64px;
+        background: var(--paper);
+        color: var(--ink);
+        font-family: Gothic;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 22px;
+        font: 700 48px/1 Gothic;
+        letter-spacing: -0.02em;
+      }
+
+      .brand svg {
+        width: 72px;
+        height: 72px;
+      }
+
+      h1 {
+        margin: 52px 0 0;
+        max-width: 19ch;
+        font: 700 68px/1.06 Gothic;
+        letter-spacing: -0.03em;
+      }
+
+      .foot {
+        margin-top: auto;
+        padding-top: 22px;
+        border-top: 2px solid var(--ink);
+        display: flex;
+        align-items: center;
+        gap: 40px;
+      }
+
+      .parts {
+        display: flex;
+        gap: 3px;
+        width: 560px;
+        height: 26px;
+      }
+
+      .parts span {
+        flex: 1;
+      }
+
+      .parts span:last-child {
+        flex: 0 0 6px;
+      }
+
+      .url {
+        margin-left: auto;
+        font: 500 25px/1 Mono;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" fill="var(--tile)" />
+        <path d="M4 10l4-4v20l-4-4zM28 10l-4-4v20l4-4z" fill="var(--fold)" />
+        <path
+          d="M8 7l4 4 4-4 4 4 4-4M8 25l4-4 4 4 4-4 4 4M12 11v10M20 11v10"
+          fill="none"
+          stroke="var(--fold)"
+          stroke-width="2.4"
+          stroke-linejoin="miter"
+        />
+      </svg>
+      Jabara
+    </div>
+    <h1>Compress LLM training checkpoints: weights and optimizer state</h1>
+    <div class="foot">
+      <div class="parts">
+        <span style="background: #3567b0"></span>
+        <span style="background: #c07a12"></span>
+        <span style="background: #0a9479"></span>
+        <span style="background: #6f54b8"></span>
+      </div>
+      <div class="url">iamtatsuki05.github.io/jabara</div>
+    </div>
+  </body>
+</html>
