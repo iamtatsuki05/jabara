@@ -1,4 +1,4 @@
-% translated-from: blob 2862b4a6c648
+% translated-from: blob 2c4b71ac6873
 # Trainer アダプタが保存の内部で行うこと
 
 `jabara.hf.attach` は、`Trainer` の保存処理の内部でチェックポイントを圧縮する。この呼び出しは同期的である。保存はアーカイブを書き出して検証してから戻り、その後に残るスレッドはない。学習は圧縮が終わるまで待つ。
@@ -15,4 +15,4 @@
 
 ## Hub の戦略を拒否する理由
 
-`hub_strategy` が `checkpoint` または `all_checkpoints` のとき、`Trainer` はチェックポイントのフォルダをバックグラウンドでアップロードする。このアップロードは圧縮と競合するので、`check_arguments` と `attach` はどちらの戦略も拒否する。
+`hub_strategy` が `checkpoint` または `all_checkpoints` のとき、`Trainer` はチェックポイントのディレクトリをバックグラウンドでアップロードする。このアップロードは圧縮と競合するので、`check_arguments` と `attach` はどちらの戦略も拒否する。

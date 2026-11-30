@@ -1,4 +1,4 @@
-% translated-from: blob 34e2029c1e67
+% translated-from: blob e1e2d33fdce9
 # チュートリアル: チェックポイントを圧縮して復元する
 
 このチュートリアルでは、小さなチェックポイントのディレクトリを `jabara` コマンドで圧縮し、中身を確認し、検証し、復元する。そのあと、`save_state` と `load_state` を使って、同じことを Python から行う。
@@ -85,7 +85,7 @@ checkpoint-1000/model.safetensors
 checkpoint-1000/optimizer.pt
 ```
 
-`model.safetensors` は、スクリプトが書いたファイルとバイト単位で同一である。`optimizer.pt` の入れ子の状態は元と同じで、どのテンソルもビット単位で同一である。ただし、`torch.save` がファイルを書き直すので、ファイルのバイト列は異なることがある。アーカイブは削除される。`compress` または `decompress` に `--keep` を付けると、入力のファイルを残せる。
+`model.safetensors` は、スクリプトが書いたファイルとバイト単位で同一である。`optimizer.pt` の入れ子の状態は元と同じで、どのテンソルもビット単位で同一である。ただし、`torch.save` がファイルを書き直すので、ファイルのバイト列は異なることがある。アーカイブは削除される。`compress` または `decompress` に `--keep` を付けると、入力のファイルを残せる。`--recursive` を付けると、これらのコマンドは、`checkpoint-1000` と `checkpoint-2000` のように複数のチェックポイントが並ぶディレクトリを受け取る。
 
 ## 同じことを Python で行う
 

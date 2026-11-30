@@ -2,9 +2,9 @@
 
 English / [日本語](README_JA.md)
 
-Jabara compresses training checkpoints: model weights and optimizer state. Lossless coders, deltas against an earlier checkpoint, and quantizers all implement one codec interface. By default every tensor restores bit for bit, every read checks a CRC-32, and an archive gets a lossy codec only when you opt in.
+Jabara compresses training checkpoints: model weights and optimizer state. Lossless compression, deltas against an earlier checkpoint, and quantization all sit behind one codec interface. By default Jabara restores every tensor bit for bit, every read checks a CRC-32, and an archive gets a lossy codec only when you opt in.
 
-![The result of the live demo: for a small checkpoint, the stored size of each codec as a bar split into weights, first moment and second moment, with five lossless codecs marked bit-exact and two lossy codecs marked with their largest error.](docs/assets/readme-demo.png)
+![The result of the live demo: for a small checkpoint, the stored size of each codec as a bar split into weights, first moment, and second moment, with five lossless codecs marked bit-exact and two lossy codecs marked with their largest error.](docs/assets/readme-demo.png)
 
 - **Live demo:** https://iamtatsuki05.github.io/jabara/demo/ (runs in your browser and uploads nothing)
 - **Project page:** https://iamtatsuki05.github.io/jabara/
@@ -66,7 +66,7 @@ The [tutorial](https://iamtatsuki05.github.io/jabara/docs/getting-started/tutori
 
 ## Codecs
 
-| Codec | Kind | Needs a base |
+| Codec | Type | Needs a base |
 | --- | --- | --- |
 | `bytegroup-zstd/1` | lossless | no |
 | `quant8-linear/1` | lossy | no |
@@ -92,7 +92,7 @@ To extend Jabara, subclass one of these abstract base classes. You change no oth
 Read the documentation on the [published site](https://iamtatsuki05.github.io/jabara/docs/). GitHub shows its MyST sources as raw text.
 
 - [Installation](https://iamtatsuki05.github.io/jabara/docs/getting-started/installation.html) and the [tutorial](https://iamtatsuki05.github.io/jabara/docs/getting-started/tutorial.html)
-- [Command line reference](https://iamtatsuki05.github.io/jabara/docs/reference/cli.html)
+- [Command-line reference](https://iamtatsuki05.github.io/jabara/docs/reference/cli.html)
 - [Built-in codecs](https://iamtatsuki05.github.io/jabara/docs/reference/codecs.html)
 - [Archive format](https://iamtatsuki05.github.io/jabara/docs/reference/archive-format.html) and [JSON schemas](https://iamtatsuki05.github.io/jabara/docs/reference/schemas.html)
 - [Python API](https://iamtatsuki05.github.io/jabara/docs/reference/api.html)
