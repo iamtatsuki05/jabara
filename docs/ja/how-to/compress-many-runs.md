@@ -1,4 +1,4 @@
-% translated-from: blob 81cb4a08970a
+% translated-from: blob 4465234f8908
 # 多数の学習のチェックポイントを圧縮する
 
 シードのスイープやハイパーパラメータの探索を行うと、学習ごとに一つのフォルダができ、その中にチェックポイントのディレクトリがいくつも残る。このガイドでは、`--recursive` でそれらをすべて圧縮し、アーカイブを検証し、別の学習に対する差分が役に立つかを測る。`jabara compress` と `jabara verify` を知っていることを前提にする（{doc}`../getting-started/tutorial` を参照）。
@@ -90,4 +90,4 @@ xor-delta/1 adam_v: ... bytes (...% of original), encode ... MB/s, decode ... MB
 
 ## 学習の一つを再開する
 
-チェックポイントのディレクトリに `jabara decompress` を、学習全体なら `jabara decompress runs/seed-0 --recursive` を実行して元のファイルを書き戻し、いつものようにフレームワークで再開する。`Trainer` アダプタをアタッチしていれば、`Trainer` はアーカイブから直接再開する（{doc}`hugging-face-trainer` を参照）。アダプタは差分アーカイブを読めないので、差分アーカイブは先に `jabara decompress FILE --base ARCHIVE` で復元する。
+チェックポイントのディレクトリに `jabara decompress` を、学習全体なら `jabara decompress runs/seed-0 --recursive` を実行して元のファイルを書き戻し、いつものようにフレームワークで再開する。`Trainer` アダプタをアタッチしていれば、`Trainer` はアーカイブから直接再開する（{doc}`hugging-face-trainer` を参照）。アダプタは、ベースのチェックポイントが隣のディレクトリにあれば差分アーカイブを読める。そうでなければ、先に `jabara decompress FILE --base ARCHIVE` で復元する。

@@ -31,7 +31,7 @@ print(sorted(os.listdir("checkpoints")))
 
 The files keep their `.ckpt` names, but they are Jabara archives, not files for `torch.load`. `JabaraCheckpointIO` reads them, and `jabara ls`, `jabara verify`, and `jabara.container.Archive` open them like any other archive. Two Lightning calls cannot read them (see "What reads an archive" below).
 
-The constructor takes `threads` and `assign`, an assigner (see {doc}`choose-codecs`). `threads` below 1 raises `ValueError`. The plugin has no `allow_lossy` and never writes a lossy tensor, so an assigner that picks a lossy codec makes the save fail with `LossyNotAllowedError`.
+The constructor takes `threads` and `assign`, an assigner (see {doc}`choose-codecs`). `threads` below 1 raises `ValueError`. The plugin has no `allow_lossy` and never writes a lossy tensor, so an assigner that picks a lossy codec makes the save fail with `LossyNotAllowedError`. It writes full archives only: `JabaraCheckpointIO(delta="first")` raises `ValueError`. `ModelCheckpoint` rewrites `last.ckpt` in place and removes the checkpoints it ranks worst, in any order, so a base could not be kept safely. To store deltas, use the {doc}`hugging-face-trainer` adapter, or run `jabara compress --recursive --delta first` on a directory of checkpoints.
 
 Importing `jabara.lightning` imports torch and Lightning, so even the import needs the `lightning` extra. The core modules never import torch.
 

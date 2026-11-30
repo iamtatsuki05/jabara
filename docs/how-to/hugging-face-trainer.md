@@ -148,6 +148,20 @@ A hard crash, such as a power loss or `SIGKILL`, runs no cleanup. It can leave a
 
 While a directory holds an original beside its archive, `jabara compress` and `jabara decompress` refuse the directory. Remove one file of the pair first.
 
+## Save checkpoints as deltas
+
+`delta="first"` saves each checkpoint as a delta against the oldest earlier checkpoint of the run that is fully compressed, which is the first one:
+
+```text
+jabara.hf.attach(trainer, delta="first")
+```
+
+- `save_total_limit` still applies, but the base is kept: a checkpoint that a kept checkpoint needs as its base is never deleted and counts toward the limit. With `save_total_limit=2` the run keeps its first and its newest checkpoint. The adapter rotates the checkpoints itself in this mode, and keeps the newest and the best one, as the `Trainer` does.
+- `save_total_limit=1` is refused with `ValueError`: at the end of training the `Trainer` then deletes every checkpoint but the best, base included.
+- A resume or `load_best_model_at_end` finds the base among the sibling checkpoint directories by file name and index CRC-32. If none holds it, the resume stops with `BaseMismatchError` before it restores anything, and names the missing base.
+- After an interrupted save the checkpoint holds its originals, which are no base. The next save is written in full, or against an older checkpoint, and nothing is deleted by the interrupted one.
+- Do not delete or move the first checkpoint yourself. Only `"first"` exists: a chain would keep every checkpoint, which no limit can rotate.
+
 ## Refused configurations
 
 `check_arguments` and `attach` raise `ValueError` with these messages:

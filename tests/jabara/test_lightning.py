@@ -331,3 +331,8 @@ def test_str_and_device_map_location_load(tmp_path: Path, map_location: str | to
     io = JabaraCheckpointIO()
     io.save_checkpoint(checkpoint_with(), tmp_path / "x.ckpt")
     assert io.load_checkpoint(tmp_path / "x.ckpt", map_location=map_location)["state_dict"]["w"].device.type == "cpu"
+
+
+def test_delta_is_refused_with_the_reason() -> None:
+    with pytest.raises(ValueError, match="full archives only"):
+        JabaraCheckpointIO(delta="first")
