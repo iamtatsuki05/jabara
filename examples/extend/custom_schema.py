@@ -1,4 +1,4 @@
-"""A state schema: name the roles of an Adafactor state, whose keys differ from Adam's, and keep them in the archive."""
+"""A state schema: set the roles of an Adafactor state, whose keys differ from Adam's, and keep them in the archive."""
 
 import tempfile
 from pathlib import Path

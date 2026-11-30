@@ -173,10 +173,10 @@ uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/
 `python -m jabara_experiments.llm.isolation` のプロセスを `repeats` ラウンド実行する。各プロセスは候補を一つ、`repeats=1` として
 実行する。一つのラウンドでは各候補を一回ずつ、偶数番目のラウンドではセクションの順に、奇数番目では逆順に実行する。プロセスの
 レポートはセクションの `BenchReport` にまとめ、サイズ、`bit_exact`、`max_abs_err`、`decode_error`、`fallback_tensors` が
-一致しないプロセスを拒否する。これらはすべての候補を一回の呼び出しで測ったときと同じ値になる。計測する実行一回ごとに、プロセスの起動、テンソルの読み込み、計測しない符号化一回、計測しない
+一致しないプロセスを拒否する。これらはすべての候補を一回の呼び出しで測ったときと同じ値になる。計測する回ごとに、プロセスの起動、テンソルの読み込み、計測しない符号化一回、計測しない
 ラウンド一回の時間がかかる。
 
-プロセスは入力を自分のメモリに読み込み、メモリマップは使わない。そのため計測する実行は入力のページフォールトを含まない。
+プロセスは入力を自分のメモリに読み込み、メモリマップは使わない。そのため計測する回は入力のページフォールトを含まない。
 
 ユーザの保存と読み込みと同じく、アロケータは既定の設定のままにする。プロセスが段階の環境から受け取る変数は、`PATH`、`TMPDIR`、
 `PYTHONPATH`、`LD_LIBRARY_PATH`、スレッドの設定 `OMP_*`、`KMP_*`、`MKL_*`、`OPENBLAS_*`、`VECLIB_MAXIMUM_THREADS`、
@@ -223,7 +223,7 @@ SHA-256 から求める。そうでなければ、先に `compare.json` と `com
 - `raw_bytes`、`stored_bytes`: 単位はバイト。stored/raw は `stored_bytes / raw_bytes` で、元のサイズに対して残る割合を表す。
   `step` のテンソルは 4 バイトしかなくコーデックのフレームより小さいので、`step` の役割の比は `raw/1` 以外のどのコーデックでも
   1 を超える。
-- `encode_seconds_all`、`decode_seconds_all`: 単位は秒。計測した実行ごとに一つ、実行順に並ぶ。`encode_seconds` と
+- `encode_seconds_all`、`decode_seconds_all`: 単位は秒。計測した回ごとに一つ、実行順に並ぶ。`encode_seconds` と
   `decode_seconds` はその最小値である。それぞれ `threads` スレッドのスレッドプール上で、役割の全テンソルの全チャンクをコーデックが
   処理した経過時間で、計測はそれらのスレッドが `environment.spin_seconds` だけビジーループを回した直後に始まる。チャンクは 16 MiB なので、
   それより小さいテンソルは一つのスレッドで処理される。

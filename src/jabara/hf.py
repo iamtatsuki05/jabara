@@ -114,7 +114,7 @@ def attach(
 
     Compression runs synchronously at the end of each save. Attaching again replaces the earlier settings. Raises
     `ValueError`, before changing anything, for `threads` below 1, a Hub upload strategy that uploads checkpoint
-    directories, more than one process, DeepSpeed, or FSDP.
+    folders, more than one process, DeepSpeed, or FSDP.
     """
     from transformers.trainer_utils import PREFIX_CHECKPOINT_DIR
 

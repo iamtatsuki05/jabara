@@ -41,8 +41,8 @@ so a chunk that mixes ``0.0`` and ``-0.0`` decodes all its zeros to ``-0.0``. Wh
 decodes to ``+0.0`` or to a nonzero value within the bound, so no zero decodes to ``-0.0``.
 
 Payload: the table size in bytes (uint16), the table (entry ``c`` is ``lo + c * scale`` kept inside
-``[min, max]`` and rounded to the dtype, for ``c`` up to the largest code used), then the codes, compressed with
-Zstandard.
+``[min, max]`` and rounded to the dtype, for ``c`` up to the largest code used), then the
+Zstandard-compressed codes.
 
 Parameters: `level` is the Zstandard compression level of the 8-bit codes.
 
@@ -59,7 +59,7 @@ code ``c`` stands for ``exp(ln_min + (c - 1) * step)``. With ``step`` the exact 
 as for the linear codec, ``abs(x - x_hat) <= m * abs(x) * (exp(step / 2) - 1) + 2**-40 * abs(x) + tiny``.
 No decoded magnitude leaves ``[min, max]`` of the nonzero magnitudes. Exact zeros, including ``-0.0``, and every sign are kept
 exactly. Payload: the table size in bytes (uint16), the table of magnitudes in the dtype (entry 0 is zero),
-the packed sign plane (``ceil(n / 8)`` bytes), then the codes, compressed with Zstandard.
+the packed sign plane (``ceil(n / 8)`` bytes), then the Zstandard-compressed codes.
 
 Parameters: `level` is the Zstandard compression level of the 8-bit codes.
 
@@ -99,7 +99,7 @@ Class: {py:class}`jabara.codecs.zipnn.ZipNNCodec`.
 Lossless. Handles float16, bfloat16, and float32. Any other dtype raises `UnsupportedDtypeError`.
 
 The third-party `zipnn` package is imported on first use. It imports torch, so the first call loads torch into
-the process. Jabara hides the `FutureWarning` about `torch.jit.script` that importing torch raises.
+the process. This import hides the `FutureWarning` about `torch.jit.script` that torch issues.
 
 `zipnn` holds the GIL for a whole call and runs the call on threads of its own, so the container's thread pool
 cannot run two chunks at once. `with_threads` hands it the caller's thread budget instead; the bytes it writes

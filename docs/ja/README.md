@@ -60,6 +60,7 @@ Sphinx 9.2 は日本語の索引を単語に分けて作るが、検索ページ
 | first / second moment | 一次モーメント / 二次モーメント |
 | throughput | スループット |
 | exit status | 終了ステータス |
+| encode, decode | 符号化する、復号する |
 | thread pool | スレッドプール（「プール」だけにしない） |
 | virtual environment | 仮想環境 |
 | extra | extra（`torch` extra のように書く） |

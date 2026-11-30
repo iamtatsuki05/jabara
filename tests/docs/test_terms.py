@@ -1,7 +1,7 @@
 """Reader-facing text uses one word for one concept.
 
-The codec tables name their columns alike, and a short list of variants that a terminology pass removed stays out of
-the READMEs, the documentation sources, the site's update notes, and `llms.txt`.
+The codec tables of the generated reference and the project page name their columns alike, and a short list of
+variants that a terminology pass removed stays out of the files in READER_FILES.
 """
 
 from __future__ import annotations
@@ -29,8 +29,8 @@ READER_FILES = sorted(
 # Each pattern is a variant; the value says what to write instead.
 VARIANTS = {
     r"\b(bit|byte)-identical\b": "bit for bit, byte for byte, or bit-exact",
-    r"HuggingFace(?!TB/)": "Hugging Face (HuggingFaceTB/ is an organization id)",
-    "ロール": "役割",
+    r"HuggingFace(?![A-Z0-9]+/| Inc\.)": "Hugging Face (organization ids and the company name stay)",
+    "(?<![ァ-ヴー])ロール(?![ァ-ヴー])": "役割",
     "デコード": "復号",
     "終了コード": "終了ステータス",
     # docs/ja/README.md: no final long-vowel mark on -er, -or, and -ar words of three or more morae.

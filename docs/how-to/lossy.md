@@ -59,7 +59,7 @@ The other entry points handle the opt-in as follows:
 - `jabara compress` cannot pick a lossy codec.
 - `jabara bench` runs lossy candidates without an opt-in, because it writes no archive. A lossy row does not mean that `compress` accepts the codec.
 
-## Error bounds of the two codecs
+## What the two codecs bound
 
 Both codecs quantize each chunk on its own and need a float dtype (`float16`, `bfloat16`, `float32`, or `float64`). Decoding is deterministic: a payload decodes to the same bytes on every machine. Encoding with `quant8-log/1` can differ between platforms, because it builds its table with the platform's `log` and `exp`. The same input can then give a different payload, and a different file. A chunk with NaN, an infinity, or a value range that overflows `float64` raises `NonFiniteError`. Nothing is clamped.
 

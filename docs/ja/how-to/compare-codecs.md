@@ -58,7 +58,7 @@ xor-delta/1 weight True False True 0
 True
 ```
 
-`report.model_dump_json()` は、`jabara bench --json` が出力する JSON である。スキーマは {doc}`../reference/schemas` にある。
+`report.model_dump_json()` は、`jabara bench --json` が出力する JSON である。JSON スキーマは {doc}`../reference/schemas` にある。
 
 ## 秒数に含まれるものと含まれないもの
 

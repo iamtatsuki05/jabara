@@ -38,7 +38,7 @@ class _DeltaCodec(Codec):
         super().__init__(params)
         self._inner = get_codec(self.params.inner, self.params.inner_params)
         if not self._inner.lossless or self._inner.needs_ref:
-            raise ValueError(f"{self.id}: inner codec {self.params.inner} must be lossless and must not need a base")
+            raise ValueError(f"{self.id}: inner codec {self.params.inner} must be lossless and must not need a ref")
 
     def _diff(self, data: Array, ref: Array) -> Array:
         raise NotImplementedError
