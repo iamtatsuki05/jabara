@@ -14,6 +14,7 @@ when it refuses, or torch is not installed, every storage keeps a name from its 
 from __future__ import annotations
 
 import mmap
+import os
 import pickletools
 import re
 import struct
@@ -260,8 +261,8 @@ def _layout(path: Path, raw: Any) -> tuple[list[_Storage], list[str]]:  # noqa: 
     return storages, [key for key, _, _ in ids]
 
 
-def _names_and_roles(path: Path, keys: list[str]) -> dict[str, tuple[str, str, tuple[int, ...] | None]]:
-    """For each storage key, the path of the first tensor that views it (keys joined by `/`, as `save_state`
+def _names_and_roles(path: Path, sizes: dict[str, int]) -> dict[str, tuple[str, str, tuple[int, ...] | None]]:
+    """`sizes` holds the byte size of each storage by key, in the order `data.pkl` names them first. For each key, the path of the first tensor that views it (keys joined by `/`, as `save_state`
     names them), its role by `OptimizerSchema`, and the tensor's shape when it covers the whole storage. Raises
     `RuntimeError` with the reason when `torch.load(weights_only=True)` cannot read the file."""
     try:
@@ -269,13 +270,17 @@ def _names_and_roles(path: Path, keys: list[str]) -> dict[str, tuple[str, str, t
     except ImportError as e:
         raise RuntimeError("torch is not installed") from e
 
-    order = iter(keys)
+    order = iter(sizes)
     by_ptr: dict[int, str] = {}
+    misplaced: list[str] = []
 
     def place(storage: Any, location: str) -> Any:  # noqa: ANN401, ARG001 - map_location's signature; torch's storage type
-        # torch.load calls this once per storage, in the order the pickle names them first: the order of `keys`.
-        key = next(order)
-        if storage.nbytes():
+        # torch.load calls this once per storage, in the order the pickle names them first: the order of `sizes`.
+        # A size that differs means that order does not hold, and the names would go to the wrong storages.
+        key = next(order, "")
+        if sizes.get(key) != storage.nbytes():
+            misplaced.append(key)
+        elif storage.nbytes():
             by_ptr[storage.data_ptr()] = key
         return storage
 
@@ -285,8 +290,8 @@ def _names_and_roles(path: Path, keys: list[str]) -> dict[str, tuple[str, str, t
         refused = re.search(r"GLOBAL ([\w.]+)", str(e))
         hint = f"it holds {refused.group(1)}, which is not on its allow-list" if refused else type(e).__name__
         raise RuntimeError(f"torch.load(weights_only=True) does not read it ({hint})") from e
-    if next(order, None) is not None:
-        raise RuntimeError("torch.load read fewer storages than data.pkl names")
+    if misplaced or next(order, None) is not None:
+        raise RuntimeError("torch.load did not read the storages in the order data.pkl names them")
     schema = OptimizerSchema()
     found: dict[str, tuple[str, str, tuple[int, ...] | None]] = {}
 
@@ -334,10 +339,13 @@ class TorchZip(CheckpointFormat):
 
     def split(self, path: Path) -> Split:
         with path.open("rb") as f:
+            if os.fstat(f.fileno()).st_size == 0:
+                raise ArchiveFormatError(f"{path}: an empty file, not a zip file written by torch.save")
             raw = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
         storages, keys = _layout(path, raw)
+        by_key = {s.key: s.end - s.start for s in storages}
         try:
-            named = _names_and_roles(path, keys)
+            named = _names_and_roles(path, {k: by_key[k] for k in keys})
         except RuntimeError as e:
             warnings.warn(
                 RolesUnknownWarning(f"{path}: {e}; its tensors are stored with the role 'other'"), stacklevel=2
