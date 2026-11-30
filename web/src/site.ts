@@ -1,46 +1,39 @@
+import { icon } from './icons'
+
 /**
  * The project page's two enhancements. Without them the page reads the same: every code block shows, and every
  * extension point shows under its own heading.
  */
 
 /**
- * A Copy button on every code block inside a `[data-copy]` container: in the container's `[data-copy-slot]` when it
- * has one, otherwise on a row of its own above the block.
+ * An icon button in the head of every code box (`[data-copy]`) that copies the box's code. The head keeps its height
+ * without the button, so the button moves nothing when the script adds it.
  */
 export function enhanceCode(root: ParentNode): void {
-  for (const pre of root.querySelectorAll<HTMLPreElement>('[data-copy] pre')) {
-    const container = pre.closest<HTMLElement>('[data-copy]')
-    const slot = container?.querySelector('[data-copy-slot]')
-    const box = document.createElement('div')
-    box.className = 'code'
-    pre.replaceWith(box)
-    const button = document.createElement('button')
-    button.type = 'button'
-    button.className = 'copy'
-    // Several blocks on a page each have a Copy button: a hidden part of the label names the block, as `data-copy`
-    // says it, and only the visible word changes when the copy is done.
-    const word = document.createTextNode('Copy')
-    button.append(word)
-    if (container?.dataset.copy) button.append(Object.assign(document.createElement('span'), { className: 'sr-only', textContent: ` ${container.dataset.copy}` }))
-    const status = document.createElement('span')
-    status.className = 'sr-only'
+  for (const box of root.querySelectorAll<HTMLElement>('[data-copy]')) {
+    const pre = box.querySelector('pre')
+    const head = box.querySelector('.code-head')
+    if (!pre || !head) continue
+    const status = Object.assign(document.createElement('span'), { className: 'code-status' })
     status.setAttribute('role', 'status')
-    if (slot) slot.append(button)
-    else box.append(button)
-    box.append(pre, status)
+    const button = Object.assign(document.createElement('button'), { type: 'button', className: 'copy', title: 'Copy' })
+    // Several boxes on a page each have a button: its name says which block it copies.
+    button.setAttribute('aria-label', `Copy ${box.dataset.copy}`)
+    button.append(icon('copy'), icon('check'), icon('cross'))
+    head.append(status, button)
     let reset = 0
     button.onclick = async () => {
-      let text = 'Copied'
+      let copied = true
       try {
         await navigator.clipboard.writeText(pre.textContent ?? '')
       } catch {
-        text = 'Copy failed'
+        copied = false
       }
-      word.data = text
-      status.textContent = text === 'Copied' ? 'Copied to the clipboard.' : 'The browser did not allow copying. Select the text instead.'
+      button.dataset.state = copied ? 'copied' : 'failed'
+      status.textContent = copied ? 'Copied' : 'Not copied: select the text instead'
       clearTimeout(reset)
       reset = window.setTimeout(() => {
-        word.data = 'Copy'
+        delete button.dataset.state
         status.textContent = ''
       }, 2000)
     }

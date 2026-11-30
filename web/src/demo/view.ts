@@ -1,3 +1,4 @@
+import { icon } from '../icons'
 import { fmtBytes } from '../results'
 import { codecInfo, groupTitle, roleInfo } from './codecs'
 import type { Group } from './config'
@@ -20,40 +21,25 @@ export function code(text: string): HTMLElement {
 export const percent = (stored: number, raw: number): string => (raw > 0 ? `${((100 * stored) / raw).toFixed(1)}%` : 'n/a')
 export const fmtError = (e: number | null): string => (e === null ? 'unknown' : e.toExponential(2))
 
-export const CHECK = 'M4 12.5l5 5L20 6.5'
-export const CROSS = 'M6 6l12 12M18 6L6 18'
-const WAVE = 'M3 12c3-6 6-6 9 0s6 6 9 0'
-
-export function icon(path: string): SVGSVGElement {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-  svg.setAttribute('viewBox', '0 0 24 24')
-  svg.setAttribute('aria-hidden', 'true')
-  svg.setAttribute('class', 'icon')
-  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path')
-  p.setAttribute('d', path)
-  svg.append(p)
-  return svg
-}
-
 /** The badge beside a bar: the round trip as the proof it is, or the change a lossy codec made. */
 export function chip(v: Verdict | null): HTMLElement {
   if (v === null) return el('span', 'chip pending', 'Not run yet')
   const box = el('span', `chip ${v.kind}`)
   switch (v.kind) {
     case 'exact':
-      box.append(icon(CHECK), 'Bit-exact')
+      box.append(icon('check'), 'Bit-exact')
       break
     case 'unchanged':
-      box.append(icon(CHECK), 'Lossy, but bit-exact here')
+      box.append(icon('check'), 'Lossy, but bit-exact here')
       break
     case 'changed':
-      box.append(icon(WAVE), 'Values changed', el('small', '', `max error ${fmtError(v.maxAbsErr)} (${roleInfo(v.role).label.toLowerCase()})`))
+      box.append(icon('warning'), 'Values changed', el('small', '', `max error ${fmtError(v.maxAbsErr)} (${roleInfo(v.role).label.toLowerCase()})`))
       break
     case 'mismatch':
-      box.append(icon(CROSS), 'Not bit-exact', el('small', '', `in ${v.roles.map((r) => roleInfo(r).label.toLowerCase()).join(', ')}`))
+      box.append(icon('cross'), 'Not bit-exact', el('small', '', `in ${v.roles.map((r) => roleInfo(r).label.toLowerCase()).join(', ')}`))
       break
     case 'failed':
-      box.append(icon(CROSS), 'Decode failed', el('small', '', v.error))
+      box.append(icon('cross'), 'Decode failed', el('small', '', v.error))
       break
   }
   return box

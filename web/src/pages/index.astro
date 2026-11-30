@@ -1,5 +1,7 @@
 ---
 import Base from '../layouts/Base.astro'
+import CodeBlock from '../components/CodeBlock.astro'
+import Icon from '../components/Icon.astro'
 import generated from '../../index.html?raw'
 
 /** One block that web/scripts/gen_site_data.py wrote between its markers in web/index.html. */
@@ -8,6 +10,17 @@ function block(name: string): string {
   if (!found) throw new Error(`web/index.html has no generated:${name} block`)
   return found[1].trim()
 }
+
+/** A generated block split around its one code block, whose text comes back unescaped for the highlighter. */
+function withCode(name: string): { before: string; code: string; after: string } {
+  const found = block(name).match(/^([\s\S]*?)<pre[^>]*><code>([\s\S]*?)<\/code><\/pre>([\s\S]*)$/)
+  if (!found) throw new Error(`the generated:${name} block has no code block`)
+  // gen_site_data.py escapes with html.escape(quote=False): these three entities and no others.
+  const code = found[2].replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')
+  return { before: found[1].trim(), code, after: found[3].trim() }
+}
+
+const install = withCode('install')
 
 const samples = [
   {
@@ -47,15 +60,14 @@ const samples = [
             by default.
           </p>
           <div class="actions">
-            <a class="btn" href="./demo/">Run the demo</a>
-            <a class="btn quiet" href="./docs/">Read the documentation</a>
+            <a class="btn" href="./demo/"><Icon name="play" />Run the demo</a>
+            <a class="btn quiet" href="./docs/"><Icon name="book" />Read the documentation</a>
           </div>
         </div>
-        <div class="install card" data-copy="the install commands">
-          <div class="install-head" data-copy-slot>
-            <h2>Install</h2>
-          </div>
-          <Fragment set:html={block('install')} />
+        <div class="install card">
+          <h2>Install</h2>
+          <Fragment set:html={install.before} />
+          <CodeBlock code={install.code} lang="shell" copy="the install commands" />
           <p>
             Python 3.10 or newer. An integration needs its extra, for example <code>pip install ".[torch]"</code>; the
             extras are <code>torch</code>, <code>hf</code>, <code>lightning</code>, and <code>zipnn</code>.
@@ -116,15 +128,21 @@ const samples = [
           }
         </div>
         {
-          samples.map((s) => (
-            <div class="panel" id={`panel-${s.id}`}>
-              <div class="panel-text">
-                <h3>{s.name}</h3>
-                <p set:html={s.text} />
+          samples.map((s) => {
+            const sample = withCode(s.block)
+            return (
+              <div class="panel" id={`panel-${s.id}`}>
+                <div class="panel-text">
+                  <h3>{s.name}</h3>
+                  <p set:html={s.text} />
+                </div>
+                <div class="panel-code">
+                  <CodeBlock code={sample.code} lang="python" copy={`the ${s.name.toLowerCase()} sample`} />
+                  <Fragment set:html={sample.after} />
+                </div>
               </div>
-              <div class="panel-code" data-copy={`the ${s.name.toLowerCase()} sample`} set:html={block(s.block)} />
-            </div>
-          ))
+            )
+          })
         }
       </div>
     </section>
@@ -135,31 +153,36 @@ const samples = [
         <ul class="destinations">
           <li class="lead-card">
             <a href="./demo/">
+              <Icon name="play" />
               <strong>Live demo</strong>
               <span>Run the codecs in your browser on a small checkpoint or your own file.</span>
             </a>
           </li>
           <li>
             <a href="./results/">
+              <Icon name="chart" />
               <strong>Results viewer</strong>
               <span>Compare codecs on the same tensors.</span>
             </a>
           </li>
           <li>
             <a href="./docs/">
+              <Icon name="book" />
               <strong>Documentation</strong>
               <span>A tutorial, how-to guides, explanations, and the reference, in English and Japanese.</span>
             </a>
           </li>
           <li>
             <a href="https://github.com/iamtatsuki05/jabara/blob/main/DESIGN.md">
-              <strong>Design document</strong>
+              <Icon name="design" />
+              <strong>Design document<Icon name="external" /><span class="sr-only"> on GitHub</span></strong>
               <span>Data shapes and module boundaries.</span>
             </a>
           </li>
           <li>
             <a href="https://github.com/iamtatsuki05/jabara">
-              <strong>Repository</strong>
+              <Icon name="repository" />
+              <strong>Repository<Icon name="external" /><span class="sr-only"> on GitHub</span></strong>
               <span>The source, the tests, and the examples.</span>
             </a>
           </li>

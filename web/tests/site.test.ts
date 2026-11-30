@@ -12,7 +12,11 @@ const page = `
     <div id="panel-b">b</div>
     <div id="panel-c">c</div>
   </div>
-  <div data-copy="the install commands"><pre><code>pip install .</code></pre></div>`
+  <div class="code-box" data-copy="the install commands">
+    <div class="code-head"><span class="code-lang">Shell</span></div>
+    <pre><code><span class="line">pip install .</span>
+<span class="line">jabara --help</span></code></pre>
+  </div>`
 
 const shown = () => ['a', 'b', 'c'].filter((x) => !document.getElementById(`panel-${x}`)!.hasAttribute('hidden'))
 const key = (id: string, k: string) => document.getElementById(id)!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }))
@@ -59,34 +63,37 @@ describe('the extension points as tabs', () => {
 })
 
 describe('the copy button', () => {
-  it('copies the text of its code block and says so', async () => {
+  const button = () => document.querySelector<HTMLButtonElement>('.code-head button')!
+
+  it('is an icon button in the head of its box, named for the block it copies', () => {
+    enhanceCode(document)
+    expect(button().getAttribute('aria-label')).toBe('Copy the install commands')
+    expect(button().textContent).toBe('')
+    expect(button().querySelectorAll('svg[aria-hidden="true"]')).toHaveLength(3)
+  })
+
+  it('copies the text of its code block and says so, then returns to its first state', async () => {
+    vi.useFakeTimers()
     const writeText = vi.fn(async () => {})
     vi.stubGlobal('navigator', { clipboard: { writeText } })
     enhanceCode(document)
-    const button = document.querySelector<HTMLButtonElement>('[data-copy] button')!
-    button.click()
-    await vi.waitFor(() => expect(button.firstChild!.textContent).toBe('Copied'))
-    expect(writeText).toHaveBeenCalledWith('pip install .')
-    expect(document.querySelector('[data-copy] [role="status"]')!.textContent).toBe('Copied to the clipboard.')
-    expect(button.textContent).toBe('Copied the install commands')
+    button().click()
+    await vi.waitFor(() => expect(button().dataset.state).toBe('copied'))
+    expect(writeText).toHaveBeenCalledWith('pip install .\njabara --help')
+    expect(document.querySelector('.code-head [role="status"]')!.textContent).toBe('Copied')
+    vi.advanceTimersByTime(2000)
+    expect(button().dataset.state).toBeUndefined()
+    expect(document.querySelector('.code-head [role="status"]')!.textContent).toBe('')
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   })
 
   it('says when the browser refuses', async () => {
     vi.stubGlobal('navigator', { clipboard: { writeText: async () => Promise.reject(new Error('denied')) } })
     enhanceCode(document)
-    const button = document.querySelector<HTMLButtonElement>('[data-copy] button')!
-    button.click()
-    await vi.waitFor(() => expect(button.firstChild!.textContent).toBe('Copy failed'))
+    button().click()
+    await vi.waitFor(() => expect(button().dataset.state).toBe('failed'))
+    expect(document.querySelector('.code-head [role="status"]')!.textContent).toBe('Not copied: select the text instead')
     vi.unstubAllGlobals()
-  })
-})
-
-describe('the copy button in a slot', () => {
-  it('goes into the slot the container names, not above the block', () => {
-    document.body.innerHTML = '<div data-copy><div data-copy-slot><h2>Install</h2></div><pre><code>pip install .</code></pre></div>'
-    enhanceCode(document)
-    expect(document.querySelector('[data-copy-slot] button.copy')).not.toBeNull()
-    expect(document.querySelector('.code > button')).toBeNull()
   })
 })

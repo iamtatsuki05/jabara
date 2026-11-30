@@ -4,7 +4,10 @@ import '@fontsource/biz-udpgothic/700.css'
 import '../style.css'
 import latin400 from '@fontsource/biz-udpgothic/files/biz-udpgothic-latin-400-normal.woff2?url'
 import latin700 from '@fontsource/biz-udpgothic/files/biz-udpgothic-latin-700-normal.woff2?url'
+import Icon from '../components/Icon.astro'
 import Mark from '../components/Mark.astro'
+import type { IconName } from '../icons'
+import themeInit from '../theme-init.js?raw'
 
 interface Props {
   title: string
@@ -30,6 +33,17 @@ const links: [string, string, Props['current']][] = [
   ['Design', `${REPO}/blob/main/DESIGN.md`, null],
   ['Repository', REPO, null],
 ]
+/** The icon before each navigation link; a link added above needs one here, or the build fails. */
+const NAV_ICONS: Record<string, IconName> = { Demo: 'play', Results: 'chart', Docs: 'book', Design: 'design', Repository: 'repository' }
+const navIcon = (text: string): IconName => {
+  if (!(text in NAV_ICONS)) throw new Error(`the navigation link ${text} has no icon in NAV_ICONS`)
+  return NAV_ICONS[text]
+}
+const THEMES: [IconName, string][] = [
+  ['system', 'Match the system'],
+  ['light', 'Light'],
+  ['dark', 'Dark'],
+]
 ---
 
 <!doctype html>
@@ -40,8 +54,9 @@ const links: [string, string, Props['current']][] = [
     <title>{title}</title>
     <meta name="description" content={description} />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f1eb" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0d0b09" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f9f5ec" data-scheme="light" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b1121" data-scheme="dark" />
+    <script is:inline set:html={themeInit} />
     {path === null ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={SITE + path} />}
     <link rel="icon" href={asset('favicon.svg')} type="image/svg+xml" />
     <link rel="icon" href={asset('favicon-32.png')} sizes="32x32" type="image/png" />
@@ -67,20 +82,34 @@ const links: [string, string, Props['current']][] = [
   <body class={bodyClass}>
     <a class="skip" href="#main">Skip to the content</a>
     <header class="site-head">
-      <nav class="site-nav container" aria-label="Site">
+      <div class="site-bar container">
         <a class="brand" href={root}><Mark />Jabara</a>
-        <ul>
+        <nav class="site-nav" aria-label="Site">
+          <ul>
+            {
+              links.map(([text, href, page]) => (
+                <li>
+                  <a href={href} aria-current={page !== null && page === current ? 'page' : undefined}>
+                    <Icon name={navIcon(text)} />{text}{href.startsWith(REPO) && <Fragment><Icon name="external" /><span class="sr-only"> on GitHub</span></Fragment>}
+                  </a>
+                </li>
+              ))
+            }
+          </ul>
+        </nav>
+        <fieldset class="theme-switch">
+          <legend class="sr-only">Theme</legend>
           {
-            links.map(([text, href, page]) => (
-              <li>
-                <a href={href} aria-current={page !== null && page === current ? 'page' : undefined}>
-                  {text}
-                </a>
-              </li>
+            THEMES.map(([value, text]) => (
+              <label title={text}>
+                <input type="radio" name="theme" value={value} checked={value === 'system'} />
+                <Icon name={value} />
+                <span class="sr-only">{text}</span>
+              </label>
             ))
           }
-        </ul>
-      </nav>
+        </fieldset>
+      </div>
     </header>
     <slot name="before-main" />
     <slot />
@@ -93,7 +122,7 @@ const links: [string, string, Props['current']][] = [
         <ul>
           <li><a href={`${root}docs/`}>Documentation</a></li>
           <li><a href={`${root}docs/ja/`} lang="ja">日本語のドキュメント</a></li>
-          <li><a href={REPO}>Source on GitHub</a></li>
+          <li><a href={REPO}>Source on GitHub<Icon name="external" /></a></li>
         </ul>
       </div>
     </footer>
