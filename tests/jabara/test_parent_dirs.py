@@ -279,6 +279,20 @@ def test_decompressing_a_base_is_refused_while_dependants_exist(delta: Path, cap
     run(capsys, "decompress", str(first / f"optimizer.pt{SUFFIX}"))  # now no dependant is left
 
 
+def test_decompressing_a_base_is_allowed_while_a_copy_of_it_remains_in_a_sibling(delta: Path, capsys: Capture) -> None:
+    first = delta / NATURAL[0]
+    copy = delta / "backup"
+    copy.mkdir()
+    for p in first.glob(f"*{SUFFIX}"):
+        (copy / p.name).write_bytes(p.read_bytes())
+    restored = run(capsys, "decompress", str(first))
+    assert restored
+    assert not list(first.glob(f"*{SUFFIX}"))
+    out = run(capsys, "verify", str(delta), "--recursive")  # the dependants now read the copy
+    assert out
+    assert all(ln.startswith("ok ") for ln in out)
+
+
 def test_python_does_not_replace_an_archive_that_is_a_base(delta: Path) -> None:
     first = delta / NATURAL[0]
     shard = first / "model-00001-of-00004.safetensors"

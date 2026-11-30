@@ -245,46 +245,50 @@ def _names(paths: Sequence[Path]) -> str:
     return shown if len(paths) <= 3 else f"{shown} and {len(paths) - 3} more"  # noqa: PLR2004 - how many to name
 
 
-def _sibling_dirs(directory: Path) -> list[Path]:
-    """The directories beside `directory` in its parent that hold an archive, and the parent itself if it does. Skips
-    what it may not read: the parent can be any directory. Links are followed (the scan only reads)."""
+def _scanned_archives(directory: Path) -> list[Path]:
+    """The archives of `directory`, of the other subdirectories of its parent, and of the parent itself. Skips hidden
+    and linked subdirectories, and what it may not read: the parent can be any directory."""
     parent = Path(os.path.abspath(directory)).parent  # normalises `..` without resolving links
     try:
         beside = sorted(
             d for d in parent.iterdir() if not d.name.startswith(".") and not d.is_symlink() and d.is_dir()
         )
     except OSError:
-        return []
+        beside = []
     found = []
-    for d in [*beside, parent]:
+    for d in [directory, *(d for d in beside if _file_id(d) != _file_id(directory)), parent]:
         try:
-            if not d.samefile(directory) and _archive_files(d):
-                found.append(d)
+            found += _archive_files(d)
         except OSError:
             continue
     return found
 
 
 def dependants(directory: Path, archives: Sequence[Path]) -> list[Path]:
-    """The delta archives in the sibling checkpoint directories of `directory` that are written against one of
-    `archives`, matched by index CRC-32 alone, as `Archive.open` matches (a renamed base still decodes). They cannot
-    be read once `archives` are gone. Only reads, so unlike the walk of `checkpoint_dirs` it follows links. An archive that cannot be read names no base and is nobody's."""
-    keys = set()
+    """The delta archives that cannot be read once `archives`, which are in `directory`, are gone: those written
+    against one of them, among the archives of `directory`, of the other subdirectories of its parent, and of the
+    parent. Bases match by index CRC-32 alone, as `Archive.open` matches (a renamed base still decodes), so an
+    archive with the same index CRC-32 that stays among them is a copy that serves, and no archive depends on that
+    CRC. An archive that cannot be read names no base and is nobody's."""
+    doomed = set()
     for a in archives:
         try:
-            keys.add(_index_of(a).crc)
+            doomed.add(_index_of(a).crc)
         except (JabaraError, OSError):
             continue
-    found = []
-    for d in _sibling_dirs(directory) if keys else []:
-        for a in _archive_files(d):
-            try:
-                refs = _index_of(a).refs
-            except (JabaraError, OSError):
-                continue
-            if any(r.index_crc in keys for r in refs):
-                found.append(a)
-    return found
+    if not doomed:
+        return []
+    gone = {_file_id(a) for a in archives}
+    staying: list[tuple[Path, _Index]] = []
+    for a in _scanned_archives(directory):
+        if _file_id(a) in gone:
+            continue
+        try:
+            staying.append((a, _index_of(a)))
+        except (JabaraError, OSError):
+            continue
+    lost = doomed - {index.crc for _, index in staying}
+    return [a for a, index in staying if any(r.index_crc in lost for r in index.refs)]
 
 
 def refuse_to_orphan(directory: Path, archives: Sequence[Path]) -> None:
