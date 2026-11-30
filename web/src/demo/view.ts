@@ -39,7 +39,7 @@ export function chip(v: Verdict | null): HTMLElement {
       box.append(icon('cross'), 'Not bit-exact', el('small', '', `in ${v.roles.map((r) => roleInfo(r).label.toLowerCase()).join(', ')}`))
       break
     case 'failed':
-      box.append(icon('cross'), 'Decode failed', el('small', '', v.error))
+      box.append(icon('cross'), 'Decode failed', el('small', '', `${roleInfo(v.role).label.toLowerCase()}, tensor ${v.error}`))
       break
   }
   return box

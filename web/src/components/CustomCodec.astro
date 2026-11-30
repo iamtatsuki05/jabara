@@ -1,0 +1,73 @@
+---
+import CodeBlock from './CodeBlock.astro'
+import Icon from './Icon.astro'
+import { CODE_SECONDS } from '../demo/config'
+import { MODULE_FILE, MODULES } from '../demo/custom-codec'
+
+// The `jabara` command knows only the codecs registered when it starts, the built-in ones; Python that imports the
+// file registers the visitor's codecs too (docs/how-to/extend.md).
+const usage = `import my_codec  # registers the codecs in my_codec.py
+from jabara.bench import candidates_for, compare
+from jabara.files import load_records
+
+report = compare(load_records("model.safetensors"), candidates_for(["bytegroup-lzma/1", "zstd/1"]))`
+---
+
+<section id="code-part" class="code-part" aria-labelledby="h-code">
+  <h2 id="h-code">Your own codec</h2>
+  {/* Astro drops a line break next to a tag, so a line here breaks only between two words. */}
+  <p id="code-contract" class="notes-line">
+    Write a codec in Python: subclass <code>Codec</code>, set <code>id</code> to <code>name/version</code> and <code>lossless</code> to <code>True</code> or <code>False</code>, implement <code>encode</code> and <code>decode</code>, and register the class with <code>@register_codec</code>.
+    Every codec the code registers joins the comparison beside the built-in ones, and the library checks its round trip
+    the same way. The code runs only in this browser, in the worker that runs the library, and is not uploaded. The
+    editor keeps it in this browser. What the code changes in the library stays until the page is reloaded.
+  </p>
+  <label class="choice code-on">
+    <input type="checkbox" id="code-on" disabled />
+    <span>
+      <strong>Add my codec to the comparison</strong>
+      <small>
+        Runs the code below when you press Run. If it runs longer than {CODE_SECONDS}&nbsp;s at a stretch, the page stops it
+        and starts the runtime again.
+      </small>
+    </span>
+  </label>
+  <div class="code-editor">
+    <div class="code-head">
+      <label for="code" class="code-lang"><span class="sr-only">Your codec, </span>{MODULE_FILE}</label>
+      <span id="code-lines" class="code-lines"></span>
+    </div>
+    <div class="code-frame">
+      <div id="code-gutter" class="code-gutter" aria-hidden="true"></div>
+      <textarea
+        id="code"
+        rows="18"
+        wrap="off"
+        spellcheck="false"
+        autocomplete="off"
+        autocapitalize="off"
+        autocorrect="off"
+        translate="no"
+        aria-describedby="code-contract code-keys"></textarea>
+    </div>
+  </div>
+  <p id="code-keys" class="notes-line">Tab indents and Shift+Tab outdents. To leave the editor with the keyboard, press Esc, then Tab.</p>
+  <div class="code-actions">
+    <button type="button" id="code-run" class="primary" disabled>Run with my codec</button>
+    <button type="button" id="code-example" class="btn quiet">Load the example</button>
+    <button type="button" id="code-download" class="btn quiet"><Icon name="download" />Download as a .py file</button>
+  </div>
+  <div id="code-error" class="banner caution code-error" hidden></div>
+  <p id="code-modules" class="notes-line">
+    Checked to import in the worker with no extra download: {MODULES.map((m, i) => (
+      <Fragment>{i > 0 && ', '}<code translate="no">{m}</code></Fragment>
+    ))}. Most of Python's standard library comes with the runtime; of other packages, only those the library needs are
+    installed, and the page installs nothing for your code.
+  </p>
+  <h3 class="code-use">Use the file with the installed library</h3>
+  <p class="notes-line">
+    The <code>jabara</code> command knows only the built-in codecs. In Python, importing the file registers yours, and
+    then every function that takes a codec id accepts it:
+  </p>
+  <CodeBlock code={usage} lang="python" copy="the lines that use my_codec.py" />
+</section>

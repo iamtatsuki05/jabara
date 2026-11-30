@@ -1,5 +1,6 @@
 ---
 import Base from '../../layouts/Base.astro'
+import CustomCodec from '../../components/CustomCodec.astro'
 import NewTabLink from '../../components/NewTabLink.astro'
 import { deviceRows } from '../../demo/device'
 
@@ -113,7 +114,7 @@ npm run preview</code></pre>
         </div>
 
         <details id="advanced" class="advanced">
-          <summary>Your own file, the other checkpoint, or other codecs</summary>
+          <summary>Your own file or codec, the other checkpoint, or other codecs</summary>
           <div class="advanced-body card">
             <div class="advanced-input">
               <fieldset class="choices" id="inputs">
@@ -129,6 +130,7 @@ npm run preview</code></pre>
               <p id="file-hint" class="notes-line"></p>
             </div>
             <div id="candidates"></div>
+            <CustomCodec />
           </div>
         </details>
 
@@ -180,8 +182,8 @@ npm run preview</code></pre>
           <h3 id="h-device">Computed on this device</h3>
           <p class="notes-line">
             Each result above is computed by Jabara in this browser, on this device. Nothing is uploaded: the
-            checkpoint, the file you choose and the results stay here. This is what the browser tells a page about the
-            device.
+            checkpoint, the file you choose, your own codec and the results stay here. This is what the browser tells a
+            page about the device.
           </p>
           <dl id="device-list" class="env device-list">
             {deviceLabels.map((label) => <><dt>{label}</dt><dd>…</dd></>)}

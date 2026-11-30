@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { CANDIDATES, DOWNLOAD_MB, MAX_FILE_BYTES, MAX_TENSOR_VALUES, PYODIDE_VERSION } from '../src/demo/config'
+import { CANDIDATES, CODE_SECONDS, DOWNLOAD_MB, MAX_FILE_BYTES, MAX_TENSOR_VALUES, PYODIDE_VERSION } from '../src/demo/config'
 import { browserName, deviceRows, operatingSystem } from '../src/demo/device'
-import { classify, isFatal, messageFor, type ErrorCode } from '../src/demo/errors'
+import { classify, codeSummary, isCodeError, isFatal, messageFor, restartsRuntime, type ErrorCode } from '../src/demo/errors'
 import { baseOf, consentText, environmentRows, type Manifest } from '../src/demo/page'
 import { roleFor, rolesFor } from '../src/demo/roles'
 import { checkSize, inspect, isError, readHeader } from '../src/demo/safetensors'
@@ -118,7 +118,7 @@ describe('state machine', () => {
   it('loads the library on the first press and starts the run as soon as it is ready, with no second press', () => {
     const { state, effects } = run(initial, { type: 'press' }, { type: 'stage', stage: 'library' }, { type: 'ready' })
     expect(effects).toEqual(['load', null, 'run'])
-    expect(state).toEqual({ kind: 'running', done: 0, total: 0, codec: '' })
+    expect(state).toEqual({ kind: 'running', done: 0, total: 0, codec: '', defining: false })
   })
   it('goes through running to a result, and a later press runs again without loading', () => {
     expect(ready).toEqual({ kind: 'ready', last: { kind: 'outcome', outcome } })
@@ -157,6 +157,39 @@ describe('state machine', () => {
     expect(broken).toMatchObject({ kind: 'broken', error: { code: 'worker-failed' } })
     expect(run(broken, { type: 'press' })).toMatchObject({ state: { kind: 'loading' }, effects: ['load'] })
   })
+  it("runs the visitor's code after the read, then compares its codecs like the others", () => {
+    const defining = run(ready, { type: 'press' }, { type: 'defining' }).state
+    expect(defining).toEqual({ kind: 'running', done: 0, total: 0, codec: '', defining: true })
+    expect(step(defining, { type: 'progress', done: 7, total: 8, codec: 'mine/1' }).state).toEqual({ kind: 'running', done: 7, total: 8, codec: 'mine/1', defining: false })
+    // Between the codecs and the first progress the worker may download the earlier checkpoint: a step of the read again.
+    const defined = step(defining, { type: 'defined' }).state
+    expect(defined).toEqual({ kind: 'running', done: 0, total: 0, codec: '', defining: false })
+    expect(step(defined, { type: 'error', error: { code: 'checkpoint-download', detail: '' } }).state).toMatchObject({ last: { at: 'read' } })
+  })
+  it("keeps the runtime ready after an error of the visitor's code, failed at the compare step, and runs again on a press", () => {
+    for (const events of [[{ type: 'defining' }], [{ type: 'progress', done: 7, total: 8, codec: 'mine/1' }]] as Event[][]) {
+      const failed = run(ready, { type: 'press' }, ...events, { type: 'error', error: { code: 'codec-raised', detail: 'x', line: 3 } })
+      expect(failed.state).toMatchObject({ kind: 'ready', last: { kind: 'error', error: { code: 'codec-raised', line: 3 }, at: 'compare' } })
+      expect(failed.effects.at(-1)).toBeNull()
+      expect(run(failed.state, { type: 'press' })).toMatchObject({ state: { kind: 'running' }, effects: ['run'] })
+    }
+  })
+  it('starts the runtime again after the time limit and ends in the timeout, running nothing by itself', () => {
+    const timeout = { code: 'codec-timeout', detail: '' } as const
+    const stopped = run(ready, { type: 'press' }, { type: 'progress', done: 7, total: 8, codec: 'mine/1' }, { type: 'error', error: timeout })
+    expect(stopped.state).toEqual({ kind: 'loading', stage: 'runtime', after: { kind: 'error', error: timeout, at: 'compare' } })
+    expect(stopped.effects.at(-1)).toBe('load')
+    // A press while it starts again is answered and changes nothing.
+    expect(step(stopped.state, { type: 'press' })).toEqual({ state: stopped.state, effect: 'busy' })
+    const back = run(stopped.state, { type: 'stage', stage: 'library' }, { type: 'ready' })
+    expect(back.state).toEqual({ kind: 'ready', last: { kind: 'error', error: timeout, at: 'compare' } })
+    expect(back.effects).toEqual([null, null])
+    expect(run(back.state, { type: 'press' }).effects).toEqual(['run'])
+  })
+  it('breaks when the runtime cannot start again after the time limit', () => {
+    const stopped = run(ready, { type: 'press' }, { type: 'defining' }, { type: 'error', error: { code: 'codec-timeout', detail: '' } }).state
+    expect(step(stopped, { type: 'error', error: { code: 'runtime-load', detail: '' } }).state).toMatchObject({ kind: 'broken', at: 'runtime' })
+  })
 })
 
 describe('progress list', () => {
@@ -165,9 +198,10 @@ describe('progress list', () => {
     expect(statuses(initial)).toEqual(['pending', 'pending', 'pending', 'pending', 'pending'])
   })
   it('marks the steps before the current one done', () => {
-    expect(statuses({ kind: 'loading', stage: 'library' })).toEqual(['done', 'done', 'active', 'pending', 'pending'])
-    expect(statuses({ kind: 'running', done: 0, total: 0, codec: '' })).toEqual(['done', 'done', 'done', 'active', 'pending'])
-    expect(statuses({ kind: 'running', done: 1, total: 3, codec: 'zstd/1' })).toEqual(['done', 'done', 'done', 'done', 'active'])
+    expect(statuses({ kind: 'loading', stage: 'library', after: null })).toEqual(['done', 'done', 'active', 'pending', 'pending'])
+    expect(statuses({ kind: 'running', done: 0, total: 0, codec: '', defining: false })).toEqual(['done', 'done', 'done', 'active', 'pending'])
+    expect(statuses({ kind: 'running', done: 0, total: 0, codec: '', defining: true })).toEqual(['done', 'done', 'done', 'done', 'active'])
+    expect(statuses({ kind: 'running', done: 1, total: 3, codec: 'zstd/1', defining: false })).toEqual(['done', 'done', 'done', 'done', 'active'])
   })
   it('marks the step that failed', () => {
     expect(statuses({ kind: 'broken', error: { code: 'offline', detail: '' }, at: 'runtime' })).toEqual(['failed', 'pending', 'pending', 'pending', 'pending'])
@@ -176,7 +210,8 @@ describe('progress list', () => {
 })
 
 describe('messages', () => {
-  const codes: ErrorCode[] = ['unsupported-browser', 'offline', 'runtime-load', 'library-install', 'stalled', 'file-too-large', 'tensor-too-large', 'unreadable-file', 'not-safetensors', 'unsupported-dtype', 'checkpoint-download', 'out-of-memory', 'run-failed', 'worker-failed', 'no-file', 'no-codec', 'no-presets']
+  const codeErrors: ErrorCode[] = ['codec-syntax', 'codec-raised', 'codec-none', 'codec-duplicate', 'codec-bad-id', 'codec-builtin-id', 'codec-invalid', 'codec-needs-base', 'codec-timeout']
+  const codes: ErrorCode[] = ['unsupported-browser', 'offline', 'runtime-load', 'library-install', 'stalled', 'file-too-large', 'tensor-too-large', 'unreadable-file', 'not-safetensors', 'unsupported-dtype', 'checkpoint-download', 'out-of-memory', 'run-failed', 'worker-failed', 'no-file', 'no-codec', 'no-presets', ...codeErrors]
   it('has a title and something to do for every code', () => {
     for (const code of codes) {
       const m = messageFor({ code, detail: '' })
@@ -186,6 +221,19 @@ describe('messages', () => {
   })
   it('says which failures need a reload of the runtime', () => {
     expect(codes.filter((code) => isFatal({ code, detail: '' }))).toEqual(['unsupported-browser', 'offline', 'runtime-load', 'library-install', 'stalled', 'out-of-memory', 'worker-failed'])
+  })
+  it("tells the visitor's code errors apart, each with its own message, and restarts the runtime only for the time limit", () => {
+    expect(codes.filter((code) => isCodeError({ code, detail: '' }))).toEqual(codeErrors)
+    expect(new Set(codeErrors.map((code) => messageFor({ code, detail: 'x/1' }).title)).size).toBe(codeErrors.length)
+    expect(codes.filter((code) => restartsRuntime({ code, detail: '' }))).toEqual(['codec-timeout'])
+    expect(messageFor({ code: 'codec-timeout', detail: '' }).title).toContain(`${CODE_SECONDS} s`)
+    expect(messageFor({ code: 'codec-builtin-id', detail: 'zstd/1' }).title).toContain('zstd/1')
+    expect(messageFor({ code: 'codec-duplicate', detail: 'mine/1' }).title).toContain('mine/1')
+  })
+  it("sums up an error of the visitor's code as its line and the last line Python printed", () => {
+    const detail = 'Traceback (most recent call last):\n  File "my_codec.py", line 3, in f\n    return 1/0\nZeroDivisionError: division by zero'
+    expect(codeSummary({ code: 'codec-raised', detail, line: 3 })).toBe('my_codec.py, line 3: ZeroDivisionError: division by zero')
+    expect(codeSummary({ code: 'codec-none', detail: '', line: null })).toBe('')
   })
   it('names the limit in the too-large message', () => {
     expect(messageFor({ code: 'file-too-large', detail: '' }).title).toContain(`${MAX_FILE_BYTES / 2 ** 20} MiB`)
@@ -220,6 +268,11 @@ describe('consent line', () => {
     const text = consentText(true, { kind: 'preset', preset }, base, false)
     expect(text).not.toContain('earlier')
     expect(text).not.toContain('MB the first time')
+  })
+  it("says the visitor's code runs on this device, and that the earlier checkpoint is read only if the codec needs it", () => {
+    const text = consentText(false, { kind: 'preset', preset }, base, false, true)
+    expect(text).toContain('and the earlier one, 2.6 MiB, if your codec reads it. Your code runs on this device too. Nothing is uploaded.')
+    expect(consentText(true, { kind: 'file', picked: { name: 'a', size: 1, roles: {} }, file: null }, null, false, true)).toContain('Your code runs on this device too.')
   })
   it('asks for a file before one is chosen, and says a chosen one stays on the device', () => {
     expect(consentText(true, { kind: 'file', picked: null, file: null }, null, false)).toContain('Choose a .safetensors file first')

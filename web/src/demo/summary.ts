@@ -19,7 +19,8 @@ export type Verdict =
   | { kind: 'changed'; maxAbsErr: number | null; role: string }
   /** A lossy codec that changed no value of this input. */
   | { kind: 'unchanged' }
-  | { kind: 'failed'; error: string }
+  /** A decode raised or gave other bytes: the library's message, which names the tensor, and the role it was in. */
+  | { kind: 'failed'; error: string; role: string }
 
 export interface CodecResult {
   candidate: string
@@ -49,7 +50,7 @@ function groupOfRows(candidate: string, rows: BenchRow[]): Exclude<Group, 'unava
 
 function verdictOf(group: CodecResult['group'], rows: BenchRow[]): Verdict {
   const failed = rows.find((r) => r.decode_error !== null)
-  if (failed) return { kind: 'failed', error: failed.decode_error! }
+  if (failed) return { kind: 'failed', error: failed.decode_error!, role: failed.role }
   const changed = rows.filter((r) => !r.bit_exact)
   if (group !== 'lossy') return changed.length ? { kind: 'mismatch', roles: changed.map((r) => r.role) } : { kind: 'exact' }
   if (!changed.length) return { kind: 'unchanged' }

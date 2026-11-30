@@ -1,9 +1,9 @@
 /// <reference lib="webworker" />
 import compareSource from './demo_compare.py?raw'
-import { PYODIDE_BASE, PYODIDE_PACKAGES, REPEAT_BELOW_BYTES, REPEATS_SMALL } from './config'
-import { classify } from './errors'
+import { CANDIDATES, PYODIDE_BASE, PYODIDE_PACKAGES, REPEAT_BELOW_BYTES, REPEATS_SMALL } from './config'
+import { classify, type DemoError } from './errors'
 import { countingFetch } from './heartbeat'
-import type { Request, Response, Source } from './protocol'
+import type { CustomCodec, Request, Response, Source } from './protocol'
 
 interface PyProxy {
   destroy(): void
@@ -60,7 +60,10 @@ async function input(source: Source): Promise<Uint8Array> {
   return new Uint8Array(await response.arrayBuffer())
 }
 
-async function run(source: Source, baseUrl: string | null, codecs: string[]): Promise<void> {
+/** What `demo_compare.define` and `demo_compare.run_visitor` return, as JSON. */
+type Answer<T> = ({ ok: true } & T) | { ok: false; error: DemoError }
+
+async function run(source: Source, baseUrl: string | null, codecs: string[], code: string | null): Promise<void> {
   const started = performance.now()
   let step: 'download' | 'run' = 'download'
   const owned: PyProxy[] = []
@@ -71,14 +74,29 @@ async function run(source: Source, baseUrl: string | null, codecs: string[]): Pr
   }
   try {
     put('/tmp/input', await input(source))
-    if (baseUrl !== null) put('/tmp/base', await input({ kind: 'preset', url: baseUrl }))
     step = 'run'
     const dc = py.pyimport('demo_compare')
     owned.push(dc)
     const records: PyProxy = source.kind === 'preset' ? dc.load_archive('/tmp/input') : dc.load_safetensors('/tmp/input', py.toPy(source.roles))
     owned.push(records)
+    // The visitor's code runs after the input is read, so that a step the page shows as done is done.
+    let custom: CustomCodec[] = []
+    if (code !== null) {
+      post({ type: 'defining' })
+      const defined = JSON.parse(dc.define(code) as string) as Answer<{ codecs: CustomCodec[] }>
+      if (!defined.ok) return post({ type: 'error', error: defined.error })
+      custom = defined.codecs
+      const needy = custom.filter((c) => c.needsBase).map((c) => c.id)
+      if (needy.length && baseUrl === null) return post({ type: 'error', error: { code: 'codec-needs-base', detail: needy.join(', ') } })
+      post({ type: 'defined', codecs: custom })
+    }
+    const mine = new Set(custom.map((c) => c.id))
+    const all = [...codecs, ...mine]
     let base: PyProxy | null = null
-    if (baseUrl !== null) {
+    if (baseUrl !== null && (custom.some((c) => c.needsBase) || codecs.some((id) => CANDIDATES.find((c) => c.id === id)?.group === 'delta'))) {
+      step = 'download'
+      put('/tmp/base', await input({ kind: 'preset', url: baseUrl }))
+      step = 'run'
       base = dc.load_archive('/tmp/base') as PyProxy
       owned.push(base)
     }
@@ -86,11 +104,18 @@ async function run(source: Source, baseUrl: string | null, codecs: string[]): Pr
     const repeats = rawBytes <= REPEAT_BELOW_BYTES ? REPEATS_SMALL : 1
     const timerResolution = Number(dc.timer_resolution())
     let report: { rows: unknown[] } | null = null
-    for (const [i, codec] of codecs.entries()) {
-      post({ type: 'progress', done: i, total: codecs.length, codec })
-      const ids = py.toPy([codec])
-      const one = JSON.parse(dc.run(records, ids, base ?? undefined, repeats) as string) as { rows: unknown[] }
-      ids.destroy()
+    for (const [i, codec] of all.entries()) {
+      post({ type: 'progress', done: i, total: all.length, codec })
+      let one: { rows: unknown[] }
+      if (mine.has(codec)) {
+        const answer = JSON.parse(dc.run_visitor(records, codec, base ?? undefined, repeats) as string) as Answer<{ report: { rows: unknown[] } }>
+        if (!answer.ok) return post({ type: 'error', error: answer.error })
+        one = answer.report
+      } else {
+        const ids = py.toPy([codec])
+        one = JSON.parse(dc.run(records, ids, base ?? undefined, repeats) as string) as { rows: unknown[] }
+        ids.destroy()
+      }
       if (report === null) report = one
       else report.rows.push(...one.rows)
     }
@@ -109,5 +134,5 @@ async function run(source: Source, baseUrl: string | null, codecs: string[]): Pr
 
 self.onmessage = (event: MessageEvent<Request>) => {
   const m = event.data
-  return m.type === 'init' ? init(m.baseUrl) : run(m.source, m.baseUrl, m.codecs)
+  return m.type === 'init' ? init(m.baseUrl) : run(m.source, m.baseUrl, m.codecs, m.code)
 }

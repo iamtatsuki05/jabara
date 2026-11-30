@@ -1,4 +1,4 @@
-import { MAX_FILE_BYTES, MAX_TENSOR_VALUES, MIB, PYODIDE_HOST } from './config'
+import { CODE_SECONDS, MAX_FILE_BYTES, MAX_TENSOR_VALUES, MIB, PYODIDE_HOST } from './config'
 
 /** Every way the demo can fail, each with a message that says what to do. */
 export type ErrorCode =
@@ -19,11 +19,29 @@ export type ErrorCode =
   | 'no-file'
   | 'no-codec'
   | 'no-presets'
+  | CodeErrorCode
+
+/** The ways the visitor's own codec can fail. Each leaves the runtime usable; the time limit restarts it first. */
+export type CodeErrorCode =
+  | 'codec-syntax'
+  | 'codec-raised'
+  | 'codec-none'
+  | 'codec-duplicate'
+  | 'codec-bad-id'
+  | 'codec-builtin-id'
+  | 'codec-invalid'
+  | 'codec-needs-base'
+  | 'codec-timeout'
 
 export interface DemoError {
   code: ErrorCode
-  /** What the browser or the library said, for the line under the message. Empty when there is nothing to add. */
+  /**
+   * What the browser or the library said, for the line under the message. Empty when there is nothing to add. For an
+   * error of the visitor's code, the traceback trimmed to that code, or the id or class it is about.
+   */
   detail: string
+  /** The line of the visitor's code the error points at, when there is one. */
+  line?: number | null
 }
 
 /**
@@ -41,6 +59,17 @@ const FATAL: ReadonlySet<ErrorCode> = new Set([
 ])
 
 export const isFatal = (e: DemoError): boolean => FATAL.has(e.code)
+
+export const isCodeError = (e: DemoError): e is DemoError & { code: CodeErrorCode } => e.code.startsWith('codec-')
+
+/** The time limit stops the worker in the middle of the visitor's code, so the runtime must start again. */
+export const restartsRuntime = (e: DemoError): boolean => e.code === 'codec-timeout'
+
+/** One line for an error of the visitor's code: where it points and the last line Python printed. */
+export function codeSummary(e: DemoError): string {
+  const last = e.detail.trim().split('\n').at(-1) ?? ''
+  return [e.line ? `my_codec.py, line ${e.line}` : '', last].filter(Boolean).join(': ')
+}
 
 export interface Message {
   title: string
@@ -129,6 +158,42 @@ export function messageFor(e: DemoError): Message {
       return {
         title: 'The bundled checkpoints could not be listed.',
         hint: 'Reload the page. Your own .safetensors file still works: choose it under "Your own file".',
+      }
+    case 'codec-syntax':
+      return { title: 'Python could not read your code.', hint: 'Fix the marked line and run again.' }
+    case 'codec-raised':
+      return {
+        title: 'Your code raised an exception.',
+        hint: 'The traceback shows the lines of your code it went through. Fix it and run again, or untick "Add my codec" to compare the built-in codecs alone.',
+      }
+    case 'codec-none':
+      return {
+        title: 'Your code registered no codec.',
+        hint: 'Put @register_codec on a subclass of Codec, as the example does. "Load the example" puts back one that works.',
+      }
+    case 'codec-duplicate':
+      return { title: `Your code registers the id ${e.detail} twice.`, hint: 'Give each codec an id of its own: another name or another version.' }
+    case 'codec-bad-id':
+      return {
+        title: 'A codec in your code has an id the demo cannot use.',
+        hint: 'Set id to <name>/<version>, such as bytegroup-lzma/1: letters, digits, dots, hyphens or underscores, a slash, and a whole number.',
+      }
+    case 'codec-builtin-id':
+      return {
+        title: `Your codec takes the id ${e.detail}, which a built-in codec already has.`,
+        hint: 'The library keeps one codec per id. Give yours a name of its own.',
+      }
+    case 'codec-invalid':
+      return { title: 'A class your code registered is not a codec the library can run.', hint: 'Subclass Codec, set lossless to True or False, and implement encode and decode.' }
+    case 'codec-needs-base':
+      return {
+        title: 'Your codec reads an earlier checkpoint (needs_ref = True), and this input has none.',
+        hint: 'Choose a bundled checkpoint that has an earlier step, or set needs_ref to False.',
+      }
+    case 'codec-timeout':
+      return {
+        title: `Your code ran for more than ${CODE_SECONDS} s, so the page stopped it.`,
+        hint: 'The runtime starts again by itself; then you can run again, with or without your codec. Look for a loop that does not end. A slow codec on a large file can also take this long: try a bundled checkpoint.',
       }
   }
 }

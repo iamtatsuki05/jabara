@@ -11,6 +11,13 @@ The results viewer reads `public/data/`: the measured reports, which `scripts/pu
 the output of the report stage (see `scripts/llm/README.md` at the repository root), and one synthetic report, listed
 last. `manifest.json` labels each one, and the page shows the label, the machine and the software of each report.
 
+The demo also runs a codec that the visitor writes (`src/components/CustomCodec.astro`, `src/demo/custom-codec.ts`).
+The editor starts with the codec class of `examples/extend/custom_codec.py`, which `scripts/gen_site_data.py` writes
+to `src/demo/example-codec.generated.ts`. On a press of Run, the worker runs the code as the module `my_codec` after
+reading the input (`define` in `src/demo/demo_compare.py`), and every codec it registers joins the comparison. The page
+stops the worker when the visitor's code runs longer than `CODE_SECONDS` at a stretch, then starts the runtime again.
+The editor's text is kept in `localStorage` and only refills the editor: nothing runs it until the visitor presses Run.
+
 `index.html` is not a page: it holds the blocks that `scripts/gen_site_data.py` generates from the library (the
 install lines, the three code samples, the codec table), and `src/pages/index.astro` places them.
 

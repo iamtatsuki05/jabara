@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, mkdtempSync, truncateSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readFileSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -30,7 +30,7 @@ async function runDemo(page: Page): Promise<void> {
 
 async function openAdvanced(page: Page): Promise<void> {
   const advanced = page.locator('#advanced')
-  if ((await advanced.getAttribute('open')) === null) await page.getByText('Your own file, the other checkpoint, or other codecs').click()
+  if ((await advanced.getAttribute('open')) === null) await page.getByText('Your own file or codec, the other checkpoint, or other codecs').click()
   await expect(page.locator('#file')).toBeEnabled()
 }
 
@@ -393,4 +393,140 @@ test('keyboard focus stays on the button and the end of a run is announced', asy
   await expect(page.locator('#chart .bar-track').first()).toBeFocused()
   await expect(page.locator('#chart .bar-track').first()).toHaveAttribute('aria-label', /Weights .* of .*KiB|MiB/)
   await expect(page.locator('#tooltip')).toBeVisible()
+})
+
+/** Untick every built-in codec but `keep`, so that a run of the visitor's code stays short. */
+async function onlyBuiltIn(page: Page, keep: string[]): Promise<void> {
+  // By value: a locator of the ticked boxes changes under the loop as each is unticked.
+  const ticked = await page.locator('#candidates input:checked').evaluateAll((boxes) => boxes.map((b) => (b as HTMLInputElement).value))
+  for (const id of ticked) if (!keep.includes(id)) await page.locator(`#candidates input[value="${id}"]`).uncheck()
+}
+
+/** Put `code` in the editor, as typing it would. */
+async function writeCode(page: Page, code: string): Promise<void> {
+  await page.locator('#code').fill(code)
+}
+
+const codec = (id: string, body: string, head = '') => `${head}from jabara.codecs import Codec, register_codec
+
+
+@register_codec
+class Mine(Codec):
+    id = "${id}"
+    lossless = True
+
+${body}
+`
+
+test("the example codec runs beside the built-in ones, and its row is bit-exact", async ({ page }) => {
+  await page.goto('demo/')
+  await openAdvanced(page)
+  await expect(page.locator('#code')).toHaveValue(/class ByteGroupLzma\(Codec\):/)
+  await expect(page.locator('#code-lines')).toHaveText(/^\d+ lines$/)
+  await onlyBuiltIn(page, ['zstd/1', 'bytegroup-zstd/1'])
+  await page.getByRole('button', { name: 'Run with my codec' }).click()
+  await expect(page.locator('#status')).toHaveText(DONE, { timeout: 150_000 })
+  const rows = await reportRows(page)
+  expect([...new Set(rows.map((r) => r.candidate))]).toEqual(['zstd/1', 'bytegroup-zstd/1', 'bytegroup-lzma/1'])
+  const mine = rows.filter((r) => r.candidate === 'bytegroup-lzma/1')
+  expect(mine.map((r) => r.role).sort()).toEqual(['adam_m', 'adam_v', 'step', 'weight'])
+  expect(mine.every((r) => r.lossless && r.bit_exact)).toBe(true)
+  const row = page.locator('#chart li[data-candidate="bytegroup-lzma/1"]')
+  await expect(row.locator('.bar-name')).toHaveText('bytegroup-lzma/1your code')
+  await expect(row.locator('.chip')).toHaveText('Bit-exact')
+  await expect(page.locator('#verdict-title')).toHaveText('All 3 lossless codecs gave back the original, bit for bit')
+})
+
+test('a lossless codec that does not give back its input is shown as failed, with the role and the tensor', async ({ page }) => {
+  await page.goto('demo/')
+  await openAdvanced(page)
+  // The module imports every module the page lists, so the run also proves they import in the worker.
+  const imports = await page.locator('#code-modules code').allTextContents()
+  expect(imports).toEqual(['numpy', 'zlib', 'bz2', 'lzma', 'struct', 'zstandard'])
+  await writeCode(
+    page,
+    codec(
+      'zeros/1',
+      '    def encode(self, data, meta, ref=None):\n        return bytes(data)\n\n    def decode(self, payload, meta, raw_length, ref=None):\n        return bytes(raw_length)',
+      imports.map((m) => `import ${m}\n`).join('') + '\n',
+    ),
+  )
+  await onlyBuiltIn(page, ['raw/1'])
+  await page.getByRole('button', { name: 'Run with my codec' }).click()
+  await expect(page.locator('#status')).toHaveText(DONE, { timeout: 150_000 })
+  const mine = (await reportRows(page)).filter((r) => r.candidate === 'zeros/1')
+  expect(mine.length).toBe(4)
+  expect(mine.every((r) => r.lossless && !r.bit_exact)).toBe(true)
+  const chip = page.locator('#chart li[data-candidate="zeros/1"] .chip')
+  await expect(chip).toContainText('Decode failed')
+  await expect(chip).toContainText(/weights, tensor \S+ chunk 0: checksum mismatch/)
+  await expect(page.locator('#verdict-title')).toHaveText('1 codec did not give back the original')
+})
+
+test('a syntax error names its line, beside the code, and the runtime stays ready', async ({ page }) => {
+  await page.goto('demo/')
+  await openAdvanced(page)
+  await writeCode(page, 'import zlib\n\ndef encode(data:\n    return zlib.compress(data)\n')
+  await onlyBuiltIn(page, ['raw/1'])
+  await page.getByRole('button', { name: 'Run with my codec' }).click()
+  await expect(page.locator('#problem-title')).toHaveText('Python could not read your code.', { timeout: 150_000 })
+  await expect(page.locator('#problem-detail')).toHaveText(/^my_codec\.py, line 3: SyntaxError: /)
+  await expect(page.locator('#code-error pre')).toContainText('File "my_codec.py", line 3')
+  await expect(page.locator('#code-gutter .bad')).toHaveText('3')
+  await expect(page.locator('#steps li[data-step="compare"]')).toHaveAttribute('data-status', 'failed')
+  // The code is still there to fix, and the built-in codecs run at once, with nothing to load again.
+  await expect(page.locator('#code')).toHaveValue(/def encode\(data:/)
+  await page.locator('#code-on').uncheck()
+  await page.getByRole('button', { name: 'Run the demo' }).click()
+  await expect(page.locator('#status')).toHaveText(DONE, { timeout: 30_000 })
+  await expect(page.locator('#code-error')).toBeHidden()
+})
+
+test('a codec that never ends is stopped at the time limit, the runtime starts again, and the built-in codecs still run', async ({ page }) => {
+  test.setTimeout(300_000)
+  await page.goto('demo/')
+  await openAdvanced(page)
+  const limit = Number((await page.locator('#code-part .code-on small').textContent())!.match(/longer than (\d+)\ss/)![1])
+  await writeCode(page, codec('forever/1', '    def encode(self, data, meta, ref=None):\n        while True:\n            pass\n\n    def decode(self, payload, meta, raw_length, ref=None):\n        return payload'))
+  await onlyBuiltIn(page, ['raw/1'])
+  await page.getByRole('button', { name: 'Run with my codec' }).click()
+  await expect(page.locator('#status')).toHaveText(/Comparing codecs: 2 of 2, forever\/1/, { timeout: 150_000 })
+  await expect(page.locator('#problem-title')).toHaveText(`Your code ran for more than ${limit} s, so the page stopped it.`, { timeout: (limit + 15) * 1000 })
+  await expect(page.getByRole('button', { name: 'Starting again…' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Run the demo' })).toBeVisible({ timeout: 60_000 })
+  await expect(page.locator('#problem-title')).toHaveText(`Your code ran for more than ${limit} s, so the page stopped it.`)
+  await page.locator('#code-on').uncheck()
+  await page.getByRole('button', { name: 'Run the demo' }).click()
+  await expect(page.locator('#status')).toHaveText(DONE, { timeout: 60_000 })
+  expect((await reportRows(page)).map((r) => r.candidate)).not.toContain('forever/1')
+})
+
+test('a reload keeps the code in the editor and runs nothing', async ({ page }) => {
+  const requested: string[] = []
+  page.on('request', (r) => requested.push(r.url()))
+  await page.goto('demo/')
+  await openAdvanced(page)
+  await writeCode(page, '# my codec, kept across a reload\n')
+  await page.locator('#code-on').check()
+  await page.reload()
+  await openAdvanced(page)
+  await expect(page.locator('#code')).toHaveValue('# my codec, kept across a reload\n')
+  await expect(page.locator('#code-on')).not.toBeChecked()
+  await expect(page.locator('#status')).toHaveText('')
+  expect(page.workers()).toHaveLength(0)
+  expect(requested.some((u) => u.includes('pyodide'))).toBe(false)
+  // "Load the example" puts it back.
+  await page.getByRole('button', { name: 'Load the example' }).click()
+  await expect(page.locator('#code')).toHaveValue(/class ByteGroupLzma\(Codec\):/)
+})
+
+test('the code saves as my_codec.py, as it is in the editor', async ({ page }) => {
+  await page.goto('demo/')
+  await openAdvanced(page)
+  await writeCode(page, '# saved\n')
+  const saved = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Download as a .py file' }).click()
+  const file = await saved
+  expect(file.suggestedFilename()).toBe('my_codec.py')
+  expect(readFileSync(await file.path(), 'utf8')).toBe('# saved\n')
 })
