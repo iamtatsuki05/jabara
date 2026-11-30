@@ -1,4 +1,4 @@
-% translated-from: blob afaaa1f05026
+% translated-from: blob 6c072a038236
 # PyTorch Lightning で Jabara を使う
 
 `JabaraCheckpointIO` を使うと、Lightning の `Trainer` のチェックポイントを Jabara のアーカイブとして保存し、そこから学習を再開できる。Jabara は `lightning` extra 付きでインストールする（{doc}`../getting-started/installation` を参照）。
@@ -32,7 +32,7 @@ print(sorted(os.listdir("checkpoints")))
 
 ファイル名は `.ckpt` のままだが、中身は Jabara のアーカイブであり、`torch.load` で読むファイルではない。`JabaraCheckpointIO` はこれらを読める。`jabara ls`、`jabara verify`、`jabara.container.Archive` も、ほかのアーカイブと同じようにこれらを開ける。Lightning の呼び出しのうち二つは、これらを読めない（後の「アーカイブを読めるもの」を参照）。
 
-コンストラクタは、`threads` と、Assigner である `assign` を受け取る（{doc}`choose-codecs` を参照）。`threads` が 1 未満なら `ValueError` が発生する。このプラグインには `allow_lossy` がなく、非可逆なテンソルを書くことはない。そのため、非可逆なコーデックを選ぶ Assigner を渡すと、保存が `LossyNotAllowedError` で失敗する。
+コンストラクタは、`threads` と、Assigner である `assign` を受け取る（{doc}`choose-codecs` を参照）。`threads` が 1 未満なら `ValueError` が発生する。このプラグインには `allow_lossy` がなく、非可逆なテンソルを書くことはない。そのため、非可逆なコーデックを選ぶ Assigner を渡すと、保存が `LossyNotAllowedError` で失敗する。書くのは完全なアーカイブだけで、`JabaraCheckpointIO(delta="first")` は `ValueError` を発生させる。`ModelCheckpoint` は `last.ckpt` をその場で書き換え、順位の低いチェックポイントを任意の順序で削除するので、ベースを安全に残せない。差分を保存するには、{doc}`hugging-face-trainer` のアダプタを使うか、チェックポイントのディレクトリに `jabara compress --recursive --delta first` を実行する。
 
 `jabara.lightning` をインポートすると torch と Lightning もインポートされるので、インポートだけでも `lightning` extra が必要である。コアのモジュールは torch をインポートしない。
 

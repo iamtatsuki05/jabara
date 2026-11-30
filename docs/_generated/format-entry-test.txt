@@ -1,0 +1,21 @@
+@pytest.mark.parametrize(
+    "array",
+    [
+        rng.standard_normal((16, 8)).astype("<f4"),
+        np.arange(12, dtype="<i8").reshape(3, 4),
+        np.asfortranarray(rng.standard_normal((4, 6))),
+        np.float16(1.5) * np.ones(()),
+        np.arange(5, dtype=">f4"),  # big-endian: kept as bytes
+        np.zeros(0, dtype="<f4"),
+    ],
+    ids=["float32", "int64", "fortran", "scalar", "big-endian", "empty"],
+)
+def test_a_npy_file_comes_back_byte_for_byte(array: NDArray[Any], tmp_path: Path) -> None:
+    path = tmp_path / "array.npy"
+    np.save(path, array)
+    ((dtype, shape, role),) = round_trip(path).values()
+    if array.dtype.byteorder == ">":
+        assert (dtype, role) == ("uint8", "other")
+    else:
+        fortran = array.ndim > 1 and array.flags.f_contiguous and not array.flags.c_contiguous
+        assert (shape, role) == (array.shape, "weight" if array.dtype.kind == "f" and not fortran else "other")

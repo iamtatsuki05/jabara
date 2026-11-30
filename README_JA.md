@@ -1,4 +1,4 @@
-<!-- translated-from: blob ee7637b80ee1 -->
+<!-- translated-from: blob 9468ea41929f -->
 # Jabara
 
 [English](README.md) / 日本語
@@ -37,10 +37,11 @@ extra は次のとおり。詳しくは[インストール](https://jabara.iamta
 - `lightning`: PyTorch Lightning のプラグイン
 - `zipnn`: `zipnn/1` コーデック
 - `yaml`: YAML の設定ファイル
+- `hdf5`: HDF5 と Keras のファイル
 
 ## クイックスタート
 
-チェックポイントのディレクトリを圧縮し、検証し、復元する。`compress` は、各 `*.safetensors` ファイルと `optimizer.pt` を検証済みの `.jbr` アーカイブに置き換え、ほかのファイルは変更しない。Accelerate、PyTorch Lightning、DeepSpeed、Megatron-LM が `torch.save` で書いたファイルも、unpickle せずに受け取る（[チェックポイントのファイル形式](https://jabara.iamtatsuki05.com/docs/ja/reference/formats.html)を参照）。
+チェックポイントのディレクトリを圧縮し、検証し、復元する。`compress` は、各 `*.safetensors` ファイルと `optimizer.pt` を検証済みの `.jbr` アーカイブに置き換え、ほかのファイルは変更しない。Accelerate、PyTorch Lightning、DeepSpeed、Megatron-LM が `torch.save` で書いたファイルも unpickle せずに受け取り、ファイルを指定すれば、NumPy の `.npy` と `.npz`、GGUF、Keras の `.keras` と HDF5 のファイルも受け取る。形式はそれぞれレジストリの一つのクラスで、可逆なアーカイブからはファイルがバイト単位で同一に復元される（[チェックポイントのファイル形式](https://jabara.iamtatsuki05.com/docs/ja/reference/formats.html)を参照）。
 
 ```console
 $ jabara compress checkpoint-1000
@@ -99,7 +100,7 @@ Jabara を拡張するには、次の抽象基底クラスのどれかのサブ�
 ドキュメントは[公開サイト](https://jabara.iamtatsuki05.com/docs/ja/)で読む。GitHub は MyST のソースを生のテキストとして表示する。
 
 - [インストール](https://jabara.iamtatsuki05.com/docs/ja/getting-started/installation.html)と[チュートリアル](https://jabara.iamtatsuki05.com/docs/ja/getting-started/tutorial.html)
-- [コマンドラインのリファレンス](https://jabara.iamtatsuki05.com/docs/ja/reference/cli.html)、[AI エージェントから Jabara を使う](https://jabara.iamtatsuki05.com/docs/ja/how-to/use-from-an-agent.html)（エージェント用のスキルは [skills/jabara/](skills/jabara/SKILL.md)）
+- [コマンドラインのリファレンス](https://jabara.iamtatsuki05.com/docs/ja/reference/cli.html)、[AI エージェントから Jabara を使う](https://jabara.iamtatsuki05.com/docs/ja/how-to/use-from-an-agent.html)（エージェント用のスキルは [skills/jabara/](skills/jabara/SKILL.md)。Claude Code、Codex、GitHub Copilot、Gemini CLI、Cursor などで使える）
 - [組み込みコーデック](https://jabara.iamtatsuki05.com/docs/ja/reference/codecs.html)
 - [アーカイブ形式](https://jabara.iamtatsuki05.com/docs/ja/reference/archive-format.html)と [JSON スキーマ](https://jabara.iamtatsuki05.com/docs/ja/reference/schemas.html)
 - [Python API](https://jabara.iamtatsuki05.com/docs/ja/reference/api.html)

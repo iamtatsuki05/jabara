@@ -26,7 +26,7 @@ Training dynamics, probing, checkpoint averaging, and picking the best step afte
 
 ## A run that someone else resumes
 
-A release of the weights alone lets others evaluate a model but not resume its training where it stopped. A compressed checkpoint directory keeps the optimizer state and the trainer's other files. The recipient installs Jabara, runs `jabara verify` on the copy, and runs `jabara decompress` or resumes with an adapter attached. A delta archive needs its base. Send the base with it, and run `jabara verify` and `jabara decompress` on the delta archive with `--base`. The `Trainer` adapter cannot resume from a delta archive.
+A release of the weights alone lets others evaluate a model but not resume its training where it stopped. A compressed checkpoint directory keeps the optimizer state and the trainer's other files. The recipient installs Jabara, runs `jabara verify` on the copy, and runs `jabara decompress` or resumes with an adapter attached. A delta archive needs its base. Send the base with it, and run `jabara verify` and `jabara decompress` on the delta archive with `--base`. The `Trainer` adapter resumes from a delta archive when its base checkpoint is a sibling directory.
 
 ## Work on checkpoint compression
 

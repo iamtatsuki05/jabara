@@ -114,13 +114,13 @@ _IN_DIRECTORY = ", ".join(directory_patterns())
 # tests/docs/test_pages.py runs; tests/jabara/test_help.py checks that each one is there.
 TEXTS: dict[str, _Text] = {
     "": _Text(
-        description=f"""
+        description="""
             Jabara stores the weights and the optimizer state of a training checkpoint as .jbr archives. By default
             every tensor comes back bit for bit, and every read checks a CRC-32 per chunk.
 
-            PATH is a checkpoint file ({_FILES}) or a checkpoint directory, such as one that a
-            Hugging Face Trainer writes. 'jabara COMMAND -h' lists the options of a command, 'jabara help COMMAND'
-            prints its full help, and 'jabara codecs' lists the codecs. Every command with options also reads them from a JSON,
+            PATH is a checkpoint file or a checkpoint directory, such as one that a Hugging Face Trainer writes;
+            'jabara help compress' names the files it takes. 'jabara COMMAND -h' lists the options of a command,
+            'jabara help COMMAND' prints its full help, and 'jabara codecs' lists the codecs. Every command with options also reads them from a JSON,
             YAML, or TOML file: 'jabara COMMAND --config FILE'.
         """,
         examples="""

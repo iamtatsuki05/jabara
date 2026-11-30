@@ -13,7 +13,7 @@ from typing import NamedTuple
 from jabara import _durable
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, UniformAssigner
 from jabara.container import MAGIC, Archive, ArchiveInfo, BaseRef, write_archive
-from jabara.errors import ArchiveFormatError, JabaraError, UnsupportedDtypeError
+from jabara.errors import ArchiveFormatError, BaseMismatchError, JabaraError, UnsupportedDtypeError
 from jabara.formats import CheckpointFormat, format_in_directory, format_of_file, format_of_kind, formats
 from jabara.formats.safetensors import _DTYPES, write_safetensors
 from jabara.torch import load_state
@@ -39,7 +39,11 @@ def open_bases(
     """The base archives `base` names, open: none for None, the archive itself for a file, and every `*.jbr` file of a
     directory, in name order. A sequence of paths stands for each of them in turn. To write against a directory, it
     must hold an archive, and every checkpoint file in it must have its archive beside it, so that no tensor silently
-    loses its reference."""
+    loses its reference.
+
+    A base that is itself a delta archive (a chain, `--delta previous`) is opened with its own bases, which are the
+    archives with the recorded index CRC-32 among those beside it: in its directory, in the other subdirectories of
+    its parent, and in the parent. `BaseMismatchError` names the one that is missing."""
     if base is None:
         yield []
         return
@@ -49,8 +53,8 @@ def open_bases(
         return
     b = Path(base)
     if not b.is_dir():
-        with Archive.open(b) as archive:
-            yield [archive]
+        with ExitStack() as stack:
+            yield [_Chain(stack).open(b)]
         return
     dangling = [p.name for p in sorted(b.glob(f"*{SUFFIX}")) if p.is_symlink() and not p.exists()]
     if dangling:
@@ -63,7 +67,56 @@ def open_bases(
         if bare:
             raise ValueError(f"{b}: base directory holds {', '.join(bare)} without an archive; compress it first")
     with ExitStack() as stack:
-        yield [stack.enter_context(Archive.open(p)) for p in paths]
+        chain = _Chain(stack)
+        yield [chain.open(p) for p in paths]
+
+
+#: The longest chain of bases that is read or written; decoding recurses once per link.
+MAX_CHAIN = 100
+
+
+class _Chain:
+    """Opens archives together with the archives they are written against, found beside them, and closes all of them
+    with `stack`. An archive is opened once, however many others are written against it."""
+
+    def __init__(self, stack: ExitStack) -> None:
+        self.stack = stack
+        self._opened: dict[str, Archive] = {}
+        self._beside: dict[Path, dict[int, list[Path]]] = {}
+
+    def open(self, path: Path, trail: tuple[str, ...] = ()) -> Archive:
+        key = os.path.realpath(path)
+        if key in self._opened:
+            return self._opened[key]
+        if key in trail:
+            raise BaseMismatchError(f"{path}: is, through its bases, written against itself")
+        if len(trail) >= MAX_CHAIN:
+            raise BaseMismatchError(
+                f"{path}: is more than {MAX_CHAIN} archives down a chain of bases; keep a long run as several parents"
+            )
+        bases = [self.open(self._find(path, ref), (*trail, key)) for ref in _index_of(path).refs]
+        archive = self.stack.enter_context(Archive.open(path, base=bases))
+        self._opened[key] = archive
+        return archive
+
+    def _find(self, path: Path, ref: BaseRef) -> Path:
+        # Every directory of one parent sees the same archives beside it, so one scan serves the whole chain.
+        directory = Path(os.path.abspath(path.parent)).parent
+        if directory not in self._beside:
+            by_crc: dict[int, list[Path]] = {}
+            for a in _scanned_archives(path.parent):
+                try:
+                    by_crc.setdefault(_index_of(a).crc, []).append(a)
+                except (JabaraError, OSError):
+                    continue
+            self._beside[directory] = by_crc
+        found = [a for a in self._beside[directory].get(ref.index_crc, []) if not a.samefile(path)]
+        if not found:
+            raise BaseMismatchError(
+                f"{path}: written against base {ref.name!r} (index crc {ref.index_crc}), "
+                "which is not among the archives beside it"
+            )
+        return next((a for a in found if a.name == ref.name), found[0])
 
 
 def _kind(archive: Archive) -> object:
@@ -362,15 +415,34 @@ class ParentScan:
                 found.append(hit)
         return found, missing
 
+    def chain(self, archive: Path) -> tuple[list[Path], tuple[Path, BaseRef] | None]:
+        """The archives that `archive` needs, its bases and theirs in turn, nearest first, and the first base that no
+        other directory holds with the archive that is written against it, or None when none is missing. A base that
+        a chain reaches twice is listed once."""
+        found: list[Path] = []
+        pending = [archive]
+        while pending:
+            current = pending.pop(0)
+            bases, missing = self.resolve(current)
+            if missing:
+                return found, (current, missing[0])
+            for b in bases:
+                if b not in found and b != archive:
+                    found.append(b)
+                    pending.append(b)
+        return found, None
+
     def bases(self, directory: Path) -> list[Path]:
-        """The base archives that the archives of `directory` need. `ValueError` for a base that no other directory
-        holds."""
+        """The base archives that the archives of `directory` need, those they are written against directly. A base of
+        theirs that no other directory holds is as much a failure: the restore would stop at it. `ValueError` for a base
+        that is missing, naming the archive written against it."""
         out: list[Path] = []
         for a in self._archives[directory]:
-            found, missing = self.resolve(a)
+            _, missing = self.chain(a)
             if missing:
-                raise ValueError(f"{a}: {missing_base(missing[0])}")
-            out += [b for b in found if b not in out]
+                owner, ref = missing
+                raise ValueError(f"{a}: {missing_base(ref)}" if owner == a else f"{a}: {owner}: {missing_base(ref)}")
+            out += [b for b in self.resolve(a)[0] if b not in out]
         return out
 
     def restore_order(self) -> list[Path]:

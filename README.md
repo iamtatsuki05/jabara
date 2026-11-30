@@ -29,11 +29,11 @@ $ pip install ".[torch]"
 
 With uv, replace the last three lines with `uv sync --no-dev --extra torch` and `source .venv/bin/activate`.
 
-The extras are `torch` (PyTorch state, and the tensor names and roles of `.pt` files), `hf` (the Hugging Face `Trainer` adapter), `lightning` (the PyTorch Lightning plugin), `zipnn` (the `zipnn/1` codec), and `yaml` (YAML config files). See [Installation](https://jabara.iamtatsuki05.com/docs/getting-started/installation.html).
+The extras are `torch` (PyTorch state, and the tensor names and roles of `.pt` files), `hf` (the Hugging Face `Trainer` adapter), `lightning` (the PyTorch Lightning plugin), `zipnn` (the `zipnn/1` codec), `yaml` (YAML config files), and `hdf5` (HDF5 and Keras files). See [Installation](https://jabara.iamtatsuki05.com/docs/getting-started/installation.html).
 
 ## Quickstart
 
-Compress a checkpoint directory, check it, and restore it. `compress` replaces each `*.safetensors` file and `optimizer.pt` with a verified `.jbr` archive and leaves the other files alone. It also takes the files that Accelerate, PyTorch Lightning, DeepSpeed, and Megatron-LM write with `torch.save`, without unpickling them (see [Checkpoint file formats](https://jabara.iamtatsuki05.com/docs/reference/formats.html)).
+Compress a checkpoint directory, check it, and restore it. `compress` replaces each `*.safetensors` file and `optimizer.pt` with a verified `.jbr` archive and leaves the other files alone. It also takes the files that Accelerate, PyTorch Lightning, DeepSpeed, and Megatron-LM write with `torch.save`, without unpickling them, and, when you name the file, NumPy `.npy` and `.npz`, GGUF, and Keras `.keras` and HDF5 files. Each format is one class in a registry, and a lossless archive restores the file byte for byte (see [Checkpoint file formats](https://jabara.iamtatsuki05.com/docs/reference/formats.html)).
 
 ```console
 $ jabara compress checkpoint-1000
@@ -92,7 +92,7 @@ To extend Jabara, subclass one of these abstract base classes. You change no oth
 Read the documentation on the [published site](https://jabara.iamtatsuki05.com/docs/). GitHub shows its MyST sources as raw text.
 
 - [Installation](https://jabara.iamtatsuki05.com/docs/getting-started/installation.html) and the [tutorial](https://jabara.iamtatsuki05.com/docs/getting-started/tutorial.html)
-- [Command-line reference](https://jabara.iamtatsuki05.com/docs/reference/cli.html), and [Use Jabara from an AI agent](https://jabara.iamtatsuki05.com/docs/how-to/use-from-an-agent.html) with the agent skill in [skills/jabara/](skills/jabara/SKILL.md)
+- [Command-line reference](https://jabara.iamtatsuki05.com/docs/reference/cli.html), and [Use Jabara from an AI agent](https://jabara.iamtatsuki05.com/docs/how-to/use-from-an-agent.html) with the agent skill in [skills/jabara/](skills/jabara/SKILL.md) for Claude Code, Codex, GitHub Copilot, Gemini CLI, Cursor, and other agents
 - [Built-in codecs](https://jabara.iamtatsuki05.com/docs/reference/codecs.html)
 - [Archive format](https://jabara.iamtatsuki05.com/docs/reference/archive-format.html) and [JSON schemas](https://jabara.iamtatsuki05.com/docs/reference/schemas.html)
 - [Python API](https://jabara.iamtatsuki05.com/docs/reference/api.html)

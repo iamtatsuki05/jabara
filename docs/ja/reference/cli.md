@@ -1,4 +1,4 @@
-% translated-from: blob 34617a1d5ef5
+% translated-from: blob 1c8f2ef3b530
 # コマンドライン
 
 `jabara` コマンドは、チェックポイントの圧縮、復元、一覧表示、検証、比較を行う。`PATH` は、チェックポイントのファイルまたはディレクトリである。下のコマンドごとの節は、引数パーサから生成している。
@@ -10,7 +10,7 @@
 
 ## ファイルとディレクトリ
 
-- ファイルに対する `compress` が対象にするのは `*.safetensors`、`*.pt`、`*.pth`、`*.bin`、`*.ckpt` で、隣に `<name>.jbr` を書く。ディレクトリに対しては、名前が `*.safetensors`、`optimizer.pt`、`optimizer.bin`、`pytorch_model*.bin`、`*.ckpt`、`mp_rank_*_model_states.pt`、`*_optim_states.pt`、`model_optim_rng.pt` の通常のファイルを、再帰せずに対象にし、ほかのファイルには触れない。これらのファイルを書くフレームワークは {doc}`formats` にある。アーカイブが可逆なら、`decompress` は各ファイルをバイト単位で同一に書き戻す。`model-00001-of-00002.safetensors` のように分割したモデルのファイルは、それぞれ一つのアーカイブになり、`model.safetensors.index.json` はそのまま残る。どれもないディレクトリはエラーになる。
+- ファイルに対する `compress` が対象にするのは `*.safetensors`、`*.pt`、`*.pth`、`*.bin`、`*.ckpt`、`*.npy`、`*.npz`、`*.gguf`、`*.h5`、`*.hdf5`、`*.keras` で、隣に `<name>.jbr` を書く。ディレクトリに対しては、名前が `*.safetensors`、`optimizer.pt`、`optimizer.bin`、`pytorch_model*.bin`、`*.ckpt`、`mp_rank_*_model_states.pt`、`*_optim_states.pt`、`model_optim_rng.pt` の通常のファイルを、再帰せずに対象にし、ほかのファイルには触れない。これらのファイルを書くフレームワークは {doc}`formats` にある。アーカイブが可逆なら、`decompress` は各ファイルをバイト単位で同一に書き戻す。`model-00001-of-00002.safetensors` のように分割したモデルのファイルは、それぞれ一つのアーカイブになり、`model.safetensors.index.json` はそのまま残る。どれもないディレクトリはエラーになる。
 - ファイルに対する `decompress` が対象にするのは `*.jbr` で、接尾辞を除いた名前で書き出す。既存のファイルへの上書きは拒否する。ディレクトリに対しては、すべての `*.jbr` ファイルを復元する。
 - `compress` と `decompress` は、何かを変更する前に、隣に自身のアーカイブがあるファイル（`model.safetensors` と `model.safetensors.jbr`）を拒否する。先にどちらか一方を削除すること。
 - ディレクトリに対する `compress` と `decompress` は、すべてが成功するか、何も変わらないかのどちらかである。まずすべての出力を書いて検証し、`--keep` を渡さない限り、そのあとで入力を削除する。一つのファイルでも失敗すると、書き出した出力を削除し、入力はすべて元の場所に残る。
@@ -28,15 +28,15 @@
 
 `compress`、`decompress`、`verify`、`ls` は `--recursive` を受け取る。このとき `PATH` は、Hugging Face の `Trainer` の `output_dir` のような親ディレクトリで、コマンドはその中のチェックポイントを一つずつ順に処理する。
 
-- チェックポイントのディレクトリとは、`compress` がディレクトリで対象にする通常のファイルか、`*.jbr` アーカイブを直接に持つディレクトリである。チェックポイントは、そのようなディレクトリである直下のサブディレクトリを、名前の自然順（`checkpoint-200` が `checkpoint-1000` より前）に並べたもので、`PATH` 自身がそのようなディレクトリなら最後に加わる。`best` のような名前は `checkpoint-*` より前に並び、`--delta first` ではそれがベースになるので、順序は `--dry-run` で確認すること。たどるのは一階層だけで、それより深くは入らず、隠しディレクトリとディレクトリへのシンボリックリンクは飛ばす。チェックポイントのファイルでないものには触れない。Python では `jabara.files.checkpoint_dirs(path)` が同じ一覧を返す。
+- チェックポイントのディレクトリとは、`compress` がディレクトリで対象にする通常のファイルか、`*.jbr` アーカイブを直接に持つディレクトリである。チェックポイントは、そのようなディレクトリである直下のサブディレクトリを、名前の自然順（`checkpoint-200` が `checkpoint-1000` より前）に並べたもので、`PATH` 自身がそのようなディレクトリなら最後に加わる。`best` のような名前は `checkpoint-*` より前に並び、`--delta` ではそれが最初のチェックポイントになるので、順序は `--dry-run` で確認すること。たどるのは一階層だけで、それより深くは入らず、隠しディレクトリとディレクトリへのシンボリックリンクは飛ばす。チェックポイントのファイルでないものには触れない。Python では `jabara.files.checkpoint_dirs(path)` が同じ一覧を返す。
 - `--recursive` がないとき、自分で処理するファイルを持たない `PATH` は、これまでどおりエラーである。メッセージには、見つけたチェックポイントのディレクトリの名前と、`--recursive` を使う案内が入る。
 - `compress` と `decompress` は、チェックポイントを一つずつ、それぞれすべて成功するか何も変わらないかのどちらかで処理し、最初の失敗で止まる。それより前のチェックポイントは完了したままなので、実行しながらディスク容量が空く。失敗したものと、それ以降のものは元のままである。コマンドは終了ステータス 1 で終了し、`jabara: <checkpoint>: <error>; stopped there: <k> checkpoints done or skipped before it, this one and <n> after it left as they were` の一行を出力する。何かを変更する前に、どのチェックポイントでも、隣に自身のアーカイブがあるファイルを拒否する。
 - やることがないチェックポイントは `<dir>: skipped, already compressed`（`decompress` では `already decompressed`）を出力し、エラーにはならない。止まったあとは、同じコマンドをもう一度実行する。
 - `compress --dry-run` はどの `PATH` でも使える。同じ拒否を行ったあと、テンソルを読まず、何も変更せずに、圧縮する対象とそのディスク上のサイズを出力する。
-- `compress --recursive --delta first` は、上の順序の最初のチェックポイントを完全なアーカイブとして圧縮する。すでに完全なアーカイブだけを持つなら、そのまま使う。それ以外のすべてのチェックポイントは、`PATH` 自身も含めて、ディレクトリに対する `--base` と同じように、その最初のものとの差分にする。`first` しかないのは、差分の差分は連鎖になり、一つのアーカイブとそれが指す完全なアーカイブだけでは復元できないからである。最初のチェックポイントに差分アーカイブがあると拒否する。`--delta` には `--recursive` が必要で、`--base` とは併用できない。`--recursive` も `--base` と併用できない。いずれも使い方のエラーである。
-- `decompress --recursive` と `verify --recursive` は、差分アーカイブのベースを、他のチェックポイントのアーカイブの中から、記録されたファイル名とインデックスの CRC-32 で見つける。`decompress --recursive` は、差分アーカイブを持つチェックポイントを、それが必要とするチェックポイントより先に復元する。先にすべてのベースを確認するので、どのチェックポイントにもないベースがあれば、何も復元せずに止まる。
+- `compress --recursive --delta first` は、上の順序の最初のチェックポイントを完全なアーカイブとして圧縮する。すでに完全なアーカイブだけを持つなら、そのまま使う。それ以外のすべてのチェックポイントは、`PATH` 自身も含めて、ディレクトリに対する `--base` と同じように、その最初のものとの差分にする。最初のチェックポイントに差分アーカイブがあると拒否する。`compress --recursive --delta previous` は、最初のもの以外のすべてのチェックポイントを、上の順序で一つ前のチェックポイントとの差分にするので、アーカイブは連鎖になる。先に圧縮したチェックポイントはそのままにするので、後からの実行は、新しいチェックポイントを最後のものとの差分にする。復元は連鎖をたどる。位置 *k* のチェックポイントは、テンソルごとに *k* 個のアーカイブを復号し、アーカイブを一つ失うと、それ以降のすべてのチェックポイントを失う。どのチェックポイントがいつ必要になるか分からないときは `first` を、多くはめったに読まず、ディスクが制約のときは `previous` を使う（ハウツーガイドに測定値がある）。`--delta` には `--recursive` が必要で、`--base` とは併用できない。`--recursive` も `--base` と併用できない。いずれも使い方のエラーである。
+- `decompress --recursive` と `verify --recursive` は、差分アーカイブのベースを、他のチェックポイントのアーカイブの中から、記録されたファイル名とインデックスの CRC-32 で見つける。`decompress --recursive` は、差分アーカイブを持つチェックポイントを、それが必要とするチェックポイントより先に復元するので、連鎖では最後のチェックポイントが最初になる。先にすべてのベースを連鎖の先まで確認するので、どのチェックポイントにもないベースがあれば、何も復元せずに止まる。アーカイブ自身のベースより先にある連鎖の途中のものが欠けているときは、メッセージが二つのアーカイブを挙げる。`<archive>: <owner>: base <name> (index crc <c>) is missing or changed`
 - `--keep` なしの、チェックポイントのディレクトリまたは一つのアーカイブに対する `decompress` は、削除するアーカイブをベースにした差分アーカイブを隣のチェックポイントが持ち、そのアーカイブのコピー（インデックスの CRC-32 が同じもの）が隣に残らないとき、何も変更せずに拒否される。先にそちらを復元するか、`--keep` を渡す。`decompress --recursive` も、`PATH` 自身について同じ確認を行う。`PATH` の隣にあるものは、親ディレクトリのチェックポイントではないからである。ベースが親ディレクトリの外にある差分アーカイブがあると、`decompress --recursive` は止まる。そのチェックポイントだけを `--base` を付けて復元すること。
-- `--delta first` で圧縮した親ディレクトリの最初のチェックポイントは、他のものが圧縮されている間、削除も移動もしないこと。`Trainer` は古いチェックポイントのディレクトリを削除するので、`jabara.hf.attach` は差分アーカイブを書かない。
+- `--delta` で圧縮した親ディレクトリのチェックポイントは、後のものが圧縮されている間、削除も移動もしないこと。`jabara.hf.attach(trainer, delta="first")` は `first` と同じ配置を書き、`Trainer` が古いチェックポイントを回転させるときも最初のチェックポイントを残す。
 - `bench` は `--recursive` を受け取らない。すべてのテンソルをメモリに載せるので、親ディレクトリではその量が増える。
 
 ## 出力
@@ -46,7 +46,7 @@
 - `compress` は、アーカイブごとに一行を出力する。`<path>: <raw> -> <stored> bytes (<p>% of original)`。
 - `decompress` は、復元した各ファイルのパスを出力する。
 - `--recursive` を付けた `compress` と `decompress` は、チェックポイントごとに通常の行を出力し、続けて `<dir>: <n> archives, <raw> -> <stored> bytes (<p>% of original)` を出力する。最後に `total: <k> checkpoints, <s> skipped, <raw> -> <stored> bytes (<p>% of original)` を出力する。`<k>` は見つけたチェックポイントすべて、`<s>` は飛ばしたものの数である。`decompress` のサイズは、復元する前にアーカイブから取る。
-- `compress --dry-run` は、ファイルごとに `<path>: would compress, <n> bytes on disk` を出力し、最後の行は `total: <n> files, <size> bytes on disk` である。`--recursive` では、チェックポイントごとに `<dir>: <n> files, <size> bytes on disk` も出力し（`--delta first` では末尾に `, delta against <first>` が付く）、最後の行は `total: <k> checkpoints, <s> skipped, <n> files, <size> bytes on disk` になる。
+- `compress --dry-run` は、ファイルごとに `<path>: would compress, <n> bytes on disk` を出力し、最後の行は `total: <n> files, <size> bytes on disk` である。`--recursive` では、チェックポイントごとに `<dir>: <n> files, <size> bytes on disk` も出力し（`--delta` では末尾に `, delta against <base>` が付く）、最後の行は `total: <k> checkpoints, <s> skipped, <n> files, <size> bytes on disk` になる。
 - `ls` は、アーカイブごとに一行、`<path>: <n> tensors, <raw> -> <stored> bytes (<p>% of original)` を出力し、続けてテンソルごとに一行、名前、dtype、形状、役割、コーデック、サイズを出力する。`ls --json` は、キー `path` と `tensors` を持つオブジェクトの JSON リストを、`--recursive` でも出力する。
 - `verify` は、アーカイブごとに `ok <path>` を出力する。`verify --recursive` は、すべてのアーカイブを検査し、最初の失敗では止まらない。失敗したアーカイブには `FAILED <path>: <reason>` を出力し（たとえば `base <name> (index crc <c>) is missing or changed`）、`jabara: <m> of <n> archives failed` のあと、終了ステータス 1 で終了する。
 - `export-weights` は何も出力しない。

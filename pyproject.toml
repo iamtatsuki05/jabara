@@ -43,6 +43,7 @@ hf = ["torch>=2.4", "transformers>=5.0", "accelerate>=1.0"]
 lightning = ["torch>=2.4", "lightning>=2.4"]
 zipnn = ["zipnn>=0.5,<0.6"]
 yaml = ["pyyaml>=6.0"]
+hdf5 = ["h5py>=3.10"]
 
 [project.urls]
 Homepage = "https://jabara.iamtatsuki05.com/"
@@ -66,6 +67,8 @@ dev = [
     "filelock>=3.12",
     "pyyaml>=6.0",
     "types-pyyaml",
+    # h5py publishes no wheels for Python 3.15 yet, and building it needs the HDF5 library; the HDF5 tests skip there.
+    "h5py>=3.10; python_version < '3.15'",
     # mypy checks for Python 3.10, where jabara imports tomli instead of tomllib.
     "tomli>=2.0",
 ]

@@ -89,4 +89,4 @@ Store a delta only for the roles where the `xor-delta/1` row is smaller than the
 
 ## Resume one of the runs
 
-Run `jabara decompress` on a checkpoint directory, or `jabara decompress runs/seed-0 --recursive` on a whole run, to write the original files back, then resume with your framework as usual. With the `Trainer` adapter attached, the `Trainer` resumes from the archives directly (see {doc}`hugging-face-trainer`). The adapter cannot read a delta archive, so restore one first with `jabara decompress FILE --base ARCHIVE`.
+Run `jabara decompress` on a checkpoint directory, or `jabara decompress runs/seed-0 --recursive` on a whole run, to write the original files back, then resume with your framework as usual. With the `Trainer` adapter attached, the `Trainer` resumes from the archives directly (see {doc}`hugging-face-trainer`). The adapter reads a delta archive when its base checkpoint is a sibling directory; otherwise restore it first with `jabara decompress FILE --base ARCHIVE`.
