@@ -10,7 +10,7 @@ import pytest
 
 from jabara import hf
 from jabara.container import Archive
-from jabara.files import SUFFIX, ParentScan, checkpoint_dirs
+from jabara.files import SUFFIX, ParentScan, checkpoint_dirs, compress_dir
 from jabara.hf import attach
 from tests.jabara.statecmp import assert_same_state
 from tests.jabara.test_hf import ORIGINALS, Run, assert_same_training, make_trainer, resume_copy, train
@@ -133,7 +133,7 @@ def test_the_save_limit_is_restored_after_a_failed_save(tmp_path: Path, monkeypa
 def test_an_interrupted_save_of_the_first_checkpoint_makes_the_next_one_the_base(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real = hf.compress_dir
+    real = compress_dir
     calls = []
 
     def flaky(*args: Any, **kwargs: Any) -> Any:  # noqa: ANN401 - forwarded
