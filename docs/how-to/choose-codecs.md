@@ -49,7 +49,7 @@ step bytegroup-zstd/1
 
 The first and second moments use `zstd/1` at level 9. The mapping does not list `step`, so the default assigner gives those tensors `bytegroup-zstd/1`. `params` holds the codec's parameters. The codec's `Params` model checks them, and its defaults fill in what you leave out. The archive records the codec id and the full parameters of each tensor, so a reader builds the same codec. {doc}`../reference/codecs` lists the codecs and their parameters.
 
-A choice that names an unknown codec raises `UnknownCodecError`, and parameters that the codec does not accept raise `pydantic.ValidationError`. Both errors come when the archive is written, not when you build the assigner.
+A choice that names an unknown codec raises `UnknownCodecError`, and parameters that the codec does not accept raise `pydantic.ValidationError`. Both errors are raised when the archive is written, not when you build the assigner.
 
 ## The other built-in assigners
 

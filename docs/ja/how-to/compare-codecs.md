@@ -1,4 +1,4 @@
-% translated-from: blob 8e236bcc4487
+% translated-from: blob 2bafd48604aa
 # 自分のチェックポイントでコーデックを比較する
 
 `jabara bench` と `jabara.bench.compare` は、自分のテンソルで候補のコーデックを実行する。比較では、すべての候補を、同じテンソルに対して、同じチャンク分割と同じスレッドプールで、メモリ上で実行する。アーカイブもファイルも書き出さない。レポートには、候補と役割の組ごとに一行がある。
@@ -58,7 +58,7 @@ xor-delta/1 weight True False True 0
 True
 ```
 
-`report.model_dump_json()` は、`jabara bench --json` が出力する JSON である。スキーマは {doc}`../reference/schemas` にある。
+`report.model_dump_json()` は、`jabara bench --json` が出力する JSON である。JSON スキーマは {doc}`../reference/schemas` にある。
 
 ## 秒数に含まれるものと含まれないもの
 
@@ -83,7 +83,7 @@ True
 ## 注意して読む行
 
 - **`fallback_tensors`。** 候補が差分コーデックを選んだものの、ベースに参照が見つからず、フォールバックを使ったテンソルの数である。それらのテンソルについては、その行はフォールバックのコーデックを測っている。どのテンソルにも参照がない差分の候補では、行は作られず `MissingBaseError` が発生する。
-- **`decode_error`。** 復号のパスで `ChecksumError` が発生したことを示す。その行は読み出し側のメッセージを保持し、`decode_seconds` と `max_abs_err` は `None`、`bit_exact` は false になる。壊れたコーデックには復号の時間がないので、速いものとして順位に入ることはない。コマンドは、復号のスループットの代わりに `decode failed (<message>)` を出力する。
+- **`decode_error`。** 復号で `ChecksumError` が発生したことを示す。その行は読み出し側のメッセージを保持し、`decode_seconds` と `max_abs_err` は `None`、`bit_exact` は false になる。壊れたコーデックには復号の時間がないので、速いものとして順位に入ることはない。コマンドは、復号のスループットの代わりに `decode failed (<message>)` を出力する。
 - **`bit_exact` と `lossless`。** `lossless` はコーデック自身のフラグで、`bit_exact` は復号したバイト列から計算し直した値である。`NOT EXACT` の行があってもコマンドは終了ステータス 0 で終了するので、各行を読む。
 - **`stored_bytes`。** チャンクのペイロードの長さの合計である。アーカイブのインデックスとマジックバイトは含まないので、ファイルサイズではない。
 - **`threads`。** チャンクの符号化と復号を行うスレッドプールの大きさである。`threads` に応じて行の時間がどう変わるかはコーデック自身の挙動なので、行を比べるのは、同じ `threads` で作ったレポートどうしに限る。
@@ -107,4 +107,4 @@ bytegroup-zstd/1 weight: ... bytes (...% of original), encode ... MB/s, decode .
 
 ## 時間は、マシンや設定が違うと比べられない
 
-時間は、プロセッサ、マシンの負荷、`threads`、`repeats`、チャンクサイズ、ライブラリのバージョンによって変わる。レポートの `environment` には、`cpu_model`、`cpu_count`、`load_average_1m`、`threads`、`repeats`、`warmup_passes`、`spin_seconds`、`chunk_size` と、Python、numpy、zstandard、オプションのパッケージのバージョンが記録される。二つのレポートを比べるのは、これらのフィールドで `environment` が一致するときに限る。サイズはマシンの速度や負荷に左右されないが、`zstandard` のバージョンが違うと変わることがある。このバージョンも `environment` に記録される。
+時間は、プロセッサ、マシンの負荷、`threads`、`repeats`、チャンクサイズ、ライブラリのバージョンによって変わる。レポートの `environment` には、`cpu_model`、`cpu_count`、`load_average_1m`、`threads`、`repeats`、`warmup_passes`、`spin_seconds`、`chunk_size` と、Python、`numpy`、`zstandard`、オプションのパッケージのバージョンが記録される。二つのレポートを比べるのは、これらのフィールドで `environment` が一致するときに限る。サイズはマシンの速度や負荷に左右されないが、`zstandard` のバージョンが違うと変わることがある。このバージョンも `environment` に記録される。

@@ -650,7 +650,7 @@ def test_an_unknown_flag_anywhere_runs_nothing(ckpt: Path, capsys: Capture, argv
     ],
 )
 @pytest.mark.parametrize(
-    "command", ["compress", "decompress", "ls", "verify", "export-weights", "bench", "codecs", "help"]
+    "command", ["compress", "decompress", "ls", "verify", "export-weights", "bench", "codecs", "help", "man"]
 )
 def test_help_anywhere_prints_the_command_help_and_runs_nothing(
     ckpt: Path, capsys: Capture, command: str, tail: list[str]

@@ -1,0 +1,95 @@
+.TH JABARA-COMPRESS 1 2026-11-30 "jabara 0.1.0" "Jabara Manual"
+.nh
+.SH NAME
+jabara\-compress \- Compress a checkpoint file, or the files it recognises in a
+checkpoint directory.
+.SH SYNOPSIS
+.B jabara compress
+[\-h] [\-\-threads N] [\-\-base BASE] [\-\-recursive] [\-\-keep] [\-\-dry\-run] [\-\-delta
+first] PATH
+.SH DESCRIPTION
+With \-\-base BASE (an archive of an earlier checkpoint, or the directory of
+one), float tensors are stored as differences from the tensors of the same
+name in it. With \-\-recursive, PATH holds several checkpoint directories
+(checkpoint\-100, checkpoint\-200, ...): each is compressed in turn as a
+directory is, the first failure stops the run, and \-\-delta first codes every
+checkpoint but the first against the first. \-\-dry\-run lists what would be
+compressed and changes nothing.
+.PP
+On a file (*.safetensors, *.pt, *.pth) it writes FILE.jbr next to it. On a
+directory it takes the regular files named *.safetensors or optimizer.pt, not
+recursively, and leaves every other file alone. It writes and verifies every
+archive first, then deletes the inputs unless \-\-keep is given. On a directory,
+if one file fails, it deletes the archives it wrote and every input stays.
+Before it changes anything, it refuses a file that sits next to its own
+archive.
+.PP
+It prints one line per archive: 'PATH: RAW \-> STORED bytes (P% of original)'.
+Sizes count tensor bytes, not file bytes: RAW is the bytes of the tensors and
+STORED the bytes of their encoded chunks, and P is 100 * STORED / RAW with one
+decimal ('empty' when RAW is 0).
+.SH ARGUMENTS
+.TP
+\fIPATH\fR
+a file, a checkpoint directory, or with \-\-recursive their parent. Takes a
+path.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-H\fR, \fB\-\-help\fR
+print the short (\-h) or the full help and exit.
+.TP
+\fB\-\-threads\fR \fIN\fR
+worker threads (default: up to 8). Takes a positive integer.
+.TP
+\fB\-\-base\fR \fIBASE\fR
+an archive of an earlier checkpoint, or its directory. Takes a path.
+.TP
+\fB\-\-recursive\fR
+take every checkpoint directory in PATH, one level down (also \-\-recursive=true
+or \-\-recursive=false).
+.TP
+\fB\-\-keep\fR
+keep the input files (also \-\-keep=true or \-\-keep=false).
+.TP
+\fB\-\-dry\-run\fR
+print what would be compressed, with its size on disk, and change nothing
+(also \-\-dry\-run=true or \-\-dry\-run=false).
+.TP
+\fB\-\-delta\fR \fIfirst\fR
+with \-\-recursive: code each checkpoint but the first against the first
+checkpoint.
+.SH EXIT STATUS
+.TP
+.B 0
+The command succeeded, or help was printed.
+.TP
+.B 1
+The command failed. It prints one line, 'jabara: MESSAGE', on standard error.
+.TP
+.B 2
+Usage error. It prints the usage and an error line on standard error, and runs
+nothing.
+.SH EXAMPLES
+.RS 4
+.nf
+$ jabara compress checkpoint\-1000
+checkpoint\-1000/model.safetensors.jbr: ... \-> ... bytes (...% of original)
+checkpoint\-1000/optimizer.pt.jbr: ... \-> ... bytes (...% of original)
+.fi
+.RE
+.PP
+.RS 4
+.nf
+$ jabara compress checkpoint\-1100/model.safetensors \-\-base checkpoint\-1000/model.safetensors.jbr
+checkpoint\-1100/model.safetensors.jbr: ... \-> ... bytes (...% of original)
+.fi
+.RE
+.SH SEE ALSO
+\fBjabara\fR(1),
+\fBjabara\-decompress\fR(1),
+\fBjabara\-verify\fR(1),
+\fBjabara\-ls\fR(1),
+\fBjabara\-bench\fR(1)
+.PP
+The documentation:
+\fIhttps://iamtatsuki05.github.io/jabara/docs/reference/cli.html#jabara\-compress\fR

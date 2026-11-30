@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypedDict
 from pydantic import BaseModel, TypeAdapter
 from tap import Positional, Tap
 
-from jabara import _help
+from jabara import _help, _man
 from jabara.assign import Assigner
 from jabara.bench import BenchReport, BenchRow, candidates_for, compare
 from jabara.codecs import codec_ids
@@ -669,7 +669,7 @@ class Codecs(_Command):
 
 
 class _CommandName(str):
-    """A command of `jabara`, the argument of `help`."""
+    """A command of `jabara`, the argument of `help` and `man`."""
 
     label = "command name"
 
@@ -691,6 +691,14 @@ class Help(_Command):
         _help.emit(_help.full_text(_page(self.command)))
 
 
+class Man(Help):
+    """Show the manual page of jabara or of a command."""
+
+    @_guard
+    def run(self) -> None:
+        _man.show(_page(self.command))
+
+
 COMMANDS: dict[str, type[_Command]] = {
     "compress": Compress,
     "decompress": Decompress,
@@ -700,6 +708,7 @@ COMMANDS: dict[str, type[_Command]] = {
     "bench": Bench,
     "codecs": Codecs,
     "help": Help,
+    "man": Man,
 }
 
 

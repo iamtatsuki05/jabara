@@ -360,7 +360,7 @@ def test_the_help_lists_every_exit_code() -> None:
 @pytest.mark.parametrize("readme", ["README.md", "README_JA.md"])
 def test_both_readmes_document_every_exit_code(readme: str) -> None:
     text = (INTEGRATIONS / readme).read_text(encoding="utf-8")
-    start = text.index("| Exit status" if readme == "README.md" else "| 終了コード")
+    start = text.index("| Exit status" if readme == "README.md" else "| 終了ステータス")
     table = text[start : text.index("\n\n", start)]
     assert [row.split("|")[1].strip() for row in table.splitlines()[2:]] == ["0", "1", "2", "3", "4"]
     assert "404" in table

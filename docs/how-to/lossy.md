@@ -45,7 +45,7 @@ tensor 'state/0/exp_avg': codec quant8-linear/1 is lossy
 False
 ```
 
-Pass `allow_lossy=True` to confirm the choice. Tensors that no lossy codec codes stay lossless. Here the `step` tensors keep `bytegroup-zstd/1`:
+Pass `allow_lossy=True` to confirm the choice. Tensors that the assigner gives a lossless codec stay lossless. Here the `step` tensors keep `bytegroup-zstd/1`:
 
 ```{testcode}
 save_state(state, "lossy.jbr", assign=assigner, allow_lossy=True)

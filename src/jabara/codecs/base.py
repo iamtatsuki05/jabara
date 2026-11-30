@@ -45,7 +45,7 @@ class Codec(ABC):
     ) -> bytes | bytearray | memoryview:
         """Return the `raw_length` bytes that were encoded, as `bytes`, as a new `bytearray`, or as a memoryview of
         unsigned bytes (format `B`, one contiguous dimension) over a new buffer, which the caller then owns. A codec
-        whose library returns a `bytearray`, or that builds its output in a numpy array, needs no copy. The container
+        whose library returns a `bytearray`, or that builds its output in a NumPy array, needs no copy. The container
         checks the type where it takes the result and raises `TypeError` naming the codec for anything else: a view
         of a float32 array (`arr.data`), a two-dimensional view, and a strided view are all errors; use `.cast("B")`
         on a contiguous view of another format, and `.reshape(-1)` before `.data`. A lossless codec returns its input
@@ -58,6 +58,6 @@ class Codec(ABC):
         instead of on its thread pool. The copy must be the same class with the same `id` and `params` (the container
         raises `TypeError` otherwise), encode every chunk to the same payload, and decode every payload to the same
         bytes, so neither an archive's bytes nor whether it reads back depend on `threads`. Override it for a codec
-        that holds the GIL while it works, which a pool cannot run in parallel.
+        that holds the GIL while it works, because a pool cannot run such a codec in parallel.
         """
         return None

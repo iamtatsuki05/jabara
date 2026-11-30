@@ -86,8 +86,8 @@ main.py: error: --jabara does not support distributed training (--world-size abo
 
 ## 決定性
 
-`--seed` を付けると、同じマシンでの 2 回の実行は、素でも Jabara でも同じチェックポイントで終わり、テストがそれを確かめる。複製元は乱数の状態をチェックポイントに入れないので、再開した実行はもう一度シードを設定し、エポック 1 と同じシャッフル、ランダムクロップ、反転を引く。そのため、Jabara の有無にかかわらず、止まらずに続けた実行とは一致しない。テストは Jabara のチェックポイントからの再開が、同じエポックの素のチェックポイントからの再開と同じ結果になることを確かめる。
+`--seed` を付けると、同じマシンでの 2 回の実行は、Jabara なしでも Jabara ありでも同じチェックポイントで終わり、テストがそれを確かめる。複製元は乱数の状態をチェックポイントに入れないので、再開した実行はもう一度シードを設定し、エポック 1 のシャッフル、ランダムクロップ、反転を繰り返す。そのため、Jabara の有無にかかわらず、止まらずに続けた実行とは一致しない。テストは Jabara のチェックポイントからの再開が、同じエポックの通常のチェックポイントからの再開と同じ結果になることを確かめる。
 
 ## テスト
 
-`tests/integrations/test_pytorch_imagenet.py` は、複製元の `--dummy` オプションで `resnet18` を CPU 上で実行する。`--dummy` は `FakeData(1281167, (3, 224, 224), 1000)` で学習し、短くできない。そのためテストは `tests/integrations/run_imagenet_small.py` 経由でスクリプトを起動する。このランナーは `torchvision.datasets.FakeData` を、学習画像 16 枚、検証画像 8 枚、64×64 ピクセルの同じクラスに差し替えてから、`main.py` を `__main__` として無変更で実行する。
+`tests/integrations/test_pytorch_imagenet.py` は、複製元の `--dummy` オプションで `resnet18` を CPU 上で実行する。`--dummy` は `FakeData(1281167, (3, 224, 224), 1000)` で学習し、短くできない。そのためテストは `tests/integrations/run_imagenet_small.py` 経由でスクリプトを起動する。このランナは `torchvision.datasets.FakeData` を、学習画像 16 枚、検証画像 8 枚、64×64 ピクセルの同じクラスに差し替えてから、`main.py` を `__main__` として無変更で実行する。
