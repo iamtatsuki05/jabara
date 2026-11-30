@@ -84,3 +84,17 @@ describe('the theme switch', () => {
     expect(root.dataset.theme).toBe('dark')
   })
 })
+
+describe('a choice made elsewhere', () => {
+  it('reaches a page open in another tab, and a page restored from the cache', () => {
+    load()
+    localStorage.setItem('jabara-theme', 'dark')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'jabara-theme', newValue: 'dark' }))
+    expect(root.dataset.theme).toBe('dark')
+    expect(checked()).toBe('dark')
+    localStorage.removeItem('jabara-theme')
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+    expect(root.hasAttribute('data-theme')).toBe(false)
+    expect(checked()).toBe('system')
+  })
+})

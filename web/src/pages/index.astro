@@ -22,6 +22,7 @@ function withCode(name: string): { before: string; code: string; after: string }
 }
 
 const install = withCode('install')
+if (install.after) throw new Error('the generated:install block has text after its code, which the page does not place')
 
 const samples = [
   {
@@ -131,6 +132,7 @@ const samples = [
         {
           samples.map((s) => {
             const sample = withCode(s.block)
+            if (sample.before) throw new Error(`the generated:${s.block} block has text before its code, which the page does not place`)
             return (
               <div class="panel" id={`panel-${s.id}`}>
                 <div class="panel-text">

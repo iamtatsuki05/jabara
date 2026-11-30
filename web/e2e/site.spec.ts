@@ -84,7 +84,7 @@ test('the code is highlighted in the colours of each theme', async ({ page }) =>
   }
 })
 
-test('no page scrolls sideways from 360 to 1920 pixels, and a phone gets 44-pixel targets', async ({ page }) => {
+test('no page scrolls sideways from 360 to 1920 pixels, the header keeps its rows, and a phone gets 44-pixel targets', async ({ page }) => {
   for (const width of [360, 390, 768, 1440, 1920]) {
     await page.setViewportSize({ width, height: 800 })
     for (const path of PAGES) {
@@ -92,9 +92,19 @@ test('no page scrolls sideways from 360 to 1920 pixels, and a phone gets 44-pixe
       expect(await page.evaluate(() => document.documentElement.scrollWidth), `${path} at ${width}`).toBeLessThanOrEqual(width)
     }
   }
+  // The switch stays on the brand's row at every width; only the links move to a row of their own.
+  for (const width of [360, 768, 1000, 1120, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto('./')
+    const middle = async (selector: string) => {
+      const box = (await page.locator(selector).boundingBox())!
+      return box.y + box.height / 2
+    }
+    expect(Math.abs((await middle('.site-bar .brand')) - (await middle('.theme-switch'))), `at ${width}`).toBeLessThan(8)
+  }
   await page.setViewportSize({ width: 390, height: 800 })
   await page.goto('./')
-  const targets = page.locator('.site-nav a, .theme-switch label, .copy, .actions .btn')
+  const targets = page.locator('.site-nav a, .theme-switch label, .copy, .actions .btn, .site-foot ul a')
   for (const box of await targets.evaluateAll((els) => els.map((e) => e.getBoundingClientRect()))) {
     expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44)
   }

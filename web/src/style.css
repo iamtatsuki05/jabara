@@ -551,6 +551,12 @@ th {
   list-style: none;
 }
 
+.site-foot ul a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
 .site-foot .brand {
   margin-bottom: var(--space-sm);
 }
@@ -2339,6 +2345,14 @@ main:has(> .band:last-child) {
 
 /* ---------------------------------------------------------------- narrow screens */
 
+/* Below this width the links, the brand and the switch do not fit on one line: the links take a row of their own. */
+@media (max-width: 70rem) {
+  .site-nav {
+    order: 1;
+    width: 100%;
+  }
+}
+
 @media (max-width: 60rem) {
   .intro-grid,
   .section-head,
@@ -2381,10 +2395,6 @@ main:has(> .band:last-child) {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .site-nav {
-    order: 1;
-    width: 100%;
-  }
 }
 
 @media (max-width: 40rem) {

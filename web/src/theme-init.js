@@ -18,11 +18,20 @@
     return choice
   }
 
-  var stored = null
-  try {
-    stored = localStorage.getItem(KEY)
-  } catch (e) {}
-  apply(stored)
+  function stored() {
+    try {
+      return localStorage.getItem(KEY)
+    } catch (e) {
+      return null
+    }
+  }
+
+  function check() {
+    var current = document.querySelector('input[name="theme"][value="' + (root.getAttribute('data-theme') || 'system') + '"]')
+    if (current) current.checked = true
+  }
+
+  apply(stored())
   root.setAttribute('data-js', '')
 
   document.addEventListener('change', function (event) {
@@ -35,8 +44,16 @@
     } catch (e) {}
   })
 
-  document.addEventListener('DOMContentLoaded', function () {
-    var current = document.querySelector('input[name="theme"][value="' + (root.getAttribute('data-theme') || 'system') + '"]')
-    if (current) current.checked = true
+  document.addEventListener('DOMContentLoaded', check)
+  // Links open other pages in new tabs, and Back restores a page from the cache: a choice made there reaches this page.
+  function follow() {
+    apply(stored())
+    check()
+  }
+  window.addEventListener('storage', function (event) {
+    if (event.key === KEY || event.key === null) follow()
+  })
+  window.addEventListener('pageshow', function (event) {
+    if (event.persisted) follow()
   })
 })()
