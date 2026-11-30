@@ -1,6 +1,6 @@
 # Jabara and general-purpose archivers
 
-`tar`, `zip`, `gzip`, and `zstd` compress a checkpoint directory as files of bytes. Jabara reads the tensors in those files and codes each tensor with a codec chosen for its role and dtype. The table compares the two approaches on a checkpoint that holds `model.safetensors` and `optimizer.pt`.
+`tar` and `zip` pack a checkpoint directory into one file, and `zip`, `gzip`, and `zstd` compress files as streams of bytes. Jabara reads the tensors in those files and codes each tensor with a codec chosen for its role and dtype. The table compares the two approaches on a checkpoint that holds `model.safetensors` and `optimizer.pt`.
 
 | Property | `tar`, `zip`, `gzip`, `zstd` | Jabara |
 | --- | --- | --- |
@@ -19,9 +19,9 @@ On the 12 checkpoints of the four fine-tuning runs described in {doc}`use-cases`
 
 ## Where the general-purpose tools are the better choice
 
-- They are installed almost everywhere and need no Python package. Jabara is not on PyPI yet.
+- None of them needs a Python package, and `tar` and `gzip` come with most Unix-like systems. Jabara is not on PyPI yet.
 - They take any file. `jabara compress` takes `*.safetensors`, `*.pt`, and `*.pth` files, and in a directory only `*.safetensors` files and `optimizer.pt`. It leaves the other files of a checkpoint directory, such as `trainer_state.json`, as they are, so Jabara is not a backup tool.
-- Their formats are old and stable. Jabara's archive format is at version 1 (see {doc}`../reference/archive-format`).
+- Their formats have published specifications: RFC 1952 for `gzip`, RFC 8878 for Zstandard, and the APPNOTE of PKWARE for `zip`. Jabara's archive format is at version 1 (see {doc}`../reference/archive-format`).
 - They run outside the training loop. A save with Jabara inside the loop takes longer than a plain save (see {doc}`use-cases`), and a framework cannot memory-map an archive.
 
 To send a whole checkpoint directory as one file, run `tar` on the directory after Jabara has compressed it.

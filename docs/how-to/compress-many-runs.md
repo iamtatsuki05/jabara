@@ -62,7 +62,7 @@ runs/seed-1/checkpoint-4/optimizer.pt.jbr
 
 `runs/seed-0/checkpoint-2` is missing from the output. It has nothing left to compress, so `compress_dir` returns an empty list for it. If the loop stops, run it again: it skips the directories that are done and compresses the rest.
 
-Each call deletes the originals of its directory only after it has written and verified every archive in that directory. If one file fails, the whole directory stays as it was. To keep the originals, for example until you have copied the archives to other storage and checked the copies, pass `keep=True` and delete the originals yourself afterwards.
+Each call deletes the originals of its directory only after it has written and verified every archive in that directory. If one file fails, every original stays in place, and the call removes the archives that it wrote. To keep the originals, for example until you have copied the archives to other storage and checked the copies, pass `keep=True` and delete the originals yourself afterwards.
 
 ## Check the archives
 
@@ -107,8 +107,8 @@ xor-delta/1 adam_m: ... bytes (...% of original), encode ... MB/s, decode ... MB
 xor-delta/1 adam_v: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, exact
 ```
 
-Store a delta only for the roles where the `xor-delta/1` row is smaller than the `bytegroup-zstd/1` row. For these two runs from different seeds, it is not. For runs that start from the same pretrained weights, use those weights, compressed, as the base. `jabara compress DIR --base BASE` codes a whole checkpoint directory against an archive or a compressed directory, and every archive written against a base needs that base to be read.
+Store a delta only for the roles where the `xor-delta/1` row is smaller than the `bytegroup-zstd/1` row. For runs that start from the same pretrained weights, use those weights, compressed, as the base. `jabara compress DIR --base BASE` codes a whole checkpoint directory against an archive or a compressed directory, and every archive written against a base needs that base to be read.
 
 ## Resume one of the runs
 
-Run `jabara decompress` on the checkpoint directory to write the original files back, then resume with your framework as usual. With the `Trainer` adapter attached, the `Trainer` resumes from the archives directly (see {doc}`hugging-face-trainer`).
+Run `jabara decompress` on the checkpoint directory to write the original files back, then resume with your framework as usual. With the `Trainer` adapter attached, the `Trainer` resumes from the archives directly (see {doc}`hugging-face-trainer`). The adapter cannot read a delta archive, so restore one first with `jabara decompress FILE --base ARCHIVE`.
