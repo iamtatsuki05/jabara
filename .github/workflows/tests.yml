@@ -200,9 +200,20 @@ jobs:
         run: npm run build:base && npm run check:links
 
   # Its own job: the demo downloads Pyodide from a CDN, and a CDN outage must not fail the type-check and unit tests.
+  # Every browser runs the build served only under /jabara/, the one Pages deploys, where a root-relative URL gets a
+  # 404 and fails; Chromium also runs the build at /. Each pair is a job of its own, so they run side by side.
   web-e2e:
     if: inputs.web
+    name: web-e2e (${{ matrix.browser }}, ${{ matrix.base }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { browser: chromium, base: / }
+          - { browser: chromium, base: /jabara/ }
+          - { browser: firefox, base: /jabara/ }
+          - { browser: webkit, base: /jabara/ }
     defaults:
       run:
         working-directory: web
@@ -229,15 +240,23 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+      - name: Install ${{ matrix.browser }}
+        run: npx playwright install --with-deps ${{ matrix.browser }}
 
       - name: Build the site
+        if: matrix.base == '/'
         run: npm run build
 
-      - name: Run the demo in a browser
-        run: npx playwright test
+      - name: Run the demo in ${{ matrix.browser }}
+        if: matrix.base == '/'
+        run: npx playwright test --project=${{ matrix.browser }}
 
-      # The same test against a build served only under /jabara/, so a root-relative URL gets a 404 and fails.
-      - name: Run the demo in a browser under a sub-path
-        run: npm run e2e:base
+      - name: Build the site under a sub-path and check its links
+        if: matrix.base != '/'
+        run: npm run build:base && npm run check:links
+
+      - name: Run the demo in ${{ matrix.browser }} under a sub-path
+        if: matrix.base != '/'
+        env:
+          E2E_BASE: ${{ matrix.base }}
+        run: npx playwright test --project=${{ matrix.browser }}
