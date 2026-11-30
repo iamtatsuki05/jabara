@@ -1,10 +1,10 @@
 # Save and load state in a plain PyTorch loop
 
-This guide shows how to save and load the model and the optimizer state of your own training loop with `save_state` and `load_state`. It assumes that you have installed Jabara with the `torch` extra (see {doc}`../getting-started/installation`). The {doc}`../getting-started/tutorial` covers the first save and load.
+`save_state` and `load_state` save and load the model and the optimizer state of your own training loop. Install Jabara with the `torch` extra (see {doc}`../getting-started/installation`). The {doc}`../getting-started/tutorial` shows a first save and load.
 
 ## Save and load in your loop
 
-`save_state` takes any nested state that it can store and a path. `load_state` returns the same nested state. Save the weights and the optimizer state to two archives, as the `Trainer` adapter does:
+`save_state` takes a nested state and a path, and `load_state` returns the same nested state. Save the weights and the optimizer state to two archives, as the `Trainer` adapter does:
 
 ```{testcode}
 import torch
@@ -27,19 +27,19 @@ model.load_state_dict(load_state("model.jbr"))
 optimizer.load_state_dict(load_state("optimizer.jbr"))
 ```
 
-Both calls return an `ArchiveInfo` with the raw and the stored size. The schema decides each tensor's role, and the next sections explain why the model needs `WeightsSchema` while the optimizer state does not.
+`save_state` returns an `ArchiveInfo` with the raw and the stored size. The schema sets each tensor's role (see "Choose roles with a schema" below).
 
-The restored state has the same container types, key types, key order, dtypes, shapes, and bits as the saved state. Every tensor keeps its `requires_grad` flag, and an `nn.Parameter` comes back as an `nn.Parameter`.
+The restored state has the same container types, key types, key order, dtypes, shapes, and bits as the saved state. Each tensor keeps its `requires_grad` flag, and an `nn.Parameter` comes back as an `nn.Parameter`.
 
 ## What `save_state` accepts
 
-A tensor leaf is a `torch.Tensor` or an `nn.Parameter` of exactly that type, in any dtype that Jabara carries, including `bfloat16`, `bool`, and the complex types. A conjugate or negative view is stored as the values it shows. A non-contiguous tensor is stored contiguous. Tensors on a GPU are copied to CPU first.
+A tensor leaf is an object whose type is exactly `torch.Tensor` or `nn.Parameter`, in any dtype that Jabara supports, including `bfloat16`, `bool`, and the complex types. A conjugate or negative view is stored as the values it shows. A non-contiguous tensor is stored contiguous. Tensors on a GPU are copied to CPU first.
 
-The other leaves are `None`, `bool`, `int`, `str`, and `float`, with `inf` and `nan` included. Containers are `dict`, `list`, `tuple`, and `collections.OrderedDict`. Dict keys may be strings or other plain values, as the integer keys of an optimizer's `state` are.
+The other leaves are `None`, `bool`, `int`, `str`, and `float`, including `inf` and `nan`. Containers are `dict`, `list`, `tuple`, and `collections.OrderedDict`. Dict keys can be strings or other plain values, such as the integer keys of an optimizer's `state`.
 
 ## What it refuses
 
-Anything else raises an error that names the place in the state. Jabara never falls back to pickle, so it never has to import a class that the archive names.
+Anything else raises an error that names its place in the state. Jabara never falls back to pickle, so a load never imports a class that the archive names.
 
 ```{testcode}
 import collections
@@ -74,16 +74,11 @@ UnsupportedStateError tensor 'meta': a meta tensor has no dense data to store
 UnsupportedDtypeError tensor 'q': dtype torch.float8_e4m3fn is not supported
 ```
 
-- A tensor subclass would come back as its base class, and restoring the subclass itself would mean importing a class that the archive names. It is refused like any other unsupported value.
-- A value that is not a tensor or a plain value, such as a `set`, a custom object, or an instance of a `dict`, `list`, or `tuple` subclass, is refused for the same reason.
-- A sparse tensor has no dense data to store, and a meta tensor has no data.
-- A dtype that Jabara does not carry raises `UnsupportedDtypeError`.
-
-Convert such values before you save: `tensor.as_subclass(torch.Tensor)`, `list(values)`, or `dict(counts)`.
+A tensor subclass is refused, because it would come back as its base class, and restoring the subclass would mean importing a class that the archive names. A `set`, a custom object, and an instance of a `dict`, `list`, or `tuple` subclass are refused for the same reason. Convert such values before you save, for example with `tensor.as_subclass(torch.Tensor)`, `list(values)`, or `dict(counts)`.
 
 ## Load onto a device
 
-`load_state` moves every tensor to `map_location`, which is `"cpu"` by default. `map_location` is a device: `None`, which keeps the tensors on the CPU, a string such as `"cpu"`, or a `torch.device`. A dict or a callable, as `torch.load` takes, is not a form of `map_location` here. On a machine with a GPU, pass `map_location="cuda"` to put the state on it.
+`load_state` moves every tensor to `map_location`, which is `"cpu"` by default. It takes `None`, which keeps the tensors on the CPU, a string such as `"cpu"`, or a `torch.device`. Unlike `torch.load`, it takes no dict or callable. On a machine with a GPU, pass `map_location="cuda"`.
 
 ```{testcode}
 for location in [None, "cpu", torch.device("cpu")]:
@@ -98,7 +93,7 @@ cpu
 
 ## Choose roles with a schema
 
-The role of a tensor is a label that assigners and analysis read (see {doc}`../explanation/tensor-roles`). A schema names it from the tensor's path in the nested state. `save_state` uses `OptimizerSchema` when you pass none. It knows the names that optimizers use, so a model's `state_dict`, whose names are `weight` and `bias`, gets the role `other`:
+A tensor's role is a label that assigners and analysis read (see {doc}`../explanation/tensor-roles`). A schema sets it from the tensor's path in the nested state. When you pass no schema, `save_state` uses `OptimizerSchema`. It knows the names that optimizers use, so the tensors of a model's `state_dict`, named `weight` and `bias`, get the role `other`:
 
 ```{testcode}
 from jabara.container import Archive
@@ -115,7 +110,7 @@ model.jbr ['weight']
 optimizer.jbr ['adam_m', 'adam_v', 'step']
 ```
 
-`WeightsSchema` gives every tensor the role `weight`, and `jabara export-weights` and `RoleAssigner` read that role. To keep the model and the optimizer in one archive, subclass the schema that you need and name the weights by their path:
+`WeightsSchema` gives every tensor the role `weight`, which `jabara export-weights` and `RoleAssigner` read. To keep the model and the optimizer in one archive, subclass a schema and set the role of the weights by their path:
 
 ```{testcode}
 from jabara.schemas import OptimizerSchema
@@ -136,7 +131,7 @@ with Archive.open("training.jbr") as archive:
 ['adam_m', 'adam_v', 'step', 'weight']
 ```
 
-`MuonSchema` differs from `OptimizerSchema` in one name: it gives `momentum_buffer` the role `muon_momentum`. {doc}`extend` shows how to write a schema for another optimizer. `tensor_records(state, schema)` returns the records that `save_state` would write, with their names and roles, if you want to check a schema before you save.
+`MuonSchema` differs from `OptimizerSchema` in one name: it gives `momentum_buffer` the role `muon_momentum`. {doc}`extend` shows how to write a schema for another optimizer. To check a schema before you save, call `tensor_records(state, schema)`. It returns the records that `save_state` would write, with their names and roles.
 
 ## Other options
 

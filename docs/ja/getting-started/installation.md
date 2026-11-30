@@ -1,9 +1,9 @@
-% translated-from: blob 56409524f107
+% translated-from: blob 6c603b4ef609
 # インストール
 
 Jabara には Python 3.10 以降が必要である。PyPI にはまだ公開していないので、クローンから仮想環境にインストールする。オペレーティングシステムや Homebrew が管理する Python では、仮想環境の外で `pip install .` を実行すると `externally-managed-environment` で止まる。
 
-uv を使う場合、`uv sync` は `.venv` を作り、コアと、`--extra` で指定した extra について、ロックされた依存関係をインストールする。`--no-dev` を付けるとテスト用のツールは入らない。
+uv では、`uv sync` が `.venv` を作り、コアと、`--extra` で指定した各 extra の依存関係を、ロックされた版でインストールする。`--no-dev` を付けると、テスト用のツールは入らない。
 
 ```console
 $ git clone https://github.com/iamtatsuki05/jabara
@@ -12,7 +12,7 @@ $ uv sync --no-dev --extra torch
 $ source .venv/bin/activate
 ```
 
-pip を使う場合は、先に仮想環境を作って有効にし、extra を指定してインストールする。
+pip では、仮想環境を作って有効にしてから、インストールする。
 
 ```console
 $ git clone https://github.com/iamtatsuki05/jabara
@@ -22,13 +22,13 @@ $ source .venv/bin/activate
 $ pip install ".[torch]"
 ```
 
-Windows では、`source` の行の代わりに `.venv\Scripts\activate` を実行する。以降のページは、環境が有効になっているものとして書いている。uv では有効化を省き、各コマンドの先頭に `uv run` を付けてもよい。
+Windows では、`source` の行の代わりに `.venv\Scripts\activate` を実行する。以降のページは、環境が有効になっているものとして書いている。uv では、有効にする代わりに、各コマンドの先頭に `uv run` を付けてもよい。
 
-コアが依存するのは `numpy`、`zstandard`、`pydantic` である。torch はインポートせず、GPU がなくても動く。
+コアが依存するのは `numpy`、`zstandard`、`pydantic` である。torch はインポートせず、GPU も要らない。
 
 ## オプションの extra
 
-表の各機能を使うには、対応する extra が必要である。uv では `--extra` の後に、pip では角括弧の中に extra の名前を書く。複数の extra はまとめて指定できる。`uv sync --no-dev --extra hf --extra zipnn` と `pip install ".[hf,zipnn]"` は、同じ組み合わせをインストールする。
+オプションの機能を使うには、それぞれに対応する extra が必要である。uv では `--extra` の後に、pip では角括弧の中に extra の名前を書く。`uv sync --no-dev --extra hf --extra zipnn` と `pip install ".[hf,zipnn]"` は、同じ二つの extra をインストールする。
 
 | extra | インストールされるもの | 必要になる場面 |
 | --- | --- | --- |

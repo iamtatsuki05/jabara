@@ -1,13 +1,11 @@
-% translated-from: blob 3cd14ddee5d1
+% translated-from: blob 4e11e5494001
 # 重みを標準の safetensors ファイルに書き出す
 
-このガイドでは、Jabara のアーカイブの重みを、チェックポイント全体を復元せずに、どのツールでも読める safetensors ファイルに戻す方法を説明する。例では、スクリプトが書く小さなチェックポイントを使う。
-
-`jabara export-weights ARCHIVE OUT` と `jabara.files.export_weights(archive_path, out)` は、役割が `weight` のテンソルを書き出す。コマンドは、存在する `OUT` を拒否し、`jabara: OUT: already exists` を出力して終了ステータス 1 で終了する。`export_weights` は、既存の `out` ファイルをエラーなしで置き換える。
+Jabara のアーカイブにある重みは、チェックポイント全体を復元しなくても、どのツールでも読める safetensors ファイルに書き出せる。`jabara export-weights ARCHIVE OUT` と `jabara.files.export_weights(archive_path, out)` は、役割が `weight` のテンソルを書き出す。コマンドは、`OUT` がすでにあると書き出さず、`jabara: OUT: already exists` を出力して終了ステータス 1 で終了する。`export_weights` は、既存の `out` ファイルをエラーなしで置き換える。
 
 ## 始める前に
 
-このガイドは、空のディレクトリで、これだけで完結する。{doc}`../getting-started/tutorial` と同じように、[make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) をそこに保存して実行する。これは、例で使うチェックポイント `checkpoint-1000/` を書き出す。必要なものは、チュートリアルと同じく、`torch` extra と `safetensors` である。
+空のディレクトリで始める。[make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) をそこに保存して実行する。{doc}`../getting-started/tutorial` と同じく、`torch` extra と `safetensors` が必要である。このスクリプトは、例で使う `checkpoint-1000/` を書き出す。
 
 ```console
 $ python make_checkpoint.py
@@ -15,7 +13,7 @@ $ python make_checkpoint.py
 
 ## safetensors ファイルのアーカイブを書き出す
 
-`*.safetensors` ファイルから作ったアーカイブのテンソルは、すべて役割が `weight` で、アーカイブはファイルのヘッダを保持している。出力は、元のファイルとバイト単位で同一になる。アーカイブはそのまま残る。`checkpoint-1000/model.safetensors.jbr` がすでにあるなら、最初のコマンドは省くこと。`jabara compress` は、ファイルとそのアーカイブが両方あるディレクトリを拒否するからである。
+`*.safetensors` ファイルから作ったアーカイブでは、すべてのテンソルの役割が `weight` で、アーカイブは元のファイルのヘッダも保持している。そのため、出力は元のファイルとバイト単位で同一になる。アーカイブはそのまま残る。`checkpoint-1000/model.safetensors.jbr` がすでにあるなら、最初のコマンドは実行しない。`jabara compress` は、ファイルとそのアーカイブが両方あるディレクトリでは圧縮しないからである。
 
 ```console
 $ jabara compress checkpoint-1000/model.safetensors --keep
@@ -23,9 +21,9 @@ checkpoint-1000/model.safetensors.jbr: ... -> ... bytes (...% of original)
 $ jabara export-weights checkpoint-1000/model.safetensors.jbr exported.safetensors
 ```
 
-`export-weights` は何も出力しない。Hugging Face の `Trainer` アダプタが書く `model.safetensors.jbr` について、チェックポイントを圧縮したままモデルを共有したいときは、このコマンドを使う。
+`export-weights` は何も出力しない。Hugging Face の `Trainer` アダプタが書き出す `model.safetensors.jbr` にこのコマンドを使えば、チェックポイントを圧縮したままモデルを共有できる。
 
-Python では、同じ呼び出しと、ファイルが元のものと同一であることの確認は次のようになる。
+Python でも同じ処理を行い、書き出したファイルが元のファイルと同一であることを確かめる。
 
 ```{testsetup}
 import runpy
@@ -63,7 +61,7 @@ True
 
 ## `save_state` から書き出す
 
-それ以外のアーカイブでは、出力には役割が `weight` のテンソルが、アーカイブでの名前と順序のままで入る。ほかのテンソルは含まれない。モデルの `state_dict` を `WeightsSchema` で保存すると、すべてのテンソルの役割が `weight` になる（{doc}`pytorch-loop` を参照）。
+それ以外のアーカイブでは、出力には役割が `weight` のテンソルだけが、アーカイブでの名前と順序のまま入る。すべてのテンソルの役割を `weight` にするには、モデルの `state_dict` を `WeightsSchema` で保存する（{doc}`pytorch-loop` を参照）。
 
 ```{testcode}
 import torch
@@ -90,9 +88,9 @@ True
 
 ## 書き出すものがないとき
 
-`weight` のテンソルがないアーカイブは、`ArchiveFormatError` を発生させ、コマンドは `jabara: <archive>: no tensors with role 'weight'` を出力して終了ステータス 1 で終了する。既定では、次の二つのアーカイブがこれに当たる。
+`weight` のテンソルがないアーカイブでは `ArchiveFormatError` が発生し、コマンドは `jabara: <archive>: no tensors with role 'weight'` を出力して終了ステータス 1 で終了する。既定では、次の二種類のアーカイブに `weight` のテンソルがない。
 
 - `optimizer.pt` のアーカイブ。テンソルはオプティマイザ状態である。
-- `.pt` ファイルまたは `.pth` ファイルから `jabara compress` が作るアーカイブ。`compress` は、これらのファイルをオプティマイザの役割で保存するので、モデルの `state_dict` のテンソルには役割 `other` が付く。
+- `jabara compress` が `.pt` ファイルまたは `.pth` ファイルから作るアーカイブ。`compress` はこれらのファイルにオプティマイザの役割を割り当てるので、モデルの `state_dict` のテンソルには役割 `other` が付く。
 
-`.pt` ファイルでは、読み込んでから、上と同じように `WeightsSchema` を指定して `save_state` を呼ぶ。`export-weights` はベースを受け取らないので、差分アーカイブは読めない（{doc}`delta-checkpoints` を参照）。
+`.pt` ファイルは、読み込んでから、上と同じように `WeightsSchema` を指定して `save_state` で保存する。`export-weights` はベースを受け取らないので、差分アーカイブは読めない（{doc}`delta-checkpoints` を参照）。

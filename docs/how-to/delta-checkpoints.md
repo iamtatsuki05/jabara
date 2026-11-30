@@ -1,12 +1,12 @@
 # Store a checkpoint as a difference against a base
 
-This guide shows how to store a checkpoint as the difference from an earlier one, and what happens when the earlier one is missing or is not the one the archive was written against. It assumes that you know `jabara compress` and `jabara decompress` (see the {doc}`../getting-started/tutorial`).
+A delta archive stores a checkpoint as the difference from an earlier one, its base. This guide assumes that you know `jabara compress` and `jabara decompress` (see the {doc}`../getting-started/tutorial`).
 
-A delta codec codes each chunk of a float tensor against the same chunk of the tensor with the same name in the base checkpoint. The default is `xor-delta/1`, which XORs the bytes of the two chunks and then codes the result with `bytegroup-zstd/1`. The restore is exact. The base is a full archive, never another delta archive.
+A delta codec codes each chunk of a float tensor against the same chunk of the tensor with the same name in the base. The default, `xor-delta/1`, XORs the bytes of the two chunks and codes the result with `bytegroup-zstd/1`. The restore is exact. The base is a full archive, never another delta archive.
 
 ## Before you start
 
-This guide works on its own, in an empty directory. Save [make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) there, as in the {doc}`../getting-started/tutorial`, and run it. It writes `checkpoint-1000/`, the checkpoint that the examples use, and needs the `torch` extra and `safetensors`, as in the tutorial.
+Start in an empty directory. Save [make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) there and run it. Like the {doc}`../getting-started/tutorial`, it needs the `torch` extra and `safetensors`. It writes `checkpoint-1000/`, which the examples use.
 
 ```console
 $ python make_checkpoint.py
@@ -46,13 +46,13 @@ $ jabara bench checkpoint-1100/ --candidates zstd/1,quant8-linear/1 --repeats 1 
 {"bench":1,"environment":...,"rows":...}
 ```
 
-1. The first command writes `checkpoint-1000/model.safetensors.jbr` and keeps `model.safetensors`, because the archive is the base of the next one.
-2. The second command writes a delta archive and deletes `checkpoint-1100/model.safetensors` after it has written and verified the archive. `--base` works on one file, not on a directory. The command has no codec option. Float tensors become `xor-delta/1` and the rest become `zstd/1`.
-3. `decompress` needs the same base. It writes the original file back and deletes the archive. `verify` needs `--base` too.
-4. The first `bench` adds the delta codecs to the candidates, because `--base` is given, and prints a header and one row per candidate and role. The rows in the block are the ones that need no optional package. With the optional `zipnn` package installed, a `zipnn/1` row follows `xor-delta/1`. Without it, `bench` leaves that codec out and prints a `jabara: skipped zipnn/1: ...` line on stderr.
-5. The second `bench` reads a directory and names its candidates, so it runs those two codecs and prints the report as one line of JSON with the keys `bench`, `environment`, and `rows`. `...` stands for the parts that differ from run to run. A lossy candidate such as `quant8-linear/1` runs without any opt-in, because `bench` writes no archive.
+1. The first command keeps `model.safetensors`, because its archive is the base of the next one.
+2. The second command writes a delta archive, verifies it, and deletes `checkpoint-1100/model.safetensors`. `--base` takes one file, not a directory. The command has no codec option. Float tensors get `xor-delta/1`, and the rest get `zstd/1`.
+3. `decompress` needs the same base, and so does `verify`. `decompress` writes the original file back and deletes the archive.
+4. With `--base`, `bench` adds the delta codecs to the candidates. A `zipnn/1` row follows `xor-delta/1` only when the optional `zipnn` package is installed. Without it, `bench` prints `jabara: skipped zipnn/1: ...` on stderr.
+5. The second `bench` reads a directory, runs the two named codecs, and prints the report as one line of JSON with the keys `bench`, `environment`, and `rows`. `...` stands for the parts that differ from run to run. A lossy candidate such as `quant8-linear/1` needs no opt-in, because `bench` writes no archive.
 
-The base for `bench` can be any path that `bench` reads: an archive, a safetensors file, a torch file, or a directory. To see only the delta codecs, name them. `jabara bench` then prints a header and one row per candidate:
+The base for `bench` can be any path that `bench` reads: an archive, a safetensors file, a torch file, or a directory. To compare only some codecs, name them:
 
 ```console
 $ jabara bench checkpoint-1100/model.safetensors --base checkpoint-1000/model.safetensors.jbr --candidates xor-delta/1,bytegroup-zstd/1 --repeats 1
@@ -63,7 +63,7 @@ bytegroup-zstd/1 weight: ... bytes (...% of original), encode ... MB/s, decode .
 
 ## Use Python
 
-`compress_file` and `decompress_file` take `base` as a path. `save_state` and `load_state` take an open `Archive`. This example stores the optimizer state of the later checkpoint against the earlier one:
+`compress_file` and `decompress_file` take `base` as a path, and `save_state` and `load_state` take it as an open `Archive`. This example stores the optimizer state of the later checkpoint against the earlier one:
 
 ```{testsetup}
 import runpy
@@ -99,11 +99,11 @@ print(all(
 True
 ```
 
-Give a delta `CodecChoice` a `fallback` for the tensors that the base cannot supply. Without one, the write raises `MissingBaseError` for such a tensor.
+Give a delta `CodecChoice` a `fallback` for the tensors that the base cannot supply (see "Tensors the base does not match" below). Without one, the write raises `MissingBaseError` for such a tensor.
 
 ## What the archive records about its base
 
-A delta archive records the base's file name, without its directory, and the CRC-32 of the base's index. The `jabara ls` listing does not show them. Read them from the index:
+A delta archive records the file name of its base, without the directory, and the CRC-32 of the base's index. `jabara ls` does not show them, so read them from the index:
 
 ```{testcode}
 with Archive.open("optimizer-1100.jbr") as archive, Archive.open("optimizer-1000.jbr") as base:
@@ -116,7 +116,7 @@ optimizer-1000.jbr
 True
 ```
 
-A reader compares the CRC, not the name, so you can rename or move the base archive. An archive in which no tensor ended up as a delta records no base, and a reader then needs none.
+A reader checks the CRC, not the name, so you can rename or move the base archive. An archive in which no tensor ended up as a delta records no base and needs none.
 
 ## When the base is missing or different
 
@@ -144,11 +144,13 @@ BaseMismatchError
 
 - With no base, reading a delta tensor raises `MissingBaseError`. On the command line, `decompress` and `verify` print `jabara: <archive>: tensor '<name>' is a delta and needs its base archive` and exit with status 1.
 - With a base whose index CRC differs from the recorded one, opening the archive raises `BaseMismatchError` with both CRC values. Use the archive that the checkpoint was written against.
-- A base that is itself a delta archive raises `BaseMismatchError` when you write, so a chain of deltas is not possible. Every later checkpoint is stored against the same full archive, and a restore needs exactly two files. Keep the base archive for as long as you need the archives that refer to it. Deleting it makes them unreadable.
+- Writing against a base that is itself a delta archive raises `BaseMismatchError`, so deltas cannot form a chain. Store every later checkpoint against the same full archive. A restore then needs exactly two files.
+
+Keep the base archive for as long as you need the archives that refer to it. Without it, they cannot be read.
 
 ## Tensors the base does not match
 
-A base tensor is the reference for a tensor when the name, the dtype, and the shape are equal. The role plays no part. A tensor without a reference takes the choice's `fallback`, and the archive records the fallback codec for it:
+A base tensor is the reference for a tensor when the name, the dtype, and the shape are equal. The role plays no part. A tensor without a reference uses the choice's `fallback`, and the archive records the fallback codec for it:
 
 ```{testcode}
 earlier = {"a": torch.randn(64), "b": torch.randn(64)}
@@ -167,6 +169,6 @@ b bytegroup-zstd/1
 c bytegroup-zstd/1
 ```
 
-`b` changed shape and `c` is new, so both use the fallback. With the command line and no assigner, the fallback is `bytegroup-zstd/1` for float tensors and the other tensors use `zstd/1`. A choice with no `fallback` makes the write raise `MissingBaseError` for such a tensor.
+`b` changed shape and `c` is new, so both use the fallback. On the command line, the fallback is `bytegroup-zstd/1` for float tensors, and the other tensors use `zstd/1`.
 
-`jabara.bench.compare` counts these tensors in `fallback_tensors`. A delta candidate that finds a reference for none of its tensors raises `MissingBaseError` instead of reporting a row that measures only its fallback. {doc}`compare-codecs` explains how to read the rows.
+`jabara.bench.compare` counts these tensors in `fallback_tensors`. A delta candidate that finds a reference for none of its tensors raises `MissingBaseError`, because its row would measure only the fallback. {doc}`compare-codecs` explains the rows.
