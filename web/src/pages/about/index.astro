@@ -72,7 +72,7 @@ const bibtex = `@misc{okada2026jabara,
         <ul>
           <li>The checkpoints of seed sweeps and hyperparameter searches. Jabara compresses each one on its own. Runs that start from the same pretrained weights can also store their weights as a delta against those weights, but how much that saves has not been measured.</li>
           <li>Long runs on preemptible or time-limited machines, which save often and resume from the archives with every tensor bit for bit.</li>
-          <li>Intermediate checkpoints kept for analysis, such as probing or picking the best step afterwards, which need the exact tensors.</li>
+          <li>Intermediate checkpoints kept for analysis, such as probing or picking the best step afterwards, which get back the exact tensors.</li>
           <li>Runs that someone else resumes, which a release of the weights alone does not allow.</li>
         </ul>
         <p>
