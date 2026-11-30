@@ -1,9 +1,17 @@
-<!-- translated-from: blob cb61e559bac2 -->
+<!-- translated-from: blob e772dd207da6 -->
 # Jabara
 
 [English](README.md) / 日本語
 
 Jabara は、学習チェックポイントに含まれるモデルの重みとオプティマイザ状態を圧縮する。可逆符号化器、以前のチェックポイントとの差分、量子化器はどれも一つのコーデックインタフェースを実装している。既定では、すべてのテンソルをビット単位で同一に復元し、読み出すたびに CRC-32 を検査する。非可逆なコーデックでアーカイブを書くのは、利用者が明示的に選んだときだけである。
+
+![ライブデモの結果。小さなチェックポイントについて、各コーデックの保存サイズを重み・一次モーメント・二次モーメントに分けた棒で示す。可逆な 5 コーデックにはビット単位で一致した印が、非可逆な 2 コーデックには最大誤差が付く。](docs/assets/readme-demo.png)
+
+- **ライブデモ:** https://iamtatsuki05.github.io/jabara/demo/ （ライブラリをブラウザ内で実行する。何もアップロードしない）
+- **プロジェクトページ:** https://iamtatsuki05.github.io/jabara/
+- **結果ビューア:** https://iamtatsuki05.github.io/jabara/results/
+- **ドキュメント:** [English](https://iamtatsuki05.github.io/jabara/docs/) / [日本語](https://iamtatsuki05.github.io/jabara/docs/ja/)
+- **設計文書:** [DESIGN.md](DESIGN.md)
 
 ## インストール
 

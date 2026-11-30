@@ -4,6 +4,14 @@ English / [日本語](README_JA.md)
 
 Jabara compresses training checkpoints: model weights and optimizer state. Lossless coders, differences against an earlier checkpoint, and quantizers all implement one codec interface. By default it restores every tensor bit for bit, checks a CRC-32 on every read, and writes an archive with a lossy codec only when you opt in.
 
+![The result of the live demo: for a small checkpoint, the stored size of each codec as a bar split into weights, first moment and second moment, with five lossless codecs marked bit-exact and two lossy codecs marked with their largest error.](docs/assets/readme-demo.png)
+
+- **Live demo:** https://iamtatsuki05.github.io/jabara/demo/ (runs the library in your browser; nothing is uploaded)
+- **Project page:** https://iamtatsuki05.github.io/jabara/
+- **Results viewer:** https://iamtatsuki05.github.io/jabara/results/
+- **Documentation:** [English](https://iamtatsuki05.github.io/jabara/docs/) / [日本語](https://iamtatsuki05.github.io/jabara/docs/ja/)
+- **Design document:** [DESIGN.md](DESIGN.md)
+
 ## Install
 
 Jabara is not on PyPI yet. Install it from a clone into a virtual environment, with Python 3.10 or newer:
