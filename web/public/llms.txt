@@ -2,7 +2,7 @@
 
 > Jabara is a Python library that compresses the checkpoints of a training run: the model weights and the optimizer state. Lossless coders, differences against an earlier checkpoint, and quantizers all implement one codec interface. By default every tensor is restored bit for bit and every read checks a CRC-32 per chunk. Writing an archive with a lossy codec requires `allow_lossy=True`.
 
-Jabara needs Python 3.10 or newer. It is not on PyPI yet: install it from a clone of https://github.com/iamtatsuki05/jabara. It works from the `jabara` command, from Python, and through adapters for the Hugging Face `Trainer` and PyTorch Lightning. The documentation is in English and in Japanese (https://iamtatsuki05.github.io/jabara/docs/ja/).
+Jabara needs Python 3.10 or newer. It is not on PyPI yet, so install it from a clone of https://github.com/iamtatsuki05/jabara. Use it from the `jabara` command, from Python, or through the adapters for the Hugging Face `Trainer` and PyTorch Lightning. The documentation is in English and in Japanese (https://iamtatsuki05.github.io/jabara/docs/ja/).
 
 ## Site
 

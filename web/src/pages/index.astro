@@ -29,7 +29,7 @@ const samples = [
     id: 'codec',
     name: 'Codec',
     block: 'custom_codec',
-    text: 'Turns one chunk of one tensor into bytes and back. A codec sets <code>id</code> and <code>lossless</code>, sets <code>needs_ref</code> when it reads the same chunk of a base checkpoint, and is registered with <code>register_codec</code>.',
+    text: 'Turns one chunk of one tensor into bytes and back. It sets <code>id</code> and <code>lossless</code>, sets <code>needs_ref</code> when it reads the same chunk of a base checkpoint, and is registered with <code>register_codec</code>.',
   },
   {
     id: 'assigner',
@@ -85,13 +85,11 @@ const samples = [
         </div>
         <div>
           <p>
-            Lossless coders, differences against an earlier checkpoint, and quantization all sit behind one codec
-            interface, so you can use them, compare them, and add your own in the same way.
+            Lossless coders, differences against an earlier checkpoint, and quantization all implement one codec
+            interface, so you use, compare, and add codecs in the same way. The table is generated from the codec registry.
           </p>
           <p>
-            The table is generated from the codec registry. Writing an archive with a lossy codec requires <code>allow_lossy=True</code>; without it, <code>write_archive</code> raises <code>LossyNotAllowedError</code>. <code>jabara.bench.compare</code> runs any candidate it is given, lossy ones included, and reports the error
-            each one introduced, so the results page lists lossy rows that no archive was written for. <code>zipnn/1</code> needs the <code>zipnn</code> extra and raises <code>MissingDependencyError</code> without
-            it. A codec that needs a base codes a tensor as its difference from the same tensor of an earlier checkpoint.
+            A codec that needs a base codes a tensor as its difference from the same tensor of an earlier checkpoint. <code>zipnn/1</code> needs the <code>zipnn</code> extra and raises <code>MissingDependencyError</code> without it. To write an archive with a lossy codec, pass <code>allow_lossy=True</code>. Without it, <code>write_archive</code> raises <code>LossyNotAllowedError</code>. <code>jabara.bench.compare</code> runs lossy candidates too and reports the error of each, so the results page has lossy rows for which no archive was written.
           </p>
         </div>
       </div>
@@ -114,8 +112,8 @@ const samples = [
           <h2 id="h-extend">Three extension points</h2>
         </div>
         <p>
-          Each one is an abstract base class. You extend Jabara by subclassing one of them. Each sample below is a
-          complete script that defines one extension, uses it through <code>write_archive</code> and <code>Archive</code>,
+          Each is an abstract base class, and you extend Jabara by subclassing one. Each sample below is a complete
+          script that defines one extension, uses it through <code>write_archive</code> and <code>Archive</code>,
           and checks the round trip. A test runs all three.
         </p>
       </div>
