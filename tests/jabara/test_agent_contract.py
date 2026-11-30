@@ -1,0 +1,214 @@
+"""What an agent that runs `jabara` without a terminal relies on: no command waits for input, every exit status is one
+that docs/reference/cli.md documents, a failure leaves files as they were, the JSON outputs parse as their models, and
+the cheap commands import no deep-learning framework. docs/how-to/use-from-an-agent.md and skills/jabara/ promise
+these to agents.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+from pydantic import TypeAdapter
+
+from jabara.bench import BenchReport
+from jabara.cli import COMMANDS, Listing
+from jabara.files import compress_file
+from jabara.formats.safetensors import write_safetensors
+
+ROOT = Path(__file__).resolve().parents[2]
+JABARA = str(Path(sys.executable).parent / "jabara")
+FRAMEWORKS = ("torch", "safetensors", "transformers", "lightning", "zipnn")
+
+
+def write_checkpoint(directory: Path) -> None:
+    """A checkpoint directory as a Trainer leaves it, with one weight tensor; written without torch."""
+    directory.mkdir()
+    weight = np.random.default_rng(0).standard_normal((64, 32)).astype(np.float32)
+    header = b'{"w":{"dtype":"F32","shape":[64,32],"data_offsets":[0,8192]}}'
+    write_safetensors(directory / "model.safetensors", header, [weight.tobytes()])
+    (directory / "trainer_state.json").write_text('{"global_step": 1}\n', encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
+def workspace(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """`ckpt/` uncompressed, `arch/` holding its archive alone, `bad/` an archive with one flipped byte, and `mixed/`
+    a good archive that sorts before a bad one."""
+    root = tmp_path_factory.mktemp("agent")
+    write_checkpoint(root / "ckpt")
+    (root / "arch").mkdir()
+    archive = root / "arch" / "model.safetensors.jbr"
+    compress_file(root / "ckpt" / "model.safetensors", keep=True)
+    (root / "ckpt" / "model.safetensors.jbr").rename(archive)
+    data = bytearray(archive.read_bytes())
+    data[100] ^= 0xFF
+    (root / "bad").mkdir()
+    (root / "bad" / "model.safetensors.jbr").write_bytes(bytes(data))
+    (root / "mixed").mkdir()
+    shutil.copy(archive, root / "mixed" / "a.safetensors.jbr")
+    (root / "mixed" / "b.safetensors.jbr").write_bytes(bytes(data))
+    return root
+
+
+def snapshot(root: Path) -> dict[str, str]:
+    return {
+        str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted(root.rglob("*"))
+        if p.is_file()
+    }
+
+
+def headless(argv: list[str], cwd: Path, timeout: float = 120) -> subprocess.CompletedProcess[str]:
+    """Run `argv` with no terminal and with stdin an empty pipe that stays open, so a program that read stdin or
+    prompted would block until the timeout instead of seeing end of file."""
+    read_end, write_end = os.pipe()
+    try:
+        return subprocess.run(
+            argv, cwd=cwd, stdin=read_end, capture_output=True, text=True, timeout=timeout, check=False
+        )
+    finally:
+        os.close(read_end)
+        os.close(write_end)
+
+
+def jabara(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
+    return headless([JABARA, *args], cwd)
+
+
+def test_a_program_that_reads_stdin_would_time_out(tmp_path: Path) -> None:
+    with pytest.raises(subprocess.TimeoutExpired):
+        headless([sys.executable, "-c", "input()"], tmp_path, timeout=2)
+
+
+# Each case runs in a fresh copy of the workspace, so a command that changes files cannot affect another case.
+SUCCEEDS = [
+    ("compress", "--keep", "ckpt"),
+    ("compress", "ckpt"),
+    ("decompress", "--keep", "arch"),
+    ("ls", "arch"),
+    ("ls", "--json", "arch"),
+    ("verify", "arch"),
+    ("export-weights", "arch/model.safetensors.jbr", "weights.safetensors"),
+    ("bench", "--repeats", "1", "--candidates", "raw/1", "ckpt"),
+    ("bench", "--json", "--repeats", "1", "--candidates", "raw/1", "ckpt"),
+    ("codecs",),
+    ("--help",),
+    *[(name, "--help") for name in COMMANDS],
+]
+FAILS = [
+    ("compress", "missing"),
+    ("compress", "ckpt/trainer_state.json"),
+    ("decompress", "ckpt"),
+    ("decompress", "--keep", "arch/model.safetensors.jbr", "--base", "missing.jbr"),
+    ("ls", "ckpt"),
+    ("verify", "bad"),
+    ("verify", "ckpt/model.safetensors"),
+    ("export-weights", "arch/model.safetensors.jbr", "ckpt/model.safetensors"),
+    ("bench", "missing"),
+    ("bench", "--candidates", "no-such-codec/1", "ckpt"),
+]
+USAGE = [
+    (),
+    ("no-such-command",),
+    ("compress",),
+    ("compress", ""),
+    ("compress", "--no-such-flag", "ckpt"),
+    ("verify", "--threads", "0", "arch"),
+    ("codecs", "extra"),
+]
+
+
+def documented_statuses() -> set[int]:
+    page = (ROOT / "docs" / "reference" / "cli.md").read_text(encoding="utf-8")
+    table = page.split("## Exit status", 1)[1]
+    return {int(n) for n in re.findall(r"^\| (\d+) \|", table, flags=re.MULTILINE)}
+
+
+def test_the_cases_cover_every_documented_status() -> None:
+    assert documented_statuses() == {0, 1, 2}
+
+
+@pytest.mark.parametrize("args", SUCCEEDS, ids=" ".join)
+def test_success_exits_0_with_output_on_stdout_only(workspace: Path, tmp_path: Path, args: tuple[str, ...]) -> None:
+    root = tmp_path / "w"
+    shutil.copytree(workspace, root)
+    done = jabara(*args, cwd=root)
+    assert (done.returncode, done.stderr) == (0, "")
+    assert done.stdout or args[0] == "export-weights"
+
+
+@pytest.mark.parametrize("args", FAILS, ids=" ".join)
+def test_failure_exits_1_with_one_line_on_stderr_and_changes_nothing(
+    workspace: Path, tmp_path: Path, args: tuple[str, ...]
+) -> None:
+    root = tmp_path / "w"
+    shutil.copytree(workspace, root)
+    before = snapshot(root)
+    done = jabara(*args, cwd=root)
+    assert (done.returncode, done.stdout) == (1, "")
+    assert done.stderr.startswith("jabara: ")
+    assert len(done.stderr.splitlines()) == 1
+    assert snapshot(root) == before
+
+
+@pytest.mark.parametrize("args", USAGE, ids=lambda a: " ".join(a) or "(none)")
+def test_usage_error_exits_2_and_changes_nothing(workspace: Path, tmp_path: Path, args: tuple[str, ...]) -> None:
+    root = tmp_path / "w"
+    shutil.copytree(workspace, root)
+    before = snapshot(root)
+    done = jabara(*args, cwd=root)
+    assert (done.returncode, done.stdout) == (2, "")
+    assert done.stderr.startswith("usage: jabara")
+    assert "error: " in done.stderr.splitlines()[-1]
+    assert snapshot(root) == before
+
+
+def test_verify_of_a_directory_reports_the_archives_before_the_failure(workspace: Path) -> None:
+    # The one documented exception to "status 1 leaves stdout empty".
+    done = jabara("verify", "mixed", cwd=workspace)
+    assert (done.returncode, done.stdout) == (1, "ok mixed/a.safetensors.jbr\n")
+    assert done.stderr.startswith("jabara: mixed/b.safetensors.jbr: ")
+    assert len(done.stderr.splitlines()) == 1
+
+
+def test_json_outputs_parse_as_their_models(workspace: Path) -> None:
+    listing = jabara("ls", "--json", "arch", cwd=workspace)
+    [item] = TypeAdapter(list[Listing]).validate_json(listing.stdout)
+    assert item.path == "arch/model.safetensors.jbr"
+    assert [t.meta.name for t in item.tensors] == ["w"]
+
+    # The published schema (docs/reference/schemas.md) is BenchReport.model_json_schema(); test_reference pins it.
+    bench = jabara("bench", "--json", "--repeats", "1", "--candidates", "raw/1,zstd/1", "ckpt", cwd=workspace)
+    assert len(bench.stdout.splitlines()) == 1
+    report = BenchReport.model_validate_json(bench.stdout)
+    assert [(r.candidate, r.role, r.bit_exact) for r in report.rows] == [
+        ("raw/1", "weight", True),
+        ("zstd/1", "weight", True),
+    ]
+
+
+@pytest.mark.parametrize(
+    "args", [("--help",), ("codecs",), ("no-such-command",), *[(name, "--help") for name in COMMANDS]], ids=" ".join
+)
+def test_cheap_commands_import_no_framework(args: tuple[str, ...]) -> None:
+    code = (
+        "import sys\n"
+        "from jabara.cli import main\n"
+        "try:\n"
+        "    main(sys.argv[1:])\n"
+        "except SystemExit:\n"
+        "    pass\n"
+        f"loaded = [m for m in {FRAMEWORKS!r} if m in sys.modules]\n"
+        "assert not loaded, loaded\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code, *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stderr
