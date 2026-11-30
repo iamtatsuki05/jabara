@@ -1,0 +1,76 @@
+.TH JABARA-BENCH 1 2026-11-30 "jabara 0.1.0" "Jabara Manual"
+.nh
+.SH NAME
+jabara\-bench \- Compare codecs in memory on the tensors of PATH: an archive, a
+safetensors or torch file, or a directory.
+.SH SYNOPSIS
+.B jabara bench
+[\-h] [\-\-json] [\-\-base BASE] [\-\-repeats N] [\-\-threads N] [\-\-candidates a,b,c]
+PATH
+.SH DESCRIPTION
+Default candidates are the lossless codecs that need no base; with \-\-base (a
+path of the same kinds) the delta codecs join them. \-\-candidates a,b,c names
+codecs instead, lossy ones included.
+.PP
+It runs each candidate codec in memory on the same tensors and writes no file.
+Without \-\-candidates it runs every lossless codec that needs no base, plus the
+delta codecs when \-\-base is given. It skips a codec whose optional package is
+missing and says so in a 'jabara: skipped ID: REASON' line on standard error.
+.PP
+It prints a header line, 'N threads, best of REPEATS, W warm\-up, chunk SIZE
+bytes', then one line per candidate and role: sizes, encode and decode
+throughput in MB/s (10^6 bytes per second), and 'exact' or 'NOT EXACT'. A row
+that is NOT EXACT still exits with status 0. With \-\-json it prints the report
+as one line of JSON.
+.SH ARGUMENTS
+.TP
+\fIPATH\fR
+an archive, a safetensors or torch file, or a directory. Takes a path.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-H\fR, \fB\-\-help\fR
+print the short (\-h) or the full help and exit.
+.TP
+\fB\-\-json\fR
+print the report as JSON (also \-\-json=true or \-\-json=false).
+.TP
+\fB\-\-base\fR \fIBASE\fR
+the base tensors, a path of the same kinds. Takes a path.
+.TP
+\fB\-\-repeats\fR \fIN\fR
+timed runs per codec. Takes a positive integer. Default: 3.
+.TP
+\fB\-\-threads\fR \fIN\fR
+worker threads (default: up to 8). Takes a positive integer.
+.TP
+\fB\-\-candidates\fR \fIa,b,c\fR
+the codecs to compare instead of the default ones. Takes a codec ids,
+comma\-separated.
+.SH EXIT STATUS
+.TP
+.B 0
+The command succeeded, or help was printed.
+.TP
+.B 1
+The command failed. It prints one line, 'jabara: MESSAGE', on standard error.
+.TP
+.B 2
+Usage error. It prints the usage and an error line on standard error, and runs
+nothing.
+.SH EXAMPLES
+.RS 4
+.nf
+$ jabara bench checkpoint\-1000/model.safetensors \-\-candidates raw/1,zstd/1,bytegroup\-zstd/1 \-\-repeats 3
+\&... threads, best of 3, 1 warm\-up, chunk ... bytes
+raw/1 weight: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, exact
+zstd/1 weight: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, exact
+bytegroup\-zstd/1 weight: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, exact
+.fi
+.RE
+.SH SEE ALSO
+\fBjabara\fR(1),
+\fBjabara\-codecs\fR(1),
+\fBjabara\-compress\fR(1)
+.PP
+The documentation:
+\fIhttps://iamtatsuki05.github.io/jabara/docs/reference/cli.html#jabara\-bench\fR

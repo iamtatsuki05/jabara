@@ -1,9 +1,9 @@
 """The help pages of the `jabara` command.
 
 A `Page` is built from a command's parser, so an option a command declares shows up in the short help (`-h`), the
-full help (`--help`, `-H`, `jabara help`) and the command reference (docs/_ext/jabara_reference.py) without an edit
-here. This module adds what a parser does not hold: what each command reads, writes and prints, examples, and
-related commands. tests/jabara/test_help.py checks that every example is a
+full help (`--help`, `-H`, `jabara help`), the manual pages (`jabara._man`) and the command reference
+(docs/_ext/jabara_reference.py) without an edit here. This module adds what a parser does not hold: what each command
+reads, writes and prints, examples, and related commands. tests/jabara/test_help.py checks that every example is a
 command, with its output, that a documentation page runs.
 """
 
@@ -47,7 +47,7 @@ class Option:
 
 @dataclass(frozen=True)
 class Page:
-    """Everything a help page and the reference say about `jabara` or one of its commands."""
+    """Everything a help page, a manual page and the reference say about `jabara` or one of its commands."""
 
     #: The command name (`compress`), or "" for `jabara` itself.
     name: str
@@ -128,7 +128,7 @@ TEXTS: dict[str, _Text] = {
             checkpoint-1000/model.safetensors
             checkpoint-1000/optimizer.pt
         """,
-        see_also=("compress", "decompress", "verify", "ls", "codecs"),
+        see_also=("compress", "decompress", "verify", "ls", "codecs", "man"),
     ),
     "compress": _Text(
         description=f"""
@@ -268,7 +268,16 @@ TEXTS: dict[str, _Text] = {
             It prints the same text as 'jabara COMMAND --help', or as 'jabara --help' without COMMAND.
         """,
         examples="",
-        see_also=(),
+        see_also=("man",),
+    ),
+    "man": _Text(
+        description="""
+            On a terminal it opens the manual page of COMMAND, or of jabara without COMMAND, with the man program.
+            Anywhere else it prints the page's roff source. It shows the page that 'man jabara-COMMAND' shows when the
+            installed pages are on the man path, and works where they are not.
+        """,
+        examples="",
+        see_also=("help",),
     ),
 }
 
@@ -433,7 +442,7 @@ def full_text(page: Page) -> str:
     out += ["", "see also:"]
     related = ", ".join(f"jabara {name}" for name in page.see_also)
     out += _fill(related, cols, _INDENT) if related else []
-    out.append(f"{_INDENT}{page.url}")
+    out += [f"{_INDENT}{page.url}", f"{_INDENT}man {page.prog.replace(' ', '-')}"]
     return "\n".join(out) + "\n"
 
 

@@ -1,0 +1,51 @@
+.TH JABARA-EXPORT-WEIGHTS 1 2026-11-30 "jabara 0.1.0" "Jabara Manual"
+.nh
+.SH NAME
+jabara\-export\-weights \- Write the weight tensors of ARCHIVE as a safetensors
+file.
+.SH SYNOPSIS
+.B jabara export\-weights
+[\-h] ARCHIVE OUT
+.SH DESCRIPTION
+It writes the tensors of ARCHIVE that have the role 'weight' to OUT, a
+safetensors file, and keeps the archive. For an archive of a safetensors file,
+OUT is the original file byte for byte. It refuses an OUT that exists, an
+archive with no tensor of that role (such as one of optimizer.pt), and a delta
+archive.
+.PP
+It prints nothing.
+.SH ARGUMENTS
+.TP
+\fIARCHIVE\fR
+Takes a path.
+.TP
+\fIOUT\fR
+the safetensors file to write; must not exist. Takes a path.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-H\fR, \fB\-\-help\fR
+print the short (\-h) or the full help and exit.
+.SH EXIT STATUS
+.TP
+.B 0
+The command succeeded, or help was printed.
+.TP
+.B 1
+The command failed. It prints one line, 'jabara: MESSAGE', on standard error.
+.TP
+.B 2
+Usage error. It prints the usage and an error line on standard error, and runs
+nothing.
+.SH EXAMPLES
+.RS 4
+.nf
+$ jabara export\-weights checkpoint\-1000/model.safetensors.jbr exported.safetensors
+.fi
+.RE
+.SH SEE ALSO
+\fBjabara\fR(1),
+\fBjabara\-compress\fR(1),
+\fBjabara\-ls\fR(1)
+.PP
+The documentation:
+\fIhttps://iamtatsuki05.github.io/jabara/docs/reference/cli.html#jabara\-export\-weights\fR
