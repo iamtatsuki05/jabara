@@ -66,8 +66,10 @@ links from the same base, because Pages serves it for missing paths at any depth
 stay relative, so that a page opened from a file can point them at the published site.
 
 The text is set in BIZ UDPGothic, bundled from the `@fontsource/biz-udpgothic` package, and code in JetBrains Mono, served
-from `public/fonts/`; both come with the SIL Open Font License. The site loads nothing from a third-party host except
-Pyodide from cdn.jsdelivr.net.
+from `public/fonts/`; both come with the SIL Open Font License. `fonts.css`, written by `src/pages/fonts.css.ts`,
+declares the same font faces at an address that does not change, for the documentation, and names the same files, so
+the site and the documentation share every download. The site loads nothing from a third-party host except Pyodide
+from cdn.jsdelivr.net.
 
 The colours are tokens on `:root` in `src/style.css`, each written as `light-dark(<light>, <dark>)`. The page follows
 the system's setting; the theme switch in the header stores a choice in `localStorage`, and `src/theme-init.js`, inlined

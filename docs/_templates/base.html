@@ -1,0 +1,7 @@
+{% extends "!base.html" %}
+{#- The site's font faces (web/src/pages/fonts.css.ts) at the site root, one level above this site. A local build has
+    no such file, and its pages use whichever fonts of the stacks in docs/conf.py the system has. #}
+{% block extrahead %}
+  {{- super() }}
+  <link rel="stylesheet" href="{{ pathto('../fonts.css', 1) }}" type="text/css">
+{%- endblock %}

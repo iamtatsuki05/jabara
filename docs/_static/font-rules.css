@@ -1,0 +1,10 @@
+/* BIZ UDPGothic and JetBrains Mono have no italic, and BIZ UDPGothic has only the weights 400 and 700. As on the
+   project page (web/src/style.css), the browser never fakes a slant or a weight, and emphasis is a step of weight. */
+body {
+  font-synthesis: none;
+}
+
+em:not(.sig-param) {
+  font-style: normal;
+  font-weight: 700;
+}

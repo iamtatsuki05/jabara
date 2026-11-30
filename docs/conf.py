@@ -63,7 +63,16 @@ html_theme_options = {
     "source_repository": "https://github.com/iamtatsuki05/jabara",
     "source_branch": "main",
     "source_directory": "docs/",
+    # The fonts of the project page and their fallbacks (web/src/style.css). Furo applies these in both themes; the
+    # font files come from the deployed site (_templates/base.html).
+    "light_css_variables": {
+        "font-stack": "'BIZ UDPGothic', ui-sans-serif, system-ui, sans-serif",
+        "font-stack--monospace": "'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace",
+    },
 }
+# Absolute, so that docs/ja/conf.py, which reuses this file from another directory, finds it.
+html_static_path = [str(DOCS / "_static")]
+html_css_files = ["font-rules.css"]
 
 # A link on every page to the same page of the Japanese site, which is built into ja/ of this site (docs/ja/conf.py).
 # The deployed documentation sits one level below the project page; the sidebar links back to it. That link is
