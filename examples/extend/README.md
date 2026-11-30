@@ -3,9 +3,9 @@
 Each file defines one extension, uses it through `write_archive` and `Archive`, and checks the round trip.
 `tests/examples/test_extend.py` runs every file.
 
-The table records the size of the code that a reader writes to extend Jabara: the non-blank lines of the listed
-top-level definitions, decorator included, counted from the file. The test fails when a count changes, so edit the
-file and this table together. Figures quoted elsewhere come from this table.
+The table counts the code a reader writes to extend Jabara: the non-blank lines of the listed top-level definitions,
+decorators included. The test fails when a count changes, so edit the file and its row together. Figures quoted
+elsewhere come from this table.
 
 <!-- extension-lines -->
 | File | Definitions | Non-blank lines |
