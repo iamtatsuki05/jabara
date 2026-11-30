@@ -416,6 +416,7 @@ th {
 }
 
 .site-bar .brand {
+  min-height: 44px;
   margin-right: auto;
 }
 
@@ -2343,6 +2344,278 @@ main:has(> .band:last-child) {
   margin-top: var(--space-lg);
 }
 
+/* ---------------------------------------------------------------- about and updates pages */
+
+.page-head {
+  padding-block: var(--space-3xl) var(--space-xl);
+}
+
+.page-head .lead {
+  margin-top: var(--space-lg);
+}
+
+.page-note {
+  max-width: var(--measure);
+  margin-top: var(--space-md);
+  color: var(--color-muted);
+}
+
+.about-section {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+  gap: var(--space-lg) var(--space-3xl);
+  align-items: start;
+  padding-top: var(--space-2xl);
+  margin-top: var(--space-2xl);
+  /* A rule as wide as the text, not the padded container. */
+  background: linear-gradient(var(--color-rule), var(--color-rule)) top center / calc(100% - 2 * var(--gutter)) var(--rule-hair) no-repeat;
+}
+
+.about-section > h2 {
+  font-size: var(--text-app);
+}
+
+.about-section.wide > h2 {
+  grid-column: 1 / -1;
+  max-width: none;
+}
+
+.about-text > * + * {
+  margin-top: var(--space-md);
+}
+
+.about-text ul {
+  max-width: var(--measure);
+  margin-block: 0;
+  padding-left: 1.25em;
+}
+
+.about-text li + li {
+  margin-top: var(--space-xs);
+}
+
+.about-text pre {
+  font-size: var(--text-sm);
+}
+
+.flow-grid,
+.about-more {
+  grid-column: 1 / -1;
+}
+
+.about-parts {
+  grid-column: 2;
+}
+
+.flow-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 26rem) minmax(0, 1fr);
+  gap: var(--space-xl);
+  align-items: start;
+}
+
+.flow {
+  max-width: 30rem;
+  margin: 0;
+  padding: var(--space-md);
+}
+
+.flow svg {
+  width: 100%;
+  height: auto;
+  color: var(--color-ink);
+  font-size: 15px;
+}
+
+.flow figcaption {
+  margin-top: var(--space-sm);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+.flow-stage {
+  fill: var(--color-paper);
+  stroke: var(--color-ink);
+  stroke-width: 2;
+}
+
+.flow-chip {
+  fill: var(--color-plate);
+  stroke: var(--color-edge);
+  stroke-width: 1;
+}
+
+.flow-chip.lossy {
+  stroke: var(--color-accent);
+  stroke-dasharray: 5 4;
+}
+
+.flow-role.r1 { fill: var(--role-1); }
+.flow-role.r2 { fill: var(--role-2); }
+.flow-role.r3 { fill: var(--role-3); }
+.flow-role.r4 { fill: var(--role-4); }
+.flow svg .on-r1 { fill: var(--on-role-1); }
+.flow svg .on-r2 { fill: var(--on-role-2); }
+.flow svg .on-r3 { fill: var(--on-role-3); }
+.flow svg .on-r4 { fill: var(--on-role-4); }
+
+.flow svg text {
+  fill: currentColor;
+}
+
+.flow-title {
+  font-weight: 700;
+}
+
+.flow-mono {
+  font-family: var(--font-code);
+  font-size: 14px;
+}
+
+.flow-step {
+  font-size: 14px;
+}
+
+.flow svg .flow-note {
+  fill: var(--color-muted);
+  font-size: 12px;
+}
+
+.flow-arrow {
+  fill: none;
+  stroke: var(--color-ink);
+  stroke-width: 2;
+}
+
+.flow-head {
+  fill: var(--color-ink);
+}
+
+.flow-seg {
+  fill: var(--color-paper-2);
+  stroke: var(--color-ink);
+  stroke-width: 1;
+}
+
+.flow-seg.end {
+  fill: var(--color-paper-3);
+}
+
+.flow-seg.index {
+  fill: var(--color-accent-soft);
+}
+
+.flow-seg-text {
+  font-size: 12px;
+  text-anchor: middle;
+}
+
+.flow-steps {
+  margin: 0;
+  padding-left: 1.25em;
+  max-width: var(--measure);
+}
+
+.flow-steps li + li {
+  margin-top: var(--space-md);
+}
+
+.about-more {
+  max-width: var(--measure);
+  color: var(--color-ink-2);
+}
+
+.about-parts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-lg) var(--space-xl);
+  margin: 0;
+}
+
+.about-parts dt {
+  font-family: var(--font-display);
+  font-size: var(--text-title);
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.about-parts dd {
+  margin: var(--space-xs) 0 0;
+  color: var(--color-ink-2);
+}
+
+.updates {
+  display: grid;
+  gap: var(--space-xl);
+  margin-block: 0;
+  list-style: none;
+}
+
+.updates article {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+  gap: var(--space-xs) var(--space-3xl);
+  padding-top: var(--space-lg);
+  border-top: var(--rule-hair) solid var(--color-rule);
+}
+
+.updates time {
+  grid-row: span 2;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+.updates h2 {
+  font-size: var(--text-title);
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+}
+
+.updates h2 a {
+  text-decoration: none;
+}
+
+.updates h2 a:hover {
+  text-decoration: underline;
+}
+
+.update-body > * + * {
+  margin-top: var(--space-sm);
+}
+
+.update-body p {
+  max-width: var(--measure);
+  color: var(--color-ink-2);
+}
+
+@media (max-width: 60rem) {
+  .about-section,
+  .flow-grid,
+  .updates article {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .flow-grid,
+  .about-more,
+  .about-parts {
+    grid-column: auto;
+  }
+
+  .updates time {
+    grid-row: auto;
+  }
+}
+
+@media (max-width: 40rem) {
+  .about-parts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .flow {
+    padding: var(--space-xs);
+  }
+}
+
 /* ---------------------------------------------------------------- narrow screens */
 
 /* Below this width the links, the brand and the switch do not fit on one line: the links take a row of their own. */
@@ -2398,8 +2671,20 @@ main:has(> .band:last-child) {
 }
 
 @media (max-width: 40rem) {
+  /* One row of links that scrolls sideways, so the header stays two rows however many links it has. The row reaches
+     the edges of the screen, and its last gutter fades out the link that continues past it. */
+  .site-nav {
+    width: calc(100% + 2 * var(--gutter));
+    margin-inline: calc(var(--gutter) * -1);
+  }
+
   .site-nav ul {
+    flex-wrap: nowrap;
     gap: 0 var(--space-md);
+    overflow-x: auto;
+    padding-inline: var(--gutter);
+    scrollbar-width: thin;
+    mask-image: linear-gradient(to right, #000 calc(100% - var(--gutter)), transparent);
   }
 
   .tabs [role='tab'] {

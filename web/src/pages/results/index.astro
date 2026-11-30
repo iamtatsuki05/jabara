@@ -1,5 +1,6 @@
 ---
 import Base from '../../layouts/Base.astro'
+import NewTabLink from '../../components/NewTabLink.astro'
 ---
 
 <Base
@@ -26,7 +27,14 @@ import Base from '../../layouts/Base.astro'
         </div>
       </header>
 
-      <noscript><p class="error">The results viewer needs JavaScript to load its report.</p></noscript>
+      <noscript>
+        <div class="banner caution">
+          <p><strong>The results viewer needs JavaScript to draw its tables.</strong></p>
+          <p>
+            Each report is the JSON that <code>jabara bench --json</code> prints. The list of reports is <NewTabLink href="../data/manifest.json">data/manifest.json</NewTabLink>, and the <NewTabLink href="../docs/reference/schemas.html">JSON schemas</NewTabLink> page describes every field.
+          </p>
+        </div>
+      </noscript>
       <div class="controls" id="picker" hidden>
         <label>Report <select id="report"></select></label>
       </div>

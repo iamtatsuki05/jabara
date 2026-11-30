@@ -62,7 +62,7 @@ jobs:
         run: node scripts/assemble-site.mjs dist ../docs/_build/html ../_site
 
       - name: Check the links and serve the site under its base path
-        run: node scripts/check-links.mjs ../_site "$JABARA_BASE" && node scripts/check-head.mjs ../_site "$JABARA_BASE" && node scripts/check-site.mjs ../_site "$JABARA_BASE"
+        run: node scripts/check-links.mjs ../_site "$JABARA_BASE" && node scripts/check-head.mjs ../_site "$JABARA_BASE" && node scripts/check-site.mjs ../_site "$JABARA_BASE" && node scripts/check-surfaces.mjs ../_site
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

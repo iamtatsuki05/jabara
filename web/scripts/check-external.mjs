@@ -1,4 +1,5 @@
-// Check that the external links of the site's own pages (the repository and the design document) are not dead.
+// Check that the external links of the site's own pages (the repository, its files and issues, and the pull requests
+// that the updates name) are not dead.
 // A link fails the check when the server says the page is gone (404 or 410). A server error, a rate limit, or a
 // timeout after the retries is reported as a warning: it says nothing about the link.
 // Offline, the check is skipped; in CI (CI=true) an unreachable network fails it, so the check cannot silently not run.
@@ -13,10 +14,13 @@ if (!dir) {
 }
 const root = resolve(dir)
 // The project pages and the 404 page only; the documentation is a generated site with its own external links.
-const pages = ['index.html', '404.html', 'demo/index.html', 'results/index.html']
+const pages = ['index.html', '404.html', 'demo/index.html', 'results/index.html', 'about/index.html', 'updates/index.html']
+// The site's own published addresses (canonical URLs) are left out: the published copy is the previous deployment, so a
+// new page answers 404 there until this build deploys. check-links.mjs checks them against the build.
+const SITE = 'https://iamtatsuki05.github.io/jabara/'
 const links = new Set()
 for (const page of pages) {
-  for (const [, url] of readFileSync(join(root, page), 'utf8').matchAll(/\bhref="(https:\/\/[^"]+)"/g)) links.add(url)
+  for (const [, url] of readFileSync(join(root, page), 'utf8').matchAll(/\bhref="(https:\/\/[^"]+)"/g)) if (!url.startsWith(SITE)) links.add(url)
 }
 const fetchStatus = async (url) => {
   const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(20_000) })

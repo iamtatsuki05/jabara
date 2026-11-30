@@ -1,0 +1,311 @@
+---
+import CodeBlock from '../../components/CodeBlock.astro'
+import NewTabLink from '../../components/NewTabLink.astro'
+import Base from '../../layouts/Base.astro'
+import { VERSION } from '../../package-version'
+
+const REPO = 'https://github.com/iamtatsuki05/jabara'
+const bibtex = `@misc{okada2026jabara,
+  author       = {Tatsuki Okada},
+  title        = {Jabara: A unified library for compressing {LLM} training checkpoints},
+  year         = {2026},
+  howpublished = {\\url{${REPO}}},
+  note         = {Version ${VERSION}, commit COMMIT}
+}`
+---
+
+<Base
+  title="About Jabara"
+  description="What Jabara is, why it exists, how a checkpoint becomes an archive, what the repository contains, what Jabara does not do, its license, and how to cite it."
+  path="about/"
+  root="../"
+  current="about"
+>
+  <main id="main" class="about">
+    <div class="container page-head">
+      <h1 id="h-about">About Jabara</h1>
+      <p class="lead">
+        Jabara is a Python library that compresses the checkpoints of a training run: the model weights and the optimizer
+        state. Lossless coders, differences against an earlier checkpoint, and quantizers all implement one codec
+        interface.
+      </p>
+      <p class="page-note">
+        Written by Tatsuki Okada. Version {VERSION}, under the MIT License. Jabara is not on PyPI yet, so you install it from
+        a clone of the repository.
+      </p>
+      <div class="actions">
+        <NewTabLink class="btn" href="../demo/">Run the demo</NewTabLink>
+        <NewTabLink class="btn quiet" href="../docs/">Read the documentation</NewTabLink>
+        <NewTabLink class="btn quiet" href={REPO}>Source on GitHub</NewTabLink>
+      </div>
+    </div>
+
+    <section class="container about-section" aria-labelledby="h-what">
+      <h2 id="h-what">What Jabara does</h2>
+      <div class="about-text">
+        <p>
+          Point <code>jabara compress</code> at a checkpoint directory. It replaces each <code>*.safetensors</code> file
+          and <code>optimizer.pt</code> with a <code>.jbr</code> archive, verifies every archive, and only then deletes the
+          originals. It leaves the other files alone. <code>jabara decompress</code> writes the original files back.
+        </p>
+        <p>
+          From Python, <code>save_state</code> and <code>load_state</code> in <code>jabara.torch</code> store and restore
+          a PyTorch state, such as the <code>state_dict()</code> of an optimizer. The adapters do the same inside the
+          checkpoint save of a Hugging Face <code>Trainer</code> or a PyTorch Lightning <code>Trainer</code>.
+        </p>
+        <p>
+          By default every tensor comes back bit for bit, and every read checks a CRC-32 for each chunk. Writing an
+          archive with a lossy codec requires <code>allow_lossy=True</code>, and the archive then records the largest
+          error that the codec introduced.
+        </p>
+      </div>
+    </section>
+
+    <section class="container about-section" aria-labelledby="h-why">
+      <h2 id="h-why">Why it exists</h2>
+      <div class="about-text">
+        <p>
+          A checkpoint holds more than the model. With Adam, every weight has two moment tensors of its shape, <code>exp_avg</code> and <code>exp_avg_sq</code>. When all three use one dtype, the optimizer state takes about
+          twice the space of the weights, and a run saves such a checkpoint again and again.
+        </p>
+        <p>
+          Lossless coders, differences between checkpoints, and quantization are different methods. Jabara does not add a
+          new one. It puts the known methods behind one interface, so that you can use them, compare them on the same
+          tensors, and add your own in the same way. <code>jabara.bench</code> measures every codec it is given on the
+          same tensors in the same way: the stored size, the encode and decode time, and a check that the tensor decodes
+          back.
+        </p>
+        <p>
+          Lossless is the default because a run should resume as if nothing had happened. A checkpoint that restores
+          approximately cannot promise that, so you ask for approximation in code, for each tensor.
+        </p>
+      </div>
+    </section>
+
+    <section class="container about-section wide" aria-labelledby="h-how">
+      <h2 id="h-how">How a checkpoint becomes an archive</h2>
+      <div class="flow-grid">
+        <figure class="flow card">
+          <svg viewBox="0 0 440 612" role="img" aria-labelledby="flow-title flow-desc">
+            <title id="flow-title">From a checkpoint directory to a .jbr archive</title>
+            <desc id="flow-desc">
+              A checkpoint directory holds model.safetensors and optimizer.pt. A schema gives each tensor a role: weight,
+              adam_m, adam_v, or step. An assigner picks a codec for each tensor, such as bytegroup-zstd/1, zstd/1,
+              xor-delta/1, or the lossy quant8-linear/1, which an archive takes only on request. Each tensor is split into
+              chunks of 16 MiB, each with a CRC-32. Each file becomes its own archive, which holds a magic number, the
+              chunks, the JSON index, its length and CRC-32, and a closing magic number, and a reader reads it from the
+              back.
+            </desc>
+
+            <rect class="flow-stage" x="1" y="1" width="438" height="96" />
+            <text class="flow-title" x="16" y="28">Checkpoint directory</text>
+            <rect class="flow-chip" x="16" y="44" width="170" height="36" />
+            <text class="flow-mono" x="28" y="67">model.safetensors</text>
+            <rect class="flow-chip" x="198" y="44" width="128" height="36" />
+            <text class="flow-mono" x="210" y="67">optimizer.pt</text>
+
+            <path class="flow-arrow" d="M40 97 V145" />
+            <path class="flow-head" d="M33 139 L40 151 L47 139 Z" />
+            <text class="flow-step" x="60" y="130">A schema names the role of each tensor</text>
+
+            <rect class="flow-stage" x="1" y="151" width="438" height="96" />
+            <text class="flow-title" x="16" y="178">Tensors, each with a role</text>
+            <rect class="flow-role r1" x="16" y="194" width="94" height="36" />
+            <text class="flow-mono on-r1" x="28" y="217">weight</text>
+            <rect class="flow-role r2" x="118" y="194" width="94" height="36" />
+            <text class="flow-mono on-r2" x="130" y="217">adam_m</text>
+            <rect class="flow-role r3" x="220" y="194" width="94" height="36" />
+            <text class="flow-mono on-r3" x="232" y="217">adam_v</text>
+            <rect class="flow-role r4" x="322" y="194" width="94" height="36" />
+            <text class="flow-mono on-r4" x="334" y="217">step</text>
+
+            <path class="flow-arrow" d="M40 247 V295" />
+            <path class="flow-head" d="M33 289 L40 301 L47 289 Z" />
+            <text class="flow-step" x="60" y="280">An assigner picks a codec for each tensor</text>
+
+            <rect class="flow-stage" x="1" y="301" width="438" height="138" />
+            <text class="flow-title" x="16" y="328">Codecs, one per tensor</text>
+            <rect class="flow-chip" x="16" y="344" width="158" height="36" />
+            <text class="flow-mono" x="28" y="367">bytegroup-zstd/1</text>
+            <rect class="flow-chip" x="186" y="344" width="76" height="36" />
+            <text class="flow-mono" x="198" y="367">zstd/1</text>
+            <rect class="flow-chip" x="16" y="388" width="118" height="36" />
+            <text class="flow-mono" x="28" y="411">xor-delta/1</text>
+            <rect class="flow-chip lossy" x="146" y="388" width="150" height="36" />
+            <text class="flow-mono" x="158" y="411">quant8-linear/1</text>
+            <text class="flow-note" x="306" y="404">lossy: needs</text>
+            <text class="flow-note flow-mono" x="306" y="420">allow_lossy=True</text>
+
+            <path class="flow-arrow" d="M40 439 V487" />
+            <path class="flow-head" d="M33 481 L40 493 L47 481 Z" />
+            <text class="flow-step" x="60" y="472">Chunks of 16 MiB, each with a CRC-32</text>
+
+            <rect class="flow-stage" x="1" y="493" width="438" height="118" />
+            <text class="flow-title" x="16" y="520">One archive per file, such as optimizer.pt.jbr</text>
+            <rect class="flow-seg end" x="16" y="536" width="58" height="40" />
+            <text class="flow-seg-text" x="45" y="561">magic</text>
+            <rect class="flow-seg" x="78" y="536" width="62" height="40" />
+            <text class="flow-seg-text" x="109" y="561">chunk</text>
+            <rect class="flow-seg" x="144" y="536" width="62" height="40" />
+            <text class="flow-seg-text" x="175" y="561">chunk</text>
+            <text class="flow-seg-text" x="222" y="561">…</text>
+            <rect class="flow-seg index" x="236" y="536" width="74" height="40" />
+            <text class="flow-seg-text" x="273" y="561">index</text>
+            <rect class="flow-seg" x="314" y="536" width="32" height="40" />
+            <text class="flow-seg-text" x="330" y="561">len</text>
+            <rect class="flow-seg" x="350" y="536" width="38" height="40" />
+            <text class="flow-seg-text" x="369" y="561">CRC</text>
+            <rect class="flow-seg end" x="392" y="536" width="32" height="40" />
+            <text class="flow-seg-text" x="408" y="561">end</text>
+            <path class="flow-arrow" d="M420 594 H250" />
+            <path class="flow-head" d="M256 587 L244 594 L256 601 Z" />
+            <text class="flow-note" x="16" y="598">A reader starts from the end</text>
+          </svg>
+          <figcaption>
+            Each checkpoint file becomes its own archive. <code>jabara compress</code> picks <code>bytegroup-zstd/1</code> or <code>zstd/1</code>, or <code>xor-delta/1</code> for one file given <code>--base</code>. A lossy codec is chosen from Python. The four codecs shown are half of the built-in ones.
+          </figcaption>
+        </figure>
+
+        <ol class="flow-steps">
+          <li>
+            <strong>Roles.</strong> A schema names the role of each tensor from its path in the saved state. <code>OptimizerSchema</code> gives <code>exp_avg</code> the role <code>adam_m</code>, <code>exp_avg_sq</code> the role <code>adam_v</code>, and <code>step</code> the role <code>step</code>. Every tensor of a safetensors
+            file is a <code>weight</code>.
+          </li>
+          <li>
+            <strong>Codecs.</strong> An assigner chooses a codec for each tensor. By default, float tensors go to <code>bytegroup-zstd/1</code> and all other tensors to <code>zstd/1</code>. <code>RoleAssigner</code> chooses
+            by role, so the weights and each kind of optimizer state can use different codecs. A delta codec such as <code>xor-delta/1</code> stores a tensor as its difference from the same tensor of an earlier full archive.
+          </li>
+          <li>
+            <strong>Chunks.</strong> The writer splits each tensor into chunks of 16 MiB by default and codes them on a
+            pool of <code>threads</code> threads. Each chunk carries a CRC-32 of the bytes that a reader must produce.
+          </li>
+          <li>
+            <strong>Archive.</strong> One <code>.jbr</code> file holds a magic number, the chunks, a JSON index, the
+            length and the CRC-32 of the index, and a closing magic number. The index lists every tensor with its dtype, shape, role,
+            codec, and chunks. A reader starts from the end of the file and rejects a file that it does not understand
+            before it reads a chunk.
+          </li>
+        </ol>
+      </div>
+      <p class="about-more">
+        The <NewTabLink href="../docs/reference/archive-format.html">archive format reference</NewTabLink> gives every field, and the <NewTabLink href={`${REPO}/blob/main/DESIGN.md`}>design document</NewTabLink> fixes the data shapes and module boundaries.
+      </p>
+    </section>
+
+    <section class="container about-section" aria-labelledby="h-box">
+      <h2 id="h-box">What the repository contains</h2>
+      <dl class="about-parts">
+        <div>
+          <dt>The library</dt>
+          <dd>
+            The <code>jabara</code> package for Python 3.10 or newer: the archive writer and reader, eight built-in
+            codecs, the assigners and schemas, and the PyTorch layer. See the <NewTabLink href="../docs/reference/api.html">Python API</NewTabLink>.
+          </dd>
+        </div>
+        <div>
+          <dt>The command</dt>
+          <dd>
+            <code>jabara compress</code>, <code>decompress</code>, <code>ls</code>, <code>verify</code>, <code>export-weights</code>, <code>bench</code>, and <code>codecs</code>. See the <NewTabLink href="../docs/reference/cli.html">command line reference</NewTabLink>.
+          </dd>
+        </div>
+        <div>
+          <dt>Framework adapters</dt>
+          <dd>
+            <code>jabara.hf.attach</code> for the Hugging Face <code>Trainer</code> and <code>JabaraCheckpointIO</code> for PyTorch Lightning. Each needs its extra, <code>hf</code> or <code>lightning</code>.
+          </dd>
+        </div>
+        <div>
+          <dt>The live demo</dt>
+          <dd>
+            The library running in your browser through Pyodide, on a bundled checkpoint or on a safetensors file that you
+            choose. Nothing is uploaded. <NewTabLink href="../demo/">Open the demo</NewTabLink>.
+          </dd>
+        </div>
+        <div>
+          <dt>The results viewer</dt>
+          <dd>
+            The reports of <code>jabara.bench</code> as tables, one for each tensor role. The report it shows now comes
+            from seeded random tensors, not from a trained checkpoint. <NewTabLink href="../results/">Open the results viewer</NewTabLink>.
+          </dd>
+        </div>
+        <div>
+          <dt>Documentation</dt>
+          <dd>
+            A tutorial, how-to guides, explanations, and the reference, <NewTabLink href="../docs/">in English</NewTabLink> and <NewTabLink href="../docs/ja/" lang="ja">日本語</NewTabLink>.
+          </dd>
+        </div>
+        <div>
+          <dt>Examples</dt>
+          <dd>
+            Complete scripts in <code>examples/extend/</code> that add a codec, an assigner, and a schema. A test runs
+            each of them.
+          </dd>
+        </div>
+      </dl>
+    </section>
+
+    <section class="container about-section" aria-labelledby="h-limits">
+      <h2 id="h-limits">What Jabara does not do</h2>
+      <div class="about-text">
+        <ul>
+          <li>It does not introduce a compression method, and it does not aim to beat other codecs on ratio.</li>
+          <li>It does not compress on a GPU. It runs on the CPU inside the training loop, and a save returns once the archive is written.</li>
+          <li>The <code>Trainer</code> adapter refuses multi-process training, DeepSpeed, and FSDP.</li>
+          <li>The Lightning plugin reads and writes local paths only.</li>
+          <li>
+            An archive holds tensors, plain values, and dicts, lists, and tuples of them. It holds no pickle data, so a
+            custom object is refused.
+          </li>
+          <li>
+            The codec interface codes one tensor at a time. A method that codes several tensors together, such as one
+            that prunes weights together with their optimizer moments, does not fit it.
+          </li>
+          <li><code>jabara bench</code> times the codec's share of the work, in memory, not a whole save or load.</li>
+        </ul>
+        <p>The <NewTabLink href="../docs/explanation/scope.html">scope page</NewTabLink> gives the reason for each.</p>
+      </div>
+    </section>
+
+    <section class="container about-section" aria-labelledby="h-license">
+      <h2 id="h-license">License</h2>
+      <div class="about-text">
+        <p>
+          The code is under the <NewTabLink href={`${REPO}/blob/main/LICENSE`}>MIT License</NewTabLink>. The text font of this site, BIZ
+          UDPGothic, and its code font, JetBrains Mono, are under the SIL Open Font License. The demo downloads the Pyodide
+          runtime from cdn.jsdelivr.net after you press its button.
+        </p>
+      </div>
+    </section>
+
+    <section class="container about-section" aria-labelledby="h-cite">
+      <h2 id="h-cite">How to cite Jabara</h2>
+      <div class="about-text">
+        <p>Cite the repository. Replace <code>COMMIT</code> with the commit you used, because the code still changes.</p>
+        <CodeBlock code={bibtex} lang="bibtex" copy="the BibTeX entry" />
+      </div>
+    </section>
+
+    <section class="container about-section" aria-labelledby="h-links">
+      <h2 id="h-links">Author and links</h2>
+      <div class="about-text">
+        <p>
+          Jabara is written by Tatsuki Okada, <NewTabLink href="https://github.com/iamtatsuki05">iamtatsuki05</NewTabLink> on GitHub. Report
+          a bug or ask a question in the <NewTabLink href={`${REPO}/issues`}>issue tracker</NewTabLink>.
+        </p>
+        <ul>
+          <li><NewTabLink href={REPO}>Repository</NewTabLink>: the source, the tests, and the examples.</li>
+          <li><NewTabLink href="../updates/">Updates</NewTabLink>: what changed, newest first, also as an <NewTabLink href="../rss.xml">RSS feed</NewTabLink>.</li>
+          <li><NewTabLink href="../llms.txt">llms.txt</NewTabLink>: an index of this site for language models.</li>
+          <li><NewTabLink href="../llms-full.txt">llms-full.txt</NewTabLink>: the English documentation in one text file.</li>
+          <li><NewTabLink href="../sitemap.xml">sitemap.xml</NewTabLink>: every page of the site, the documentation included.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+</Base>
+
+<script>
+  import { enhanceCode } from '../../site'
+
+  enhanceCode(document)
+</script>

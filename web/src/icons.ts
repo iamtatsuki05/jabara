@@ -1,10 +1,11 @@
-import { BookOpen, ChartColumn, Check, Copy, ExternalLink, FileText, FolderGit2, Monitor, Moon, Play, Sun, TriangleAlert, X, type IconNode } from 'lucide'
+import { BookOpen, ChartColumn, Check, Copy, ExternalLink, FileText, FolderGit2, Info, Monitor, Moon, Play, Sun, TriangleAlert, X, type IconNode } from 'lucide'
 
 /**
  * The site's one icon set, Lucide (ISC license). Each icon is drawn inline from its shape data at build time or by the
  * page's script, so it takes the colour of the text around it and costs no request.
  */
 export const ICONS = {
+  about: Info,
   book: BookOpen,
   chart: ChartColumn,
   check: Check,

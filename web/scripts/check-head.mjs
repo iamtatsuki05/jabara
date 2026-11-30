@@ -1,12 +1,15 @@
-// Check the head of every built page: its title, description, icons, manifest, theme colours, canonical URL and the
-// Open Graph and Twitter tags. Every file a page or the manifest names must exist under the base path, and each PNG
-// must have the size it claims.
+// Check the head of every built page: its title, description, icons, manifest, theme colours, canonical URL, the
+// Open Graph and Twitter tags, the feed and sitemap links, and the JSON-LD. Every file a page or the manifest names
+// must exist under the base path, and each PNG must have the size it claims. The sitemap is the one exception: the
+// assembly writes it (scripts/assemble-site.mjs), and check-surfaces.mjs checks it there. Each page must also have one
+// main landmark, one h1, the site header, navigation and footer, headings that skip no level, and a space between a
+// word and a link or code that follows it.
 // Usage: node scripts/check-head.mjs <dir> </base/>
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const SITE = 'https://iamtatsuki05.github.io/jabara/'
-const PAGES = { 'index.html': '', 'demo/index.html': 'demo/', 'results/index.html': 'results/', '404.html': null }
+const PAGES = { 'index.html': '', 'demo/index.html': 'demo/', 'results/index.html': 'results/', 'about/index.html': 'about/', 'updates/index.html': 'updates/', '404.html': null }
 
 const [dir, base] = process.argv.slice(2)
 if (!dir || !base?.startsWith('/') || !base.endsWith('/')) {
@@ -39,7 +42,7 @@ const expectFile = (page, what, url, size) => {
   checked++
   const file = local(url)
   if (!file) return problems.push(`${page}: ${what} ${url} is outside ${base} and ${SITE}`)
-  if (!existsSync(file)) return problems.push(`${page}: ${what} ${url} has no file`)
+  if (!existsSync(file) || (statSync(file).isDirectory() && !existsSync(join(file, 'index.html')))) return problems.push(`${page}: ${what} ${url} has no file`)
   if (size) {
     const got = pngSize(file)
     if (!got || got[0] !== size[0] || got[1] !== size[1]) problems.push(`${page}: ${what} ${url} is ${got?.join('x')}, not ${size.join('x')}`)
@@ -92,6 +95,64 @@ for (const [page, path] of Object.entries(PAGES)) {
     expectFile(page, 'og:image', image, [1200, 630])
   }
   if (content('name', 'twitter:image') !== image) problems.push(`${page}: twitter:image differs from og:image`)
+
+  const feed = tags(html, 'link').find((l) => l.rel === 'alternate' && l.type === 'application/rss+xml')
+  if (feed) expectFile(page, 'feed', feed.href)
+  else problems.push(`${page}: no feed link`)
+  if (links('sitemap')[0]?.href !== `${base}sitemap.xml`) problems.push(`${page}: the sitemap link is not ${base}sitemap.xml`)
+
+  const ld = [...html.matchAll(/<script type="application\/ld\+json">([^<]*)<\/script>/g)].map(([, text]) => text)
+  if (path === null) {
+    if (ld.length) problems.push(`${page}: the 404 page has JSON-LD`)
+  } else if (ld.length !== 1) {
+    problems.push(`${page}: ${ld.length} JSON-LD blocks, not 1`)
+  } else {
+    let data
+    try {
+      data = JSON.parse(ld[0])
+    } catch (e) {
+      problems.push(`${page}: the JSON-LD does not parse: ${e.message}`)
+    }
+    if (data) {
+      if (data['@context'] !== 'https://schema.org') problems.push(`${page}: the JSON-LD context is not https://schema.org`)
+      const nodes = data['@graph'] ?? []
+      const self = nodes.find((n) => n['@id'] === SITE + path)
+      if (!self || self.url !== SITE + path) problems.push(`${page}: the JSON-LD describes no page at ${SITE + path}`)
+      if (!nodes.some((n) => n['@type'] === 'SoftwareSourceCode')) problems.push(`${page}: the JSON-LD has no SoftwareSourceCode`)
+      if (path && !nodes.some((n) => n['@type'] === 'BreadcrumbList')) problems.push(`${page}: the JSON-LD has no BreadcrumbList`)
+      // Every address of this site in the JSON-LD must be a page of the build; the fragment names a node, not an element.
+      const walk = (value) => {
+        if (typeof value === 'string') {
+          if (value.startsWith(SITE)) expectFile(page, 'JSON-LD URL', value.split('#')[0])
+        } else if (value && typeof value === 'object') Object.values(value).forEach(walk)
+      }
+      walk(data)
+    }
+  }
+
+  // Landmarks and heading order, from the HTML as served (scripts and noscript fall-backs aside).
+  const body = html.replace(/<(script|noscript|template)\b[\s\S]*?<\/\1>/g, '')
+  for (const [tag, count] of [['main', 1], ['h1', 1], ['footer class="site-foot"', 1], ['header class="site-head"', 1], ['nav class="site-nav" aria-label="Site"', 1]]) {
+    const found = body.split(`<${tag}`).length - 1
+    if (found !== count) problems.push(`${page}: ${found} <${tag}>, not ${count}`)
+  }
+  // Astro drops a line break between a word and an inline tag, so a source line that ends at "the" and a next one that
+  // starts with "<a" render as "the<a". Such a join reads as one word.
+  for (const [glued] of body.matchAll(/[a-z0-9,]<(?:a |code>|strong>)|<\/(?:a|code|strong)>[A-Za-z]/g)) problems.push(`${page}: no space at ${glued}`)
+  // The body of a page opens every link that is not an anchor in a new tab (the 404 page, a dead end, does not), so a
+  // reader keeps the page. pages.test.ts checks the rendered pages; this also covers the Updates page.
+  if (path !== null) {
+    const main = body.match(/<main\b[\s\S]*<\/main>/)?.[0] ?? ''
+    for (const [link] of main.matchAll(/<a\b[^>]*>/g)) {
+      if (/href="#/.test(link)) continue
+      if (!/target="_blank"/.test(link) || !/rel="[^"]*noopener/.test(link) || !/aria-describedby="new-tab-hint"/.test(link)) problems.push(`${page}: ${link} does not open in a new tab`)
+    }
+  }
+  let level = 0
+  for (const [, n] of body.matchAll(/<h([1-6])\b/g)) {
+    if (Number(n) > level + 1) problems.push(`${page}: an h${n} follows an h${level || 'none'}`)
+    level = Number(n)
+  }
 }
 
 const manifest = JSON.parse(readFileSync(join(root, 'manifest.webmanifest'), 'utf8'))
