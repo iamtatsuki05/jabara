@@ -1,0 +1,232 @@
+"""Chained deltas: each checkpoint of a parent is coded against the one before it (`--delta previous`)."""
+
+from __future__ import annotations
+
+import re
+from itertools import pairwise
+from pathlib import Path
+
+import pytest
+
+from jabara.container import Archive, write_archive
+from jabara.errors import BaseMismatchError, JabaraError
+from jabara.files import SUFFIX, ParentScan, checkpoint_dirs, compress_dir, decompress_dir, decompress_file
+from tests.jabara.conftest import make_record
+from tests.jabara.test_delta_archive import delta, perturbed
+from tests.jabara.test_directory_base import checkpoint
+from tests.jabara.test_parent_dirs import digests, fails, make, run, snapshot
+
+Capture = pytest.CaptureFixture[str]
+NAMES = ["checkpoint-1", "checkpoint-2", "checkpoint-10", "checkpoint-30"]
+SHARD = f"model-00001-of-00004.safetensors{SUFFIX}"
+
+
+@pytest.fixture
+def chain(tmp_path: Path, capsys: Capture) -> Path:
+    make(tmp_path / "run", NAMES)
+    run(capsys, "compress", str(tmp_path / "run"), "--recursive", "--delta", "previous")
+    return tmp_path / "run"
+
+
+def refs(archive: Path) -> list[tuple[str, int]]:
+    with Archive.open(archive) as a:
+        return [(r.name, r.index_crc) for r in a.index.base_refs()]
+
+
+def crc(archive: Path) -> int:
+    with Archive.open(archive) as a:
+        return a.index_crc
+
+
+def test_an_archive_can_be_written_against_a_delta_archive_that_was_opened_with_its_base(tmp_path: Path) -> None:
+    r0 = [make_record("a", "float32", (500,), seed=1), make_record("b", "bfloat16", (333,), seed=2)]
+    r1 = [perturbed(r, 3) for r in r0]
+    r2 = [perturbed(r, 4) for r in r1]
+    write_archive(tmp_path / "0.jbr", r0, chunk_size=300)
+    with Archive.open(tmp_path / "0.jbr") as a0:
+        write_archive(tmp_path / "1.jbr", r1, assign=delta("xor-delta/1"), base=a0)
+        with Archive.open(tmp_path / "1.jbr", base=a0) as a1:
+            write_archive(tmp_path / "2.jbr", r2, assign=delta("xor-delta/1"), base=a1)
+            with Archive.open(tmp_path / "2.jbr", base=a1) as a2:
+                assert [x.base_refs()[0].index_crc for x in (a1.index, a2.index)] == [a0.index_crc, a1.index_crc]
+                for r in r2:
+                    assert a2.read(r.meta.name, threads=2) == bytes(r.data)
+                a2.verify()
+
+
+def test_a_delta_archive_opened_without_its_base_cannot_be_a_base(tmp_path: Path) -> None:
+    r0 = [make_record("a", "float32", (64,), seed=1)]
+    write_archive(tmp_path / "0.jbr", r0)
+    with Archive.open(tmp_path / "0.jbr") as a0:
+        write_archive(tmp_path / "1.jbr", [perturbed(r0[0], 2)], assign=delta("xor-delta/1"), base=a0)
+    with Archive.open(tmp_path / "1.jbr") as bare, pytest.raises(BaseMismatchError, match=r"1\.jbr.*its own base"):
+        write_archive(tmp_path / "2.jbr", [perturbed(r0[0], 3)], assign=delta("xor-delta/1"), base=bare)
+    assert not (tmp_path / "2.jbr").exists()
+
+
+def test_delta_previous_codes_each_checkpoint_against_the_one_before(chain: Path, capsys: Capture) -> None:
+    dirs = [chain / n for n in NAMES]
+    for earlier, later in pairwise(dirs):
+        for a in later.glob(f"*{SUFFIX}"):
+            assert refs(a) == [(a.name, crc(earlier / a.name))]
+    assert not any(refs(a) for a in dirs[0].glob(f"*{SUFFIX}"))
+    out = run(capsys, "verify", str(chain), "--recursive")
+    assert len(out) == 20
+    assert all(ln.startswith("ok ") for ln in out)
+
+
+def test_delta_previous_round_trips_and_restores_the_last_checkpoint_first(tmp_path: Path, capsys: Capture) -> None:
+    dirs = make(tmp_path / "run", NAMES)
+    before = [digests(d) for d in dirs]
+    run(capsys, "compress", str(tmp_path / "run"), "--recursive", "--delta", "previous")
+    lines = run(capsys, "decompress", str(tmp_path / "run"), "--recursive")
+    summaries = [ln.split(": ")[0] for ln in lines if " archives, " in ln]
+    assert summaries == [str(d) for d in reversed(dirs)]
+    assert [digests(d) for d in dirs] == before
+    assert not list((tmp_path / "run").glob(f"*/*{SUFFIX}"))
+
+
+def test_dry_run_names_the_previous_checkpoint(tmp_path: Path, capsys: Capture) -> None:
+    dirs = make(tmp_path / "run", NAMES)
+    lines = run(capsys, "compress", str(tmp_path / "run"), "--recursive", "--delta", "previous", "--dry-run")
+    assert not any(", delta against" in ln for ln in lines if ln.startswith(f"{dirs[0]}: "))
+    for earlier, later in pairwise(dirs):
+        assert any(ln.startswith(f"{later}: ") and ln.endswith(f", delta against {earlier}") for ln in lines)
+    assert not list((tmp_path / "run").glob(f"*/*{SUFFIX}"))
+
+
+def test_a_checkpoint_added_later_is_coded_against_the_last_one(tmp_path: Path, capsys: Capture) -> None:
+    run_dir = tmp_path / "run"
+    make(run_dir, NAMES[:3])
+    run(capsys, "compress", str(run_dir), "--recursive", "--delta", "previous")
+    checkpoint(run_dir / NAMES[3], step=4, shard="40KB")
+    run(capsys, "compress", str(run_dir), "--recursive", "--delta", "previous")
+    last, before = run_dir / NAMES[3], run_dir / NAMES[2]
+    for a in last.glob(f"*{SUFFIX}"):
+        assert refs(a) == [(a.name, crc(before / a.name))]
+    assert all(ln.startswith("ok ") for ln in run(capsys, "verify", str(run_dir), "--recursive"))
+
+
+def test_a_broken_link_fails_every_archive_after_it_and_names_the_missing_one(chain: Path, capsys: Capture) -> None:
+    (chain / NAMES[1] / SHARD).unlink()
+    before = snapshot(chain)
+    out, err = fails(capsys, "verify", str(chain), "--recursive")
+    failed = [ln for ln in out if ln.startswith("FAILED ")]
+    named = r"base model-00001-of-00004\.safetensors\.jbr \(index crc \d+\) is missing or changed"
+    assert len(failed) == 2  # checkpoint-10 is written against the lost archive, checkpoint-30 against that one
+    assert re.fullmatch(rf"FAILED {re.escape(str(chain / NAMES[2] / SHARD))}: {named}", failed[0])
+    assert re.fullmatch(
+        rf"FAILED {re.escape(str(chain / NAMES[3] / SHARD))}: {re.escape(str(chain / NAMES[2] / SHARD))}: {named}",
+        failed[1],
+    )
+    assert err == "jabara: 2 of 19 archives failed\n"
+    _, err = fails(capsys, "decompress", str(chain), "--recursive")
+    assert "is missing or changed" in err
+    assert len(err.splitlines()) == 1
+    assert snapshot(chain) == before
+
+
+def test_python_names_the_missing_archive_of_a_broken_chain(chain: Path) -> None:
+    (chain / NAMES[1] / SHARD).unlink()
+    with pytest.raises(BaseMismatchError, match=r"checkpoint-10.*model-00001-of-00004.*index crc"):
+        decompress_file(chain / NAMES[3] / SHARD, keep=True, base=chain / NAMES[2])
+
+
+def test_decompressing_an_archive_that_a_later_one_needs_is_refused(chain: Path, capsys: Capture) -> None:
+    before = snapshot(chain)
+    for n in NAMES[:3]:
+        _, err = fails(capsys, "decompress", str(chain / n))
+        assert "decompress those first, or pass --keep" in err
+    _, err = fails(capsys, "decompress", str(chain / NAMES[1] / SHARD))
+    assert "decompress those first, or pass --keep" in err
+    assert snapshot(chain) == before
+
+
+def test_the_last_checkpoint_decompresses_by_itself_with_its_previous_as_base(tmp_path: Path, capsys: Capture) -> None:
+    dirs = make(tmp_path / "run", NAMES)
+    before = digests(dirs[3])
+    run(capsys, "compress", str(tmp_path / "run"), "--recursive", "--delta", "previous")
+    run(capsys, "decompress", str(dirs[3]), "--base", str(dirs[2]))  # the rest of the chain is found beside it
+    assert digests(dirs[3]) == before
+    assert len(list(tmp_path.glob(f"run/*/*{SUFFIX}"))) == 15
+    assert all(ln.startswith("ok ") for ln in run(capsys, "verify", str(tmp_path / "run"), "--recursive"))
+
+
+def test_nothing_is_deleted_when_a_link_in_the_middle_is_damaged(chain: Path, capsys: Capture) -> None:
+    damaged = chain / NAMES[1] / SHARD
+    raw = bytearray(damaged.read_bytes())
+    raw[len(raw) // 3] ^= 0xFF
+    damaged.write_bytes(bytes(raw))
+    before = snapshot(chain)
+    _, err = fails(capsys, "decompress", str(chain), "--recursive")
+    assert err.startswith("jabara: ")
+    assert snapshot(chain) == before
+    assert not any(p for p in chain.glob("*/*.safetensors"))
+
+
+def test_restore_order_is_the_reverse_of_the_chain(chain: Path) -> None:
+    scan = ParentScan(checkpoint_dirs(chain))
+    assert scan.restore_order() == [chain / n for n in reversed(NAMES)]
+
+
+def test_the_chain_of_an_archive_is_listed_oldest_last(chain: Path) -> None:
+    scan = ParentScan(checkpoint_dirs(chain))
+    found, missing = scan.chain(chain / NAMES[3] / SHARD)
+    assert missing is None
+    assert found == [chain / n / SHARD for n in (NAMES[2], NAMES[1], NAMES[0])]
+
+
+def test_compress_dir_codes_against_a_directory_whose_archives_are_deltas(tmp_path: Path) -> None:
+    dirs = make(tmp_path / "run", NAMES[:3])
+    compress_dir(dirs[0])
+    compress_dir(dirs[1], base=dirs[0])
+    compress_dir(dirs[2], base=dirs[1])  # dirs[1] holds delta archives; their base is found beside it
+    a = dirs[2] / SHARD
+    assert refs(a) == [(a.name, crc(dirs[1] / a.name))]
+
+
+def test_a_missing_link_is_named_when_compressing_against_a_delta_directory(tmp_path: Path) -> None:
+    dirs = make(tmp_path / "run", NAMES[:3])
+    compress_dir(dirs[0])
+    compress_dir(dirs[1], base=dirs[0])
+    (dirs[0] / SHARD).unlink()
+    before = snapshot(tmp_path)
+    with pytest.raises(JabaraError, match=r"checkpoint-2.*written against base 'model-00001-of-00004.*index crc"):
+        compress_dir(dirs[2], base=dirs[1])
+    assert snapshot(tmp_path) == before
+
+
+def test_decompress_dir_follows_a_chain_through_the_base_it_is_given(tmp_path: Path) -> None:
+    dirs = make(tmp_path / "run", NAMES[:3])
+    before = digests(dirs[2])
+    compress_dir(dirs[0])
+    compress_dir(dirs[1], base=dirs[0])
+    compress_dir(dirs[2], base=dirs[1])
+    decompress_dir(dirs[2], base=dirs[1])
+    assert digests(dirs[2]) == before
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["compress", "x", "--delta", "previous"], "--delta needs --recursive"),
+        (["compress", "x", "--recursive", "--delta", "previous", "--base", "y"], "do not combine it with --base"),
+        (["compress", "x", "--recursive", "--delta", "chain"], "must be one of"),
+    ],
+)
+def test_misused_flags_are_usage_errors(argv: list[str], message: str, capsys: Capture) -> None:
+    _, err = fails(capsys, *argv, code=2)
+    assert message in err
+
+
+def test_a_first_checkpoint_that_holds_a_delta_archive_is_refused_for_previous_too(
+    tmp_path: Path, capsys: Capture
+) -> None:
+    a, b = tmp_path / "run" / "checkpoint-1", tmp_path / "run" / "checkpoint-2"
+    make(tmp_path / "run", ["checkpoint-1", "checkpoint-2"])
+    compress_dir(b)
+    compress_dir(a, base=b)
+    before = snapshot(tmp_path)
+    _, err = fails(capsys, "compress", str(tmp_path / "run"), "--recursive", "--delta", "previous")
+    assert "is a delta archive" in err
+    assert snapshot(tmp_path) == before

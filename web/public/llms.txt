@@ -23,7 +23,7 @@ Jabara needs Python 3.10 or newer. It is not on PyPI yet, so install it from a c
 - [Plain PyTorch loop](https://iamtatsuki05.github.io/jabara/docs/how-to/pytorch-loop.html): `save_state` and `load_state` in your own loop
 - [Many runs](https://iamtatsuki05.github.io/jabara/docs/how-to/compress-many-runs.html): compress and verify the checkpoints of every run of a sweep, and measure a delta against another run
 - [Choose codecs per role](https://iamtatsuki05.github.io/jabara/docs/how-to/choose-codecs.html): give the weights and each kind of optimizer state their own codec
-- [Delta checkpoints](https://iamtatsuki05.github.io/jabara/docs/how-to/delta-checkpoints.html): store a checkpoint as the difference against an earlier one
+- [Delta checkpoints](https://iamtatsuki05.github.io/jabara/docs/how-to/delta-checkpoints.html): store a checkpoint as the difference against an earlier one, or against the one before it
 - [Lossy codecs](https://iamtatsuki05.github.io/jabara/docs/how-to/lossy.html): opt in to a lossy codec and read the recorded error
 - [Export weights](https://iamtatsuki05.github.io/jabara/docs/how-to/export-weights.html): write the weights of an archive as a safetensors file
 - [Run from a config file](https://iamtatsuki05.github.io/jabara/docs/how-to/run-from-a-config-file.html): read the options of a command from a JSON, YAML, or TOML file

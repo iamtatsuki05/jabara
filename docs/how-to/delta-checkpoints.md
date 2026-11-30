@@ -2,7 +2,7 @@
 
 A delta archive stores a checkpoint as the difference from an earlier one, its base. This guide assumes that you know `jabara compress` and `jabara decompress` (see the {doc}`../getting-started/tutorial`).
 
-A delta codec codes each chunk of a float tensor against the same chunk of the tensor with the same name in the base. The default, `xor-delta/1`, XORs the bytes of the two chunks and codes the result with `bytegroup-zstd/1`. The restore is exact. The base is a full archive, never another delta archive.
+A delta codec codes each chunk of a float tensor against the same chunk of the tensor with the same name in the base. The default, `xor-delta/1`, XORs the bytes of the two chunks and codes the result with `bytegroup-zstd/1`. The restore is exact. The base is a full archive, or another delta archive when each checkpoint is coded against the one before it (see "Code each checkpoint against the one before it").
 
 ## Before you start
 
@@ -91,9 +91,46 @@ $ jabara verify run --recursive
 $ jabara decompress run --recursive
 ```
 
-`verify --recursive` and `decompress --recursive` find the base archives among the archives of the other checkpoints, and `decompress --recursive` restores the first checkpoint last. Only `first` exists, so every delta archive names full archives. Add `--dry-run` to `compress` to see what it would do. The {doc}`../reference/cli` page has the details: the order of the checkpoints, the line that a failure prints, and the skipped checkpoints that let you run a command again.
+`verify --recursive` and `decompress --recursive` find the base archives among the archives of the other checkpoints, and `decompress --recursive` restores the first checkpoint last. With `first`, every delta archive names a full archive. Add `--dry-run` to `compress` to see what it would do. The {doc}`../reference/cli` page has the details: the order of the checkpoints, the line that a failure prints, and the skipped checkpoints that let you run a command again.
 
 Keep the first checkpoint for as long as you need the others. Do not delete or move it while they are compressed. `decompress` of the first checkpoint on its own is refused until the others are restored, or until you pass `--keep`. The Hugging Face adapter does not write deltas, because the `Trainer` deletes old checkpoint directories.
+
+## Code each checkpoint against the one before it
+
+`--delta previous` codes each checkpoint against the checkpoint before it, so the archives form a chain: the second is a delta of the first, the third a delta of the second, and so on. The commands are the same as for `first`:
+
+```text
+$ jabara compress run --recursive --delta previous
+$ jabara verify run --recursive
+$ jabara decompress run --recursive
+```
+
+A checkpoint added to the run later is coded against the last one by the next `compress --recursive --delta previous`. The archive format has no new field: each archive names only its own base, and a reader follows the chain by those names and index CRC-32 values. Jabara 0.1.0 never writes a chain.
+
+What a chain costs:
+
+- A restore follows the chain. Restoring the checkpoint at position *k* decodes *k* archives per tensor, and `decompress --recursive` and `verify --recursive` of a whole parent decode about *n*²/2 archives per tensor for *n* checkpoints. With `first` a restore decodes one extra archive per tensor, whichever checkpoint it restores.
+- One lost or damaged archive loses every checkpoint after it. With `first`, only the first checkpoint is that important.
+- `decompress` of a checkpoint that a later one is coded against is refused until the later ones are restored, or until you pass `--keep`. To restore the last checkpoint alone, give the one before it as the base, and Jabara finds the rest of the chain beside it: `jabara decompress run/checkpoint-3000 --base run/checkpoint-2000`.
+- A broken link stops the command before it restores or deletes anything, and the message names the missing archive: `jabara: <archive>: <owner>: base <name> (index crc <c>) is missing or changed` for a link behind the archive's own base, where `<owner>` is the archive that was written against it.
+
+When to use which. `previous` is smaller when the run keeps drifting away from its first checkpoint, as these measurements show. Use it when most checkpoints are rarely read and disk is the constraint, and keep a long run as several parents so that no chain gets long. Use `first` when any checkpoint may be needed at any time, or when you cannot risk the chain.
+
+Illustrative measurements, not Jabara's benchmark. Setup: one Apple silicon laptop, Python 3.13, two threads, eight checkpoints per run, every archive written with the default delta codec, each size and time measured once (the restore time is the median of three runs, with the files already in the cache). The two synthetic runs hold three 1024 by 1024 matrices drawn from a normal distribution with standard deviation 0.02, and every checkpoint adds a normal step with standard deviation 0.0001 to every element of the one before, as `float32` or as `bfloat16`. The third run trains a four-layer GPT-2 with 192-wide layers and a 2048-token vocabulary, initialised at random, on 64 fixed random token sequences with AdamW at a learning rate of 0.0001, saving `model.safetensors` and `optimizer.pt` every 10 steps. Sizes are the bytes of the archives over the bytes of the files; restore is `jabara decompress` of the last checkpoint, and verify is `jabara verify --recursive` of the whole run.
+
+| Run (files of all eight checkpoints) | Coding | Stored, % of the files | Restore the last checkpoint, s | Verify the whole run, s |
+| --- | --- | --- | --- | --- |
+| `float32` steps, 101 MB | full | 85.5 | 0.02 | 0.08 |
+| | `first` | 69.6 | 0.04 | 0.21 |
+| | `previous` | 67.6 | 0.13 | 0.53 |
+| `bfloat16` steps, 50 MB | full | 71.1 | 0.02 | 0.06 |
+| | `first` | 39.2 | 0.03 | 0.15 |
+| | `previous` | 35.3 | 0.10 | 0.40 |
+| GPT-2 with optimizer, 210 MB | full | 83.8 | 0.04 | 0.22 |
+| | `first` | 82.2 | 0.10 | 0.58 |
+| | `previous` | 79.2 | 0.45 | 1.85 |
+
+In every run `previous` stores less than `first`, by 2 percentage points (`float32`), 4 (`bfloat16`), and 3 (GPT-2), and its restore time grows with the length of the chain: for the last of eight checkpoints it is 5 to 11 times that of full coding, against 1.5 to 2.5 times for `first`. The GPT-2 run changes every weight by a large step between saves, so deltas help little; a run that changes less between saves gains more. The sizes depend on the step between checkpoints and on the dtype, so measure your own checkpoints with `jabara bench CHECKPOINT --base EARLIER`.
 
 ## Use Python
 
@@ -179,7 +216,7 @@ BaseMismatchError
 
 - With no base, reading a delta tensor raises `MissingBaseError`. On the command line, `decompress` and `verify` print `jabara: <archive>: tensor '<name>' is a delta and needs its base archive` and exit with status 1.
 - With a base whose index CRC differs from the recorded one, opening the archive raises `BaseMismatchError` with both CRC values. Use the archive that the checkpoint was written against.
-- Writing against a base that is itself a delta archive raises `BaseMismatchError`, so deltas cannot form a chain. Store every later checkpoint against the same full checkpoint. A restore then needs the archive and the full archives it names, all from that checkpoint.
+- Writing against a base that is a delta archive opened without its own base raises `BaseMismatchError`: decoding the base needs its base. Open it with its base (`Archive.open(delta, base=...)`), or give a directory, where the command line and `jabara.files` find the base of a delta archive among the archives beside it. A base that is missing then raises `BaseMismatchError` naming the archive written against it and the base it lacks.
 
 Keep the base archive for as long as you need the archives that refer to it. Without it, they cannot be read.
 
