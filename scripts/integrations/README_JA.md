@@ -62,9 +62,9 @@ ok pytorch_imagenet/main.py: pytorch/examples@42068585f7da:imagenet/main.py plus
   line 461: write the checkpoint with save_state in place of torch.save, and copy that archive as the best model
 ok pytorch_lightning/imagenet.py: Lightning-AI/pytorch-lightning@2.6.6:examples/pytorch/domain_templates/imagenet.py plus 4 jabara blocks
   line 14: state that this copy is modified, as Apache License 2.0 section 4(b) requires
-  line 57: import the checkpoint IO plugin that writes and reads Jabara archives
-  line 183: define --jabara, put the Jabara checkpoint IO in the Trainer, and let ckpt_path name an archive
-  line 203: run the CLI that understands --jabara
+  line 57: import the checkpoint IO plugin that writes and reads Jabara archives, and the reader of one, and the base class of checkpoint IO plugins
+  line 186: define --jabara, put the Jabara checkpoint IO in the Trainer, and let ckpt_path name an archive
+  line 235: run the CLI that understands --jabara
 ```
 
 この確認が保証するのは、ブロックの外の行が 1 行も変わっていないことだけで、ブロックの中身の正しさではない。複数行の文字列リテラルの中の囲みの行は、複製元の行を文字列に変えてしまうので拒否する。確認はネットワークなしで動き、`tests/integrations/test_check_upstream.py` がマニフェストの全スクリプトに対して実行する。

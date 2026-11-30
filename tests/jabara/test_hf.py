@@ -40,12 +40,26 @@ class Run:
         return [(e["step"], e["loss"]) for e in self.trainer.state.log_history if "loss" in e]
 
 
-def make_trainer(out: Path, *, jabara: bool, max_steps: int = MAX_STEPS, **kwargs: Any) -> Trainer:  # noqa: ANN401 - handed to TrainingArguments, which types each of its fields
+class ShardedGPT2(GPT2LMHeadModel):
+    """Saves its weights in files of at most 40 kB, as `save_pretrained` splits the weights of a large model."""
+
+    def save_pretrained(self, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401 - forwarded to save_pretrained
+        super().save_pretrained(*args, **{**kwargs, "max_shard_size": "40KB"})
+
+
+def make_trainer(
+    out: Path,
+    *,
+    jabara: bool,
+    max_steps: int = MAX_STEPS,
+    model_class: type[GPT2LMHeadModel] = GPT2LMHeadModel,
+    **kwargs: Any,  # noqa: ANN401 - handed to TrainingArguments, which types each of its fields
+) -> Trainer:
     torch.manual_seed(0)
     config = GPT2Config(
         vocab_size=64, n_positions=16, n_embd=32, n_layer=2, n_head=2, resid_pdrop=0, embd_pdrop=0, attn_pdrop=0
     )
-    model = GPT2LMHeadModel(config)
+    model = model_class(config)
     g = torch.Generator().manual_seed(1)
     data = [{"input_ids": ids, "labels": ids} for ids in torch.randint(0, 64, (32, 16), generator=g)]
     args = TrainingArguments(
@@ -153,6 +167,41 @@ def test_load_best_model_at_end(tmp_path: Path) -> None:
     assert Path(run.trainer.state.best_model_checkpoint).name == "checkpoint-2"
     assert run.checkpoints() == expected.checkpoints() == ["checkpoint-2"]
     assert_compressed(run.out / "checkpoint-2")
+    assert run.trainer.model is not None
+    assert expected.trainer.model is not None
+    assert_same_state(run.trainer.model.state_dict(), expected.trainer.model.state_dict())
+
+
+def test_sharded_checkpoints_are_compressed_shard_by_shard_and_resume(tmp_path: Path) -> None:
+    plain = train(tmp_path / "plain", jabara=False, model_class=ShardedGPT2)
+    run = train(tmp_path / "jabara", jabara=True, model_class=ShardedGPT2)
+    for name in run.checkpoints():
+        shards = sorted(p.name for p in (plain.out / name).glob("model-*-of-*.safetensors"))
+        assert len(shards) >= 2
+        names = {p.name for p in (run.out / name).iterdir()}
+        assert {f"{s}.jbr" for s in shards} | {"optimizer.pt.jbr"} <= names
+        assert not names & {*shards, "optimizer.pt"}
+        index = "model.safetensors.index.json"
+        assert filecmp.cmp(run.out / name / index, plain.out / name / index, shallow=False)
+    assert_same_training(run, plain)
+    resumed = resume_copy(run.out / "checkpoint-4", tmp_path / "resumed", model_class=ShardedGPT2)
+    assert_same_training(resumed, plain)
+
+
+def test_load_best_model_at_end_from_a_sharded_checkpoint(tmp_path: Path) -> None:
+    best: dict[str, Any] = {
+        "eval_strategy": "steps",
+        "eval_steps": 2,
+        "load_best_model_at_end": True,
+        "metric_for_best_model": "loss",
+        "greater_is_better": True,
+        "save_total_limit": 1,
+        "model_class": ShardedGPT2,
+    }
+    expected = train(tmp_path / "plain", jabara=False, **best)
+    run = train(tmp_path / "jabara", jabara=True, **best)
+    assert run.checkpoints() == expected.checkpoints() == ["checkpoint-2"]
+    assert not list((run.out / "checkpoint-2").glob("*.safetensors"))
     assert run.trainer.model is not None
     assert expected.trainer.model is not None
     assert_same_state(run.trainer.model.state_dict(), expected.trainer.model.state_dict())

@@ -52,6 +52,9 @@ def open_bases(
         with Archive.open(b) as archive:
             yield [archive]
         return
+    dangling = [p.name for p in sorted(b.glob(f"*{SUFFIX}")) if p.is_symlink() and not p.exists()]
+    if dangling:
+        raise FileNotFoundError(f"{b}: base archive {', '.join(dangling)} is a symbolic link to nothing")
     paths = _archive_files(b)
     if not paths:
         raise FileNotFoundError(f"{b}: no *{SUFFIX} archives in this base directory; compress it first")
@@ -118,10 +121,7 @@ def _compress_file(
         raise ValueError(f"{out}: is the base of {_names(needing)}; replacing it would make them unreadable")
     if bases and assign is None:
         assign = UniformAssigner(DELTA_CODEC)
-    # write_archive refuses to replace its base, but it writes to the temporary name; the check is on `out`.
-    for b in bases:
-        if out.exists() and out.samefile(b.path):
-            raise ValueError(f"{out}: is the base archive {b.path}; the new archive would replace the base it needs")
+    _refuse_base_as_output(out, bases)
     with _durable.writing(out) as tmp:
         if src.suffix == ".safetensors":
             header, records = read_safetensors(src)
@@ -143,6 +143,13 @@ def _compress_file(
     if not keep:
         src.unlink()
     return info.model_copy(update={"path": os.fspath(out)})
+
+
+def _refuse_base_as_output(out: Path, bases: list[Archive]) -> None:
+    # write_archive refuses to replace its base, but it writes to the temporary name; the check is on `out`.
+    for b in bases:
+        if out.exists() and out.samefile(b.path):
+            raise ValueError(f"{out}: is the base archive {b.path}; the new archive would replace the base it needs")
 
 
 def _restore_safetensors(archive: Archive, out: Path, threads: int | None) -> None:
@@ -407,6 +414,9 @@ def compress_dir(
     written: list[Path] = []
     try:
         with open_bases(base, to_write=True) as bases:
+            # Checked for every file before the first is written, so that a refusal replaces no archive.
+            for p in sources:
+                _refuse_base_as_output(p.with_name(p.name + SUFFIX), bases)
             for p in sources:
                 out = p.with_name(p.name + SUFFIX)
                 before = _file_id(out)
