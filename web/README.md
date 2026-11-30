@@ -34,8 +34,9 @@ run. With it set, Astro writes the asset URLs of every page as `/<repository>/as
 links from the same base, because Pages serves it for missing paths at any depth. The links between the other pages
 stay relative, so that a page opened from a file can point them at the published site.
 
-The fonts (Syne, Onest, JetBrains Mono) are served from `public/fonts/`, each with its SIL Open Font License; the site
-loads nothing from a third-party host except Pyodide from cdn.jsdelivr.net.
+The text is set in BIZ UDPGothic, bundled from the `@fontsource/biz-udpgothic` package, and code in JetBrains Mono, served
+from `public/fonts/`; both come with the SIL Open Font License. The site loads nothing from a third-party host except
+Pyodide from cdn.jsdelivr.net.
 
 ### One-time repository setting
 

@@ -1,5 +1,9 @@
 ---
+import '@fontsource/biz-udpgothic/400.css'
+import '@fontsource/biz-udpgothic/700.css'
 import '../style.css'
+import latin400 from '@fontsource/biz-udpgothic/files/biz-udpgothic-latin-400-normal.woff2?url'
+import latin700 from '@fontsource/biz-udpgothic/files/biz-udpgothic-latin-700-normal.woff2?url'
 import Mark from '../components/Mark.astro'
 
 interface Props {
@@ -43,8 +47,8 @@ const links: [string, string, Props['current']][] = [
     <link rel="icon" href={asset('favicon-32.png')} sizes="32x32" type="image/png" />
     <link rel="apple-touch-icon" href={asset('apple-touch-icon.png')} />
     <link rel="manifest" href={asset('manifest.webmanifest')} />
-    <link rel="preload" href={asset('fonts/onest.woff2')} as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href={asset('fonts/syne.woff2')} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={latin400} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={latin700} as="font" type="font/woff2" crossorigin />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Jabara" />
     <meta property="og:title" content={title} />
