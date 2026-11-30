@@ -5,7 +5,7 @@ agent needs to run the command without a terminal and to read its results.
 
 ## The command contract
 
-No command prompts, pages, or reads standard input.
+No command prompts, pages, or reads standard input. Start with `jabara help COMMAND`: it prints what the command reads, writes, and prints, with examples. `jabara -h` and `COMMAND -h` print a short form.
 
 | Command | Writes | Deletes | Standard output |
 | --- | --- | --- | --- |
@@ -16,6 +16,7 @@ No command prompts, pages, or reads standard input.
 | `export-weights ARCHIVE OUT` | `OUT`, which must not exist | nothing | nothing |
 | `bench PATH [--json] [--base BASE] [--repeats N] [--threads N] [--candidates a,b,c]` | nothing (in memory) | nothing | a header line and one line per codec and role; `--json`: one line |
 | `codecs` | nothing | nothing | one codec id per line |
+| `help [COMMAND]` | nothing | nothing | the full help of `jabara` or of `COMMAND` |
 
 - `PATH` for `compress` is a `*.safetensors`, `*.pt`, or `*.pth` file, or a directory (its `*.safetensors` files and
   `optimizer.pt`). For `decompress`, `verify`, and `ls` it is a `.jbr` file or a directory (its `*.jbr` files).
@@ -32,9 +33,9 @@ Exit status:
 
 | Status | Meaning | Output |
 | --- | --- | --- |
-| 0 | success, or help printed | results on stdout |
+| 0 | success, or help printed (`-h` short, `-H` or `--help` full, `jabara help [COMMAND]` full) | results or help on stdout |
 | 1 | the command failed or refused: not found, checksum mismatch, missing or wrong base, output exists, file beside its archive, permission denied | one line `jabara: <message>` on stderr, which names the path; stdout is empty, except that `verify` on a directory has printed `ok` for the archives before the one that failed |
-| 2 | usage error; no command ran | the usage line and one error line on stderr |
+| 2 | usage error; no command ran | stderr: the usage line and one `jabara: error: ...` line; bare `jabara` prints the short overview and no error line |
 
 Any other exception ends with a Python traceback (for example `ModuleNotFoundError` when torch is missing). An
 interrupt (Ctrl-C, SIGINT) removes the temporary files, prints a `KeyboardInterrupt` traceback, and the shell reports
@@ -61,7 +62,7 @@ Its schema is https://iamtatsuki05.github.io/jabara/docs/reference/schemas.html.
 
 ## Codecs
 
-| Codec | Kind | Needs a base | Note |
+| Codec | Type | Needs a base | Note |
 | --- | --- | --- | --- |
 | `bytegroup-zstd/1` | lossless | no | default for float tensors |
 | `zstd/1` | lossless | no | default for other tensors |
@@ -120,10 +121,12 @@ from jabara.assign import CodecChoice, RoleAssigner
 from jabara.files import compress_dir
 
 # zstd level 9 for the Adam moments; every other role keeps the default codec.
-assign = RoleAssigner({
-    "adam_m": CodecChoice(codec_id="zstd/1", params={"level": 9}),
-    "adam_v": CodecChoice(codec_id="zstd/1", params={"level": 9}),
-})
+assign = RoleAssigner(
+    {
+        "adam_m": CodecChoice(codec_id="zstd/1", params={"level": 9}),
+        "adam_v": CodecChoice(codec_id="zstd/1", params={"level": 9}),
+    }
+)
 # keep=True leaves the originals; delete them after `jabara verify checkpoint-1000` prints ok for every archive.
 for info in compress_dir("checkpoint-1000", assign=assign, keep=True):
     print(info.path, info.raw_bytes, info.stored_bytes)

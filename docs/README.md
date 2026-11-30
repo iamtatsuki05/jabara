@@ -47,7 +47,7 @@ Files that are not pages:
 - `_ext/jabara_reference.py` generates the reference fragments and is the Sphinx extension that refreshes them.
 - `_generated/` holds the generated fragments. Pages include them, and Sphinx does not read them as pages. They hold the text of the code itself (argparse help, docstrings, JSON schemas), so a translation includes the same files.
 - `_templates/base.html` and `_static/font-rules.css` set the pages in the fonts of the project page (see Fonts below).
-- `_snippets/` holds scripts that pages include with `literalinclude` and that the tests run. The Trainer and Lightning guides import `tiny_trainer.py` and `tiny_lightning.py` from it in their `{testcode}` blocks, and the doctest setup puts the folder on `sys.path`. `make_next_checkpoint.py` writes `checkpoint-1100/` for the delta guide.
+- `_snippets/` holds scripts that pages include with `literalinclude` and that the tests run. The Trainer and Lightning guides import `tiny_trainer.py` and `tiny_lightning.py` from it in their `{testcode}` blocks, and the doctest setup puts the directory on `sys.path`. `make_next_checkpoint.py` writes `checkpoint-1100/` for the delta guide.
 
 ## Build
 
@@ -59,7 +59,7 @@ $ uv run --group docs sphinx-build -W --keep-going -b html docs/ja docs/_build/h
 $ uv run --group docs sphinx-build -W --keep-going -b doctest docs docs/_build/doctest
 ```
 
-The English site goes to `docs/_build/html` and the Japanese site to `docs/_build/html/ja`, so one deployment serves both. Build the English site first, because the Japanese output sits inside its output folder. Git ignores both. The HTML build checks internal cross references and anchors, and `-W` turns a missing target into an error. No `linkcheck` build runs. The HTML build already covers internal links, and the build does not fetch external URLs, so it needs no network.
+The English site goes to `docs/_build/html` and the Japanese site to `docs/_build/html/ja`, so one deployment serves both. Build the English site first, because the Japanese output sits inside its output directory. Git ignores both. The HTML build checks internal cross-references and anchors, and `-W` turns a missing target into an error. No `linkcheck` build runs. The HTML build already covers internal links, and the build does not fetch external URLs, so it needs no network.
 
 ### Fonts
 
@@ -79,7 +79,7 @@ Three checks cover these links. `tests/docs/test_pages.py` requires each link in
 - `codecs.md` from the codec registry: flags, `Params` defaults, docstrings, and the dtypes each codec accepts, found by coding a chunk of every dtype.
 - `archive-index.schema.json` and `bench-report.schema.json` from `model_json_schema()`.
 
-The Sphinx build runs the generator when it starts, so the site shows the current code. The generator imports every codec's package, so it needs the `dev` group, which `uv run --group docs` installs with the docs group. `tests/docs/test_reference.py` fails when a committed file differs from the generator's output, so commit the regenerated files with the code change.
+The Sphinx build runs the generator when it starts, so the site shows the current code. The generator imports every codec's package, so it needs the `dev` group, which `uv run --group docs` installs with the `docs` group. `tests/docs/test_reference.py` fails when a committed file differs from the generator's output, so commit the regenerated files with the code change.
 
 ## How the examples are tested
 
@@ -98,7 +98,7 @@ The Sphinx build runs the generator when it starts, so the site shows the curren
 
 - **Build.** `docs/ja/conf.py` runs `docs/conf.py`, then sets `language = "ja"`, the title, the source directory of the "Edit this page" link, and its own sidebar and templates. The two sites share all other configuration. The English configuration excludes `ja/`. The served site has the English pages at its root and the Japanese pages below `ja/`.
 - **Generated fragments stay English.** A Japanese page includes the same files of `_generated/` and the same `automodule` directives as the English one, and translates the prose around them. The landing page says so.
-- **Includes.** A Japanese page sits one folder deeper, so its `literalinclude` and `include` paths have one more `../` (`../../_snippets/make_checkpoint.py`). Nothing else in a code block differs from the English page, comments in code included.
+- **Includes.** A Japanese page sits one directory deeper, so its `literalinclude` and `include` paths have one more `../` (`../../_snippets/make_checkpoint.py`). Nothing else in a code block differs from the English page, comments in code included.
 - **Language switch.** The sidebar of every page links to the same page in the other language, with a relative link from `_templates/language-switch.html` (English) or `ja/_templates/language-switch.html` (Japanese). The Japanese sidebar also links back to the project page.
 - **Sphinx's own Japanese catalog** breaks the reStructuredText of one string ("alias of"), so `ja/locale/` overrides it.
 

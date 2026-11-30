@@ -613,6 +613,9 @@ def test_threads_reaches_the_library(
         ["compress", "ckpt", "-hh"],
         ["compress", "ckpt", "--help=x"],
         ["compress", "ckpt", "-h=1"],
+        ["compress", "ckpt", "-Hx"],
+        ["compress", "ckpt", "-hH"],
+        ["compress", "ckpt", "--HELP"],
         ["compress", "ckpt", "--Keep"],
         ["compress", "ckpt", "--keep", "--threads", "2", "--nope=1"],
         ["compress", "ckpt", "--nokeep"],
@@ -633,8 +636,10 @@ def test_an_unknown_flag_anywhere_runs_nothing(ckpt: Path, capsys: Capture, argv
     "tail",
     [
         ["-h"],
+        ["-H"],
         ["--help"],
         ["ckpt", "-h"],
+        ["ckpt", "-H"],
         ["-h", "ckpt"],
         ["ckpt", "--keep", "--help"],
         ["ckpt", "--kepp", "--help"],
@@ -644,7 +649,9 @@ def test_an_unknown_flag_anywhere_runs_nothing(ckpt: Path, capsys: Capture, argv
         ["ckpt", "--", "--help"],
     ],
 )
-@pytest.mark.parametrize("command", ["compress", "decompress", "ls", "verify", "export-weights", "bench", "codecs"])
+@pytest.mark.parametrize(
+    "command", ["compress", "decompress", "ls", "verify", "export-weights", "bench", "codecs", "help"]
+)
 def test_help_anywhere_prints_the_command_help_and_runs_nothing(
     ckpt: Path, capsys: Capture, command: str, tail: list[str]
 ) -> None:
@@ -657,7 +664,7 @@ def test_help_anywhere_prints_the_command_help_and_runs_nothing(
     assert tree(ckpt.parent) == before
 
 
-@pytest.mark.parametrize("argv", [["-h"], ["--help"], ["--help", "compress"]])
+@pytest.mark.parametrize("argv", [["-h"], ["-H"], ["--help"], ["--help", "compress"]])
 def test_top_level_help(capsys: Capture, argv: list[str]) -> None:
     capsys.readouterr()
     with pytest.raises(SystemExit) as exc:
@@ -669,12 +676,14 @@ def test_top_level_help(capsys: Capture, argv: list[str]) -> None:
 
 
 @pytest.mark.parametrize("command", ["compress", "decompress", "ls", "verify", "export-weights", "bench"])
-def test_help_lists_no_short_flag_but_h(capsys: Capture, command: str) -> None:
+def test_help_lists_no_short_flag_but_h_and_capital_h(capsys: Capture, command: str) -> None:
     with pytest.raises(SystemExit):
         run(command, "--help")
     out = capsys.readouterr().out
-    assert "-h, --help" in out
-    assert [w for w in out.split() if len(w) >= 2 and w[0] == "-" and w[1].isalpha() and w[:2] != "-h"] == []
+    assert "-h, -H, --help" in out
+    assert [
+        w for w in out.split() if len(w) >= 2 and w[0] == "-" and w[1].isalpha() and w[:2] not in ("-h", "-H")
+    ] == []
 
 
 @pytest.mark.parametrize("name", ["run#2", "123", "a,b", "True", "1e3", "1_0", "x=y", "None", "[1]"])

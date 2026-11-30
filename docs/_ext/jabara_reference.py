@@ -11,7 +11,6 @@ As a Sphinx extension it rewrites the files that changed when a build starts. As
 
 from __future__ import annotations
 
-import argparse
 import inspect
 import json
 import sys
@@ -22,6 +21,7 @@ from typing import Protocol
 
 from pydantic import BaseModel
 
+from jabara._help import command_page, option_text
 from jabara.bench import BenchReport
 from jabara.cli import _parsers
 from jabara.codecs import Codec, codec_ids, get_codec
@@ -37,33 +37,17 @@ def _cell(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", " ")
 
 
-def _flag(action: argparse.Action) -> str:
-    names = ", ".join(action.option_strings)
-    return names if action.nargs == 0 else f"{names} {action.metavar}"
-
-
-def _synopsis(name: str, parser: argparse.ArgumentParser) -> str:
-    words = [f"jabara {name}"]
-    for action in parser._actions:  # noqa: SLF001 - argparse lists a parser's arguments only in _actions
-        if action.help == argparse.SUPPRESS or "-h" in action.option_strings:
-            continue
-        words.append(f"{action.metavar}" if not action.option_strings else f"[{_flag(action)}]")
-    return " ".join(words)
-
-
 def cli_markdown() -> str:
-    """The commands of `jabara`, in the order the parser lists them."""
+    """The commands of `jabara`, in the order the parser lists them: the usage line, the docstring, and the arguments
+    as the full help shows them (jabara._help)."""
     _, commands = _parsers()
     out = [HEADER]
     for name, parser in commands.items():
-        out += [f"### `jabara {name}`\n", f"```text\n{_synopsis(name, parser)}\n```\n"]
+        page = command_page(name, parser)
+        out += [f"### `jabara {name}`\n", f"```text\n{page.usage}\n```\n"]
         out.append(inspect.cleandoc(parser.description or "") + "\n")
         out += ["| Argument | Description |", "| --- | --- |"]
-        for action in parser._actions:  # noqa: SLF001 - argparse lists a parser's arguments only in _actions
-            if action.help == argparse.SUPPRESS:
-                continue
-            arg = f"`{action.metavar}`" if not action.option_strings else f"`{_flag(action)}`"
-            out.append(f"| {arg} | {_cell(action.help or '')} |")
+        out += [f"| `{o.names}` | {_cell(option_text(o))} |" for o in page.options]
         out.append("")
     return "\n".join(out)
 
@@ -103,7 +87,7 @@ def codecs_markdown() -> str:
     """A table of the registered codecs, then one section per codec with its docstring."""
     out = [
         HEADER,
-        "| Codec | Kind | Needs a base | Dtypes | Parameters and defaults |",
+        "| Codec | Type | Needs a base | Dtypes | Parameters and defaults |",
         "| --- | --- | --- | --- | --- |",
     ]
     codecs = [get_codec(i) for i in codec_ids()]

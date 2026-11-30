@@ -22,7 +22,7 @@ class UnsupportedStateError(JabaraError):
 
 
 class MissingBaseError(JabaraError):
-    """A delta codec needs a base archive tensor that was not supplied or has no match."""
+    """A delta codec needs a base tensor, but no base was supplied or the base has no matching tensor."""
 
 
 class BaseMismatchError(JabaraError):
@@ -30,7 +30,7 @@ class BaseMismatchError(JabaraError):
 
 
 class LossyNotAllowedError(JabaraError):
-    """The assigner chose a lossy codec but the caller did not opt in with allow_lossy."""
+    """The assigner chose a lossy codec but the caller did not opt in with `allow_lossy`."""
 
 
 class UnsupportedDtypeError(JabaraError):

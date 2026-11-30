@@ -1,4 +1,4 @@
-"""Built-in lossless codecs: raw/1, zstd/1, bytegroup-zstd/1."""
+"""Built-in lossless codecs: `raw/1`, `zstd/1`, and `bytegroup-zstd/1`."""
 
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ class RawCodec(Codec):
 
 @register_codec
 class ZstdCodec(Codec):
-    """Zstandard on the whole chunk."""
+    """Compresses the whole chunk with Zstandard."""
 
     id = "zstd/1"
     lossless = True

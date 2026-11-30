@@ -20,8 +20,8 @@ Claude Code then loads the skill when a task matches its description, such as co
 These hold for every command, and `tests/jabara/test_agent_contract.py` checks them:
 
 - No command prompts, opens a pager, or reads standard input. Every input is an argument.
-- Results go to standard output, and errors and warnings to standard error. The output is the same with or without a terminal, except that on Python 3.14 and later the help and the usage errors are coloured on a terminal; `NO_COLOR=1` turns that off.
-- The exit status is 0 on success, 1 when the command failed or refused, and 2 for a usage error. With status 1, standard error ends with one line, `jabara: <message>`, which names the file, and standard output is empty, except that `verify` on a directory has already printed `ok` for the archives before the one that failed. With status 2, no command ran.
+- Results go to standard output, and errors and warnings to standard error. The output is the same with or without a terminal, except that on Python 3.14 and later the usage errors are coloured on a terminal; `NO_COLOR=1` turns that off.
+- The exit status is 0 on success, 1 when the command failed or refused, and 2 for a usage error. With status 1, standard error ends with one line, `jabara: <message>`, which names the file, and standard output is empty, except that `verify` on a directory has already printed `ok` for the archives before the one that failed. With status 2, no command ran, and standard error holds the usage line and an error line; bare `jabara` prints the short overview instead, with no error line.
 - A command that fails or refuses leaves every file as it was. `compress` and `decompress` on a directory are all or nothing.
 - `ls --json` prints a list of objects with the keys `path` and `tensors`, and `bench --json` prints one line, a report with the schema in {doc}`../reference/schemas`. The other commands print text lines that start with a path, as {doc}`../reference/cli` describes.
 - `--help`, `codecs`, and a usage error do not import torch, so they answer in a fraction of a second.
@@ -39,7 +39,7 @@ Only two commands delete files, and only after every output is written and verif
 
 - [llms.txt](https://iamtatsuki05.github.io/jabara/llms.txt) lists every page of the site and of this documentation with one line each.
 - [llms-full.txt](https://iamtatsuki05.github.io/jabara/llms-full.txt) is the English documentation in one Markdown file, generated from the sources, so an agent can read all of it in one request.
-- `jabara <command> --help` describes each command and its arguments.
+- `jabara help COMMAND` (or `jabara COMMAND -H`) prints the full help of a command: what it reads, writes, and prints, every option, and examples. Start there. `jabara -h` and `jabara COMMAND -h` print a short form.
 
 ## An agent session
 

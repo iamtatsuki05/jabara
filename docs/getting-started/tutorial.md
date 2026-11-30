@@ -84,7 +84,7 @@ checkpoint-1000/model.safetensors
 checkpoint-1000/optimizer.pt
 ```
 
-`model.safetensors` is byte-identical to the file that the script wrote. `optimizer.pt` holds the same nested state with the same bits in every tensor, but its file bytes can differ, because `torch.save` writes the file again. The archives are deleted. Add `--keep` to `compress` or `decompress` to keep the input files.
+`model.safetensors` matches the file that the script wrote byte for byte. `optimizer.pt` holds the same nested state with the same bits in every tensor, but its file bytes can differ, because `torch.save` writes the file again. The archives are deleted. Add `--keep` to `compress` or `decompress` to keep the input files.
 
 ## Do the same from Python
 

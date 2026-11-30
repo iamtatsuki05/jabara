@@ -115,7 +115,6 @@ FAILS = [
     ("bench", "--candidates", "no-such-codec/1", "ckpt"),
 ]
 USAGE = [
-    (),
     ("no-such-command",),
     ("compress",),
     ("compress", ""),
@@ -168,6 +167,56 @@ def test_usage_error_exits_2_and_changes_nothing(workspace: Path, tmp_path: Path
     assert done.stderr.startswith("usage: jabara")
     assert "error: " in done.stderr.splitlines()[-1]
     assert snapshot(root) == before
+
+
+def test_bare_jabara_prints_the_overview_on_stderr_and_exits_2(workspace: Path) -> None:
+    done = jabara(cwd=workspace)
+    assert (done.returncode, done.stdout) == (2, "")
+    assert done.stderr.startswith("usage: jabara")
+    assert "error: " not in done.stderr
+    assert all(name in done.stderr for name in COMMANDS)
+
+
+SKILL_FILES = ("skills/jabara/SKILL.md", "skills/jabara/reference.md", "docs/how-to/use-from-an-agent.md")
+
+
+def skill_text() -> str:
+    return "\n".join((ROOT / name).read_text(encoding="utf-8") for name in SKILL_FILES)
+
+
+def test_the_error_messages_the_skill_quotes_are_what_the_cli_prints(workspace: Path, tmp_path: Path) -> None:
+    both = tmp_path / "both"
+    shutil.copytree(workspace / "ckpt", both)
+    shutil.copy(workspace / "arch" / "model.safetensors.jbr", both)
+    (tmp_path / "empty").mkdir()
+    cases = [
+        (("compress", str(both)), "holds both model.safetensors and model.safetensors.jbr; remove one"),
+        (("compress", "arch"), "no *.safetensors files or optimizer.pt to compress"),
+        (("ls", str(tmp_path / "empty")), "no *.jbr archives"),
+    ]
+    text = skill_text()
+    for args, message in cases:
+        done = jabara(*args, cwd=workspace)
+        assert (done.returncode, message in done.stderr) == (1, True), done.stderr
+        quoted = message.replace("model.safetensors and model.safetensors.jbr", "X and X.jbr")
+        assert message in text or quoted in text
+
+
+def first_column(table: str) -> list[str]:
+    return [line.split("|")[1] for line in table.splitlines() if line.startswith("| `")]
+
+
+def test_the_command_list_in_the_reference_is_the_cli(workspace: Path) -> None:
+    page = (ROOT / "skills/jabara/reference.md").read_text(encoding="utf-8")
+    table = page.split("## The command contract", 1)[1].split("Exit status:", 1)[0]
+    assert {cell.split()[0].strip("`") for cell in first_column(table)} == set(COMMANDS)
+
+
+def test_the_codec_ids_in_the_reference_are_the_registered_ones(workspace: Path) -> None:
+    page = (ROOT / "skills/jabara/reference.md").read_text(encoding="utf-8")
+    table = page.split("## Codecs", 1)[1].split("`jabara codecs` lists", 1)[0]
+    listed = {i for cell in first_column(table) for i in re.findall(r"`([a-z0-9-]+/\d+)`", cell)}
+    assert listed == set(jabara("codecs", cwd=workspace).stdout.split())
 
 
 def test_verify_of_a_directory_reports_the_archives_before_the_failure(workspace: Path) -> None:

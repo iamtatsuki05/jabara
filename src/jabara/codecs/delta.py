@@ -1,4 +1,4 @@
-"""Lossless delta codecs: xor-delta/1 and sub-delta/1."""
+"""Lossless delta codecs: `xor-delta/1` and `sub-delta/1`."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ _MAX_ITEMSIZE = 8
 
 class DeltaParams(BaseModel, frozen=True, extra="forbid"):
     """`inner` is the id of the lossless codec that codes the difference, and `inner_params` are its parameters. The
-    inner codec must not need a ref.
+    inner codec must not need a base.
     """
 
     #: The id of the lossless codec that codes the difference.

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, TypedDict
 from pydantic import BaseModel, TypeAdapter
 from tap import Positional, Tap
 
+from jabara import _help
 from jabara.assign import Assigner
 from jabara.bench import BenchReport, BenchRow, candidates_for, compare
 from jabara.codecs import codec_ids
@@ -106,6 +107,9 @@ class PathArg(str):
     Python version whether a token like -1e3 is a value or a flag, so refusing a leading "-" in every value makes
     such a token a usage error on every version."""
 
+    #: How the help names the values it takes.
+    label = "path"
+
     def __new__(cls, text: str) -> Self:
         if not text:
             raise ArgumentTypeError("an empty path is not accepted")
@@ -118,6 +122,8 @@ class PositiveInt(int):
     """A positive integer, written in ASCII digits on the command line. It also takes an `int`, which is how a default
     of this type is built and how `copy.deepcopy` (which Tap applies to each default) rebuilds it."""
 
+    label = "positive integer"
+
     def __new__(cls, value: str | int) -> Self:
         text = str(value)
         if not (text.isascii() and text.isdigit()) or int(text) < 1:
@@ -128,6 +134,8 @@ class PositiveInt(int):
 class CodecList(list[str]):
     """Codec ids, comma-separated."""
 
+    label = "codec ids, comma-separated"
+
     def __init__(self, text: str) -> None:
         if text.startswith("-"):
             raise ArgumentTypeError(f"{text!r} starts with '-'")
@@ -135,8 +143,8 @@ class CodecList(list[str]):
 
 
 class _HelpSpelling(Action):
-    """`main` answers -h and --help before parsing, so argparse reaches this only for another spelling (-hx, -hh,
-    --help=x), which argparse would otherwise treat differently across Python versions."""
+    """`main` answers -h, -H and --help before parsing, so argparse reaches this only for another spelling (-hx, -hh,
+    -Hh, --help=x), which argparse would otherwise treat differently across Python versions."""
 
     def __init__(
         self,
@@ -147,7 +155,7 @@ class _HelpSpelling(Action):
         super().__init__(option_strings, dest=SUPPRESS, default=SUPPRESS, nargs=0, **kwargs)
 
     def __call__(self, parser: ArgumentParser, *_: object) -> NoReturn:
-        parser.error("write -h or --help on its own")
+        parser.error("write -h, -H or --help on its own")
 
 
 class _Parser(Tap):
@@ -164,7 +172,9 @@ class _Parser(Tap):
         super().__init__(allow_abbrev=False, add_help=False, **kwargs)
 
     def configure(self) -> None:
-        ArgumentParser.add_argument(self, "-h", "--help", action=_HelpSpelling, help="show this help and exit")
+        ArgumentParser.add_argument(
+            self, "-h", "-H", "--help", action=_HelpSpelling, help="print the short (-h) or the full help and exit"
+        )
         self.arguments()
 
     def arguments(self) -> None:
@@ -344,9 +354,9 @@ class Bench(_Command):
         self.add_argument("path", metavar="PATH", help="an archive, a safetensors or torch file, or a directory")
         self.switch("json", "print the report as JSON")
         self.add_argument("--base", metavar="BASE", help="the base tensors, a path of the same kinds")
-        self.add_argument("--repeats", metavar="N", help="timed runs per codec (default: 3)")
+        self.add_argument("--repeats", metavar="N", help="timed runs per codec")
         self.add_argument("--threads", metavar="N", help="worker threads (default: up to 8)")
-        self.add_argument("--candidates", metavar="a,b,c", help="codec ids, comma-separated")
+        self.add_argument("--candidates", metavar="a,b,c", help="the codecs to compare instead of the default ones")
 
     @_guard
     def run(self) -> None:
@@ -404,6 +414,29 @@ class Codecs(_Command):
         print("\n".join(codec_ids()))
 
 
+class _CommandName(str):
+    """A command of `jabara`, the argument of `help`."""
+
+    label = "command name"
+
+    def __new__(cls, text: str) -> Self:
+        if text not in COMMANDS:
+            raise ArgumentTypeError(f"no command {text!r}; the commands are {', '.join(COMMANDS)}")
+        return super().__new__(cls, text)
+
+
+class Help(_Command):
+    """Print the full help of jabara or of a command."""
+
+    command: Positional[_CommandName | None] = None
+
+    def arguments(self) -> None:
+        self.add_argument("command", metavar="COMMAND", nargs="?", help="a command; jabara itself without it")
+
+    def run(self) -> None:
+        _help.emit(_help.full_text(_page(self.command)))
+
+
 COMMANDS: dict[str, type[_Command]] = {
     "compress": Compress,
     "decompress": Decompress,
@@ -412,6 +445,7 @@ COMMANDS: dict[str, type[_Command]] = {
     "export-weights": ExportWeights,
     "bench": Bench,
     "codecs": Codecs,
+    "help": Help,
 }
 
 
@@ -431,6 +465,14 @@ def _parsers() -> tuple[Overview, dict[str, _Command]]:
     return Overview(prog="jabara"), {name: command(prog=f"jabara {name}") for name, command in COMMANDS.items()}
 
 
+def _page(name: str | None, parser: _Parser | None = None) -> _help.Page:
+    """The help page of the command `name`, or of `jabara` for None, from `parser` if it is already built."""
+    if name is None:
+        docs = {n: inspect.getdoc(c) or "" for n, c in COMMANDS.items()}
+        return _help.overview_page(parser or Overview(prog="jabara"), docs)
+    return _help.command_page(name, parser or COMMANDS[name](prog=f"jabara {name}"))
+
+
 def main(argv: list[str] | None = None) -> None:
     """Run the `jabara` command with `argv`, or with `sys.argv` when `argv` is None.
 
@@ -439,11 +481,17 @@ def main(argv: list[str] | None = None) -> None:
     standard error and exits with status 1.
     """
     argv = sys.argv[1:] if argv is None else argv
-    command = COMMANDS.get(argv[0]) if argv else None
+    if not argv:
+        # A usage error (status 2): the short help goes to stderr, where usage errors go.
+        print(_help.short_text(_page(None)), end="", file=sys.stderr)
+        raise SystemExit(2)
+    command = COMMANDS.get(argv[0])
     parser: _Parser = Overview(prog="jabara") if command is None else command(prog=f"jabara {argv[0]}")
     # Looked for before parsing: argparse would report an error in an earlier argument instead of the help.
-    if "-h" in argv or "--help" in argv:
-        parser.print_help()
+    if "-H" in argv or "--help" in argv or "-h" in argv:
+        page = _page(argv[0] if command is not None else None, parser)
+        full = "-H" in argv or "--help" in argv
+        _help.emit(_help.full_text(page) if full else _help.short_text(page))
         raise SystemExit(0)
     # argparse reads "--" differently across Python versions and positions (on 3.10 `export-weights a -- --` binds
     # OUT to an empty list; `-- compress ckpt` runs on 3.13 and is refused on 3.10), so no "--" reaches it.

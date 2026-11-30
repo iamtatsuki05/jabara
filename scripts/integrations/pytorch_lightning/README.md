@@ -83,7 +83,7 @@ Both runs write `config.yaml` and `checkpoints/<name>.ckpt`, with names that Lig
 
 The archive holds the checkpoint dictionary that Lightning passed to the plugin: `epoch`, `global_step`, `pytorch-lightning_version`, `state_dict`, `loops`, `callbacks`, `optimizer_states`, and `lr_schedulers`. For `resnet18`, `jabara ls` shows 188 tensors. The 122 under `state_dict` (weights, `BatchNorm` buffers, `num_batches_tracked`) are `weight`. The 62 SGD momentum buffers under `optimizer_states/0/state/<n>/momentum_buffer` are `momentum`. The four that `ModelCheckpoint` keeps in its state (`best_model_score`, `current_score`, `kth_value`, and the score in `best_k_models`) are `other`. The scheduler, the loop counters, and the other values are JSON values in the archive's skeleton.
 
-The sizes above come from running the script directly with a randomly initialised `resnet18`. On its in-memory data (see Tests), the test gave 93,615,373 bytes plain and 79,800,010 bytes as an archive for `epoch=1-step=4.ckpt`. No run used ImageNet itself, a large download. These numbers say nothing about other models, data, or training stages.
+The sizes above come from running the script directly with a randomly initialized `resnet18`. On its in-memory data (see Tests), the test gave 93,615,373 bytes plain and 79,800,010 bytes as an archive for `epoch=1-step=4.ckpt`. No run used ImageNet itself, a large download. These numbers say nothing about other models, data, or training stages.
 
 ## What a resume restores
 

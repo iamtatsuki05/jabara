@@ -1,4 +1,4 @@
-"""Codec registry: id plus params -> configured instance."""
+"""The codec registry: it maps a codec id and parameters to a configured codec."""
 
 from __future__ import annotations
 

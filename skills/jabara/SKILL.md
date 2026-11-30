@@ -56,13 +56,13 @@ $ jabara verify DIR                # one "ok <path>" line per archive, exit 0
 
 ## Reading the result
 
-- Exit 0: done. Exit 2: usage error, nothing ran. Exit 1: failed or refused; the last line on stderr is
+- Exit 0: done. Exit 2: usage error, nothing ran (stderr has the usage and an error line; bare `jabara` prints a short overview). `jabara help COMMAND` prints the full help. Exit 1: failed or refused; the last line on stderr is
   `jabara: <message>`, which names the file, and nothing changed. Exit 1 has many causes (not found, checksum
   mismatch, refusal), so read the line. `verify` on a directory prints `ok` for the archives it checked before the
   one that failed.
 - A run that was interrupted may have finished its work without printing anything. Look at the directory.
 - `jabara ls` reads only the index. It does not check the data; `jabara verify` does.
-- A restored `*.safetensors` file is byte-identical to the original. A restored `.pt` file holds the same tensors but
+- A restored `*.safetensors` file is byte for byte the original. A restored `.pt` file holds the same tensors but
   not the same bytes, so compare tensors, not hashes (see [reference.md](reference.md)).
 - `ls --json` and `bench --json` are the machine-readable outputs. The other commands print text lines that start
   with the path. [reference.md](reference.md) has the exact formats.
