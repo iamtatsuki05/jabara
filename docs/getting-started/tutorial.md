@@ -2,17 +2,17 @@
 
 In this tutorial you compress a small checkpoint directory with the `jabara` command, inspect it, verify it, and restore it. Then you do the same from Python with `save_state` and `load_state`.
 
-You need Jabara with the `torch` extra, installed in an active virtual environment (see {doc}`installation`), and the `safetensors` package, which the checkpoint script below uses to write the model weights. Install it into the same environment:
+You need Jabara with the `torch` extra in an active virtual environment (see {doc}`installation`). The checkpoint script also needs the `safetensors` package. Install it into the same environment:
 
 ```console
 $ pip install safetensors
 ```
 
-If you created the environment with `uv sync`, run `uv pip install safetensors` instead, because uv environments have no `pip`.
+In an environment from `uv sync`, run `uv pip install safetensors` instead, because uv environments have no `pip`.
 
 ## Make a checkpoint directory
 
-In an empty directory, save this script as `make_checkpoint.py` (`docs/_snippets/make_checkpoint.py` in the clone, or [on GitHub](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py)). It trains a small model of two 256 by 256 linear layers for three AdamW steps with a fixed seed, and writes three files with the names that a Hugging Face `Trainer` checkpoint uses for the weights, the optimizer state, and the trainer state.
+In an empty directory, save this script as `make_checkpoint.py` (`docs/_snippets/make_checkpoint.py` in the clone, or [on GitHub](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py)). It trains a model of two 256 by 256 linear layers for three AdamW steps with a fixed seed. Then it writes the weights, the optimizer state, and the trainer state under the file names of a Hugging Face `Trainer` checkpoint.
 
 ```{literalinclude} ../_snippets/make_checkpoint.py
 :language: python
@@ -24,7 +24,7 @@ Run it:
 $ python make_checkpoint.py
 ```
 
-You now have a directory `checkpoint-1000` with `model.safetensors`, `optimizer.pt`, and `trainer_state.json`.
+You now have `checkpoint-1000`, a directory with `model.safetensors`, `optimizer.pt`, and `trainer_state.json`.
 
 ## Compress the directory
 
@@ -34,9 +34,9 @@ checkpoint-1000/model.safetensors.jbr: ... -> ... bytes (...% of original)
 checkpoint-1000/optimizer.pt.jbr: ... -> ... bytes (...% of original)
 ```
 
-Each line names a new archive and gives the tensor bytes before and after compression, with the stored size as a percentage of the original.
+Each line names a new archive and gives the tensor bytes before and after compression, and the stored size as a percentage of the original.
 
-`model.safetensors` and `optimizer.pt` are gone. Jabara wrote and verified both archives before it deleted them. `trainer_state.json` is unchanged, because in a directory `jabara compress` takes only the `*.safetensors` files and `optimizer.pt`.
+Jabara wrote and verified both archives, then deleted `model.safetensors` and `optimizer.pt`. In a directory, `jabara compress` takes only the `*.safetensors` files and `optimizer.pt`, so `trainer_state.json` is unchanged.
 
 ## Inspect the archives
 
@@ -62,7 +62,9 @@ checkpoint-1000/optimizer.pt.jbr: 12 tensors, ... -> ... bytes (...% of original
   state/3/exp_avg_sq float32 [256] adam_v bytegroup-zstd/1 ... -> ... bytes (...% of original)
 ```
 
-Jabara gives each tensor a role from its place in the state, such as `weight` or `adam_m`. An assigner picks a codec for each tensor, and with no assigner Jabara uses `DefaultAssigner`. Each tensor line gives the name, dtype, shape, role, and codec. Every tensor of a safetensors file has the role `weight`. In the optimizer state, `exp_avg` has the role `adam_m` and `exp_avg_sq` has the role `adam_v`. All of these tensors are `float32`, so the default assigner gave each of them `bytegroup-zstd/1`.
+Each tensor line gives the name, dtype, shape, role, and codec. Jabara gives each tensor a role from its place in the state. Every tensor of a safetensors file has the role `weight`. In the optimizer state, `exp_avg` has the role `adam_m` and `exp_avg_sq` has the role `adam_v`.
+
+An assigner picks the codec of each tensor. With no assigner, Jabara uses `DefaultAssigner`, which gives these `float32` tensors `bytegroup-zstd/1`.
 
 ## Verify the archives
 
@@ -82,7 +84,7 @@ checkpoint-1000/model.safetensors
 checkpoint-1000/optimizer.pt
 ```
 
-`model.safetensors` is byte-identical to the file the script wrote. `optimizer.pt` holds the same nested state with the same bits in every tensor. Its file bytes can differ, because `torch.save` writes the file again. The archives are deleted. Add `--keep` to `compress` or `decompress` to keep the input files.
+`model.safetensors` is byte-identical to the file that the script wrote. `optimizer.pt` holds the same nested state with the same bits in every tensor, but its file bytes can differ, because `torch.save` writes the file again. The archives are deleted. Add `--keep` to `compress` or `decompress` to keep the input files.
 
 ## Do the same from Python
 
@@ -107,7 +109,7 @@ print(info.path)
 optimizer.jbr
 ```
 
-Open the archive to inspect and verify it. `stats()` gives one entry per tensor, and `verify()` raises an error if any chunk does not match its checksum:
+Open the archive to inspect and verify it. `stats()` gives one entry per tensor, and `verify()` raises an error if a chunk does not match its checksum:
 
 ```{testcode}
 from jabara.container import Archive
@@ -133,7 +135,7 @@ state/3/exp_avg adam_m bytegroup-zstd/1
 state/3/exp_avg_sq adam_v bytegroup-zstd/1
 ```
 
-`load_state` returns the same nested state. Compare it with the state you saved:
+`load_state` returns the same nested state. Compare it with the state that you saved:
 
 ```{testcode}
 from jabara.torch import load_state
@@ -152,7 +154,7 @@ True
 True
 ```
 
-The restored state loads into an optimizer as the output of `torch.load` does:
+The restored state loads into an optimizer like the output of `torch.load`:
 
 ```{testcode}
 model = torch.nn.Sequential(torch.nn.Linear(256, 256), torch.nn.ReLU(), torch.nn.Linear(256, 256))

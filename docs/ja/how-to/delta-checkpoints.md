@@ -1,13 +1,13 @@
-% translated-from: blob 89a624cfb1a4
+% translated-from: blob be903ef1a81a
 # ベースとの差分としてチェックポイントを保存する
 
-このガイドでは、チェックポイントを以前のチェックポイントとの差分として保存する方法を説明する。以前のチェックポイントが見つからないときと、アーカイブを書いたときにベースにしたものと違うときに何が起きるかも説明する。前提は、`jabara compress` と `jabara decompress` を知っていることである（{doc}`../getting-started/tutorial` を参照）。
+差分アーカイブは、チェックポイントを、以前のチェックポイントであるベースとの差分として保存する。このガイドは、`jabara compress` と `jabara decompress` を知っていることを前提にする（{doc}`../getting-started/tutorial` を参照）。
 
-差分コーデックは、浮動小数点テンソルの各チャンクを、ベースのチェックポイントにある同じ名前のテンソルの、同じチャンクに対して符号化する。既定は `xor-delta/1` で、二つのチャンクのバイト列を XOR し、その結果を `bytegroup-zstd/1` で符号化する。復元したテンソルは元と完全に一致する。ベースは完全なアーカイブで、別の差分アーカイブがベースになることはない。
+差分コーデックは、浮動小数点テンソルの各チャンクを、ベースにある同じ名前のテンソルの同じチャンクを基準にして符号化する。既定の `xor-delta/1` は、二つのチャンクのバイト列の XOR を取り、その結果を `bytegroup-zstd/1` で符号化する。復元したテンソルは元のテンソルと完全に一致する。ベースは完全なアーカイブで、別の差分アーカイブをベースにすることはない。
 
 ## 始める前に
 
-このガイドは、空のディレクトリで、これだけで完結する。{doc}`../getting-started/tutorial` と同じように、[make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) をそこに保存して実行する。これは、例で使うチェックポイント `checkpoint-1000/` を書き出す。必要なものは、チュートリアルと同じく、`torch` extra と `safetensors` である。
+空のディレクトリで始める。[make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) をそこに保存して実行する。{doc}`../getting-started/tutorial` と同じく、`torch` extra と `safetensors` が必要である。このスクリプトは、例で使う `checkpoint-1000/` を書き出す。
 
 ```console
 $ python make_checkpoint.py
@@ -15,7 +15,7 @@ $ python make_checkpoint.py
 
 ## 二つ目のチェックポイントを作る
 
-次のスクリプトを `make_next_checkpoint.py` として保存する（クローンでは `docs/_snippets/make_next_checkpoint.py`、[GitHub](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_next_checkpoint.py) でも読める）。これは、`checkpoint-1000` からさらに 3 ステップ AdamW で学習し、同じファイル名で `checkpoint-1100` を書き出す。
+次のスクリプトを `make_next_checkpoint.py` として保存する（クローンでは `docs/_snippets/make_next_checkpoint.py` にあり、[GitHub](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_next_checkpoint.py) でも読める）。このスクリプトは、`checkpoint-1000` から AdamW でさらに 3 ステップ学習し、同じファイル名で `checkpoint-1100` を書き出す。
 
 ```{literalinclude} ../../_snippets/make_next_checkpoint.py
 :language: python
@@ -27,7 +27,7 @@ $ python make_next_checkpoint.py
 
 ## コマンドラインを使う
 
-以前のチェックポイントは、単独で圧縮してファイルを残す。後のチェックポイントは、そのアーカイブをベースにして圧縮する。復元には同じ `--base` を使い、そのうえでコーデックを比較する。
+以前のチェックポイントは単独で圧縮し、元のファイルを残す。後のチェックポイントは、そのアーカイブをベースにして圧縮する。同じ `--base` を指定して復元し、そのうえでコーデックを比較する。
 
 ```console
 $ jabara compress checkpoint-1000/model.safetensors --keep
@@ -47,13 +47,13 @@ $ jabara bench checkpoint-1100/ --candidates zstd/1,quant8-linear/1 --repeats 1 
 {"bench":1,"environment":...,"rows":...}
 ```
 
-1. 最初のコマンドは `checkpoint-1000/model.safetensors.jbr` を書き、`model.safetensors` を残す。このアーカイブが、次のアーカイブのベースになるからである。
-2. 二つ目のコマンドは差分アーカイブを書き、アーカイブを書いて検証した後で `checkpoint-1100/model.safetensors` を削除する。`--base` が使えるのは一つのファイルに対してで、ディレクトリには使えない。このコマンドにコーデックのオプションはない。浮動小数点のテンソルは `xor-delta/1` に、残りは `zstd/1` になる。
-3. `decompress` には同じベースが必要である。元のファイルを書き戻し、アーカイブを削除する。`verify` にも `--base` が必要である。
-4. 最初の `bench` は、`--base` が指定されているので、候補に差分コーデックを加え、ヘッダと、候補と役割の組ごとに一行を出力する。このブロックの行は、オプションのパッケージを必要としないものである。オプションの `zipnn` パッケージをインストールしていれば、`xor-delta/1` の後に `zipnn/1` の行が続く。インストールしていなければ、`bench` はそのコーデックを除き、標準エラー出力に `jabara: skipped zipnn/1: ...` を一行出す。
-5. 二つ目の `bench` はディレクトリを読み、候補を指定しているので、その二つのコーデックを実行し、キー `bench`、`environment`、`rows` を持つ一行の JSON としてレポートを出力する。`...` は、実行ごとに異なる部分を表す。`quant8-linear/1` のような非可逆な候補は、`bench` がアーカイブを書かないので、明示的な許可なしに実行される。
+1. 最初のコマンドは `model.safetensors` を残す。このコマンドが書き出すアーカイブが、次のアーカイブのベースになるからである。
+2. 二つ目のコマンドは、差分アーカイブを書き出して検証し、`checkpoint-1100/model.safetensors` を削除する。`--base` に指定できるのは一つのファイルで、ディレクトリは指定できない。このコマンドにはコーデックを指定するオプションがない。浮動小数点のテンソルには `xor-delta/1`、それ以外のテンソルには `zstd/1` が使われる。
+3. `decompress` にも `verify` にも、同じベースが必要である。`decompress` は元のファイルを書き戻し、アーカイブを削除する。
+4. `--base` を指定すると、`bench` は候補に差分コーデックを加える。`xor-delta/1` の後に `zipnn/1` の行が続くのは、オプションの `zipnn` パッケージをインストールしているときだけである。インストールしていなければ、`bench` は標準エラー出力に `jabara: skipped zipnn/1: ...` を出力する。
+5. 二つ目の `bench` はディレクトリを読み、指定した二つのコーデックを実行して、キー `bench`、`environment`、`rows` を持つ一行の JSON としてレポートを出力する。`...` は、実行ごとに変わる部分を表す。`bench` はアーカイブを書き出さないので、`quant8-linear/1` のような非可逆な候補にも明示的な許可は要らない。
 
-`bench` のベースには、`bench` が読めるどのパスも使える。アーカイブ、safetensors ファイル、torch のファイル、ディレクトリである。差分コーデックだけを見るには、それらを指定する。そうすると `jabara bench` は、ヘッダと、候補ごとに一行を出力する。
+`bench` のベースには、アーカイブ、safetensors ファイル、torch のファイル、ディレクトリなど、`bench` が読めるパスならどれでも使える。一部のコーデックだけを比べるには、比べたいコーデックを指定する。
 
 ```console
 $ jabara bench checkpoint-1100/model.safetensors --base checkpoint-1000/model.safetensors.jbr --candidates xor-delta/1,bytegroup-zstd/1 --repeats 1
@@ -64,7 +64,7 @@ bytegroup-zstd/1 weight: ... bytes (...% of original), encode ... MB/s, decode .
 
 ## Python を使う
 
-`compress_file` と `decompress_file` は、`base` をパスとして受け取る。`save_state` と `load_state` は、開いた `Archive` を受け取る。この例は、後のチェックポイントのオプティマイザ状態を、以前のものに対する差分として保存する。
+`compress_file` と `decompress_file` は `base` をパスとして受け取り、`save_state` と `load_state` は開いた `Archive` として受け取る。次の例は、後のチェックポイントのオプティマイザ状態を、以前のチェックポイントとの差分として保存する。
 
 ```{testsetup}
 import runpy
@@ -100,11 +100,11 @@ print(all(
 True
 ```
 
-差分の `CodecChoice` には、ベースが提供できないテンソルのために `fallback` を指定する。指定しないと、そのようなテンソルがあるとき、書き込みは `MissingBaseError` を発生させる。
+ベースに対応するテンソルがない場合に備えて、差分の `CodecChoice` には `fallback` を指定する（後述の「ベースと一致しないテンソル」を参照）。指定しないと、そのようなテンソルを書き込むときに `MissingBaseError` が発生する。
 
 ## アーカイブがベースについて記録すること
 
-差分アーカイブは、ディレクトリを除いたベースのファイル名と、ベースのインデックスの CRC-32 を記録する。`jabara ls` の一覧にはどちらも表示されない。インデックスから読む。
+差分アーカイブは、ベースのファイル名（ディレクトリは含まない）と、ベースのインデックスの CRC-32 を記録する。`jabara ls` ではどちらも表示されないので、インデックスから読む。
 
 ```{testcode}
 with Archive.open("optimizer-1100.jbr") as archive, Archive.open("optimizer-1000.jbr") as base:
@@ -117,7 +117,7 @@ optimizer-1000.jbr
 True
 ```
 
-読み出し側が比較するのは名前ではなく CRC なので、ベースのアーカイブは、名前を変えても移動してもよい。差分になったテンソルが一つもないアーカイブはベースを記録せず、読み出し側にもベースは要らない。
+読み出し側が検査するのは名前ではなく CRC なので、ベースのアーカイブは名前を変えても移動してもよい。差分になったテンソルが一つもないアーカイブは、ベースを記録せず、読むときにもベースは要らない。
 
 ## ベースがない、または違うとき
 
@@ -143,13 +143,15 @@ MissingBaseError
 BaseMismatchError
 ```
 
-- ベースがないと、差分のテンソルを読むときに `MissingBaseError` が発生する。コマンドラインでは、`decompress` と `verify` が `jabara: <archive>: tensor '<name>' is a delta and needs its base archive` を出力して、終了ステータス 1 で終了する。
-- インデックスの CRC が記録されたものと異なるベースを使うと、アーカイブを開くときに、両方の CRC の値を添えて `BaseMismatchError` が発生する。チェックポイントを書いたときにベースにしたアーカイブを使うこと。
-- ベース自体が差分アーカイブである場合は、書くときに `BaseMismatchError` が発生するので、差分を連鎖させることはできない。以降のすべてのチェックポイントは、同じ完全なアーカイブに対して保存し、復元に必要なファイルは、ちょうど二つである。ベースのアーカイブは、それを参照するアーカイブが必要な間は保管すること。削除すると、それらは読めなくなる。
+- ベースを渡さずに差分のテンソルを読むと、`MissingBaseError` が発生する。コマンドラインでは、`decompress` と `verify` が `jabara: <archive>: tensor '<name>' is a delta and needs its base archive` を出力し、終了ステータス 1 で終了する。
+- インデックスの CRC が記録された値と異なるベースを渡すと、アーカイブを開くときに `BaseMismatchError` が発生する。エラーには両方の CRC の値が含まれる。チェックポイントを書き出したときにベースにしたアーカイブを使う。
+- 差分アーカイブをベースにして書き出そうとすると `BaseMismatchError` が発生するので、差分を連鎖させることはできない。後のチェックポイントは、すべて同じ完全なアーカイブをベースにして保存する。そうすれば、復元に必要なファイルはちょうど二つになる。
+
+ベースのアーカイブは、それを参照するアーカイブを使う間は残しておく。ベースがなければ、それらのアーカイブは読めない。
 
 ## ベースと一致しないテンソル
 
-名前、dtype、形状が等しいとき、ベースのテンソルはそのテンソルの参照になる。役割は関係しない。参照のないテンソルには、その選択の `fallback` が使われ、アーカイブにはそのテンソルのフォールバックのコーデックが記録される。
+名前、dtype、形状がすべて等しいとき、ベースのテンソルはそのテンソルの参照になる。役割は関係しない。参照のないテンソルには `CodecChoice` の `fallback` が使われ、アーカイブにはそのテンソルのコーデックとしてフォールバックのコーデックが記録される。
 
 ```{testcode}
 earlier = {"a": torch.randn(64), "b": torch.randn(64)}
@@ -168,6 +170,6 @@ b bytegroup-zstd/1
 c bytegroup-zstd/1
 ```
 
-`b` は形状が変わり、`c` は新しいテンソルなので、どちらもフォールバックを使う。コマンドラインで Assigner を指定しない場合、フォールバックは浮動小数点のテンソルでは `bytegroup-zstd/1` で、ほかのテンソルは `zstd/1` を使う。`fallback` のない選択では、そのようなテンソルがあると、書き込みが `MissingBaseError` を発生させる。
+`b` は形状が変わり、`c` は新しく加わったテンソルなので、どちらにもフォールバックが使われる。コマンドラインでは、浮動小数点のテンソルのフォールバックは `bytegroup-zstd/1` で、それ以外のテンソルには `zstd/1` が使われる。
 
-`jabara.bench.compare` は、これらのテンソルを `fallback_tensors` に数える。差分の候補が、どのテンソルにも参照を見つけられないときは、フォールバックだけを測った行を報告する代わりに、`MissingBaseError` を発生させる。行の読み方は、{doc}`compare-codecs` で説明している。
+`jabara.bench.compare` は、これらのテンソルを `fallback_tensors` に数える。差分の候補で、どのテンソルにも参照が見つからないときは、`MissingBaseError` が発生する。その候補の行は、フォールバックだけを測ることになるからである。行の意味は {doc}`compare-codecs` で説明する。

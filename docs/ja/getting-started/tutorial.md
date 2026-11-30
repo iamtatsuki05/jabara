@@ -1,19 +1,19 @@
-% translated-from: blob 95d09530547d
+% translated-from: blob 88a063e63b7f
 # チュートリアル: チェックポイントを圧縮して復元する
 
 このチュートリアルでは、小さなチェックポイントのディレクトリを `jabara` コマンドで圧縮し、中身を確認し、検証し、復元する。そのあと、`save_state` と `load_state` を使って、同じことを Python から行う。
 
-有効な仮想環境に `torch` extra 付きでインストールした Jabara（{doc}`installation` を参照）と、`safetensors` パッケージが必要である。`safetensors` は、以下のチェックポイント用スクリプトがモデルの重みを書き出すのに使う。同じ環境にインストールする。
+有効にした仮想環境に、`torch` extra 付きの Jabara が必要である（{doc}`installation` を参照）。チェックポイントを作るスクリプトには `safetensors` パッケージも要るので、同じ環境にインストールする。
 
 ```console
 $ pip install safetensors
 ```
 
-環境を `uv sync` で作った場合、uv の環境には `pip` がないので、代わりに `uv pip install safetensors` を実行する。
+uv の環境には `pip` がないので、`uv sync` で作った環境では、代わりに `uv pip install safetensors` を実行する。
 
 ## チェックポイントのディレクトリを作る
 
-空のディレクトリで、次のスクリプトを `make_checkpoint.py` として保存する（クローンでは `docs/_snippets/make_checkpoint.py`、[GitHub](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) でも読める）。このスクリプトは、256 × 256 の線形層二つからなる小さなモデルを、シードを固定して AdamW で 3 ステップ学習させる。そして、重み、オプティマイザ状態、`Trainer` の状態を、Hugging Face の `Trainer` のチェックポイントと同じ名前の三つのファイルに書き出す。
+空のディレクトリで、次のスクリプトを `make_checkpoint.py` として保存する（クローンでは `docs/_snippets/make_checkpoint.py`、[GitHub](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) でも読める）。このスクリプトは、256 × 256 の線形層二つからなるモデルを、シードを固定して AdamW で 3 ステップ学習させる。そのあと、重み、オプティマイザ状態、`Trainer` の状態を、Hugging Face の `Trainer` のチェックポイントと同じファイル名で書き出す。
 
 ```{literalinclude} ../../_snippets/make_checkpoint.py
 :language: python
@@ -25,7 +25,7 @@ $ pip install safetensors
 $ python make_checkpoint.py
 ```
 
-これで、`model.safetensors`、`optimizer.pt`、`trainer_state.json` を含む `checkpoint-1000` ディレクトリができた。
+これで、`model.safetensors`、`optimizer.pt`、`trainer_state.json` が入ったディレクトリ `checkpoint-1000` ができた。
 
 ## ディレクトリを圧縮する
 
@@ -37,7 +37,7 @@ checkpoint-1000/optimizer.pt.jbr: ... -> ... bytes (...% of original)
 
 各行には、新しいアーカイブの名前、圧縮前と圧縮後のテンソルのバイト数、元のサイズに対する保存サイズの割合が並ぶ。
 
-`model.safetensors` と `optimizer.pt` は削除されている。Jabara は、両方のアーカイブを書き出して検証してから、これらを削除した。`trainer_state.json` は変わらない。ディレクトリに対する `jabara compress` が対象にするのは、`*.safetensors` ファイルと `optimizer.pt` だけだからである。
+Jabara は両方のアーカイブを書き出して検証し、そのあと `model.safetensors` と `optimizer.pt` を削除した。ディレクトリを渡したとき、`jabara compress` が対象にするのは `*.safetensors` ファイルと `optimizer.pt` だけなので、`trainer_state.json` は変わらない。
 
 ## アーカイブの中身を確認する
 
@@ -63,7 +63,9 @@ checkpoint-1000/optimizer.pt.jbr: 12 tensors, ... -> ... bytes (...% of original
   state/3/exp_avg_sq float32 [256] adam_v bytegroup-zstd/1 ... -> ... bytes (...% of original)
 ```
 
-Jabara は、状態の中での位置から、各テンソルに `weight` や `adam_m` といった役割を付ける。Assigner が各テンソルのコーデックを選び、Assigner を指定しなければ `DefaultAssigner` が使われる。テンソルの行には、名前、dtype、形状、役割、コーデックが順に並ぶ。safetensors ファイルのテンソルの役割は、すべて `weight` である。オプティマイザ状態では、`exp_avg` の役割が `adam_m`、`exp_avg_sq` の役割が `adam_v` になる。これらのテンソルはすべて `float32` なので、既定の Assigner は、どれにも `bytegroup-zstd/1` を選んだ。
+テンソルの行には、名前、dtype、形状、役割、コーデックが並ぶ。Jabara は、状態の中での位置から各テンソルに役割を付ける。safetensors ファイルのテンソルの役割は、すべて `weight` である。オプティマイザ状態では、`exp_avg` の役割が `adam_m`、`exp_avg_sq` の役割が `adam_v` になる。
+
+各テンソルのコーデックは Assigner が選ぶ。Assigner を指定しなければ Jabara は `DefaultAssigner` を使い、`DefaultAssigner` はこれらの `float32` のテンソルに `bytegroup-zstd/1` を選ぶ。
 
 ## アーカイブを検証する
 
@@ -83,7 +85,7 @@ checkpoint-1000/model.safetensors
 checkpoint-1000/optimizer.pt
 ```
 
-`model.safetensors` は、スクリプトが書いたファイルとバイト単位で同一である。`optimizer.pt` には、同じ入れ子の状態が、すべてのテンソルで同じビットのまま入っている。ファイルのバイト列は異なることがある。`torch.save` がファイルを書き直すからである。アーカイブは削除される。`compress` または `decompress` に `--keep` を付けると、入力のファイルを残せる。
+`model.safetensors` は、スクリプトが書いたファイルとバイト単位で同一である。`optimizer.pt` の入れ子の状態は元と同じで、どのテンソルもビット単位で同一である。ただし、`torch.save` がファイルを書き直すので、ファイルのバイト列は異なることがある。アーカイブは削除される。`compress` または `decompress` に `--keep` を付けると、入力のファイルを残せる。
 
 ## 同じことを Python で行う
 
@@ -108,7 +110,7 @@ print(info.path)
 optimizer.jbr
 ```
 
-アーカイブを開いて、中身の確認と検証を行う。`stats()` はテンソルごとに一つの要素を返し、`verify()` はチェックサムが一致しないチャンクがあると、エラーを発生させる。
+アーカイブを開いて、中身を確認し、検証する。`stats()` はテンソルごとに一つの要素を返す。`verify()` は、チェックサムと一致しないチャンクがあるとエラーを発生させる。
 
 ```{testcode}
 from jabara.container import Archive
