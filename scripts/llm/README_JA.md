@@ -674,13 +674,14 @@ python3 <paper>/scripts/check_numbers.py
 `diverged at step N, ...` と、`ratio-whole-best-codec` と `vision-ratio-whole-best-codec` のコーデック id もそのまま残る。
 チェッカーは `numbers.tex` しか読まない。
 
-サイトへ: `site/data/` を `web/public/data/` にコピーする。その `manifest.json` は、合成のレポートを並べたコミット済みの
-ものを置き換えるので、結果のページは計測したレポートを合成データの注意書きなしで表示する。`web/tests/bench.test.ts` は
-同梱のマニフェストの最初のレポートが合成であることを確かめているので、同じコミットでそのテストを変える。そのうえで
-コピーしたファイルを検査する。
+サイトへ: `web/scripts/publish_report.py` が `site/data/` のレポートのファイルを手を加えずに `web/public/data/` へコピーし、
+前回公開した計測のファイルを消す。`web/public/data/manifest.json` には計測のエントリを先に、それぞれ `numbers.json` に
+ある実行の `compare.json` のコミットを付けて並べ、合成のレポートを最後に置く。結果のページは各レポートが計測か合成かを
+表示する。スクリプトは続けて、公開するすべてのファイルに下に挙げた以外のフィールド、絶対パス、ホスト名、ジョブ id、
+メールアドレスがないかを検査し、あれば失敗する。CI では `tests/web/test_site_data.py` が同じ検査をする。
 
 ```bash
-cp data/outputs/llm/report/paper/site/data/*.json web/public/data/
+uv run python web/scripts/publish_report.py data/outputs/llm/report/paper
 uv run pytest tests/web
 ```
 
@@ -694,6 +695,7 @@ uv run pytest tests/web
 - `manifest.json`。ファイルごとに、その名前、題名（モデル名、最適化手法、ステップ、セクション）、注記。注記には実行の
   ディレクトリ名、モデルの Hub の id（ローカルのディレクトリなら名前だけ）、乱数での初期化、最適化手法、ステップ数、
   シード、学習デバイス、CPU のモデル、スレッド数、反復回数、コミット、その実行の `compare.json` の SHA-256 を書く。
+  それに加えて、同じコミットを独立したフィールド `commit` に書く。
 
 サイトのファイルには、パスもユーザー名もホスト名も入らない。論文のリポジトリに入る `numbers.json` と `summary.md` は、
 すべてのパスを出力ディレクトリからの相対パスで書く。出力ディレクトリからの相対パスにユーザー名やホームディレクトリの

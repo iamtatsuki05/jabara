@@ -1,0 +1,294 @@
+{
+  "bench": 1,
+  "environment": {
+    "jabara": "0.0.1",
+    "python": "3.12.16",
+    "platform": "Linux-6.8.0-147-generic-x86_64-with-glibc2.39",
+    "machine": "x86_64",
+    "cpu_model": "Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz",
+    "cpu_count": 32,
+    "load_average_1m": 1.51171875,
+    "threads": 8,
+    "repeats": 3,
+    "warmup_passes": 1,
+    "spin_seconds": 0.1,
+    "chunk_size": 16777216,
+    "numpy": "2.5.5",
+    "zstandard": "0.25.0",
+    "optional_packages": {}
+  },
+  "rows": [
+    {
+      "candidate": "quant8-linear/1",
+      "role": "weight",
+      "codecs": [
+        {
+          "codec_id": "quant8-linear/1",
+          "params": {
+            "level": 3
+          },
+          "tensors": 290
+        }
+      ],
+      "raw_bytes": 1447284480,
+      "stored_bytes": 231688783,
+      "encode_seconds": 0.8559879693202674,
+      "encode_seconds_all": [
+        0.8684108559973538,
+        0.8559879693202674,
+        0.8637362299486995
+      ],
+      "decode_seconds": 0.396409778855741,
+      "decode_seconds_all": [
+        0.396409778855741,
+        0.41575363278388977,
+        0.4002246083691716
+      ],
+      "decode_error": null,
+      "lossless": false,
+      "needs_base": false,
+      "check_decode": true,
+      "bit_exact": false,
+      "max_abs_err": 0.026899419724941254,
+      "fallback_tensors": 0
+    },
+    {
+      "candidate": "quant8-linear/1",
+      "role": "step",
+      "codecs": [
+        {
+          "codec_id": "quant8-linear/1",
+          "params": {
+            "level": 3
+          },
+          "tensors": 290
+        }
+      ],
+      "raw_bytes": 1160,
+      "stored_bytes": 4640,
+      "encode_seconds": 0.015760117210447788,
+      "encode_seconds_all": [
+        0.015760117210447788,
+        0.017013084143400192,
+        0.0164969339966774
+      ],
+      "decode_seconds": 0.007962577044963837,
+      "decode_seconds_all": [
+        0.008375405799597502,
+        0.00907926494255662,
+        0.007962577044963837
+      ],
+      "decode_error": null,
+      "lossless": false,
+      "needs_base": false,
+      "check_decode": true,
+      "bit_exact": true,
+      "max_abs_err": 0.0,
+      "fallback_tensors": 0
+    },
+    {
+      "candidate": "quant8-linear/1",
+      "role": "adam_m",
+      "codecs": [
+        {
+          "codec_id": "quant8-linear/1",
+          "params": {
+            "level": 3
+          },
+          "tensors": 290
+        }
+      ],
+      "raw_bytes": 1447284480,
+      "stored_bytes": 126921671,
+      "encode_seconds": 0.8667967929504812,
+      "encode_seconds_all": [
+        0.8804824957624078,
+        0.8667967929504812,
+        0.8903073207475245
+      ],
+      "decode_seconds": 0.424052604008466,
+      "decode_seconds_all": [
+        0.42665694700554013,
+        0.424052604008466,
+        0.42688624328002334
+      ],
+      "decode_error": null,
+      "lossless": false,
+      "needs_base": false,
+      "check_decode": true,
+      "bit_exact": false,
+      "max_abs_err": 0.000056112479796865955,
+      "fallback_tensors": 0
+    },
+    {
+      "candidate": "quant8-linear/1",
+      "role": "adam_v",
+      "codecs": [
+        {
+          "codec_id": "quant8-linear/1",
+          "params": {
+            "level": 3
+          },
+          "tensors": 290
+        }
+      ],
+      "raw_bytes": 1447284480,
+      "stored_bytes": 16046066,
+      "encode_seconds": 0.6397243421524763,
+      "encode_seconds_all": [
+        0.6643377826549113,
+        0.6397243421524763,
+        0.6718084290623665
+      ],
+      "decode_seconds": 0.3856944399885833,
+      "decode_seconds_all": [
+        0.38663740968331695,
+        0.3856944399885833,
+        0.38801179314032197
+      ],
+      "decode_error": null,
+      "lossless": false,
+      "needs_base": false,
+      "check_decode": true,
+      "bit_exact": false,
+      "max_abs_err": 2.9408226680516236e-6,
+      "fallback_tensors": 0
+    },
+    {
+      "candidate": "quant8-log/1",
+      "role": "weight",
+      "codecs": [
+        {
+          "codec_id": "quant8-log/1",
+          "params": {
+            "level": 3
+          },
+          "tensors": 290
+        }
+      ],
+      "raw_bytes": 1447284480,
+      "stored_bytes": 313113548,
+      "encode_seconds": 1.4456247193738818,
+      "encode_seconds_all": [
+        1.5054848049767315,
+        1.4456247193738818,
+        1.4798431298695505
+      ],
+      "decode_seconds": 0.5011018677614629,
+      "decode_seconds_all": [
+        0.5175534752197564,
+        0.5011018677614629,
+        0.5126582211814821
+      ],
+      "decode_error": null,
+      "lossless": false,
+      "needs_base": false,
+      "check_decode": true,
+      "bit_exact": false,
+      "max_abs_err": 0.2069406509399414,
+      "fallback_tensors": 0
+    },
+    {
+      "candidate": "quant8-log/1",
+      "role": "step",
+      "codecs": [
+        {
+          "codec_id": "quant8-log/1",
+          "params": {
+            "level": 3
+          },
+          "tensors": 290
+        }
+      ],
+      "raw_bytes": 1160,
+      "stored_bytes": 6090,
+      "encode_seconds": 0.021415158174932003,
+      "encode_seconds_all": [
+        0.02469157287850976,
+        0.021415158174932003,
+        0.024378877133131027
+      ],
+      "decode_seconds": 0.011259579099714756,
+      "decode_seconds_all": [
+        0.01169690815731883,
+        0.011259579099714756,
+        0.012304203119128942
+      ],
+      "decode_error": null,
+      "lossless": false,
+      "needs_base": false,
+      "check_decode": true,
+      "bit_exact": true,
+      "max_abs_err": 0.0,
+      "fallback_tensors": 0
+    },
+    {
+      "candidate": "quant8-log/1",
+      "role": "adam_m",
+      "codecs": [
+        {
+          "codec_id": "quant8-log/1",
+          "params": {
+            "level": 3
+          },
+          "tensors": 290
+        }
+      ],
+      "raw_bytes": 1447284480,
+      "stored_bytes": 317928044,
+      "encode_seconds": 1.4546575150452554,
+      "encode_seconds_all": [
+        1.4744937298819423,
+        1.4546575150452554,
+        1.4831718201749027
+      ],
+      "decode_seconds": 0.4995414987206459,
+      "decode_seconds_all": [
+        0.5048178005963564,
+        0.5054328618571162,
+        0.4995414987206459
+      ],
+      "decode_error": null,
+      "lossless": false,
+      "needs_base": false,
+      "check_decode": true,
+      "bit_exact": false,
+      "max_abs_err": 0.0005890484899282455,
+      "fallback_tensors": 0
+    },
+    {
+      "candidate": "quant8-log/1",
+      "role": "adam_v",
+      "codecs": [
+        {
+          "codec_id": "quant8-log/1",
+          "params": {
+            "level": 3
+          },
+          "tensors": 290
+        }
+      ],
+      "raw_bytes": 1447284480,
+      "stored_bytes": 316818272,
+      "encode_seconds": 1.6041144710034132,
+      "encode_seconds_all": [
+        1.6069043320603669,
+        1.6128240511752665,
+        1.6041144710034132
+      ],
+      "decode_seconds": 0.5127862389199436,
+      "decode_seconds_all": [
+        0.5148968379944563,
+        0.5127862389199436,
+        0.5138044347986579
+      ],
+      "decode_error": null,
+      "lossless": false,
+      "needs_base": false,
+      "check_decode": true,
+      "bit_exact": false,
+      "max_abs_err": 0.00003055154229514301,
+      "fallback_tensors": 0
+    }
+  ]
+}

@@ -1,6 +1,258 @@
 {
   "reports": [
     {
+      "file": "smollm2_135m_adamw-step-000050-lossless.json",
+      "title": "SmolLM2-135M, AdamW, step 50: lossless codecs",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section lossless of checkpoint step 50 in compare.json of run smollm2_135m_adamw (HuggingFaceTB/SmolLM2-135M, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 96dbf6dba2dccbb4f15425a52b19eb3f36ac74396569d90688313b8c36fa2463.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_135m_adamw-step-000050-quant8.json",
+      "title": "SmolLM2-135M, AdamW, step 50: 8-bit quantizers",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section quant8 of checkpoint step 50 in compare.json of run smollm2_135m_adamw (HuggingFaceTB/SmolLM2-135M, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 96dbf6dba2dccbb4f15425a52b19eb3f36ac74396569d90688313b8c36fa2463.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_135m_adamw-step-000100-lossless.json",
+      "title": "SmolLM2-135M, AdamW, step 100: lossless codecs",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section lossless of checkpoint step 100 in compare.json of run smollm2_135m_adamw (HuggingFaceTB/SmolLM2-135M, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 96dbf6dba2dccbb4f15425a52b19eb3f36ac74396569d90688313b8c36fa2463.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_135m_adamw-step-000100-quant8.json",
+      "title": "SmolLM2-135M, AdamW, step 100: 8-bit quantizers",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section quant8 of checkpoint step 100 in compare.json of run smollm2_135m_adamw (HuggingFaceTB/SmolLM2-135M, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 96dbf6dba2dccbb4f15425a52b19eb3f36ac74396569d90688313b8c36fa2463.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_135m_adamw-step-000100-delta_prev.json",
+      "title": "SmolLM2-135M, AdamW, step 100: delta codecs against the previous checkpoint",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section delta_prev of checkpoint step 100, base step 50 in compare.json of run smollm2_135m_adamw (HuggingFaceTB/SmolLM2-135M, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 96dbf6dba2dccbb4f15425a52b19eb3f36ac74396569d90688313b8c36fa2463.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_135m_adamw-step-000150-lossless.json",
+      "title": "SmolLM2-135M, AdamW, step 150: lossless codecs",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section lossless of checkpoint step 150 in compare.json of run smollm2_135m_adamw (HuggingFaceTB/SmolLM2-135M, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 96dbf6dba2dccbb4f15425a52b19eb3f36ac74396569d90688313b8c36fa2463.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_135m_adamw-step-000150-quant8.json",
+      "title": "SmolLM2-135M, AdamW, step 150: 8-bit quantizers",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section quant8 of checkpoint step 150 in compare.json of run smollm2_135m_adamw (HuggingFaceTB/SmolLM2-135M, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 96dbf6dba2dccbb4f15425a52b19eb3f36ac74396569d90688313b8c36fa2463.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_135m_adamw-step-000150-delta_prev.json",
+      "title": "SmolLM2-135M, AdamW, step 150: delta codecs against the previous checkpoint",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section delta_prev of checkpoint step 150, base step 100 in compare.json of run smollm2_135m_adamw (HuggingFaceTB/SmolLM2-135M, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 96dbf6dba2dccbb4f15425a52b19eb3f36ac74396569d90688313b8c36fa2463.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_135m_adamw-step-000150-delta_first.json",
+      "title": "SmolLM2-135M, AdamW, step 150: delta codecs against the first checkpoint",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section delta_first of checkpoint step 150, base step 50 in compare.json of run smollm2_135m_adamw (HuggingFaceTB/SmolLM2-135M, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 96dbf6dba2dccbb4f15425a52b19eb3f36ac74396569d90688313b8c36fa2463.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_135m_muon-step-000050-lossless.json",
+      "title": "SmolLM2-135M, Muon, step 50: lossless codecs",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section lossless of checkpoint step 50 in compare.json of run smollm2_135m_muon (HuggingFaceTB/SmolLM2-135M, muon, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 be8df0d3710e32dd07203e05570fa15bad193a941eaf7192a3701c99bc9c447a.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_135m_muon-step-000050-quant8.json",
+      "title": "SmolLM2-135M, Muon, step 50: 8-bit quantizers",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section quant8 of checkpoint step 50 in compare.json of run smollm2_135m_muon (HuggingFaceTB/SmolLM2-135M, muon, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 be8df0d3710e32dd07203e05570fa15bad193a941eaf7192a3701c99bc9c447a.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_135m_muon-step-000100-lossless.json",
+      "title": "SmolLM2-135M, Muon, step 100: lossless codecs",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section lossless of checkpoint step 100 in compare.json of run smollm2_135m_muon (HuggingFaceTB/SmolLM2-135M, muon, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 be8df0d3710e32dd07203e05570fa15bad193a941eaf7192a3701c99bc9c447a.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_135m_muon-step-000100-quant8.json",
+      "title": "SmolLM2-135M, Muon, step 100: 8-bit quantizers",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section quant8 of checkpoint step 100 in compare.json of run smollm2_135m_muon (HuggingFaceTB/SmolLM2-135M, muon, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 be8df0d3710e32dd07203e05570fa15bad193a941eaf7192a3701c99bc9c447a.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_135m_muon-step-000100-delta_prev.json",
+      "title": "SmolLM2-135M, Muon, step 100: delta codecs against the previous checkpoint",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section delta_prev of checkpoint step 100, base step 50 in compare.json of run smollm2_135m_muon (HuggingFaceTB/SmolLM2-135M, muon, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 be8df0d3710e32dd07203e05570fa15bad193a941eaf7192a3701c99bc9c447a.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_135m_muon-step-000150-lossless.json",
+      "title": "SmolLM2-135M, Muon, step 150: lossless codecs",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section lossless of checkpoint step 150 in compare.json of run smollm2_135m_muon (HuggingFaceTB/SmolLM2-135M, muon, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 be8df0d3710e32dd07203e05570fa15bad193a941eaf7192a3701c99bc9c447a.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_135m_muon-step-000150-quant8.json",
+      "title": "SmolLM2-135M, Muon, step 150: 8-bit quantizers",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section quant8 of checkpoint step 150 in compare.json of run smollm2_135m_muon (HuggingFaceTB/SmolLM2-135M, muon, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 be8df0d3710e32dd07203e05570fa15bad193a941eaf7192a3701c99bc9c447a.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_135m_muon-step-000150-delta_prev.json",
+      "title": "SmolLM2-135M, Muon, step 150: delta codecs against the previous checkpoint",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section delta_prev of checkpoint step 150, base step 100 in compare.json of run smollm2_135m_muon (HuggingFaceTB/SmolLM2-135M, muon, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 be8df0d3710e32dd07203e05570fa15bad193a941eaf7192a3701c99bc9c447a.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_135m_muon-step-000150-delta_first.json",
+      "title": "SmolLM2-135M, Muon, step 150: delta codecs against the first checkpoint",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section delta_first of checkpoint step 150, base step 50 in compare.json of run smollm2_135m_muon (HuggingFaceTB/SmolLM2-135M, muon, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 be8df0d3710e32dd07203e05570fa15bad193a941eaf7192a3701c99bc9c447a.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_360m_adamw-step-000050-lossless.json",
+      "title": "SmolLM2-360M, AdamW, step 50: lossless codecs",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section lossless of checkpoint step 50 in compare.json of run smollm2_360m_adamw (HuggingFaceTB/SmolLM2-360M, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 689ad220672a72ad75674d0623b75fbd2880816a32beeb255145ea05faaad698.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_360m_adamw-step-000050-quant8.json",
+      "title": "SmolLM2-360M, AdamW, step 50: 8-bit quantizers",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section quant8 of checkpoint step 50 in compare.json of run smollm2_360m_adamw (HuggingFaceTB/SmolLM2-360M, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 689ad220672a72ad75674d0623b75fbd2880816a32beeb255145ea05faaad698.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_360m_adamw-step-000100-lossless.json",
+      "title": "SmolLM2-360M, AdamW, step 100: lossless codecs",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section lossless of checkpoint step 100 in compare.json of run smollm2_360m_adamw (HuggingFaceTB/SmolLM2-360M, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 689ad220672a72ad75674d0623b75fbd2880816a32beeb255145ea05faaad698.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_360m_adamw-step-000100-quant8.json",
+      "title": "SmolLM2-360M, AdamW, step 100: 8-bit quantizers",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section quant8 of checkpoint step 100 in compare.json of run smollm2_360m_adamw (HuggingFaceTB/SmolLM2-360M, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 689ad220672a72ad75674d0623b75fbd2880816a32beeb255145ea05faaad698.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_360m_adamw-step-000100-delta_prev.json",
+      "title": "SmolLM2-360M, AdamW, step 100: delta codecs against the previous checkpoint",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section delta_prev of checkpoint step 100, base step 50 in compare.json of run smollm2_360m_adamw (HuggingFaceTB/SmolLM2-360M, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 689ad220672a72ad75674d0623b75fbd2880816a32beeb255145ea05faaad698.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_360m_adamw-step-000150-lossless.json",
+      "title": "SmolLM2-360M, AdamW, step 150: lossless codecs",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section lossless of checkpoint step 150 in compare.json of run smollm2_360m_adamw (HuggingFaceTB/SmolLM2-360M, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 689ad220672a72ad75674d0623b75fbd2880816a32beeb255145ea05faaad698.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_360m_adamw-step-000150-quant8.json",
+      "title": "SmolLM2-360M, AdamW, step 150: 8-bit quantizers",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section quant8 of checkpoint step 150 in compare.json of run smollm2_360m_adamw (HuggingFaceTB/SmolLM2-360M, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 689ad220672a72ad75674d0623b75fbd2880816a32beeb255145ea05faaad698.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_360m_adamw-step-000150-delta_prev.json",
+      "title": "SmolLM2-360M, AdamW, step 150: delta codecs against the previous checkpoint",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section delta_prev of checkpoint step 150, base step 100 in compare.json of run smollm2_360m_adamw (HuggingFaceTB/SmolLM2-360M, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 689ad220672a72ad75674d0623b75fbd2880816a32beeb255145ea05faaad698.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "smollm2_360m_adamw-step-000150-delta_first.json",
+      "title": "SmolLM2-360M, AdamW, step 150: delta codecs against the first checkpoint",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section delta_first of checkpoint step 150, base step 50 in compare.json of run smollm2_360m_adamw (HuggingFaceTB/SmolLM2-360M, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 689ad220672a72ad75674d0623b75fbd2880816a32beeb255145ea05faaad698.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "qwen2_5_0_5b_adamw-step-000050-lossless.json",
+      "title": "Qwen2.5-0.5B, AdamW, step 50: lossless codecs",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section lossless of checkpoint step 50 in compare.json of run qwen2_5_0_5b_adamw (Qwen/Qwen2.5-0.5B, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 535abe2d30308a481d1c1e3327ef1c8e94977b871c2e593e91c53177bb97f0df.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "qwen2_5_0_5b_adamw-step-000050-quant8.json",
+      "title": "Qwen2.5-0.5B, AdamW, step 50: 8-bit quantizers",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section quant8 of checkpoint step 50 in compare.json of run qwen2_5_0_5b_adamw (Qwen/Qwen2.5-0.5B, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 535abe2d30308a481d1c1e3327ef1c8e94977b871c2e593e91c53177bb97f0df.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "qwen2_5_0_5b_adamw-step-000100-lossless.json",
+      "title": "Qwen2.5-0.5B, AdamW, step 100: lossless codecs",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section lossless of checkpoint step 100 in compare.json of run qwen2_5_0_5b_adamw (Qwen/Qwen2.5-0.5B, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 535abe2d30308a481d1c1e3327ef1c8e94977b871c2e593e91c53177bb97f0df.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "qwen2_5_0_5b_adamw-step-000100-quant8.json",
+      "title": "Qwen2.5-0.5B, AdamW, step 100: 8-bit quantizers",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section quant8 of checkpoint step 100 in compare.json of run qwen2_5_0_5b_adamw (Qwen/Qwen2.5-0.5B, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 535abe2d30308a481d1c1e3327ef1c8e94977b871c2e593e91c53177bb97f0df.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "qwen2_5_0_5b_adamw-step-000100-delta_prev.json",
+      "title": "Qwen2.5-0.5B, AdamW, step 100: delta codecs against the previous checkpoint",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section delta_prev of checkpoint step 100, base step 50 in compare.json of run qwen2_5_0_5b_adamw (Qwen/Qwen2.5-0.5B, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 535abe2d30308a481d1c1e3327ef1c8e94977b871c2e593e91c53177bb97f0df.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "qwen2_5_0_5b_adamw-step-000150-lossless.json",
+      "title": "Qwen2.5-0.5B, AdamW, step 150: lossless codecs",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section lossless of checkpoint step 150 in compare.json of run qwen2_5_0_5b_adamw (Qwen/Qwen2.5-0.5B, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 535abe2d30308a481d1c1e3327ef1c8e94977b871c2e593e91c53177bb97f0df.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "qwen2_5_0_5b_adamw-step-000150-quant8.json",
+      "title": "Qwen2.5-0.5B, AdamW, step 150: 8-bit quantizers",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section quant8 of checkpoint step 150 in compare.json of run qwen2_5_0_5b_adamw (Qwen/Qwen2.5-0.5B, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 535abe2d30308a481d1c1e3327ef1c8e94977b871c2e593e91c53177bb97f0df.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "qwen2_5_0_5b_adamw-step-000150-delta_prev.json",
+      "title": "Qwen2.5-0.5B, AdamW, step 150: delta codecs against the previous checkpoint",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section delta_prev of checkpoint step 150, base step 100 in compare.json of run qwen2_5_0_5b_adamw (Qwen/Qwen2.5-0.5B, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 535abe2d30308a481d1c1e3327ef1c8e94977b871c2e593e91c53177bb97f0df.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
+      "file": "qwen2_5_0_5b_adamw-step-000150-delta_first.json",
+      "title": "Qwen2.5-0.5B, AdamW, step 150: delta codecs against the first checkpoint",
+      "synthetic": false,
+      "note": "Measured, not synthetic: section delta_first of checkpoint step 150, base step 50 in compare.json of run qwen2_5_0_5b_adamw (Qwen/Qwen2.5-0.5B, adamw, 150 steps, seed 0, trained on cuda). Intel(R) Xeon(R) Gold 6226R CPU @ 2.90GHz, 8 threads, best of 3; jabara commit 03ee7189b744ba1f72e767c59460448a091cc9b3, clean tree; compare.json SHA-256 535abe2d30308a481d1c1e3327ef1c8e94977b871c2e593e91c53177bb97f0df.",
+      "commit": "03ee7189b744ba1f72e767c59460448a091cc9b3"
+    },
+    {
       "file": "bench-synthetic.json",
       "title": "Synthetic checkpoint",
       "synthetic": true,

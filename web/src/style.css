@@ -713,6 +713,12 @@ input:disabled {
   border-top-color: var(--color-bad);
 }
 
+.banner.measured {
+  background: var(--color-good-soft);
+  border-top-color: var(--color-good);
+  overflow-wrap: anywhere; /* the note holds a 64-digit SHA-256 */
+}
+
 .error {
   color: var(--color-bad);
   font-weight: 500;
@@ -2178,7 +2184,12 @@ main:has(> .band:last-child) {
   display: inline-flex;
   align-items: center;
   gap: var(--space-sm);
+  max-width: 100%;
   font-weight: 500;
+}
+
+.controls select {
+  min-width: 0; /* a long report title shrinks the select at phone width instead of running off the page */
 }
 
 #roles > section {

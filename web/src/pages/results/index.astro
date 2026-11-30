@@ -20,6 +20,11 @@ import NewTabLink from '../../components/NewTabLink.astro'
           stored size as a percentage of the original, and its encode and decode throughput. Lossless and lossy codecs
           are listed apart.
         </p>
+        <p>
+          The measured results are the checkpoints of language-model training runs, coded on the machine that each
+          report names under <a href="#environment">Machine and software</a>. The one synthetic report, made from seeded
+          random tensors, is listed last and says so.
+        </p>
 
         <div class="notes">
           <p>Stored is the sum of the chunk payloads over the raw tensor bytes; smaller is better, and 100% means no saving. A role under 1 KiB is listed in a note and not charted.</p>
@@ -39,6 +44,7 @@ import NewTabLink from '../../components/NewTabLink.astro'
         <label>Report <select id="report"></select></label>
       </div>
       <div id="banner" class="banner" hidden><p id="banner-text"></p></div>
+      <div id="provenance" class="banner measured" hidden><p><strong>Measured results.</strong> <span id="provenance-text"></span></p></div>
       <div id="caution" class="banner caution" role="note" hidden><p id="caution-text"></p></div>
       <p id="error" class="error" role="alert"></p>
       <p id="throughput-note" class="notes-line"></p>
@@ -46,7 +52,7 @@ import NewTabLink from '../../components/NewTabLink.astro'
       <div id="roles"></div>
 
       <section id="environment" hidden>
-        <h2>Environment</h2>
+        <h2>Machine and software</h2>
         <dl id="env" class="env"></dl>
         <p id="env-note" class="notes-line"></p>
       </section>
