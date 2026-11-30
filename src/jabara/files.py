@@ -247,16 +247,24 @@ def _names(paths: Sequence[Path]) -> str:
 
 def _scanned_archives(directory: Path) -> list[Path]:
     """The archives of `directory`, of the other subdirectories of its parent, and of the parent itself. Skips hidden
-    and linked subdirectories, and what it may not read: the parent can be any directory."""
-    parent = Path(os.path.abspath(directory)).parent  # normalises `..` without resolving links
-    try:
-        beside = sorted(
-            d for d in parent.iterdir() if not d.name.startswith(".") and not d.is_symlink() and d.is_dir()
-        )
-    except OSError:
-        beside = []
+    and linked subdirectories, and what it may not read: the parent can be any directory. A `directory` reached
+    through a link has two parents, the one its path names and the one it is in, and both are read."""
+    seen = {_file_id(directory)}
+    dirs = [directory]
+    # abspath normalises `..` without resolving links; resolve() finds where the directory really is.
+    for parent in [Path(os.path.abspath(directory)).parent, directory.resolve().parent]:
+        try:
+            beside = sorted(
+                d for d in parent.iterdir() if not d.name.startswith(".") and not d.is_symlink() and d.is_dir()
+            )
+        except OSError:
+            beside = []
+        for d in [*beside, parent]:
+            if (key := _file_id(d)) not in seen:
+                seen.add(key)
+                dirs.append(d)
     found = []
-    for d in [directory, *(d for d in beside if _file_id(d) != _file_id(directory)), parent]:
+    for d in dirs:
         try:
             found += _archive_files(d)
         except OSError:

@@ -293,6 +293,31 @@ def test_decompressing_a_base_is_allowed_while_a_copy_of_it_remains_in_a_sibling
     assert all(ln.startswith("ok ") for ln in out)
 
 
+def test_decompressing_a_base_through_a_link_from_elsewhere_is_refused(
+    delta: Path, tmp_path: Path, capsys: Capture
+) -> None:
+    link = tmp_path / "home" / "current"
+    link.parent.mkdir()
+    link.symlink_to(delta / NATURAL[0], target_is_directory=True)
+    before = snapshot(delta)
+    _, err = fails(capsys, "decompress", str(link))
+    assert "decompress those first, or pass --keep" in err
+    _, err = fails(capsys, "decompress", str(link / f"optimizer.pt{SUFFIX}"))
+    assert "decompress those first, or pass --keep" in err
+    assert snapshot(delta) == before
+
+
+def test_decompress_recursive_restores_a_parent_whose_own_files_are_deltas(mixed: Path, capsys: Capture) -> None:
+    dirs = [mixed / n for n in NATURAL] + [mixed]
+    before = [digests(d) for d in dirs]
+    run(capsys, "compress", str(mixed), "--recursive", "--delta", "first")
+    lines = run(capsys, "decompress", str(mixed), "--recursive")
+    summaries = [ln.split(": ")[0] for ln in lines if " archives, " in ln]
+    assert summaries[-1] == str(dirs[0])  # the base of every other one goes last
+    assert [digests(d) for d in dirs] == before
+    assert not [p for d in dirs for p in d.glob(f"*{SUFFIX}")]
+
+
 def test_python_does_not_replace_an_archive_that_is_a_base(delta: Path) -> None:
     first = delta / NATURAL[0]
     shard = first / "model-00001-of-00004.safetensors"
