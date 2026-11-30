@@ -10,19 +10,19 @@ from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from typing import NamedTuple
 
-from pydantic import JsonValue
-
 from jabara import _durable
-from jabara.assign import Assigner, CodecChoice, UniformAssigner
-from jabara.container import Archive, ArchiveInfo, BaseRef, write_archive
+from jabara.assign import Assigner, CodecChoice, DefaultAssigner, UniformAssigner
+from jabara.container import MAGIC, Archive, ArchiveInfo, BaseRef, write_archive
 from jabara.errors import ArchiveFormatError, JabaraError, UnsupportedDtypeError
-from jabara.formats.safetensors import _DTYPES, read_safetensors, write_safetensors
-from jabara.torch import load_state, save_state, tensor_records
+from jabara.formats import CheckpointFormat, format_in_directory, format_of_file, format_of_kind, formats
+from jabara.formats.safetensors import _DTYPES, write_safetensors
+from jabara.torch import load_state
 from jabara.types import TensorMeta, TensorRecord
 
 #: The suffix an archive adds to the name of the file it restores.
 SUFFIX = ".jbr"
-_TORCH_SUFFIXES = {".pt", ".pth"}
+#: The name of the tensor that holds the bytes of a file that are not tensor data (see `Split.remainder`).
+REMAINDER = "(remainder)"
 _SAFETENSORS_DTYPES = {name: code for code, name in _DTYPES.items()}
 BASE_FALLBACK = CodecChoice(codec_id="bytegroup-zstd/1")
 DELTA_CODEC = CodecChoice(codec_id="xor-delta/1", fallback=BASE_FALLBACK)
@@ -59,25 +59,11 @@ def open_bases(
     if not paths:
         raise FileNotFoundError(f"{b}: no *{SUFFIX} archives in this base directory; compress it first")
     if to_write:
-        bare = [p.name for p in _checkpoint_files(b) if not p.with_name(p.name + SUFFIX).exists()]
+        bare = [p.name for p in checkpoint_files(b) if not p.with_name(p.name + SUFFIX).exists()]
         if bare:
             raise ValueError(f"{b}: base directory holds {', '.join(bare)} without an archive; compress it first")
     with ExitStack() as stack:
         yield [stack.enter_context(Archive.open(p)) for p in paths]
-
-
-def _load_torch_file(path: Path) -> object:
-    """`torch.load` with `weights_only=True`; any failure to parse the file is an `ArchiveFormatError`."""
-    import torch
-
-    try:
-        return torch.load(path, map_location="cpu", weights_only=True)
-    except OSError:
-        raise
-    except Exception as e:
-        raise ArchiveFormatError(
-            f"{path}: not a torch file that loads with weights_only=True ({type(e).__name__})"
-        ) from e
 
 
 def _kind(archive: Archive) -> object:
@@ -85,12 +71,22 @@ def _kind(archive: Archive) -> object:
     return source.get("kind") if isinstance(source, dict) else None
 
 
-def check_source(src: Path) -> None:
-    """Raise unless `src` is a file `compress_file` takes."""
+def check_source(src: Path) -> CheckpointFormat:
+    """The format of `src`, a file `compress_file` takes. Raises `FileNotFoundError` or `ValueError` otherwise."""
     if not src.is_file():
         raise FileNotFoundError(f"{src}: no such file")
-    if src.suffix != ".safetensors" and src.suffix not in _TORCH_SUFFIXES:
-        raise ValueError(f"{src}: not a checkpoint file Jabara recognises (*.safetensors, *.pt, *.pth)")
+    return format_of_file(src)
+
+
+class _KeepRemainder(Assigner):
+    """`assign`, except that the remainder of a file is always stored losslessly and never as a delta: it holds the
+    structure of the file, which no tensor codec understands."""
+
+    def __init__(self, assign: Assigner | None) -> None:
+        self.assign = assign or DefaultAssigner()
+
+    def choose(self, meta: TensorMeta) -> CodecChoice:
+        return BASE_FALLBACK if meta.name == REMAINDER else self.assign.choose(meta)
 
 
 def compress_file(
@@ -109,7 +105,7 @@ def compress_file(
     The archive is written and verified under a temporary name and only then renamed to its own, so an archive
     under the final name has always been verified."""
     src = Path(path)
-    check_source(src)
+    fmt = check_source(src)
     out = src.with_name(src.name + SUFFIX)
     if out.exists() and (needing := dependants(src.parent, [out])):
         raise ValueError(f"{out}: is the base of {_names(needing)}; replacing it would make them unreadable")
@@ -117,22 +113,19 @@ def compress_file(
         if bases and assign is None:
             assign = UniformAssigner(DELTA_CODEC)
         _refuse_base_as_output(out, bases)
+        split = fmt.split(src)
+        records, source = split.records, {"kind": fmt.kind, **split.source}
+        if split.remainder:
+            if any(r.meta.name == REMAINDER for r in records):
+                raise ArchiveFormatError(f"{src}: a tensor is named {REMAINDER!r}, the name of the file's remainder")
+            meta = TensorMeta(name=REMAINDER, dtype="uint8", shape=(len(split.remainder),), role="other")
+            records = [*records, TensorRecord(meta, split.remainder)]
+            source["remainder"] = REMAINDER
+            assign = _KeepRemainder(assign)
         with _durable.writing(out) as tmp:
-            if src.suffix == ".safetensors":
-                header, records = read_safetensors(src)
-                source: JsonValue = {"kind": "safetensors", "header": header.decode("utf-8")}
-                info = write_archive(
-                    tmp,
-                    records,
-                    source=source,
-                    assign=assign,
-                    threads=threads,
-                    allow_lossy=allow_lossy,
-                    base=bases,
-                )
-            else:
-                state = _load_torch_file(src)
-                info = save_state(state, tmp, assign=assign, threads=threads, allow_lossy=allow_lossy, base=bases)
+            info = write_archive(
+                tmp, records, source=source, assign=assign, threads=threads, allow_lossy=allow_lossy, base=bases
+            )
             with Archive.open(tmp, base=bases) as archive:
                 archive.verify(threads=threads)
     if not keep:
@@ -147,16 +140,19 @@ def _refuse_base_as_output(out: Path, bases: list[Archive]) -> None:
             raise ValueError(f"{out}: is the base archive {b.path}; the new archive would replace the base it needs")
 
 
-def _restore_safetensors(archive: Archive, out: Path, threads: int | None) -> None:
+def _restore(archive: Archive, fmt: CheckpointFormat, out: Path, threads: int | None) -> None:
+    """Write the file `archive` was made from with its format's `join`."""
     source = archive.index.source
-    header = source.get("header") if isinstance(source, dict) else None
-    if not isinstance(header, str):
-        raise ArchiveFormatError(f"{archive.path}: safetensors source has no header text")
-    try:
-        with closing(archive._read_many(archive.names(), threads=threads)) as decoded:  # noqa: SLF001 - package-internal: Archive keeps its batched read out of the public API
-            write_safetensors(out, header.encode("utf-8"), (b"".join(parts) for _, parts in decoded))
-    except (ValueError, TypeError, KeyError, IndexError, AttributeError) as e:
-        raise ArchiveFormatError(f"{archive.path}: stored safetensors header does not fit its tensors ({e})") from e
+    assert isinstance(source, dict)  # format_of_kind found its kind in it
+    remainder_name = source.get("remainder")
+    names = [n for n in archive.names() if n != remainder_name]
+    remainder = b""
+    if isinstance(remainder_name, str):
+        with closing(archive._read_many([remainder_name], threads=threads)) as decoded:  # noqa: SLF001 - package-internal: Archive keeps its batched read out of the public API
+            remainder = b"".join(next(decoded)[1])
+    exact = all(t.max_abs_err is None for t in archive.stats())
+    with closing(archive._read_many(names, threads=threads)) as decoded:  # noqa: SLF001 - package-internal: Archive keeps its batched read out of the public API
+        fmt.join(source, remainder, (b"".join(parts) for _, parts in decoded), out, exact=exact)
 
 
 def decompress_file(
@@ -176,9 +172,9 @@ def decompress_file(
         raise FileExistsError(f"{out}: already exists")
     with open_bases(base) as bases, Archive.open(src, base=bases) as archive:
         kind = _kind(archive)
-        if kind == "safetensors":
-            _restore_safetensors(archive, out, threads)
-        elif kind == "torch":
+        if (fmt := format_of_kind(kind)) is not None:
+            _restore(archive, fmt, out, threads)
+        elif kind == "torch":  # an archive that 0.1.0 wrote from a torch file through save_state
             import torch
 
             with _durable.writing(out) as tmp:
@@ -190,10 +186,17 @@ def decompress_file(
     return out
 
 
-def _checkpoint_files(path: str | os.PathLike[str]) -> Iterator[Path]:
+def checkpoint_files(path: str | os.PathLike[str]) -> list[Path]:
+    """The files `compress_dir` takes from the directory `path`, in name order: the regular files whose names a
+    format takes in a directory (`jabara.formats`), except a file that already is a Jabara archive, such as a `.ckpt`
+    that the Lightning plugin writes."""
+    found = []
     for p in sorted(Path(path).iterdir()):
-        if p.is_file() and (p.suffix == ".safetensors" or p.name == "optimizer.pt"):
-            yield p
+        if p.is_file() and format_in_directory(p) is not None:
+            with p.open("rb") as f:
+                if f.read(len(MAGIC)) != MAGIC:
+                    found.append(p)
+    return found
 
 
 def _natural_key(name: str) -> tuple[list[int | str], str]:
@@ -203,7 +206,7 @@ def _natural_key(name: str) -> tuple[list[int | str], str]:
 
 
 def _is_checkpoint_dir(directory: Path) -> bool:
-    return any(_checkpoint_files(directory)) or bool(_archive_files(directory))
+    return any(checkpoint_files(directory)) or bool(_archive_files(directory))
 
 
 def checkpoint_dirs(path: str | os.PathLike[str]) -> list[Path]:
@@ -400,7 +403,8 @@ def compress_dir(
     allow_lossy: bool = False,
     base: str | os.PathLike[str] | None = None,
 ) -> list[ArchiveInfo]:
-    """Compress each `*.safetensors` file and `optimizer.pt` in the directory, in name order, and return one
+    """Compress each file in the directory that a format takes there (`*.safetensors`, `optimizer.pt`, and the others
+    that `jabara.formats` lists), in name order, and return one
     `ArchiveInfo` per file. Other files stay. With `base`, the directory of an earlier compressed checkpoint (or one
     archive of it), each file is delta-coded as `compress_file` codes it: every tensor against the tensor of the same
     name in any archive of the base, so the two checkpoints may split their tensors over files differently.
@@ -412,7 +416,7 @@ def compress_dir(
     """
     if base is not None and Path(base).is_dir() and Path(base).samefile(path):
         raise ValueError(f"{base}: is the directory being compressed; a base must be an earlier checkpoint")
-    sources = list(_checkpoint_files(path))
+    sources = list(checkpoint_files(path))
     infos: list[ArchiveInfo] = []
     written: list[Path] = []
     try:
@@ -477,8 +481,8 @@ def export_weights(archive_path: str | os.PathLike[str], out: str | os.PathLike[
     """Write the tensors with role "weight" as a safetensors file."""
     out = Path(out)
     with Archive.open(archive_path) as archive:
-        if _kind(archive) == "safetensors":
-            _restore_safetensors(archive, out, None)
+        if (fmt := format_of_kind(_kind(archive))) is not None and fmt.kind == "safetensors":
+            _restore(archive, fmt, out, None)
             return
         names = [n for n in archive.names() if archive.meta(n).role == "weight"]
         if not names:
@@ -502,13 +506,18 @@ def export_weights(archive_path: str | os.PathLike[str], out: str | os.PathLike[
 
 def _file_records(p: Path, threads: int | None) -> list[TensorRecord]:
     if p.suffix == SUFFIX:
-        with Archive.open(p) as archive, closing(archive._read_many(archive.names(), threads=threads)) as decoded:  # noqa: SLF001 - package-internal: Archive keeps its batched read out of the public API
-            return [TensorRecord(archive.meta(n), b"".join(parts)) for n, parts in decoded]
-    if p.suffix == ".safetensors":
-        return read_safetensors(p)[1]
-    if p.suffix in _TORCH_SUFFIXES:
-        return tensor_records(_load_torch_file(p))
-    raise ValueError(f"{p}: not a checkpoint file Jabara recognises (*{SUFFIX}, *.safetensors, *.pt, *.pth)")
+        with Archive.open(p) as archive:
+            source = archive.index.source
+            skip = source.get("remainder") if isinstance(source, dict) else None
+            names = [n for n in archive.names() if n != skip]
+            with closing(archive._read_many(names, threads=threads)) as decoded:  # noqa: SLF001 - package-internal: Archive keeps its batched read out of the public API
+                return [TensorRecord(archive.meta(n), b"".join(parts)) for n, parts in decoded]
+    try:
+        fmt = format_of_file(p)
+    except ValueError:
+        patterns = ", ".join(n for f in formats() for n in f.names)
+        raise ValueError(f"{p}: not a checkpoint file Jabara recognises (*{SUFFIX}, {patterns})") from None
+    return fmt.split(p).records
 
 
 def load_records(path: str | os.PathLike[str], *, threads: int | None = None) -> list[TensorRecord]:
@@ -528,7 +537,7 @@ def load_records(path: str | os.PathLike[str], *, threads: int | None = None) ->
     seen: set[str] = set()
     for f in sorted(p.iterdir()):
         name = f.name.removesuffix(SUFFIX)
-        if f.is_file() and (f.suffix in (SUFFIX, ".safetensors") or f.name == "optimizer.pt"):
+        if f.is_file() and (f.suffix == SUFFIX or format_in_directory(f) is not None):
             if name in seen:
                 raise ValueError(f"{p}: holds both {name} and {name}{SUFFIX}; remove one")
             seen.add(name)

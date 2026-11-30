@@ -1,6 +1,7 @@
 # Extension examples
 
-Each file defines one extension, uses it through `write_archive` and `Archive`, and checks the round trip.
+Each file defines one extension, uses it through `write_archive` and `Archive` (or `compress_file` and
+`decompress_file` for a file format), and checks the round trip.
 `tests/examples/test_extend.py` runs every file.
 
 The table counts the code a reader writes to extend Jabara: the non-blank lines of the listed top-level definitions,
@@ -14,4 +15,5 @@ elsewhere come from this table.
 | `codec_with_params.py` | `ZlibCodec` | 11 |
 | `custom_assigner.py` | `MomentsLossy` | 5 |
 | `custom_schema.py` | `ROLES`, `AdafactorSchema` | 4 |
+| `custom_format.py` | `Npy` | 20 |
 <!-- /extension-lines -->

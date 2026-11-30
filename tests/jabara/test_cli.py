@@ -436,11 +436,18 @@ def test_a_failing_directory_compress_leaves_every_file(tmp_path: Path, model: P
     assert {p.name: sha(p) for p in tmp_path.iterdir()} == before
 
 
-def test_a_torch_file_that_needs_pickle_is_an_error(tmp_path: Path, capsys: Capture) -> None:
+def test_a_torch_file_that_needs_pickle_is_compressed_with_one_line_on_stderr(tmp_path: Path, capsys: Capture) -> None:
     p = tmp_path / "optimizer.pt"
-    torch.save({"x": object()}, p)
-    fails_in_one_line(capsys, "compress", str(p))
-    assert p.exists()
+    torch.save({"x": object(), "w": torch.ones(4)}, p)
+    before = p.read_bytes()
+    capsys.readouterr()
+    run("compress", str(p))
+    err = capsys.readouterr().err.splitlines()
+    assert len(err) == 1
+    assert err[0].startswith(f"jabara: {p}: torch.load(weights_only=True) does not read it")
+    assert err[0].endswith("its tensors are stored with the role 'other'")
+    run("decompress", str(p) + ".jbr")
+    assert p.read_bytes() == before
 
 
 # --- usage errors ---

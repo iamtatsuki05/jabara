@@ -50,6 +50,7 @@ explanation/scope
 
 reference/cli
 reference/codecs
+reference/formats
 reference/archive-format
 reference/schemas
 reference/api

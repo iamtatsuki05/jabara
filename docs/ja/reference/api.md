@@ -54,7 +54,10 @@
 
 ```{eval-rst}
 .. automodule:: jabara.files
+.. automodule:: jabara.formats.base
+.. automodule:: jabara.formats.registry
 .. automodule:: jabara.formats.safetensors
+.. automodule:: jabara.formats.torch_zip
 ```
 
 ## 比較

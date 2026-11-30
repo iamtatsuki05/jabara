@@ -3,6 +3,8 @@
 - `cli.md`: every `jabara` command, its synopsis and arguments, read from the argparse parser.
 - `codecs.md`: every registered codec, with its flags, the dtypes it accepts (found by coding a chunk of each dtype),
   its parameters and their defaults (from its `Params` model), and its docstring.
+- `formats.md`: every registered checkpoint file format, the frameworks and file names it covers, and the size of
+  its module in non-blank lines.
 - `archive-index.schema.json` and `bench-report.schema.json`: `model_json_schema()` of the pydantic models.
 
 As a Sphinx extension it rewrites the files that changed when a build starts. As a script it writes them, or with
@@ -27,6 +29,7 @@ from jabara.cli import _parsers
 from jabara.codecs import Codec, codec_ids, get_codec
 from jabara.container import ArchiveIndex
 from jabara.errors import UnsupportedDtypeError
+from jabara.formats import formats
 from jabara.types import DTYPE_ITEMSIZE, TensorMeta
 
 GENERATED = Path(__file__).resolve().parents[1] / "_generated"
@@ -108,6 +111,23 @@ def codecs_markdown() -> str:
     return "\n".join(out)
 
 
+def formats_markdown() -> str:
+    """A table of the registered formats: one row per framework that writes it, then the size of each module."""
+    out = [HEADER, "| Framework | Files | Format | Status |", "| --- | --- | --- | --- |"]
+    for fmt in formats():
+        out += [f"| {_cell(fw)} | {_cell(names)} | `{fmt.kind}` | supported |" for fw, names in fmt.frameworks]
+    out += ["", "| Format | Class | Module | Non-blank lines |", "| --- | --- | --- | --- |"]
+    for fmt in formats():
+        cls = type(fmt)
+        module = inspect.getsourcefile(cls)
+        assert module is not None
+        lines = sum(1 for line in Path(module).read_text(encoding="utf-8").splitlines() if line.strip())
+        out.append(
+            f"| `{fmt.kind}` | {{py:class}}`{cls.__module__}.{cls.__qualname__}` | `{cls.__module__}` | {lines} |"
+        )
+    return "\n".join(out) + "\n"
+
+
 def _schema(model: type[BaseModel]) -> str:
     return json.dumps(model.model_json_schema(), indent=2, sort_keys=True) + "\n"
 
@@ -117,6 +137,7 @@ def generate() -> dict[str, str]:
     return {
         "cli.md": cli_markdown(),
         "codecs.md": codecs_markdown(),
+        "formats.md": formats_markdown(),
         "archive-index.schema.json": _schema(ArchiveIndex),
         "bench-report.schema.json": _schema(BenchReport),
     }

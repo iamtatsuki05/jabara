@@ -18,7 +18,9 @@ original)', then one indented line per tensor with its name, dtype, shape,
 role, codec and sizes. With \-\-json it prints a JSON list of objects with the
 keys 'path' and 'tensors'. Sizes count tensor bytes, not file bytes: RAW is
 the bytes of the tensors and STORED the bytes of their encoded chunks, and P
-is 100 * STORED / RAW with one decimal ('empty' when RAW is 0).
+is 100 * STORED / RAW with one decimal ('empty' when RAW is 0). The bytes of a
+torch file around its tensors count as one more tensor, '(remainder)', so its
+RAW is the file's size.
 .SH ARGUMENTS
 .TP
 \fIPATH\fR

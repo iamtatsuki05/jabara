@@ -12,13 +12,16 @@ from pathlib import Path
 import pytest
 
 import jabara.container
+import jabara.files
 from jabara.container import ArchiveInfo
 from jabara.files import SUFFIX
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples" / "extend"
 
 
-@pytest.mark.parametrize("name", ["custom_codec", "codec_with_params", "custom_assigner", "custom_schema"])
+@pytest.mark.parametrize(
+    "name", ["custom_codec", "codec_with_params", "custom_assigner", "custom_schema", "custom_format"]
+)
 def test_example_runs(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
     written: list[Path] = []
     write_archive: Callable[..., ArchiveInfo] = jabara.container.write_archive
@@ -28,6 +31,12 @@ def test_example_runs(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
         return write_archive(path, *args, **kwargs)
 
     monkeypatch.setattr(jabara.container, "write_archive", recording)
+
+    def recording_in_files(path: str | os.PathLike[str], *args: object, **kwargs: object) -> ArchiveInfo:
+        written.append(Path(path).with_suffix("").with_suffix(""))  # compress_file writes `<archive>.<hex>.tmp`
+        return write_archive(path, *args, **kwargs)
+
+    monkeypatch.setattr(jabara.files, "write_archive", recording_in_files)
     runpy.run_path(str(EXAMPLES / f"{name}.py"), run_name="__main__")
     # The convention is `<name>.jbr`; the pages show these files as they are.
     assert written
@@ -60,7 +69,7 @@ def test_recorded_line_counts_match_the_files() -> None:
         for m in re.finditer(r"^\| `(\w+\.py)` \| (.+?) \| (\d+) \|$", table, re.MULTILINE)
     }
     assert sorted(recorded) == sorted(
-        f"{n}.py" for n in ["custom_codec", "codec_with_params", "custom_assigner", "custom_schema"]
+        f"{n}.py" for n in ["custom_codec", "codec_with_params", "custom_assigner", "custom_schema", "custom_format"]
     )
     for file, (names, count) in recorded.items():
         actual = sum(_definition_lines(EXAMPLES / file, n) for n in names)

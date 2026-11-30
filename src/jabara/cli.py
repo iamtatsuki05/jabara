@@ -20,12 +20,13 @@ from jabara.assign import Assigner
 from jabara.bench import BenchReport, BenchRow, candidates_for, compare
 from jabara.codecs import codec_ids
 from jabara.container import Archive, ArchiveInfo, TensorStats
-from jabara.errors import JabaraError
+from jabara.errors import JabaraError, RolesUnknownWarning
 from jabara.files import (
     SUFFIX,
     ParentScan,
     check_source,
     checkpoint_dirs,
+    checkpoint_files,
     compress_dir,
     compress_file,
     decompress_dir,
@@ -36,6 +37,7 @@ from jabara.files import (
     open_bases,
     refuse_to_orphan,
 )
+from jabara.formats import directory_patterns
 
 if TYPE_CHECKING:
     from typing_extensions import Self, Unpack
@@ -63,7 +65,18 @@ def _guard(fn: Callable[..., None]) -> Callable[..., None]:
     @functools.wraps(fn)
     def run(*args: object, **kwargs: object) -> None:
         try:
-            fn(*args, **kwargs)
+            with warnings.catch_warnings():
+                warnings.simplefilter("always", RolesUnknownWarning)
+                shown = warnings.showwarning
+
+                def show(message: Warning | str, category: type[Warning], *rest: Any, **kw: Any) -> None:  # noqa: ANN401 - warnings.showwarning's own signature
+                    if issubclass(category, RolesUnknownWarning):
+                        print(f"jabara: {_one_line(message)}", file=sys.stderr, flush=True)
+                    else:
+                        shown(message, category, *rest, **kw)
+
+                warnings.showwarning = show
+                fn(*args, **kwargs)
         except (JabaraError, OSError, ValueError) as e:
             print(f"jabara: {_one_line(e)}", file=sys.stderr)
             raise SystemExit(1) from None
@@ -109,7 +122,7 @@ def _parent_dirs(path: str | os.PathLike[str]) -> list[Path]:
     dirs = checkpoint_dirs(path)
     if not dirs:
         raise ValueError(
-            f"{path}: no checkpoint directories (holding *.safetensors, optimizer.pt, or *{SUFFIX}) in it"
+            f"{path}: no checkpoint directories (holding {', '.join(directory_patterns())}, or *{SUFFIX}) in it"
         )
     return dirs
 
@@ -134,9 +147,7 @@ def _refuse_pairs(pairs: list[tuple[Path, Path]]) -> None:
 
 def _compress_targets(path: Path) -> list[Path]:
     if path.is_dir():
-        return sorted(
-            p for p in path.iterdir() if p.is_file() and (p.suffix == ".safetensors" or p.name == "optimizer.pt")
-        )
+        return checkpoint_files(path)
     return [path]
 
 
@@ -321,7 +332,9 @@ class Compress(_Archives):
             return
         targets = _compress_targets(p)
         if p.is_dir() and not targets:
-            raise ValueError(f"{p}: no *.safetensors files or optimizer.pt to compress{_recursive_hint(p)}")
+            raise ValueError(
+                f"{p}: no checkpoint files to compress ({', '.join(directory_patterns())}){_recursive_hint(p)}"
+            )
         _refuse_pairs([(t, t.with_name(t.name + SUFFIX)) for t in targets])
         if self.dry_run:
             if not p.is_dir():
