@@ -57,7 +57,7 @@ xor-delta/1 weight True False True 0
 True
 ```
 
-`report.model_dump_json()` is the JSON that `jabara bench --json` prints. {doc}`../reference/schemas` gives its schema.
+`report.model_dump_json()` is the JSON that `jabara bench --json` prints. {doc}`../reference/schemas` gives its JSON schema.
 
 ## What the seconds include and exclude
 
@@ -106,4 +106,4 @@ Add `--json` to keep each report. Sizes, `bit_exact`, and `decode_error` are the
 
 ## Timings are not comparable across machines or settings
 
-A time depends on the processor, the load on the machine, `threads`, `repeats`, the chunk size, and the library versions. A report's `environment` records them: `cpu_model`, `cpu_count`, `load_average_1m`, `threads`, `repeats`, `warmup_passes`, `spin_seconds`, `chunk_size`, and the versions of Python, numpy, zstandard, and the optional packages. Compare two reports only when their environments agree on those fields. Sizes do not depend on the machine's speed or load, but they can change with another `zstandard` version, which `environment` also records.
+A time depends on the processor, the load on the machine, `threads`, `repeats`, the chunk size, and the library versions. A report's `environment` records them: `cpu_model`, `cpu_count`, `load_average_1m`, `threads`, `repeats`, `warmup_passes`, `spin_seconds`, `chunk_size`, and the versions of Python, `numpy`, `zstandard`, and the optional packages. Compare two reports only when their environments agree on those fields. Sizes do not depend on the machine's speed or load, but they can change with another `zstandard` version, which `environment` also records.

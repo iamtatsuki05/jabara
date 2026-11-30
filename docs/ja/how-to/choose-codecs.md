@@ -1,4 +1,4 @@
-% translated-from: blob 7d24eedfcf7d
+% translated-from: blob 52c0e7b443d4
 # 役割ごとにコーデックを選ぶ
 
 Assigner を使うと、重みと、オプティマイザ状態の種類ごとに、それぞれ別のコーデックを使える。Assigner は、各テンソルの `TensorMeta` から `CodecChoice` を選ぶ。`TensorMeta` にはテンソルの役割が含まれる（{doc}`../explanation/tensor-roles` を参照）。Assigner は、`save_state`、`write_archive`、`compress_file`、`compress_dir`、`jabara.hf.attach`、`JabaraCheckpointIO` に `assign=` として渡す。Assigner を指定しなければ、Jabara は `DefaultAssigner` を使う。`DefaultAssigner` は、浮動小数点の dtype には `bytegroup-zstd/1` を、それ以外には `zstd/1` を選ぶ。

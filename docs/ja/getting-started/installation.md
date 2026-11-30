@@ -1,4 +1,4 @@
-% translated-from: blob 6c603b4ef609
+% translated-from: blob b7816ed6297d
 # インストール
 
 Jabara には Python 3.10 以降が必要である。PyPI にはまだ公開していないので、クローンから仮想環境にインストールする。オペレーティングシステムや Homebrew が管理する Python では、仮想環境の外で `pip install .` を実行すると `externally-managed-environment` で止まる。
@@ -55,6 +55,6 @@ zstd/1
 
 ## Jabara の開発
 
-クローンで `uv sync` を実行すると、`dev` グループの依存関係がロックされた版でインストールされる。このグループには、すべての extra のパッケージとテスト用のツールが含まれる。`uv run tox` は、テスト、ruff、mypy を実行する。
+クローンで `uv sync` を実行すると、`dev` グループの依存関係がロックされた版でインストールされる。このグループには、すべての extra のパッケージとテスト用のツールが含まれる。`uv run tox` は、テスト、Ruff、mypy を実行する。
 
 次は、{doc}`tutorial` に進む。

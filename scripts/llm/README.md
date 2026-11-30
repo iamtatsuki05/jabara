@@ -13,7 +13,7 @@ Configs are under `config/llm/<stage>/<script>/`:
 
 | variant | device | what it is |
 |---|---|---|
-| `smoke_cpu`, `smoke_cpu_muon` | CPU | a randomly initialised two-layer model with SmolLM2's tokenizer, AdamW or Muon, 6 steps, 3 checkpoints; the four stages take about a minute per optimizer |
+| `smoke_cpu`, `smoke_cpu_muon` | CPU | a randomly initialized two-layer model with SmolLM2's tokenizer, AdamW or Muon, 6 steps, 3 checkpoints; the four stages take about a minute per optimizer |
 | `smollm2_135m_adamw`, `smollm2_135m_muon` | CUDA | the paper's SmolLM2-135M runs, all four stages, on one GPU of the lab cluster (RTX 3090) |
 | `smollm2_360m_adamw`, `qwen2_5_0_5b_adamw` | CUDA | the paper's two larger models, `train` and `compare` only (no `resume` or `overhead` config), same GPU |
 
@@ -44,7 +44,7 @@ output directories; to run it again at another commit, delete the output directo
 | `HuggingFaceTB/SmolLM2-135M` | 134.5 M | `93efa2f097d58c2a74874c7e644dbc9b0cee75a2` | Apache-2.0 | AdamW, Muon | train, compare, resume, overhead |
 | `HuggingFaceTB/SmolLM2-360M` | 361.8 M | `f8027fd0eaeea54caa13c31d31b9fdc459c38b49` | Apache-2.0 | AdamW | train, compare |
 | `Qwen/Qwen2.5-0.5B` | 494.0 M | `060db6499f32faf8b98477b0a26969ef7d8b9987` | Apache-2.0 | AdamW | train, compare |
-| torchvision `resnet18` (vision run `resnet18_cifar10_sgd`, [`scripts/vision/`](../vision/README.md)) | 11.2 M (11,181,642) | none: trained from random initialisation, no weights downloaded | none | SGD with momentum | train, compare |
+| torchvision `resnet18` (vision run `resnet18_cifar10_sgd`, [`scripts/vision/`](../vision/README.md)) | 11.2 M (11,181,642) | none: trained from random initialization, no weights downloaded | none | SGD with momentum | train, compare |
 
 The 135M count is `parameters` of a trial run's `train.json`; the other two are `model.safetensors` bytes / 4 of the
 same trial run (the report prints the exact `parameters`). Licenses are from the model cards. The three configs share
@@ -154,8 +154,8 @@ uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/
 uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/smollm2_135m_muon.json
 ```
 
-The stage reads the `train.json` named by `train_result` and writes `<out_dir>/compare.json`. The `zstd` command line
-tool must be on `PATH` or named by the config's `zstd`. Without a system zstd:
+The stage reads the `train.json` named by `train_result` and writes `<out_dir>/compare.json`. The `zstd` command-line
+tool must be on `PATH` or named by the config's `zstd`. Without a system `zstd`:
 `nix shell nixpkgs#zstd --command uv run python scripts/llm/compare/run_compare.py ...`.
 
 Every checkpoint gets these sections, each measured with `jabara.bench.compare` and stored as one `BenchReport`:
@@ -213,7 +213,7 @@ and removes the temporary directory.
 
 The run is skipped when `compare.json` records the same `run_key` and `train.json` and every checkpoint file still have
 their recorded SHA-256. Besides the config and the environment as for training (with `device` `cpu`), `run_key` covers the SHA-256 of
-`train.json`, the output of `zstd --version`, and the SHA-256 of the zstd executable. Otherwise the stage first deletes
+`train.json`, the output of `zstd --version`, and the SHA-256 of the `zstd` executable. Otherwise the stage first deletes
 `compare.json` and `compare.failed.json`. It checks the checkpoint files against the SHA-256 in `train.json` before
 and after the measurement. It writes `compare.failed.json` instead of `compare.json` and exits with an error when a
 lossless row is not bit-exact, a decode fails, a delta tensor fell back to a non-delta codec, the coding after the
@@ -228,8 +228,8 @@ embedding and the 1-D parameters), `muon_momentum` (Muon's `momentum_buffer`), a
 4-byte tensor per parameter). [Compare codecs](https://iamtatsuki05.github.io/jabara/docs/how-to/compare-codecs.html)
 explains the row fields; here they mean:
 
-- `raw_bytes`, `stored_bytes`: bytes. stored/raw is `stored_bytes / raw_bytes`, the share of the original size that
-  remains. A `step` tensor holds 4 bytes, less than a codec's framing, so the `step` role's ratio is above 1 for every
+- `raw_bytes`, `stored_bytes`: bytes. stored/raw is `stored_bytes / raw_bytes`, the stored size as a share of the raw
+  size. A `step` tensor holds 4 bytes, less than a codec's framing, so the `step` role's stored/raw is above 1 for every
   codec but `raw/1`.
 - `encode_seconds_all`, `decode_seconds_all`: seconds, one per timed pass, in run order; `encode_seconds` and
   `decode_seconds` are the smallest. Each is the wall time of the codec over every chunk of every tensor of the role on
@@ -258,10 +258,10 @@ throughput with `environment.repeats` and the code it ran (`environment.git_comm
 
 `tar_zstd` has one entry per level:
 
-- `files_bytes`: the two files on disk. `tar_bytes`: the tar stream. `stored_bytes`: the zstd output. Its stored/raw
+- `files_bytes`: the two files on disk. `tar_bytes`: the tar stream. `stored_bytes`: the `zstd` output. Its stored/raw
   is `stored_bytes / tar_bytes`, so it counts the safetensors header and the pickle framing that the codec rows leave
   out.
-- `encode_process_seconds_all`, `decode_process_seconds_all`: wall seconds of each zstd process, start to exit, as
+- `encode_process_seconds_all`, `decode_process_seconds_all`: wall seconds of each `zstd` process, start to exit, as
   `tar | zstd` runs it, reading and writing temporary files in the page cache. Unlike the codec seconds, these include
   the process start and the file reads and writes. `threads` is the `-T` of the compression; decompression uses one
   thread. Level 3 runs `repeats` times, level 19 once (one run takes minutes on a 1.6 GB checkpoint).
@@ -650,7 +650,7 @@ Into the site: `web/scripts/publish_report.py` copies the report files of `site/
 unchanged and removes the measured files of an earlier publication. It writes `web/public/data/manifest.json` with the
 measured entries first, each with the commit of its run's `compare.json` from `numbers.json`, and the synthetic report
 last. It then fails if a published file holds fields beyond the ones listed below, absolute paths, host names, job
-ids, or e-mail addresses; `tests/web/test_site_data.py` runs the same check in CI.
+ids, or email addresses; `tests/web/test_site_data.py` runs the same check in CI.
 
 ```bash
 uv run python web/scripts/publish_report.py data/outputs/llm/report/paper

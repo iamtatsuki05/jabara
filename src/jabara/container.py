@@ -606,7 +606,7 @@ def _resolve(meta: TensorMeta, choice: CodecChoice, *, has_base: bool) -> tuple[
         choice = choice.fallback
         codec = get_codec(choice.codec_id, choice.params)
         if codec.needs_ref:
-            raise ValueError(f"tensor {meta.name!r}: fallback codec {choice.codec_id} must not need a ref")
+            raise ValueError(f"tensor {meta.name!r}: fallback codec {choice.codec_id} must not need a base")
     return choice, codec
 
 

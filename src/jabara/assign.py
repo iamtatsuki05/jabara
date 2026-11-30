@@ -12,14 +12,14 @@ from jabara.types import FLOAT_DTYPES, TensorMeta
 
 class CodecChoice(BaseModel, frozen=True, extra="forbid"):
     """A codec id with its parameters. `params` is checked against the codec's `Params` model. `fallback` is used
-    for a delta codec when the base has no matching tensor; it must not need a ref.
+    for a delta codec when the base has no matching tensor; it must not need a base.
     """
 
     #: The id of the codec, such as `bytegroup-zstd/1`.
     codec_id: str
     #: The codec's parameters; those left out take the codec's defaults.
     params: dict[str, JsonValue] = {}
-    #: Used when a delta codec is chosen but the base has no matching tensor; it must not need a ref.
+    #: Used when a delta codec is chosen but the base has no matching tensor; it must not need a base.
     fallback: CodecChoice | None = None
 
 

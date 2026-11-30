@@ -54,6 +54,6 @@ zstd/1
 
 ## Develop Jabara
 
-`uv sync` in the clone installs the locked dependencies of the `dev` group, which holds the packages of every extra and the test tools. `uv run tox` runs the tests, ruff, and mypy.
+`uv sync` in the clone installs the locked dependencies of the `dev` group, which holds the packages of every extra and the test tools. `uv run tox` runs the tests, Ruff, and mypy.
 
 Next, follow the {doc}`tutorial`.

@@ -34,7 +34,7 @@ optimizer.load_state_dict(load_state("optimizer.jbr"))
 
 ## `save_state` が受け付けるもの
 
-テンソルの葉は、型がちょうど `torch.Tensor` か `nn.Parameter` であるオブジェクトである。dtype は、`bfloat16`、`bool`、複素数型を含め、Jabara が対応するものなら何でもよい。共役ビューや負のビューは、そのビューが表す値として保存される。連続でないテンソルは、連続にして保存される。GPU 上のテンソルは、先に CPU にコピーされる。
+テンソルの葉は、型が `torch.Tensor` か `nn.Parameter` そのものであるオブジェクトである。dtype は、`bfloat16`、`bool`、複素数型を含め、Jabara が対応するものなら何でもよい。共役ビューや負のビューは、そのビューが表す値として保存される。連続でないテンソルは、連続にして保存される。GPU 上のテンソルは、先に CPU にコピーされる。
 
 ほかの葉は、`None`、`bool`、`int`、`str`、`float` で、`inf` と `nan` も含む。コンテナは `dict`、`list`、`tuple`、`collections.OrderedDict` である。dict のキーには、文字列のほか、オプティマイザの `state` の整数キーのような、単純な値を使える。
 

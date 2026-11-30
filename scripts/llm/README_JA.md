@@ -106,7 +106,7 @@ uv run python scripts/llm/train/run_train.py config/llm/train/run_train/smollm2_
 ```
 
 この段階はモデルを FP32 のまま `steps` ステップ、一定の学習率で、ウォームアップなしでファインチューニングする。`random_init` を指定すると、
-モデルの設定のうち列挙したフィールドを置き換え、`seed` で引いた乱数の重みから始める。
+モデルの設定のうち列挙したフィールドを置き換え、`seed` から生成した乱数の重みから始める。
 
 - `adamw`: すべてのパラメータに `torch.optim.AdamW` を使う。
 - `muon`: 隠れ層の 2 次元行列に `torch.optim.Muon`（torch の既定値、`adjust_lr_fn="match_rms_adamw"`）を使い、
@@ -158,7 +158,7 @@ uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/
 
 | セクション | テンソル | 候補 |
 |---|---|---|
-| `lossless` | 両ファイルの全テンソル | ベースを必要としない登録済みの可逆コーデックすべて |
+| `lossless` | 両ファイルの全テンソル | ベースを必要としない登録済みの可逆なコーデックすべて |
 | `quant8` | 両ファイルの全テンソル | `quant8-linear/1`、`quant8-log/1` |
 | `delta_prev` | 両ファイルの全テンソル | 直前のチェックポイントに対する `xor-delta/1`、`sub-delta/1` |
 | `delta_first` | 両ファイルの全テンソル | 最初のチェックポイントに対する `xor-delta/1`、`sub-delta/1` |
@@ -173,12 +173,12 @@ uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/
 `python -m jabara_experiments.llm.isolation` のプロセスを `repeats` ラウンド実行する。各プロセスは候補を一つ、`repeats=1` として
 実行する。一つのラウンドでは各候補を一回ずつ、偶数番目のラウンドではセクションの順に、奇数番目では逆順に実行する。プロセスの
 レポートはセクションの `BenchReport` にまとめ、サイズ、`bit_exact`、`max_abs_err`、`decode_error`、`fallback_tensors` が
-一致しないプロセスを拒否する。これらはすべての候補を一回の呼び出しで測ったときと同じ値になる。計測するパス一回ごとに、プロセスの起動、テンソルの読み込み、計測しない符号化一回、計測しない
+一致しないプロセスを拒否する。これらはすべての候補を一回の呼び出しで測ったときと同じ値になる。計測する実行一回ごとに、プロセスの起動、テンソルの読み込み、計測しない符号化一回、計測しない
 ラウンド一回の時間がかかる。
 
-プロセスは入力を自分のメモリに読み込み、メモリマップは使わない。そのため計測するパスは入力のページフォールトを含まない。
+プロセスは入力を自分のメモリに読み込み、メモリマップは使わない。そのため計測する実行は入力のページフォールトを含まない。
 
-ユーザーの保存と読み込みと同じく、アロケータは既定の設定のままにする。プロセスが段階の環境から受け取る変数は、`PATH`、`TMPDIR`、
+ユーザの保存と読み込みと同じく、アロケータは既定の設定のままにする。プロセスが段階の環境から受け取る変数は、`PATH`、`TMPDIR`、
 `PYTHONPATH`、`LD_LIBRARY_PATH`、スレッドの設定 `OMP_*`、`KMP_*`、`MKL_*`、`OPENBLAS_*`、`VECLIB_MAXIMUM_THREADS`、
 `NUMEXPR_*`、それに `PYTHONUTF8=1` だけである。トークンも、アロケータの変数（`MALLOC_*`、`GLIBC_TUNABLES`、macOS の
 `Malloc*`）も、プリロードの変数（`LD_PRELOAD`、`DYLD_INSERT_LIBRARIES`）も渡らない。`/etc/ld.so.preload` にライブラリが
@@ -207,7 +207,7 @@ macOS ではシステムのアロケータを指す `macOS` と macOS のバー�
 `compare.json` が同じ `run_key` を記録し、`train.json` と全チェックポイントファイルが記録どおりの SHA-256 のままなら、実行を省く。
 `run_key` は、設定と、学習段階と同じ扱いの環境（`device` は `cpu`）に加えて、`train.json` の SHA-256、`zstd --version` の出力、zstd の実行ファイルの
 SHA-256 から求める。そうでなければ、先に `compare.json` と `compare.failed.json` を消す。チェックポイントファイルは計測の前後に
-`train.json` の SHA-256 で検査する。可逆な行がビット単位で一致しない、デコードが失敗する、差分コーデックのテンソルが差分でない
+`train.json` の SHA-256 で検査する。可逆な行がビット単位で同一でない、復号が失敗する、差分コーデックのテンソルが差分でない
 コーデックにフォールバックした、bfloat16 へのキャスト後の符号化でキャストしたバイト列が変わった、`tar | zstd` の往復でバイト列が
 変わった、アーカイブから読み込んだテンソルが一致しない、のいずれかが起きると、`compare.json` の代わりに `compare.failed.json` を
 書いてエラーで終了する。`read_result` は、対象のファイルが変わった `compare.json` を受け付けない。
@@ -223,16 +223,16 @@ SHA-256 から求める。そうでなければ、先に `compare.json` と `com
 - `raw_bytes`、`stored_bytes`: 単位はバイト。stored/raw は `stored_bytes / raw_bytes` で、元のサイズに対して残る割合を表す。
   `step` のテンソルは 4 バイトしかなくコーデックのフレームより小さいので、`step` の役割の比は `raw/1` 以外のどのコーデックでも
   1 を超える。
-- `encode_seconds_all`、`decode_seconds_all`: 単位は秒。計測したパスごとに一つ、実行順に並ぶ。`encode_seconds` と
+- `encode_seconds_all`、`decode_seconds_all`: 単位は秒。計測した実行ごとに一つ、実行順に並ぶ。`encode_seconds` と
   `decode_seconds` はその最小値である。それぞれ `threads` スレッドのスレッドプール上で、役割の全テンソルの全チャンクをコーデックが
-  処理した経過時間で、計測はそれらのスレッドが `environment.spin_seconds` だけ空回りした直後に始まる。チャンクは 16 MiB なので、
+  処理した経過時間で、計測はそれらのスレッドが `environment.spin_seconds` だけビジーループを回した直後に始まる。チャンクは 16 MiB なので、
   それより小さいテンソルは一つのスレッドで処理される。
-- `max_abs_err`: 非可逆な行の最大絶対誤差で、単位はテンソル自身の値と同じ（デコードが失敗した行では `null`）。
+- `max_abs_err`: 非可逆な行の最大絶対誤差で、単位はテンソル自身の値と同じ（復号が失敗した行では `null`）。
 - `fallback_tensors`: 差分の候補がベースなしで符号化したテンソルの数。書き出された `compare.json` では常に 0 である。
 
-一つのプロセスが測るのは、一つのチェックポイントの一つのセクションにおける一つの候補で、役割ごとに計測する符号化とデコードが
-一回ずつである。その前にプロセスは、スレッドプールの起動時にプールの全スレッドを空回りさせ、ウォームアップ（候補の各コーデックで
-64 KiB の切れ端を処理する）を行い、その役割について計測しない符号化を一回と、計測しない符号化とデコードのラウンドを一回行う。
+一つのプロセスが測るのは、一つのチェックポイントの一つのセクションにおける一つの候補で、役割ごとに計測する符号化と復号が
+一回ずつである。その前にプロセスは、スレッドプールの起動時にプールの全スレッドでビジーループを回し、ウォームアップ（候補の各コーデックで
+64 KiB の一部分を処理する）を行い、その役割について計測しない符号化を一回と、計測しない符号化と復号のラウンドを一回行う。
 したがって秒数が示すのは、同じ処理を計測せずに一回行った直後のプロセスでのコーデックであり、新しいプロセスの最初の保存ではない。
 セクションの `report.environment` はプロセスのものである。`repeats` は候補一つあたりのプロセスの数で、行の `repeats` 個の秒数は
 別々のプロセスで測ったものであり、一つのプロセスでの後の回ではない。`load_average_1m` は最初のプロセスのもの、
@@ -242,7 +242,7 @@ SHA-256 から求める。そうでなければ、先に `compare.json` と `com
 `totals` は候補ごとに一つで、セクション内の全役割をまとめる。
 
 - `raw_bytes`、`stored_bytes`: 各行の合計。
-- `encode_seconds`、`decode_seconds`: 各行の `repeats` 回のうち最小の秒数の合計。デコードが失敗した行があれば `decode_seconds` は
+- `encode_seconds`、`decode_seconds`: 各行の `repeats` 回のうち最小の秒数の合計。復号が失敗した行があれば `decode_seconds` は
   `null` になる。
 - `encode_mb_per_s`、`decode_mb_per_s`: `raw_bytes / seconds / 1e6`（MB は 10^6 バイト）。複数のチェックポイントにわたるときは、
   MB/s を平均せず、`raw_bytes` の合計を秒数の合計で割る。
@@ -266,7 +266,7 @@ SHA-256 から求める。そうでなければ、先に `compare.json` と `com
 学習する（`src/jabara_experiments/llm/frameworks.py`）。モデル、初期重み、勾配クリッピング、オプティマイザ、各ステップのバッチは
 学習段階と同じにする。Muon の二つのオプティマイザは一つの `torch.optim.Optimizer` で進めるので、`optimizer.pt` は学習段階と同じ
 `{name: state_dict}` の形になる。`Trainer` は `sequential` サンプラでバッチをステップ順に読み、再開時は学習済みのステップの分を
-読み飛ばす。Lightning のモジュールはステップ `global_step + 1` のバッチを自分で引く。各実行は各ステップの `input_ids` の SHA-256 を
+読み飛ばす。Lightning のモジュールはステップ `global_step + 1` のバッチを自分で選ぶ。各実行は各ステップの `input_ids` の SHA-256 を
 記録し、同じステップの学習段階のバッチと一致しなければ段階は失敗する。CPU では記録した損失が `train.json` の損失とビット単位で
 一致し、その差を `resume.json` に記録する。
 
@@ -283,18 +283,18 @@ uv run python scripts/llm/resume/run_resume.py config/llm/resume/run_resume/smol
 |---|---|---|
 | `Trainer` | `original` | `Trainer` 自身の保存（`attach` が包むメソッド `Trainer._save_checkpoint`） |
 | `Trainer` | `jabara` | 同じ保存を `jabara.hf.attach(trainer, threads=...)` 付きで行う。可逆 |
-| `Trainer` | `lossy_codecs` の各コーデック | `attach(..., allow_lossy=True, assign=...)`。`lossy_roles` の役割にそのコーデックを使い、重みを含む他のテンソルは既定の可逆コーデックのまま |
+| `Trainer` | `lossy_codecs` の各コーデック | `attach(..., allow_lossy=True, assign=...)`。`lossy_roles` の役割にそのコーデックを使い、重みを含む他のテンソルは既定の可逆なコーデックのまま |
 | Lightning | `original` | 既定のチェックポイント IO での `Trainer.save_checkpoint` |
-| Lightning | `jabara` | 同じ呼び出しを `JabaraCheckpointIO(threads=...)` で行う。非可逆コーデックは受け付けない |
+| Lightning | `jabara` | 同じ呼び出しを `JabaraCheckpointIO(threads=...)` で行う。非可逆なコーデックは受け付けない |
 
 `lossy_roles` の役割名は `jabara.files` が `optimizer.pt` のテンソルに付ける名前に従う。`adam_m`、`adam_v`、
 そして Muon の `momentum_buffer` は `momentum` になる（比較段階では `muon_momentum`）。論文用の設定はオプティマイザのモーメントを
 すべて指定する（`adam_m` と `adam_v`、Muon ではさらに `momentum`）ので、どのモーメントにも同じコーデックを使う。重みと
 `step` は可逆のままである。
 
-続いて、実行ごとに新しいトレーナーが `from_step + resume_steps` まで学習を再開する。`original_a` と `original_b` は
+続いて、実行ごとに新しいトレーナが `from_step + resume_steps` まで学習を再開する。`original_a` と `original_b` は
 `original` から Jabara なしで、他のアームはそれぞれ自分のチェックポイントから Jabara 付きで再開する。`original_a` と
-`original_b` は同じファイルを読むので、両者の差はデバイスの実行ごとのばらつきの下限になる。`resume.json` は
+`original_b` は同じファイルを読むので、両者の差は、実行ごとにデバイスで生じるばらつきの下限になる。`resume.json` は
 フレームワーク（`hf`、`lightning`）ごとに次を持つ。
 
 - `loss_before`、`batch_sha256_before`: チェックポイントを保存した実行のステップ 1 から `from_step` まで。
@@ -307,7 +307,7 @@ uv run python scripts/llm/resume/run_resume.py config/llm/resume/run_resume/smol
   `loaded_state_sha256`（読み込み後、学習開始時の状態）、`restored_state`（その状態を、`original_a` が読み込む保存時の状態と
   テンソルごとに比べた結果。比べた数 `tensors`、異なるテンソルの名前 `differing`、すべて一致したかを示す `identical`）、
   `optimizer_max_abs_err`（読み込んだオプティマイザ状態の、`original_a` のものとの役割ごとの最大絶対差）。
-- `diffs`: 各実行と `original_a` の比較（`max_abs` は再開後の各ステップの損失の差の絶対値の最大、`final_abs` は最後の
+- `diffs`: 各実行と `original_a` の比較（`max_abs` は再開後の各ステップで損失の差の絶対値を取った最大値、`final_abs` は最後の
   ステップでの差、`identical_steps` は損失が一致したステップ数）。最後に、`loss_before` と `original_a` の損失をつないだものと
   `train.json` の損失の比較（`against: train_stage`）。どちらかの損失があるステップで NaN か無限大なら、その実行は発散した
   とみなす。このとき `diverged_at_step` はそのような最初のステップ、`max_abs` と `final_abs` は `null`、
@@ -361,13 +361,13 @@ uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overh
   二つの読み込み処理、`_load_from_checkpoint`（`model_seconds`）と `_load_optimizer_and_scheduler`（`optimizer_seconds`）の
   時間を測る。Jabara の場合はアーカイブからの元ファイルの復元（アーカイブの隣に書いて fsync する）と、読み込み後の削除を含む。
   アームと `page_cache` の状態ごとに `loads` 回、順序を交互にして測る。
-- 標本の前に、アームごとに計測しない保存と読み込みを 1 回ずつ行い、プロセス内の最初の呼び出しの費用をどちらのアームの最初の
+- 標本の前に、アームごとに計測しない保存と読み込みを 1 回ずつ行い、プロセス内の最初の呼び出しにかかる時間をどちらのアームの最初の
   標本も負担しないようにする。
 - ページキャッシュ: `warm` は読み込みの前にチェックポイントの全ファイルを 1 回読む。`cold` は `os.sync()` の後、
   `posix_fadvise(POSIX_FADV_DONTNEED)` でファイルのページを捨てる（Linux のみ）。`resident_fraction` は読み込みの直前に
   `mincore(2)` がキャッシュ済みと報告したページの割合で、`warm` で 1.0 未満、`cold` で 0.0 を超える標本があれば段階は失敗する。
   `mincore` が見るのはこのノードのページキャッシュだけで、ネットワークファイルシステム（NFS、Lustre、GPFS、BeeGFS、CIFS、
-  Ceph、FUSE など）ではサーバーがまだページを返しうるので、そこでは段階は実行前に `cold` を拒否する。
+  Ceph、FUSE など）ではサーバがまだページを返しうるので、そこでは段階は実行前に `cold` を拒否する。
 
 `overhead.json` は全標本（`saves`、`loads`。それぞれ `order` と `arm` を持つ）、要約（`save_blocking_seconds[arm]`、
 `save_durable_seconds[arm]`、`load_seconds[page_cache][arm]`。`samples`、`mean`、標本標準偏差 `stdev`、`min`、`max`）、
@@ -389,7 +389,7 @@ plain の保存がアーカイブを書いたか元ファイルを欠く、jabar
 `work_dir` の中の `$NAME` と `${NAME}` は環境変数で置き換え、未設定または空の変数は拒否する。論文用の設定は `work_dir` を
 `${JABARA_LOCAL_SCRATCH}/jabara/overhead/<config>` とし、既定値はないので、`JABARA_LOCAL_SCRATCH` を設定するまで実行できない。
 
-クラスタでは、計算ノード自身のディスクにあるジョブのローカルスクラッチを使う。場所はサイトの文書にある。ホームやプロジェクトの
+クラスタでは、計算ノード自身のディスクにあるジョブのローカルスクラッチを使う。場所はクラスタの文書にある。ホームやプロジェクトの
 ディレクトリはたいてい NFS か Lustre で、`$TMPDIR` もネットワークファイルシステムのことがある。計算ノード上で `df -T <dir>`
 （または `findmnt -T <dir>`）を実行して確かめる。種類が `ext4` や `xfs` などのローカルファイルシステムであればよく、`nfs`、
 `lustre`、`tmpfs`（`/dev/shm` など）、`fuse.*` は使わない。段階はネットワークファイルシステムでは `cold` を拒否し、`tmpfs` は
@@ -435,7 +435,7 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/pape
 - MB/s: 整数に四捨五入し、3 桁ごとに区切る。
 - 誤差と損失の差（`sci2` と `loss` 書式）: 10 進の値を四捨五入して有効数字 2 桁にする。1 未満は `$3.1{\times}10^{-4}$` の形、
   ちょうど 0 は `0`、1 以上は位取り記法で書く（59.0388 は `59`、2.236 は `2.2`、12345.6 は `12,000`、9.95 は `10`、0.999 は `1.0`）。
-- 個数: 丸めずに 3 桁ごとに区切る。論文のチェッカーはこの区切りを受け付ける。
+- 個数: 丸めずに 3 桁ごとに区切る。論文のチェッカはこの区切りを受け付ける。
 
 0 でない値を 0 と書くことはない。小数第 1 位や整数に丸めると `0.0` や `0` になる値は、有効数字 2 桁に四捨五入して書き
 （0.0432 秒は `0.043`、0.4 MB/s は `0.40`）、`numbers.json` のその項目は `two_significant_digits: true` になる。
@@ -446,7 +446,7 @@ NaN や無限大があればレポートは止まる。発散した非可逆な�
 `quant-resume-maxdiff-linear` を使う論文の文は「差は最大 diverged at step 3 であった」となるので、その文は自分で書き直す。
 それでもレポートは終了ステータス 0 で終わる。レポートは、`summary.md` の先頭の `Warnings` の節と `WARNING` のログ行で、該当するキーと、
 論文がそれを引用しているかを挙げ、論文が引用する印は `numbers.tex` で `\textcolor{red}{\textbf{...}}` に包み、欠けたキーと
-同じく PDF で赤く表示させる。`numbers.json` は素の文字列のままである。
+同じく PDF で赤く表示させる。`numbers.json` は装飾のない文字列のままである。
 
 `out_dir` はレポートのものとして扱う。レポートはすべてのファイルを `out_dir` の隣の新しいディレクトリに書き、書き終えたら
 そのディレクトリを `out_dir` と入れ替える。そのため `out_dir` には今回のレポートのファイルだけが残る。`out_dir` がシンボリック
@@ -473,12 +473,12 @@ NaN や無限大があればレポートは止まる。発散した非可逆な�
 - 主モデルに AdamW か Muon の実行がない、または主モデルの実行に `resume` か `overhead` がない。あるモデルに同じオプティマイザの実行が
   二つある。二つの実行のディレクトリ名が同じである。二つのモデルの名前が同じである。
 - `overhead.json` が `page_cache` と異なるページキャッシュの状態の読み込みの標本を持つ。
-- 画像分類の実行を含む比較の段階どうしで、スレッド数（overhead の段階の `attach` のものを含む）、反復回数、空回りの時間、CPU のモデルや数、
+- 画像分類の実行を含む比較の段階どうしで、スレッド数（overhead の段階の `attach` のものを含む）、反復回数、ビジーループの時間、CPU のモデルや数、
   アロケータ、プロセスあたりの候補数が異なる。
 - overhead の結果どうしで、CPU のモデルや数、デバイス、ファイルシステムが異なる。比較の段階と一致している必要はない。
   overhead の段階は学習デバイスのマシンで実行し、論文では GPU ノードになるからである。
 - 差分の間隔が一致しない。あるセクションの候補どうしで役割の元のバイト数が一致しない。セルに必要な行がない。差分の行が
-  ベースなしでテンソルを符号化した。デコードが失敗した。可逆な再開が発散した。`ratio-whole-best-codec` で二つのコーデックが並んだ。
+  ベースなしでテンソルを符号化した。復号が失敗した。可逆な再開が発散した。`ratio-whole-best-codec` で二つのコーデックが並んだ。
 
 検査を省くオプションはない。
 
@@ -492,7 +492,7 @@ NaN や無限大があればレポートは止まる。発散した非可逆な�
 - 各 `vision-*` のキーは、接頭辞を除いた同じ名前の `pooled` のキーを、同じ関数で画像分類の実行だけについて計算したものである。
   `numbers.json` の出典は画像分類の `compare.json` を挙げ、ほかのキーと表はそれを読まない。
 - 実行が複数のモデルにまたがるときは、範囲が `pooled` と `run` のキーに、モデルごとの `<key>-<model>`
-  （と `<key>-muon-<model>`）を加える。そのモデルの実行だけから計算し、モデル名はモデルの id の最後の部分を小文字に
+  （と `<key>-muon-<model>`）を加える。そのモデルの実行だけから計算し、モデル名はモデルの ID の最後の部分を小文字に
   したものである。表はすべての実行のすべてのチェックポイントをまとめて数える。
 - `load-seconds-*-cold` は `page_cache` が `cold` を含むときに書く。
 
@@ -607,25 +607,25 @@ NaN や無限大があればレポートは止まる。発散した非可逆な�
 
 ### 出力のコピー
 
-論文へ: `.tex` ファイルを論文の `generated/` ディレクトリにコピーし、そこで論文のチェッカーを実行する。
+論文へ: `.tex` ファイルを論文の `generated/` ディレクトリにコピーし、そこで論文のチェッカを実行する。
 
 ```bash
 cp data/outputs/llm/report/paper/generated/*.tex <paper>/generated/
 python3 <paper>/scripts/check_numbers.py
 ```
 
-チェッカーは `numbers.tex` だけを読み、`main.tex` の引用するキーを過不足なく定義していることを求める。別のキーを引用するときは、
+チェッカは `numbers.tex` だけを読み、`main.tex` の引用するキーを過不足なく定義していることを求める。別のキーを引用するときは、
 仕様の `in_paper` を立て、論文の `NUMBERS-NEEDED.md` と `main.tex` にそのキーを同時に加える。論文は `numbers-extra.tex` を読まない。
 
 日本語版の論文 `main_ja.tex` は、`numbers.tex` を読む行の直後に `\InputIfFileExists{generated/numbers-ja.tex}{}{}` を置いて
 `numbers-ja.tex` を読む。これでその `\jbrset` が論文の四つのキーの英語の値を置き換える。`numbers-extra.tex` も読む論文は、
 その後に `numbers-ja.tex` を読むので、`train-cpu` と `overhead-cpu` も日本語になる。ほかのキーは、発散の印と
-`ratio-whole-best-codec` と `vision-ratio-whole-best-codec` のコーデック id も含めて、英語版の論文と同じままである。
+`ratio-whole-best-codec` と `vision-ratio-whole-best-codec` のコーデック ID も含めて、英語版の論文と同じままである。
 
 サイトへ: `web/scripts/publish_report.py` が `site/data/` のレポートのファイルを手を加えずに `web/public/data/` へコピーし、
 前回公開した計測のファイルを消す。`web/public/data/manifest.json` には計測のエントリを先に、それぞれ `numbers.json` にある
 実行の `compare.json` のコミットを付けて並べ、合成のレポートを最後に置く。スクリプトは続けて、公開するファイルに下に挙げた以外の
-フィールド、絶対パス、ホスト名、ジョブ id、メールアドレスがあれば失敗する。CI では `tests/web/test_site_data.py` が同じ検査をする。
+フィールド、絶対パス、ホスト名、ジョブ ID、メールアドレスがあれば失敗する。CI では `tests/web/test_site_data.py` が同じ検査をする。
 
 ```bash
 uv run python web/scripts/publish_report.py data/outputs/llm/report/paper
@@ -637,14 +637,14 @@ uv run pytest tests/web
 - 手を加えない各 `BenchReport` のファイル。`environment` のすべてのフィールド（jabara、Python、NumPy、zstandard の
   バージョンと `optional_packages`、OS とカーネルの文字列 `platform`、CPU アーキテクチャ `machine`、`cpu_model`、論理 CPU 数
   `cpu_count`、`load_average_1m`、`threads`、`repeats`、`warmup_passes`、`chunk_size`）と、すべての行（候補、役割、
-  コーデックの id とパラメータ、バイト数、秒数、誤差、フラグ）。結果のページはこれらのフィールドをすべて検証して表示するので、
+  コーデックの ID とパラメータ、バイト数、秒数、誤差、フラグ）。結果のページはこれらのフィールドをすべて検証して表示するので、
   どれかを省くには `web/` を変える必要がある。
 - `manifest.json`。ファイルごとの名前、題名（モデル名、オプティマイザ、ステップ、セクション）、注記（実行のディレクトリ名、
-  モデルの Hub の id（ローカルのディレクトリなら名前だけ）、乱数での初期化、オプティマイザ、ステップ数、シード、学習デバイス、
+  モデルの Hub の ID（ローカルのディレクトリなら名前だけ）、乱数での初期化、オプティマイザ、ステップ数、シード、学習デバイス、
   CPU のモデル、スレッド数、反復回数、コミット、その実行の `compare.json` の SHA-256）と、同じコミットを独立させたフィールド
   `commit`。
 
-サイトのファイルにはパスもユーザー名もホスト名も入らない。論文のリポジトリに入る `numbers.json` と `summary.md` は、
-すべてのパスを出力ディレクトリからの相対パスで書く。出力ディレクトリからの相対パスにユーザー名やホームディレクトリの名前が入る
+サイトのファイルにはパスもユーザ名もホスト名も入らない。論文のリポジトリに入る `numbers.json` と `summary.md` は、
+すべてのパスを出力ディレクトリからの相対パスで書く。出力ディレクトリからの相対パスにユーザ名やホームディレクトリの名前が入る
 結果ディレクトリ（たとえば出力がリポジトリにあり、結果が `/scratch/<user>/` にある場合）は、レポートが受け付けないので、結果と
 出力は `data/outputs/` のような一つのディレクトリの下に置く。

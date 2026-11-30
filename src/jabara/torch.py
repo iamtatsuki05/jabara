@@ -1,4 +1,7 @@
-"""Nested torch state <-> Jabara archive. Imports torch lazily. See DESIGN.md, "Torch layer"."""
+"""Save a nested torch state to a Jabara archive and load it back.
+
+Imports torch lazily. See DESIGN.md, "Torch layer".
+"""
 
 from __future__ import annotations
 
@@ -94,8 +97,8 @@ def save_state(
     """Write a nested state of tensors and plain values to an archive at `path`, with roles from `schema`
     (`OptimizerSchema` if None). An `nn.Parameter` leaf and a tensor's `requires_grad` are kept in the skeleton.
     Returns the `ArchiveInfo`. Raises `UnsupportedStateError` for a value that cannot be stored without pickle
-    (a tensor subclass included) and for a sparse or meta tensor, `UnsupportedDtypeError` for a dtype Jabara does
-    not carry, and the errors of `write_archive`.
+    (a tensor subclass included) and for a sparse or meta tensor, `UnsupportedDtypeError` for a dtype that Jabara
+    does not support, and the errors of `write_archive`.
     """
     # flatten calls attrs only on a leaf _is_tensor accepted.
     skeleton, leaves = flatten(obj, _is_tensor, cast("Callable[[object], dict[str, JsonValue]]", _attrs))

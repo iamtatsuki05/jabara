@@ -47,7 +47,7 @@ The visitor can also write a codec and run it (`src/components/CustomCodec.astro
 editor starts with the codec class of `examples/extend/custom_codec.py`, which `scripts/gen_site_data.py` writes to
 `src/demo/example-codec.generated.ts`. On Run, the worker reads the input, runs the code as the module `my_codec`
 (`define` in `src/demo/demo_compare.py`), and adds every codec the code registers to the comparison. When the code runs
-longer than `CODE_SECONDS` at a stretch, the page stops the worker and starts the runtime again. `localStorage` keeps
+longer than `CODE_SECONDS` without returning, the page stops the worker and starts the runtime again. `localStorage` keeps
 the editor's text, which only refills the editor. Nothing runs it until the visitor presses Run.
 
 ## Other pages and generated files

@@ -103,7 +103,7 @@ def codecs_markdown() -> str:
     """A table of the registered codecs, then one section per codec with its docstring."""
     out = [
         HEADER,
-        "| Codec | Kind | Needs a base | Dtypes | Parameters and defaults |",
+        "| Codec | Type | Needs a base | Dtypes | Parameters and defaults |",
         "| --- | --- | --- | --- | --- |",
     ]
     codecs = [get_codec(i) for i in codec_ids()]
