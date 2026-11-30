@@ -6,15 +6,16 @@ checkpoint directory.
 .SH SYNOPSIS
 .B jabara compress
 [\-h] [\-\-threads N] [\-\-base BASE] [\-\-recursive] [\-\-keep] [\-\-dry\-run] [\-\-delta
-first] [\-\-config FILE] [\-\-show\-config] PATH
+MODE] [\-\-config FILE] [\-\-show\-config] PATH
 .SH DESCRIPTION
 With \-\-base BASE (an archive of an earlier checkpoint, or the directory of
 one), float tensors are stored as differences from the tensors of the same
 name in it. With \-\-recursive, PATH holds several checkpoint directories
 (checkpoint\-100, checkpoint\-200, ...): each is compressed in turn as a
-directory is, the first failure stops the run, and \-\-delta first codes every
-checkpoint but the first against the first. \-\-dry\-run lists what would be
-compressed and changes nothing.
+directory is, the first failure stops the run, \-\-delta first codes every
+checkpoint but the first against the first, and \-\-delta previous codes each
+against the one before it, a chain that restores in order. \-\-dry\-run lists
+what would be compressed and changes nothing.
 .PP
 On a file (*.safetensors, *.pt, *.pth, *.bin, *.ckpt) it writes FILE.jbr next
 to it. On a directory it takes the regular files named *.safetensors,
@@ -61,9 +62,8 @@ keep the input files (also \-\-keep=true or \-\-keep=false).
 print what would be compressed, with its size on disk, and change nothing
 (also \-\-dry\-run=true or \-\-dry\-run=false).
 .TP
-\fB\-\-delta\fR \fIfirst\fR
-with \-\-recursive: code each checkpoint but the first against the first
-checkpoint.
+\fB\-\-delta\fR \fIMODE\fR
+with \-\-recursive: first or previous, the checkpoint each one is coded against.
 .TP
 \fB\-\-config\fR \fIFILE\fR
 read options from a .json, .yaml, .yml, or .toml file. Takes a path.

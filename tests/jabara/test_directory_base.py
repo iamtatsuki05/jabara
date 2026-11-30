@@ -138,7 +138,7 @@ def test_a_base_directory_missing_one_archive_fails_clearly(old: Path, tmp_path:
         ("uncompressed", ValueError, "without an archive"),
         ("itself", ValueError, "is the directory being compressed"),
         ("itself-compressed", ValueError, "is the directory being compressed"),
-        ("delta", BaseMismatchError, "a delta archive cannot be used as a base"),
+        ("delta", BaseMismatchError, "not among the archives beside it"),
         ("empty", FileNotFoundError, "no \\*\\.jbr archives"),
         ("dangling", FileNotFoundError, "symbolic link to nothing"),
     ],
@@ -157,7 +157,8 @@ def test_an_unusable_base_directory_is_refused_before_anything_is_written(
         base = new
         if problem == "itself-compressed":  # only archives left, so only the same-directory check can stop it
             compress_dir(new)
-    elif problem == "delta":
+    elif problem == "delta":  # delta archives whose own base is not beside them
+        base = tmp_path / "elsewhere" / "base"
         checkpoint(base, step=1, shard="40KB")
         compress_dir(base, base=old)
     elif problem == "empty":

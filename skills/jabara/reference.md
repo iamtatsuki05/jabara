@@ -9,7 +9,7 @@ No command prompts or reads standard input, and every command writes to standard
 
 | Command | Writes | Deletes | Standard output |
 | --- | --- | --- | --- |
-| `compress PATH [--keep] [--threads N] [--base BASE] [--recursive] [--dry-run] [--delta first] [--config FILE] [--show-config]` | `<file>.jbr` next to each input (nothing with `--dry-run`) | the inputs, after every archive is verified, unless `--keep` | `<archive>: <raw> -> <stored> bytes (<p>% of original)` per archive; `--dry-run`: `<path>: would compress, <n> bytes on disk` per file |
+| `compress PATH [--keep] [--threads N] [--base BASE] [--recursive] [--dry-run] [--delta MODE] [--config FILE] [--show-config]` | `<file>.jbr` next to each input (nothing with `--dry-run`) | the inputs, after every archive is verified, unless `--keep` | `<archive>: <raw> -> <stored> bytes (<p>% of original)` per archive; `--dry-run`: `<path>: would compress, <n> bytes on disk` per file |
 | `decompress PATH [--keep] [--threads N] [--base BASE] [--recursive] [--config FILE] [--show-config]` | the original file names | the archives, after every file is restored, unless `--keep` | the restored path, one per line |
 | `verify PATH [--threads N] [--base BASE] [--recursive] [--config FILE] [--show-config]` | nothing | nothing | `ok <archive>` per archive |
 | `ls PATH [--json] [--recursive] [--config FILE] [--show-config]` | nothing | nothing | one summary line per archive, then one line per tensor; `--json`: see below |
@@ -38,7 +38,10 @@ No command prompts or reads standard input, and every command writes to standard
   rerun the command (it prints `skipped, already compressed` for them). `verify --recursive` checks every archive and
   prints `FAILED <path>: <reason>` for each one that fails.
 - `compress --recursive --delta first` stores the first checkpoint in full and codes the others against it. Do not
-  delete or move that first checkpoint afterwards. `--delta` needs `--recursive` and cannot go with `--base`.
+  delete or move that first checkpoint afterwards. `--delta previous` codes each checkpoint against the one before it,
+  a chain: restoring the checkpoint at position k decodes k archives per tensor, and one lost archive loses every
+  checkpoint after it. Do not delete or move any checkpoint of a chain while a later one is compressed.
+  `--delta` needs `--recursive` and cannot go with `--base`.
 - `decompress` without `--keep` is refused, before it changes anything, when a sibling checkpoint holds a delta archive
   that needs an archive it would delete. Decompress the dependants first, or pass `--keep`.
 - `--base` names an archive of an earlier checkpoint or that checkpoint's directory, for a file and for a directory
@@ -110,7 +113,7 @@ torch.testing.assert_close(b, a, rtol=0, atol=0, equal_nan=True)  # nested dicts
 
 A delta archive records the file name and the index CRC-32 of each full archive it was written against: one, or
 several when `--base` was a directory whose files split the tensors differently (archive format 2, which the v0.1.0 release
-cannot read). Before you delete or move any `.jbr` file, list which archives depend on which:
+cannot read). After `--delta previous` the archive it was written against is a delta archive too. Before you delete or move any `.jbr` file, list which archives depend on which:
 
 ```python
 from pathlib import Path
@@ -127,7 +130,8 @@ for p, (_, base) in archives.items():
         print(f"{p} needs {by_crc.get(ref.index_crc, f'a missing base named {ref.name}')}")
 ```
 
-Keep every archive that this prints after "needs". `jabara ls --json` also shows a delta archive: its tensors have
+Keep every archive that this prints after "needs", and every archive those need in turn, down to one that needs
+nothing (a chain written with `--delta previous` has one link per checkpoint). `jabara ls --json` also shows a delta archive: its tensors have
 the codec `xor-delta/1` or `sub-delta/1`.
 
 ## Python API

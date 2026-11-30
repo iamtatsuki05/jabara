@@ -40,7 +40,7 @@ $ jabara verify DIR                # one "ok <path>" line per archive, exit 0
   lists the checkpoints and files in order. Then run `jabara compress --recursive RUN` and
   `jabara verify --recursive RUN`. A checkpoint that is already done prints `skipped, already compressed`, so a rerun
   after a stop or an interruption is safe. The command stops at the first failure and the earlier checkpoints stay
-  done. `--delta first` stores later checkpoints as differences from the first: never delete that first checkpoint.
+  done. `--delta first` stores later checkpoints as differences from the first: never delete that first checkpoint. `--delta previous` chains each checkpoint to the one before it: never delete any checkpoint while a later one is compressed.
 
 ## Resume or restore
 

@@ -359,7 +359,7 @@ def test_delta_first_on_a_parent_with_the_first_already_compressed(tmp_path: Pat
     [
         (["compress", "x", "--delta", "first"], "--delta needs --recursive"),
         (["compress", "x", "--recursive", "--delta", "first", "--base", "y"], "do not combine it with --base"),
-        (["compress", "x", "--recursive", "--delta", "previous"], "must be one of"),
+        (["compress", "x", "--recursive", "--delta", "chain"], "must be one of"),
         (["compress", "x", "--recursive", "--base", "y"], "do not combine it with --base"),
         (["decompress", "x", "--recursive", "--base", "y"], "do not combine it with --base"),
         (["verify", "x", "--recursive", "--base", "y"], "do not combine it with --base"),
