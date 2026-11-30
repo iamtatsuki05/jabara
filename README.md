@@ -26,7 +26,7 @@ $ pip install ".[torch]"
 
 With uv, run `uv sync --no-dev --extra torch` in the clone and `source .venv/bin/activate` instead of the last three lines.
 
-The extras are `torch` (PyTorch state and `.pt` files), `hf` (the Hugging Face `Trainer` adapter), `lightning` (the PyTorch Lightning plugin), and `zipnn` (the `zipnn/1` codec). See [Installation](docs/getting-started/installation.html).
+The extras are `torch` (PyTorch state and `.pt` files), `hf` (the Hugging Face `Trainer` adapter), `lightning` (the PyTorch Lightning plugin), and `zipnn` (the `zipnn/1` codec). See [Installation](https://iamtatsuki05.github.io/jabara/docs/getting-started/installation.html).
 
 ## Quickstart
 
@@ -59,7 +59,7 @@ save_state(optimizer.state_dict(), "optimizer.jbr")
 optimizer.load_state_dict(load_state("optimizer.jbr"))
 ```
 
-The [tutorial](docs/getting-started/tutorial.html) walks through both.
+The [tutorial](https://iamtatsuki05.github.io/jabara/docs/getting-started/tutorial.html) walks through both.
 
 ## Codecs
 
@@ -74,7 +74,7 @@ The [tutorial](docs/getting-started/tutorial.html) walks through both.
 | `zipnn/1` | lossless | no |
 | `zstd/1` | lossless | no |
 
-A codec that needs a base stores a tensor as its difference from the same tensor in an earlier archive. The [codec reference](docs/reference/codecs.html) gives the dtypes, the parameters, and the error bounds of the lossy codecs.
+A codec that needs a base stores a tensor as its difference from the same tensor in an earlier archive. The [codec reference](https://iamtatsuki05.github.io/jabara/docs/reference/codecs.html) gives the dtypes, the parameters, and the error bounds of the lossy codecs.
 
 ## Extend Jabara
 
@@ -87,14 +87,16 @@ Each extension point is an abstract base class. To extend Jabara, subclass one o
 
 ## Documentation
 
-The documentation is a Sphinx site. Its pages use MyST directives that GitHub shows as raw text, so read them on the built site. Until the site is deployed, build it from the clone with `uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html` and open `docs/_build/html/index.html`. Build the Japanese site into the same folder with `uv run --group docs sphinx-build -W --keep-going -b html docs/ja docs/_build/html/ja`, and open `docs/_build/html/ja/index.html`. The links below point to the pages of the English site, and [docs/README.md](docs/README.md) states the address they assume.
+The documentation is published at [iamtatsuki05.github.io/jabara/docs](https://iamtatsuki05.github.io/jabara/docs/). It is a Sphinx site, and its pages use MyST directives that GitHub shows as raw text, so read them on the published site.
 
-- [Installation](docs/getting-started/installation.html) and the [tutorial](docs/getting-started/tutorial.html)
-- [Command line reference](docs/reference/cli.html)
-- [Built-in codecs](docs/reference/codecs.html)
-- [Archive format](docs/reference/archive-format.html) and [JSON schemas](docs/reference/schemas.html)
-- [Python API](docs/reference/api.html)
+- [Installation](https://iamtatsuki05.github.io/jabara/docs/getting-started/installation.html) and the [tutorial](https://iamtatsuki05.github.io/jabara/docs/getting-started/tutorial.html)
+- [Command line reference](https://iamtatsuki05.github.io/jabara/docs/reference/cli.html)
+- [Built-in codecs](https://iamtatsuki05.github.io/jabara/docs/reference/codecs.html)
+- [Archive format](https://iamtatsuki05.github.io/jabara/docs/reference/archive-format.html) and [JSON schemas](https://iamtatsuki05.github.io/jabara/docs/reference/schemas.html)
+- [Python API](https://iamtatsuki05.github.io/jabara/docs/reference/api.html)
 - [DESIGN.md](DESIGN.md) fixes the data shapes and module boundaries.
+
+To read it offline or to check a change to it, build the site from the clone with `uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html` and open `docs/_build/html/index.html`. Build the Japanese site into the same folder with `uv run --group docs sphinx-build -W --keep-going -b html docs/ja docs/_build/html/ja`, and open `docs/_build/html/ja/index.html`. [docs/README.md](docs/README.md) describes the sources and how they are tested.
 
 To work on Jabara, run `uv sync` in the clone to install the locked dependencies of the `dev` group, and `uv run tox` to run the tests, ruff, and mypy.
 

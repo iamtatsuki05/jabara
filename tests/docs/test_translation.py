@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from .test_pages import DOCS, FENCE, PAGES, ROOT
+from .test_pages import DOCS, FENCE, PAGES, ROOT, SITE_DOCS
 
 JA = DOCS / "ja"
 README = ROOT / "README.md"
@@ -47,6 +47,8 @@ INCLUDE = re.compile(r"^(`{3,}\{(?:literalinclude|include)\})[ \t]+(\S+)", re.MU
 TOCTREE = re.compile(r"^`{3,}\{toctree\}[^\n]*\n(.*?)^`{3,}", re.MULTILINE | re.DOTALL)
 INLINE_CODE = re.compile(r"`([^`\n]+)`")
 LINK_TARGET = re.compile(r"\]\(([^)\s]+)\)")
+LINK = re.compile(r"\[([^\]]*)\]\(([^)\s]+)\)")
+LANGUAGE_NAMES = {"English", "日本語"}
 
 
 def page_ids() -> list[str]:
@@ -226,19 +228,27 @@ def test_readme_ja_has_the_blocks_and_sections_of_readme() -> None:
     )
 
 
-def test_readme_ja_links_the_japanese_pages() -> None:
-    def targets(path: Path) -> list[str]:
-        return [t for t in LINK_TARGET.findall(prose(path)) if t not in ("README.md", "README_JA.md")]
+def japanese_twin(target: str) -> str:
+    """For a link to a page of the English documentation, the same page of the Japanese one; any other link as it is."""
+    page = target.removeprefix(SITE_DOCS)
+    if page == target or page.startswith("ja/"):
+        return target
+    return f"{SITE_DOCS}ja/{page}"
 
-    # Each docs/<page>.html link of README.md has a docs/ja/<page>.html link in README_JA.md, in the same place.
-    expected = [re.sub(r"^docs/(?!ja/)(.*\.html)$", r"docs/ja/\1", t) for t in targets(README)]
-    found = targets(README_JA)
+
+def test_readme_ja_links_the_japanese_pages() -> None:
+    def links(path: Path) -> list[tuple[str, str]]:
+        return [(text, t) for text, t in LINK.findall(prose(path)) if t not in ("README.md", "README_JA.md")]
+
+    # A link named after a language chooses that language's site, so both READMEs keep it as it is.
+    expected = [t if text in LANGUAGE_NAMES else japanese_twin(t) for text, t in links(README)]
+    found = [t for _, t in links(README_JA)]
     assert found == expected, (
-        "README_JA.md must link what README.md links, in the same order, with each docs/<page>.html as "
-        f"docs/ja/<page>.html. Expected from README.md: {expected}. README_JA.md has: {found}. "
-        f"{first_difference(found, expected)}"
+        "README_JA.md must link what README.md links, in the same order, with each page of the English documentation "
+        f"({SITE_DOCS}<page>) as the same page of the Japanese one ({SITE_DOCS}ja/<page>). "
+        f"Expected from README.md: {expected}. README_JA.md has: {found}. {first_difference(found, expected)}"
     )
-    assert any(t.startswith("docs/ja/") for t in expected)
+    assert any(t.startswith(f"{SITE_DOCS}ja/") and t.endswith(".html") for t in expected)
 
 
 def test_readmes_link_each_other_at_the_top() -> None:

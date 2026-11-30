@@ -87,14 +87,17 @@ try {
   }
   expect((await get(docsJa.slice(0, -1))).headers.get('location') === docsJa, `${docsJa.slice(0, -1)} does not redirect to ${docsJa}`)
 
-  // The top-level READMEs link the documentation relative to the address that serves them; served at the site root,
-  // every such link must name a page of the deployed site (docs/README.md, "Links from the top-level README").
+  // The top-level READMEs link the documentation at its published address; each such link must name a page of this
+  // build, because the published copy is the previous deployment (docs/README.md, "Links from the top-level README").
+  const SITE = 'https://iamtatsuki05.github.io/jabara/'
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
   let readmeLinks = 0
   for (const name of ['README.md', 'README_JA.md']) {
-    for (const [, link] of readFileSync(join(repoRoot, name), 'utf8').matchAll(/\]\((docs\/[^)#]*\.html)(?:#[^)]*)?\)/g)) {
+    for (const [, target] of readFileSync(join(repoRoot, name), 'utf8').matchAll(/\]\(([^)\s]+)\)/g)) {
+      const link = target.split('#')[0]
+      if (!link.startsWith(`${SITE}docs/`)) continue
       readmeLinks++
-      expect((await get(`${base}${link}`)).status === 200, `${name} links ${link}, which the site does not serve`)
+      expect((await get(`${base}${link.slice(SITE.length)}`)).status === 200, `${name} links ${link}, which the site does not serve`)
     }
   }
   expect(readmeLinks >= 20, `only ${readmeLinks} documentation links found in the READMEs`)

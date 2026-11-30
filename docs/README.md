@@ -58,7 +58,11 @@ The English site is written to `docs/_build/html` and the Japanese site to `docs
 
 ### Links from the top-level README
 
-`README.md` is plain Markdown and links to the built pages by relative paths such as `docs/reference/cli.html`. `README_JA.md` does the same for the Japanese site, with paths such as `docs/ja/reference/cli.html`. These links assume that the site is deployed so that its root page is at `docs/index.html`, relative to the address that serves the README. If the site goes to another base path, change those links. `tests/docs/test_pages.py` checks that every relative link of both READMEs names an existing file, and that a `docs/<page>.html` link names a page of this tree.
+GitHub shows the MyST sources as raw text and the built pages are not in the repository, so `README.md` links the pages of the deployed English site by their full address, such as `https://iamtatsuki05.github.io/jabara/docs/reference/cli.html`. `README_JA.md` links the same pages of the Japanese site, such as `https://iamtatsuki05.github.io/jabara/docs/ja/reference/cli.html`. The exception is the language choice at the top of both, whose `English` and `日本語` links name the site of that language. A link to a page added in a pull request answers 404 until the next deployment. If the site moves, change the links in both READMEs and `SITE_DOCS` in `tests/docs/test_pages.py`, the one place the tests name the address.
+
+- `tests/docs/test_pages.py` checks that every link of both READMEs into the documentation names a page that the English or the Japanese build writes, and that every relative link names an existing file.
+- `tests/docs/test_translation.py` checks that `README_JA.md` links the Japanese twin of each English page that `README.md` links, in the same order.
+- `web/scripts/check-site.mjs` fetches each of these links from the assembled site, served under its base path, in the CI job `site`.
 
 ## Generated reference
 

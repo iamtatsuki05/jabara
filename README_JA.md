@@ -1,4 +1,4 @@
-<!-- translated-from: blob e772dd207da6 -->
+<!-- translated-from: blob 0c94d74c6507 -->
 # Jabara
 
 [English](README.md) / 日本語
@@ -27,7 +27,7 @@ $ pip install ".[torch]"
 
 uv を使う場合は、最後の三行の代わりに、クローンで `uv sync --no-dev --extra torch` を実行し、`source .venv/bin/activate` を実行する。
 
-extra には次のものがある。詳しくは[インストール](docs/ja/getting-started/installation.html)を参照。
+extra には次のものがある。詳しくは[インストール](https://iamtatsuki05.github.io/jabara/docs/ja/getting-started/installation.html)を参照。
 
 - `torch`: PyTorch の状態と `.pt` ファイル
 - `hf`: Hugging Face の `Trainer` のアダプタ
@@ -65,7 +65,7 @@ save_state(optimizer.state_dict(), "optimizer.jbr")
 optimizer.load_state_dict(load_state("optimizer.jbr"))
 ```
 
-[チュートリアル](docs/ja/getting-started/tutorial.html)では、この二つを順に説明している。
+[チュートリアル](https://iamtatsuki05.github.io/jabara/docs/ja/getting-started/tutorial.html)では、この二つを順に説明している。
 
 ## コーデック
 
@@ -80,7 +80,7 @@ optimizer.load_state_dict(load_state("optimizer.jbr"))
 | `zipnn/1` | 可逆 | いいえ |
 | `zstd/1` | 可逆 | いいえ |
 
-ベースを必要とするコーデックは、テンソルを、以前のアーカイブにある同じテンソルとの差分として保存する。dtype、パラメータ、非可逆なコーデックの誤差の上限は、[コーデックのリファレンス](docs/ja/reference/codecs.html)にある。
+ベースを必要とするコーデックは、テンソルを、以前のアーカイブにある同じテンソルとの差分として保存する。dtype、パラメータ、非可逆なコーデックの誤差の上限は、[コーデックのリファレンス](https://iamtatsuki05.github.io/jabara/docs/ja/reference/codecs.html)にある。
 
 ## Jabara を拡張する
 
@@ -93,14 +93,16 @@ optimizer.load_state_dict(load_state("optimizer.jbr"))
 
 ## ドキュメント
 
-ドキュメントは Sphinx のサイトである。ページには MyST のディレクティブが使われていて、GitHub では生のテキストとして表示されるので、ビルドしたサイトで読むこと。サイトを公開するまでは、クローンで `uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html` を実行してビルドし、`docs/_build/html/index.html` を開く。日本語のサイトは、同じフォルダに `uv run --group docs sphinx-build -W --keep-going -b html docs/ja docs/_build/html/ja` でビルドし、`docs/_build/html/ja/index.html` を開く。以下のリンクは、日本語のサイトのページを指す。リンクが前提とするアドレスは、[docs/README.md](docs/README.md)（英語）に書いてある。
+ドキュメントは [iamtatsuki05.github.io/jabara/docs/ja](https://iamtatsuki05.github.io/jabara/docs/ja/) で公開している。Sphinx のサイトで、ページには MyST のディレクティブが使われていて、GitHub では生のテキストとして表示されるので、公開しているサイトで読むこと。
 
-- [インストール](docs/ja/getting-started/installation.html)と[チュートリアル](docs/ja/getting-started/tutorial.html)
-- [コマンドラインのリファレンス](docs/ja/reference/cli.html)
-- [組み込みコーデック](docs/ja/reference/codecs.html)
-- [アーカイブ形式](docs/ja/reference/archive-format.html)と [JSON スキーマ](docs/ja/reference/schemas.html)
-- [Python API](docs/ja/reference/api.html)
+- [インストール](https://iamtatsuki05.github.io/jabara/docs/ja/getting-started/installation.html)と[チュートリアル](https://iamtatsuki05.github.io/jabara/docs/ja/getting-started/tutorial.html)
+- [コマンドラインのリファレンス](https://iamtatsuki05.github.io/jabara/docs/ja/reference/cli.html)
+- [組み込みコーデック](https://iamtatsuki05.github.io/jabara/docs/ja/reference/codecs.html)
+- [アーカイブ形式](https://iamtatsuki05.github.io/jabara/docs/ja/reference/archive-format.html)と [JSON スキーマ](https://iamtatsuki05.github.io/jabara/docs/ja/reference/schemas.html)
+- [Python API](https://iamtatsuki05.github.io/jabara/docs/ja/reference/api.html)
 - [DESIGN.md](DESIGN.md)（英語）は、データの形とモジュールの境界を定めている。
+
+オフラインで読むときや、ドキュメントの変更を確かめるときは、クローンで `uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html` を実行してビルドし、`docs/_build/html/index.html` を開く。日本語のサイトは、同じフォルダに `uv run --group docs sphinx-build -W --keep-going -b html docs/ja docs/_build/html/ja` でビルドし、`docs/_build/html/ja/index.html` を開く。ソースの構成とテストの方法は、[docs/README.md](docs/README.md)（英語）に書いてある。
 
 Jabara の開発では、クローンで `uv sync` を実行して `dev` グループのロックされた依存関係をインストールし、`uv run tox` でテスト、ruff、mypy を実行する。
 

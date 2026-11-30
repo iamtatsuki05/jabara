@@ -34,6 +34,8 @@ PAGES = sorted(
     if not p.relative_to(DOCS).parts[0].startswith("_") and p.relative_to(DOCS).parts[0] != "ja"
 )
 READMES = [ROOT / "README.md", ROOT / "README_JA.md"]
+# Where the documentation is deployed. GitHub does not render the MyST sources, so the READMEs link the pages there.
+SITE_DOCS = "https://iamtatsuki05.github.io/jabara/docs/"
 USER_PAGES = [*READMES, *(p for p in PAGES if p != DOCS / "README.md")]
 FENCE = re.compile(r"^(`{3,})[ \t]*(\{[\w-]+\}|[\w-]*)[^\n]*\n(.*?)^\1[ \t]*$", re.MULTILINE | re.DOTALL)
 NOT_RUN = ("git clone ", "cd jabara", "pip install ", "uv pip install ", "uv sync ", "python -m venv ", "source ")
@@ -274,17 +276,34 @@ def test_install_from_the_clone_needs_a_virtual_environment(page: Path) -> None:
             assert "cd jabara" in lines[:i], line
 
 
+def built_pages() -> set[str]:
+    """The paths below SITE_DOCS of the pages that the English and the Japanese Sphinx builds write."""
+    ja = DOCS / "ja"
+    english = {p.relative_to(DOCS).with_suffix(".html").as_posix() for p in PAGES if p != DOCS / "README.md"}
+    japanese = {
+        "ja/" + p.relative_to(ja).with_suffix(".html").as_posix()
+        for p in ja.rglob("*.md")
+        if p != ja / "README.md" and not p.relative_to(ja).parts[0].startswith("_")
+    }
+    return english | japanese | {"", "ja/"}
+
+
 @pytest.mark.parametrize("readme", READMES, ids=name)
-def test_readme_relative_links_exist(readme: Path) -> None:
+def test_readme_links_name_files_and_built_pages(readme: Path) -> None:
     text = readme.read_text(encoding="utf-8")
     targets = re.findall(r"\]\(([^)\s]+)\)", re.sub(FENCE, "", text))
-    assert targets
+    assert any(t.startswith(SITE_DOCS) for t in targets)
+    pages = built_pages()
     for target in targets:
-        if target.startswith(("http://", "https://", "#")):
+        if target.startswith("#"):
             continue
         path = target.split("#")[0]
-        if path.startswith("docs/") and path.endswith(".html"):  # a page of the built site
-            path = path.removesuffix(".html") + ".md"
+        if path.startswith(SITE_DOCS):
+            page = path.removeprefix(SITE_DOCS)
+            assert page in pages, f"{readme.name} links to {target}, which is not a page of the documentation"
+            continue
+        if path.startswith(("http://", "https://")):
+            continue
         assert (ROOT / path).is_file(), f"{readme.name} links to {target}, which does not exist"
         assert not path.startswith("docs/_"), target
 
