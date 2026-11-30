@@ -101,3 +101,12 @@ The Sphinx build runs the generator when it starts, so the site always shows the
 - `README_JA.md` has the sections and blocks of `README.md`, links the Japanese pages in the same places, and the two READMEs link to each other at the top.
 
 The doctest build is not repeated for the Japanese pages, because their blocks equal the English ones.
+
+## Releasing
+
+A release is a version bump merged into `main`. Make it in one pull request:
+
+- Set the version in `pyproject.toml` and `src/jabara/__init__.py` (`tests/test_version.py` checks that they agree), run `uv lock`, and update the other places that quote it: the `writer` string in `DESIGN.md` and in `reference/archive-format.md` with its Japanese page (the doctest build prints it), and `web/package.json` with `web/package-lock.json`.
+- Add a `## [X.Y.Z] - YYYY-MM-DD` section of short notes to `CHANGELOG.md`, and its compare link at the bottom. `tests/test_release_notes.py` fails while the current version has no section.
+
+On the push to `main`, `.github/workflows/release.yml` reads the version. If release `vX.Y.Z` exists, it stops there. Otherwise it runs the test suite, writes the notes with `scripts/release_notes.py`, and creates the tag and the release `vX.Y.Z` at the merged commit, marked as the latest. The notes are the version's `CHANGELOG.md` section, then every pull request merged since the previous tag as "Title (#N) by @author", grouped by the labels `enhancement`, `bug`, `documentation`, and `dependencies` (one "Changes" list when no pull request has one), the contributors outside the maintainers, and the compare link. Versions are plain `X.Y.Z`. Nothing is published to PyPI.
