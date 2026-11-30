@@ -23,12 +23,20 @@ items it is the same as `zstd/1`.
 
 Parameters: `level` is the Zstandard compression level of every plane.
 
+References:
+
+- related: [ZipNN: Lossless Compression for AI Models](https://doi.org/10.1109/CLOUD67622.2025.00028). Hershcovitch et al., 2025 (paper).
+- related: [Lossless Compression for LLM Tensor Incremental Snapshots](https://arxiv.org/abs/2505.09810). Waddington and Constantinescu, 2025 (paper).
+- wraps: [python-zstandard](https://github.com/indygreg/python-zstandard). Gregory Szorc, 2025 (implementation).
+
 (codec-quant8-linear-1)=
 ## `quant8-linear/1`
 
 Class: {py:class}`jabara.codecs.quant.Quant8LinearCodec`.
 
-255 equal steps from the chunk minimum to its maximum; code ``c`` stands for ``lo + c * scale``.
+8-bit codes for 255 equal steps from the chunk minimum to its maximum.
+
+Code ``c`` stands for ``lo + c * scale``.
 
 Per chunk, ``scale = (max - min) / 255`` (the exact quotient). With ``tiny`` the smallest positive subnormal of
 the dtype, ``abs(x - x_hat) <= m * scale / 2 + 2**-48 * max(abs(x)) + tiny``, where ``m`` is 1 for float64 and
@@ -46,6 +54,11 @@ Zstandard-compressed codes.
 
 Parameters: `level` is the Zstandard compression level of the 8-bit codes.
 
+References:
+
+- related: [BitSnap: Checkpoint Sparsification and Quantization in LLM Training](https://arxiv.org/abs/2511.12376). Peng et al., 2025 (paper).
+- wraps: [python-zstandard](https://github.com/indygreg/python-zstandard). Gregory Szorc, 2025 (implementation).
+
 (codec-quant8-log-1)=
 ## `quant8-log/1`
 
@@ -62,6 +75,11 @@ exactly. Payload: the table size in bytes (uint16), the table of magnitudes in t
 the packed sign plane (``ceil(n / 8)`` bytes), then the Zstandard-compressed codes.
 
 Parameters: `level` is the Zstandard compression level of the 8-bit codes.
+
+References:
+
+- related: [8-bit Optimizers via Block-wise Quantization](https://arxiv.org/abs/2110.02861). Dettmers et al., 2021 (paper).
+- wraps: [python-zstandard](https://github.com/indygreg/python-zstandard). Gregory Szorc, 2025 (implementation).
 
 (codec-raw-1)=
 ## `raw/1`
@@ -81,6 +99,10 @@ with the inner codec. `complex128` raises `UnsupportedDtypeError`.
 Parameters: `inner` is the id of the lossless codec that codes the difference, and `inner_params` are its parameters. The
 inner codec must not need a base.
 
+References:
+
+- related: [ULPack: Reference-Conditioned Lossless Compression of Checkpoint Trajectories](https://arxiv.org/abs/2610.14184). Ashok, 2026 (paper).
+
 (codec-xor-delta-1)=
 ## `xor-delta/1`
 
@@ -91,10 +113,17 @@ Codes the bitwise XOR of the chunk and the same chunk of the base, with the inne
 Parameters: `inner` is the id of the lossless codec that codes the difference, and `inner_params` are its parameters. The
 inner codec must not need a base.
 
+References:
+
+- related: [ZipNN: Lossless Compression for AI Models](https://doi.org/10.1109/CLOUD67622.2025.00028). Hershcovitch et al., 2025 (paper).
+- related: [Lossless Compression for LLM Tensor Incremental Snapshots](https://arxiv.org/abs/2505.09810). Waddington and Constantinescu, 2025 (paper).
+
 (codec-zipnn-1)=
 ## `zipnn/1`
 
 Class: {py:class}`jabara.codecs.zipnn.ZipNNCodec`.
+
+The zipnn package, with Zstandard as its entropy coder.
 
 Lossless. Handles float16, bfloat16, and float32. Any other dtype raises `UnsupportedDtypeError`.
 
@@ -105,6 +134,13 @@ the process. This import hides the `FutureWarning` about `torch.jit.script` that
 cannot run two chunks at once. `with_threads` hands it the caller's thread budget instead; the bytes it writes
 are the same for every thread count. An instance from `get_codec` uses one thread.
 
+It needs the `zipnn` extra.
+
+References:
+
+- wraps: [ZipNN: A Lossless Compression Library for AI pipelines](https://github.com/zipnn/zipnn). ZipNN Contributors, 2026 (implementation).
+- describes: [ZipNN: Lossless Compression for AI Models](https://doi.org/10.1109/CLOUD67622.2025.00028). Hershcovitch et al., 2025 (paper).
+
 (codec-zstd-1)=
 ## `zstd/1`
 
@@ -113,3 +149,9 @@ Class: {py:class}`jabara.codecs.builtin.ZstdCodec`.
 Compresses the whole chunk with Zstandard.
 
 Parameters: `level` is the Zstandard compression level.
+
+References:
+
+- wraps: [python-zstandard](https://github.com/indygreg/python-zstandard). Gregory Szorc, 2025 (implementation).
+- wraps: [Zstandard - Fast real-time compression algorithm](https://github.com/meta/zstd). Meta Platforms, Inc. and affiliates, 2025 (implementation).
+- describes: [Zstandard Compression and the 'application/zstd' Media Type](https://www.rfc-editor.org/info/rfc8878). Collet and Kucherawy, 2021 (specification).

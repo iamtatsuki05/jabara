@@ -88,7 +88,7 @@ def _examples(text: str) -> tuple[Example, ...]:
     for line in inspect.cleandoc(text).splitlines():
         if line.startswith("$ "):
             found.append(Example(line[2:]))
-        elif line:
+        else:
             found[-1] = Example(found[-1].command, (*found[-1].output, line))
     return tuple(found)
 
@@ -249,7 +249,16 @@ TEXTS: dict[str, _Text] = {
     ),
     "codecs": _Text(
         description="""
-            It prints the id of every registered codec, one per line, in name order.
+            Without an argument it prints the id of every registered codec, one per line, in name order.
+
+            With --long it prints a block per codec: what it does, its type (lossless or lossy), whether it needs a
+            base, the dtypes it encodes, its parameters and their defaults, the jabara extra it needs and whether
+            that is installed here, and the works it builds on. With ID it prints all of that for one codec, with the
+            codec's full description. --json prints the same as JSON.
+
+            Each work is marked with how the codec relates to it. 'wraps': the codec calls this library.
+            'describes': the work describes the method or the format of a library the codec wraps. 'related': the
+            work has the same idea; the codec is this project's own and does not reproduce its method.
         """,
         examples="""
             $ jabara codecs
@@ -261,6 +270,10 @@ TEXTS: dict[str, _Text] = {
             xor-delta/1
             zipnn/1
             zstd/1
+            $ jabara codecs raw/1
+            raw/1: Stores the bytes unchanged.
+
+            type: lossless; needs no base; dtypes: every dtype; parameters: none
         """,
         see_also=("bench",),
     ),
@@ -401,7 +414,7 @@ def option_text(option: Option) -> str:
 
 
 def _example_lines(example: Example, *, output: bool = True) -> list[str]:
-    return [f"{_INDENT}$ {example.command}", *(f"{_INDENT}{line}" for line in example.output if output)]
+    return [f"{_INDENT}$ {example.command}", *(f"{_INDENT}{line}".rstrip() for line in example.output if output)]
 
 
 def short_text(page: Page) -> str:

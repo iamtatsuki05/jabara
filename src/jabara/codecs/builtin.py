@@ -8,7 +8,8 @@ import numpy as np
 import zstandard
 from pydantic import BaseModel
 
-from jabara.codecs.base import Codec
+from jabara.codecs._references import LMC, PYTHON_ZSTANDARD, RFC_8878, ZIPNN_PAPER, ZSTD
+from jabara.codecs.base import Codec, Reference
 from jabara.codecs.registry import register_codec
 from jabara.types import TensorMeta
 
@@ -50,6 +51,11 @@ class ZstdCodec(Codec):
 
     id = "zstd/1"
     lossless = True
+    references = (
+        Reference(relation="wraps", work=PYTHON_ZSTANDARD),
+        Reference(relation="wraps", work=ZSTD),
+        Reference(relation="describes", work=RFC_8878),
+    )
 
     class Params(BaseModel, frozen=True, extra="forbid"):
         """`level` is the Zstandard compression level."""
@@ -80,6 +86,11 @@ class ByteGroupZstdCodec(Codec):
 
     id = "bytegroup-zstd/1"
     lossless = True
+    references = (
+        Reference(relation="related", work=ZIPNN_PAPER),
+        Reference(relation="related", work=LMC),
+        Reference(relation="wraps", work=PYTHON_ZSTANDARD),
+    )
 
     class Params(BaseModel, frozen=True, extra="forbid"):
         """`level` is the Zstandard compression level of every plane."""

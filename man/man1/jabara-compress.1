@@ -5,11 +5,16 @@ jabara\-compress \- Compress a checkpoint file, or the files it recognises in a
 checkpoint directory.
 .SH SYNOPSIS
 .B jabara compress
-[\-h] [\-\-keep] [\-\-threads N] [\-\-base BASE] [\-\-config FILE] [\-\-show\-config] PATH
+[\-h] [\-\-threads N] [\-\-base BASE] [\-\-recursive] [\-\-keep] [\-\-dry\-run] [\-\-delta
+first] [\-\-config FILE] [\-\-show\-config] PATH
 .SH DESCRIPTION
 With \-\-base BASE (an archive of an earlier checkpoint, or the directory of
 one), float tensors are stored as differences from the tensors of the same
-name in it.
+name in it. With \-\-recursive, PATH holds several checkpoint directories
+(checkpoint\-100, checkpoint\-200, ...): each is compressed in turn as a
+directory is, the first failure stops the run, and \-\-delta first codes every
+checkpoint but the first against the first. \-\-dry\-run lists what would be
+compressed and changes nothing.
 .PP
 On a file (*.safetensors, *.pt, *.pth) it writes FILE.jbr next to it. On a
 directory it takes the regular files named *.safetensors or optimizer.pt, not
@@ -26,14 +31,12 @@ decimal ('empty' when RAW is 0).
 .SH ARGUMENTS
 .TP
 \fIPATH\fR
-a file or a checkpoint directory. Takes a path.
+a file, a checkpoint directory, or with \-\-recursive their parent. Takes a
+path.
 .SH OPTIONS
 .TP
 \fB\-h\fR, \fB\-H\fR, \fB\-\-help\fR
 print the short (\-h) or the full help and exit.
-.TP
-\fB\-\-keep\fR
-keep the input files (also \-\-keep=true or \-\-keep=false).
 .TP
 \fB\-\-threads\fR \fIN\fR
 worker threads (default: up to 8). Takes a positive integer.
@@ -41,12 +44,26 @@ worker threads (default: up to 8). Takes a positive integer.
 \fB\-\-base\fR \fIBASE\fR
 an archive of an earlier checkpoint, or its directory. Takes a path.
 .TP
+\fB\-\-recursive\fR
+take every checkpoint directory in PATH, one level down (also \-\-recursive=true
+or \-\-recursive=false).
+.TP
+\fB\-\-keep\fR
+keep the input files (also \-\-keep=true or \-\-keep=false).
+.TP
+\fB\-\-dry\-run\fR
+print what would be compressed, with its size on disk, and change nothing
+(also \-\-dry\-run=true or \-\-dry\-run=false).
+.TP
+\fB\-\-delta\fR \fIfirst\fR
+with \-\-recursive: code each checkpoint but the first against the first
+checkpoint.
+.TP
 \fB\-\-config\fR \fIFILE\fR
 read options from a .json, .yaml, .yml, or .toml file. Takes a path.
 .TP
 \fB\-\-show\-config\fR
-print the settings that would be used, as JSON, and exit (also
-\-\-show\-config=true).
+print the settings to be used, as JSON, and exit.
 .SH EXIT STATUS
 .TP
 .B 0

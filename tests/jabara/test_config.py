@@ -19,6 +19,16 @@ from tests.jabara.test_files import write_safetensors_file
 Capture = pytest.CaptureFixture[str]
 CONFIGURED = [name for name, command in COMMANDS.items() if issubclass(command, _Configured)]
 SETTINGS = {"path": "ckpt", "keep": True, "threads": 2, "base": "old"}
+#: Every setting of `compress` at its default, `path` unset.
+NO_SETTINGS = {
+    "path": None,
+    "keep": False,
+    "threads": None,
+    "base": None,
+    "recursive": False,
+    "dry_run": False,
+    "delta": None,
+}
 
 
 def dump(path: Path, data: dict[str, Any]) -> Path:
@@ -79,19 +89,14 @@ def test_each_format_runs_a_command(tmp_path: Path, capsys: Capture, suffix: str
 
 def test_file_overrides_the_defaults(tmp_path: Path, capsys: Capture) -> None:
     config = dump(tmp_path / "c.toml", SETTINGS)
-    assert effective(capsys, "compress", "--config", str(config))["settings"] == SETTINGS
-    assert effective(capsys, "compress", "x")["settings"] == {
-        "path": "x",
-        "keep": False,
-        "threads": None,
-        "base": None,
-    }
+    assert effective(capsys, "compress", "--config", str(config))["settings"] == {**NO_SETTINGS, **SETTINGS}
+    assert effective(capsys, "compress", "x")["settings"] == {**NO_SETTINGS, "path": "x"}
 
 
 def test_command_line_overrides_the_file(tmp_path: Path, capsys: Capture) -> None:
     config = dump(tmp_path / "c.json", SETTINGS)
     shown = effective(capsys, "compress", "--config", str(config), "--keep=false", "--threads", "5", "other")
-    assert shown["settings"] == {"path": "other", "keep": False, "threads": 5, "base": "old"}
+    assert shown["settings"] == {**NO_SETTINGS, "path": "other", "keep": False, "threads": 5, "base": "old"}
     # The command line wins wherever it stands relative to --config.
     shown = effective(capsys, "compress", "--threads=7", "--config", str(config))
     assert shown["settings"]["threads"] == 7
@@ -120,7 +125,7 @@ def test_command_name_and_file_are_shown(tmp_path: Path, capsys: Capture) -> Non
     assert effective(capsys, "ls", "--config", str(config)) == {
         "command": "ls",
         "config": str(config),
-        "settings": {"path": "x", "json": True},
+        "settings": {"path": "x", "json": True, "recursive": False},
     }
 
 
@@ -259,7 +264,7 @@ def test_every_command_with_options_takes_a_file() -> None:
         assert issubclass(command, _Configured) == (has_arguments and name not in ("help", "man")), name
 
 
-@pytest.mark.parametrize("name", ["codecs", "help", "man"])
+@pytest.mark.parametrize("name", ["help", "man"])
 def test_commands_without_options_refuse_a_file(capsys: Capture, name: str) -> None:
     fails(capsys, name, "--config", "c.toml", code=2)
 
@@ -268,3 +273,34 @@ def test_a_file_nested_too_deeply_is_a_usage_error(tmp_path: Path, capsys: Captu
     config = tmp_path / "deep.json"
     config.write_text("[" * 200000)
     assert "not valid JSON" in usage_error(capsys, "compress", "--config", str(config))
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"path": "x", "delta": "first"}, "--delta needs --recursive"),
+        ({"path": "x", "recursive": True, "base": "b"}, "do not combine it with --base"),
+    ],
+)
+def test_the_checks_between_options_apply_to_values_from_the_file(
+    tmp_path: Path, capsys: Capture, settings: dict[str, Any], message: str
+) -> None:
+    config = dump(tmp_path / "c.toml", settings)
+    assert message in fails(capsys, "compress", "--config", str(config), code=2)
+
+
+def test_a_dashed_option_is_a_key_with_an_underscore(tmp_path: Path, capsys: Capture) -> None:
+    config = dump(tmp_path / "c.yaml", {"path": "x", "dry_run": True, "recursive": True, "delta": "first"})
+    settings = effective(capsys, "compress", "--config", str(config))["settings"]
+    assert (settings["dry_run"], settings["recursive"], settings["delta"]) == (True, True, "first")
+
+
+def test_a_value_outside_the_choices_names_the_key(tmp_path: Path, capsys: Capture) -> None:
+    config = dump(tmp_path / "c.json", {"path": "x", "recursive": True, "delta": "last"})
+    assert "key 'delta': must be one of first" in usage_error(capsys, "compress", "--config", str(config))
+
+
+def test_codecs_takes_its_options_from_a_file(tmp_path: Path, capsys: Capture) -> None:
+    config = dump(tmp_path / "c.toml", {"json": True, "codec": "raw/1"})
+    shown = effective(capsys, "codecs", "--config", str(config))["settings"]
+    assert shown == {"codec": "raw/1", "json": True, "long": False}

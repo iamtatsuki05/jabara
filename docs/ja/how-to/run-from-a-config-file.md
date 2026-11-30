@@ -1,4 +1,4 @@
-% translated-from: blob de285b178058
+% translated-from: blob 93a18af94087
 # 設定ファイルから実行する
 
 繰り返す実行、たとえばスイープの全チェックポイントの圧縮は、オプションをファイルに書いておくと、確認も共有もしやすい。オプションを持つコマンドはすべて `--config FILE` を受け取る。`FILE` は JSON（`.json`）、YAML（`.yaml` または `.yml`）、TOML（`.toml`）のいずれかである。コマンドラインのオプションがファイルより優先され、ファイルの値がデフォルトより優先される。
@@ -44,8 +44,11 @@ $ jabara compress --config config-compress.toml --show-config
   "config": "config-compress.toml",
   "settings": {
     "base": null,
+    "delta": null,
+    "dry_run": false,
     "keep": true,
     "path": "checkpoint-1000",
+    "recursive": false,
     "threads": 2
   }
 }
@@ -77,8 +80,11 @@ $ jabara compress --config config-compress.toml --threads 4 --keep=false --show-
   "config": "config-compress.toml",
   "settings": {
     "base": null,
+    "delta": null,
+    "dry_run": false,
     "keep": false,
     "path": "checkpoint-1000",
+    "recursive": false,
     "threads": 4
   }
 }
@@ -91,6 +97,6 @@ $ jabara compress --config config-compress.toml --threads 4 --keep=false --show-
 - 値は、オプションの型でなければならない。パスは文字列、`threads` のような個数は整数、`keep` のようなスイッチは `true` か `false`、`candidates` は文字列のリストである。`threads = "2"` のように型が違う値や、`threads = 0` のようにオプションが受け付けない値は、使い方のエラーになる。`null` も同じである。
 - `.json`、`.yaml`、`.yml`、`.toml` 以外の拡張子、解釈できないファイル、トップレベルがマッピングでないファイルも、使い方のエラーになる。
 - ファイルが原因の使い方のエラーは、`jabara: <file>: <what is wrong>` の 1 行を出力する。キーがあるときはそのキーを示す。何も実行せず、終了ステータス 2 で終了する。ファイルがない、または読めないときは、ほかの入力がないときと同じく終了ステータス 1 で終了する。PyYAML がないときの YAML ファイルも終了ステータス 1 で終了し、インストールの方法を伝える。
-- `--config` を受け取るのは、`compress`、`decompress`、`ls`、`verify`、`export-weights`、`bench` だけである。`codecs`、`help`、`man` には設定するオプションがない。
+- `--config` を受け取るのは、`compress`、`decompress`、`ls`、`verify`、`export-weights`、`bench`、`codecs` だけである。`help` と `man` には設定するオプションがない。
 - 一つのファイルに書けるのは、一つのコマンドのオプションである。複数のコマンドを実行するには、コマンドごとに `jabara` を呼び出す。
 - YAML は `safe_load` で読むので、ファイルから Python のオブジェクトは作れない。

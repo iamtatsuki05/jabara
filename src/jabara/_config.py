@@ -72,7 +72,8 @@ def _converter(action: Action) -> Callable[[object], object]:
     """Check a value of the file with the type of its option, the one that checks the same value on the command line.
     The type's base class decides what the file may hold: a string for a path, an integer for a count, a list of
     strings (joined with commas) for a list."""
-    kind: Any = action.type or str
+    # A Literal option has a function for its type: the file holds a string, and its choices are checked below.
+    kind: Any = action.type if isinstance(action.type, type) else str
     accepted: Callable[[object], bool]
     if issubclass(kind, int):
         accepted, shape = (lambda v: isinstance(v, int) and not isinstance(v, bool)), "an integer"
@@ -84,6 +85,8 @@ def _converter(action: Action) -> Callable[[object], object]:
     def convert(value: object) -> object:
         if not accepted(value):
             raise ValueError(f"expected {shape}, got {json.dumps(value, default=str)}")
+        if action.choices is not None and value not in action.choices:
+            raise ValueError(f"must be one of {', '.join(map(str, action.choices))}, got {json.dumps(value)}")
         try:
             return kind(",".join(value) if isinstance(value, list) else value)
         except ArgumentTypeError as e:

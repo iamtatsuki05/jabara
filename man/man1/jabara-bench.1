@@ -10,7 +10,8 @@ safetensors or torch file, or a directory.
 .SH DESCRIPTION
 Default candidates are the lossless codecs that need no base; with \-\-base (a
 path of the same kinds) the delta codecs join them. \-\-candidates a,b,c names
-codecs instead, lossy ones included.
+codecs instead, lossy ones included. It takes no \-\-recursive: it holds every
+tensor in memory, and a parent of several checkpoints would multiply that.
 .PP
 It runs each candidate codec in memory on the same tensors and writes no file.
 Without \-\-candidates it runs every lossless codec that needs no base, plus the
@@ -51,8 +52,7 @@ comma\-separated.
 read options from a .json, .yaml, .yml, or .toml file. Takes a path.
 .TP
 \fB\-\-show\-config\fR
-print the settings that would be used, as JSON, and exit (also
-\-\-show\-config=true).
+print the settings to be used, as JSON, and exit.
 .SH EXIT STATUS
 .TP
 .B 0

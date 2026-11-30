@@ -43,8 +43,11 @@ $ jabara compress --config config-compress.toml --show-config
   "config": "config-compress.toml",
   "settings": {
     "base": null,
+    "delta": null,
+    "dry_run": false,
     "keep": true,
     "path": "checkpoint-1000",
+    "recursive": false,
     "threads": 2
   }
 }
@@ -76,8 +79,11 @@ $ jabara compress --config config-compress.toml --threads 4 --keep=false --show-
   "config": "config-compress.toml",
   "settings": {
     "base": null,
+    "delta": null,
+    "dry_run": false,
     "keep": false,
     "path": "checkpoint-1000",
+    "recursive": false,
     "threads": 4
   }
 }
@@ -90,6 +96,6 @@ $ jabara compress --config config-compress.toml --threads 4 --keep=false --show-
 - A value must have the type of its option: a string for a path, an integer for a count such as `threads`, `true` or `false` for a switch such as `keep`, a list of strings for `candidates`. A value of the wrong type, such as `threads = "2"`, or one that the option refuses, such as `threads = 0`, is a usage error. So is `null`.
 - A suffix other than `.json`, `.yaml`, `.yml`, and `.toml`, a file that does not parse, and a top level that is not a mapping are usage errors too.
 - A usage error from a file prints one line, `jabara: <file>: <what is wrong>`, names the key where there is one, runs nothing, and exits with status 2. A file that is missing or unreadable exits with status 1, as any missing input does. A YAML file without PyYAML exits with status 1 and says how to install it.
-- Only `compress`, `decompress`, `ls`, `verify`, `export-weights`, and `bench` take `--config`. `codecs`, `help`, and `man` have no options to set.
+- Only `compress`, `decompress`, `ls`, `verify`, `export-weights`, `bench`, and `codecs` take `--config`. `help` and `man` have no options to set.
 - A file holds the options of one command. To run several commands, call `jabara` once for each.
 - YAML is read with `safe_load`, so a file cannot build Python objects.

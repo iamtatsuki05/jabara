@@ -81,6 +81,20 @@ checkpoint-1100/optimizer.pt
 - `decompress` and `verify` take the same directory and find each base archive by the CRC-32 of its index. If one is missing or changed, they name it, exit with status 1, and leave every file as it was.
 - A single file takes a base directory too: `jabara compress checkpoint-1100/optimizer.pt --base checkpoint-1000`.
 
+## Code a whole run against its first checkpoint
+
+A training run leaves `checkpoint-1000`, `checkpoint-1100`, and more in one directory. `--recursive` takes them all, and `--delta first` stores the first one as full archives and every other one as a delta against it:
+
+```text
+$ jabara compress run --recursive --delta first
+$ jabara verify run --recursive
+$ jabara decompress run --recursive
+```
+
+`verify --recursive` and `decompress --recursive` find the base archives among the archives of the other checkpoints, and `decompress --recursive` restores the first checkpoint last. Only `first` exists, so every delta archive names full archives. Add `--dry-run` to `compress` to see what it would do. The {doc}`../reference/cli` page has the details: the order of the checkpoints, the line that a failure prints, and the skipped checkpoints that let you run a command again.
+
+Keep the first checkpoint for as long as you need the others. Do not delete or move it while they are compressed. `decompress` of the first checkpoint on its own is refused until the others are restored, or until you pass `--keep`. The Hugging Face adapter does not write deltas, because the `Trainer` deletes old checkpoint directories.
+
 ## Use Python
 
 `compress_file`, `decompress_file`, `compress_dir`, and `decompress_dir` take `base` as the path of an archive or a directory, and `save_state` and `load_state` take it as an open `Archive` or a list of them. This example stores the optimizer state of the later checkpoint against the earlier one:

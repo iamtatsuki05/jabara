@@ -1,4 +1,4 @@
-% translated-from: blob 855eaef78726
+% translated-from: blob 8e887c518e49
 # コマンドライン
 
 `jabara` コマンドは、チェックポイントの圧縮、復元、一覧表示、検証、比較を行う。`PATH` は、チェックポイントのファイルまたはディレクトリである。下のコマンドごとの節は、引数パーサから生成している。
@@ -24,16 +24,33 @@
   - `export-weights` はベースを受け取らないので、差分アーカイブは読めない。
 - `bench` は、アーカイブ、safetensors ファイル、torch のファイル、ディレクトリのどれかを読む。ディレクトリでは、`compress` が対象にするファイルと `*.jbr` ファイルを読み、各テンソルの名前の前にファイル名と `/` を付ける。アーカイブは、復元先のファイルの名前で数えるので、圧縮したディレクトリと圧縮していないディレクトリで、テンソル名は同じになる。ファイルとそのアーカイブが並んでいるディレクトリはエラーになる。`bench` は差分アーカイブを読めない。
 
+## チェックポイントの親ディレクトリ
+
+`compress`、`decompress`、`verify`、`ls` は `--recursive` を受け取る。このとき `PATH` は、Hugging Face の `Trainer` の `output_dir` のような親ディレクトリで、コマンドはその中のチェックポイントを一つずつ順に処理する。
+
+- チェックポイントのディレクトリとは、名前が `*.safetensors` または `optimizer.pt` の通常のファイルか、`*.jbr` アーカイブを直接に持つディレクトリである。チェックポイントは、そのようなディレクトリである直下のサブディレクトリを、名前の自然順（`checkpoint-200` が `checkpoint-1000` より前）に並べたもので、`PATH` 自身がそのようなディレクトリなら最後に加わる。`best` のような名前は `checkpoint-*` より前に並び、`--delta first` ではそれがベースになるので、順序は `--dry-run` で確認すること。たどるのは一階層だけで、それより深くは入らず、隠しディレクトリとディレクトリへのシンボリックリンクは飛ばす。チェックポイントのファイルでないものには触れない。Python では `jabara.files.checkpoint_dirs(path)` が同じ一覧を返す。
+- `--recursive` がないとき、自分で処理するファイルを持たない `PATH` は、これまでどおりエラーである。メッセージには、見つけたチェックポイントのディレクトリの名前と、`--recursive` を使う案内が入る。
+- `compress` と `decompress` は、チェックポイントを一つずつ、それぞれすべて成功するか何も変わらないかのどちらかで処理し、最初の失敗で止まる。それより前のチェックポイントは完了したままなので、実行しながらディスク容量が空く。失敗したものと、それ以降のものは元のままである。コマンドは終了ステータス 1 で終了し、`jabara: <checkpoint>: <error>; stopped there: <k> checkpoints done or skipped before it, this one and <n> after it left as they were` の一行を出力する。何かを変更する前に、どのチェックポイントでも、隣に自身のアーカイブがあるファイルを拒否する。
+- やることがないチェックポイントは `<dir>: skipped, already compressed`（`decompress` では `already decompressed`）を出力し、エラーにはならない。止まったあとは、同じコマンドをもう一度実行する。
+- `compress --dry-run` はどの `PATH` でも使える。同じ拒否を行ったあと、テンソルを読まず、何も変更せずに、圧縮する対象とそのディスク上のサイズを出力する。
+- `compress --recursive --delta first` は、上の順序の最初のチェックポイントを完全なアーカイブとして圧縮する。すでに完全なアーカイブだけを持つなら、そのまま使う。それ以外のすべてのチェックポイントは、`PATH` 自身も含めて、ディレクトリに対する `--base` と同じように、その最初のものとの差分にする。`first` しかないのは、差分の差分は連鎖になり、一つのアーカイブとそれが指す完全なアーカイブだけでは復元できないからである。最初のチェックポイントに差分アーカイブがあると拒否する。`--delta` には `--recursive` が必要で、`--base` とは併用できない。`--recursive` も `--base` と併用できない。いずれも使い方のエラーである。
+- `decompress --recursive` と `verify --recursive` は、差分アーカイブのベースを、他のチェックポイントのアーカイブの中から、記録されたファイル名とインデックスの CRC-32 で見つける。`decompress --recursive` は、差分アーカイブを持つチェックポイントを、それが必要とするチェックポイントより先に復元する。先にすべてのベースを確認するので、どのチェックポイントにもないベースがあれば、何も復元せずに止まる。
+- `--keep` なしの、チェックポイントのディレクトリまたは一つのアーカイブに対する `decompress` は、削除するアーカイブをベースにした差分アーカイブを隣のチェックポイントが持ち、そのアーカイブのコピー（インデックスの CRC-32 が同じもの）が隣に残らないとき、何も変更せずに拒否される。先にそちらを復元するか、`--keep` を渡す。`decompress --recursive` も、`PATH` 自身について同じ確認を行う。`PATH` の隣にあるものは、親ディレクトリのチェックポイントではないからである。ベースが親ディレクトリの外にある差分アーカイブがあると、`decompress --recursive` は止まる。そのチェックポイントだけを `--base` を付けて復元すること。
+- `--delta first` で圧縮した親ディレクトリの最初のチェックポイントは、他のものが圧縮されている間、削除も移動もしないこと。`Trainer` は古いチェックポイントのディレクトリを削除するので、`jabara.hf.attach` は差分アーカイブを書かない。
+- `bench` は `--recursive` を受け取らない。すべてのテンソルをメモリに載せるので、親ディレクトリではその量が増える。
+
 ## 出力
 
 サイズはファイルのサイズではなくテンソルのバイト数である。`<raw>` はテンソルのバイト数、`<stored>` は符号化したチャンクのバイト数を数える。パーセントは `100 * stored / raw` を小数第 1 位まで表したもので、`raw` が 0 のときは `empty` になる。
 
 - `compress` は、アーカイブごとに一行を出力する。`<path>: <raw> -> <stored> bytes (<p>% of original)`。
 - `decompress` は、復元した各ファイルのパスを出力する。
-- `ls` は、アーカイブごとに一行、`<path>: <n> tensors, <raw> -> <stored> bytes (<p>% of original)` を出力し、続けてテンソルごとに一行、名前、dtype、形状、役割、コーデック、サイズを出力する。`ls --json` は、キー `path` と `tensors` を持つオブジェクトの JSON リストを出力する。
-- `verify` は、アーカイブごとに `ok <path>` を出力する。
+- `--recursive` を付けた `compress` と `decompress` は、チェックポイントごとに通常の行を出力し、続けて `<dir>: <n> archives, <raw> -> <stored> bytes (<p>% of original)` を出力する。最後に `total: <k> checkpoints, <s> skipped, <raw> -> <stored> bytes (<p>% of original)` を出力する。`<k>` は見つけたチェックポイントすべて、`<s>` は飛ばしたものの数である。`decompress` のサイズは、復元する前にアーカイブから取る。
+- `compress --dry-run` は、ファイルごとに `<path>: would compress, <n> bytes on disk` を出力し、最後の行は `total: <n> files, <size> bytes on disk` である。`--recursive` では、チェックポイントごとに `<dir>: <n> files, <size> bytes on disk` も出力し（`--delta first` では末尾に `, delta against <first>` が付く）、最後の行は `total: <k> checkpoints, <s> skipped, <n> files, <size> bytes on disk` になる。
+- `ls` は、アーカイブごとに一行、`<path>: <n> tensors, <raw> -> <stored> bytes (<p>% of original)` を出力し、続けてテンソルごとに一行、名前、dtype、形状、役割、コーデック、サイズを出力する。`ls --json` は、キー `path` と `tensors` を持つオブジェクトの JSON リストを、`--recursive` でも出力する。
+- `verify` は、アーカイブごとに `ok <path>` を出力する。`verify --recursive` は、すべてのアーカイブを検査し、最初の失敗では止まらない。失敗したアーカイブには `FAILED <path>: <reason>` を出力し（たとえば `base <name> (index crc <c>) is missing or changed`）、`jabara: <m> of <n> archives failed` のあと、終了ステータス 1 で終了する。
 - `export-weights` は何も出力しない。
-- `codecs` は、コーデックの ID を一行に一つずつ出力する。
+- `codecs` は、コーデックの ID を一行に一つずつ出力する。`codecs --long`、`codecs ID`、`codecs --json` については {doc}`codecs` を参照。
 - `bench` は、まずヘッダの行 `<n> threads, best of <repeats>, <w> warm-up, chunk <size> bytes` を出力し、続けて候補と役割の組ごとに一行を出力する。この行には、サイズ、符号化と復号のスループット（MB/s、1 秒あたり 10^6 バイト）、`exact` または `NOT EXACT` が入る。スループットは、元のバイト数を、計測した実行のうち最小の時間で割った値である。一回の実行が計測するのは、メモリ上でのコーデックによるチャンクの符号化または復号だけで、ファイルの読み書きは含まない。計測しない `<w>` 回のラウンドを最初に実行する。どのラウンドでも、各候補が順に一度ずつ符号化と復号を行い、計測するラウンドでは、候補の順序を一回おきに逆にする。計測する符号化と復号の直前には、スレッドプールのスレッドと呼び出し元のスレッドが、計測せずに 0.1 秒間ビジーループを実行する。復号まで行った非可逆な行には `max_abs_err=<value>` が付く。復号が失敗したときは、復号のスループットの代わりに `decode failed (<message>)` と表示される。差分の候補が一部のテンソルでフォールバックしたときは、行の末尾が、テンソルが一つなら `, 1 tensor used the fallback`、複数なら `, <n> tensors used the fallback` になる。`NOT EXACT` の行があっても、終了ステータスは 0 である。`bench --json` は、{doc}`schemas` で説明しているレポートを出力する。
 
 ## 引数の解析規則
@@ -44,12 +61,12 @@
 2. `--` は、どこにあっても使い方のエラーである。
 3. `-` で始まるほかの引数は、すべてそのコマンドのフラグでなければならない。パスや値として扱われることはない。`-` で始まるパスは `./-name` と書く。未知のフラグ、綴りの誤ったフラグ、フラグの接頭辞（`--kee`）、ほかのコマンドのフラグは、使い方のエラーである。
 4. ほかの引数は、すべて文字列である。Python のリテラルとしては読まれないので、`run#2`、`123`、`a,b`、`True` はパスである。未設定の `"$CKPT"` を展開したときのような空のパスは、使い方のエラーである。位置引数の不足や過剰も、使い方のエラーである。
-5. `--keep` と `--json` はスイッチである。`--keep`、`--keep=true`、`--keep=false` は受け付け、`--keep=0` のようなほかの値は使い方のエラーである。スイッチは別の値を取らないので、`--keep false` の `false` は、過剰な引数である。
+5. `--keep`、`--json`、`--recursive`、`--dry-run` はスイッチである。`--keep`、`--keep=true`、`--keep=false` は受け付け、`--keep=0` のようなほかの値は使い方のエラーである。スイッチは別の値を取らないので、`--keep false` の `false` は、過剰な引数である。
 6. `--threads` と `--repeats` は、ASCII の数字による正の整数を、`--threads 2` や `--threads=2` の形で取る。`--candidates` は、コーデックの ID を一つ、または複数をコンマで区切って取る。同じフラグを二回指定すると、最後の値が使われる。
 
 ## 設定ファイル
 
-`compress`、`decompress`、`ls`、`verify`、`export-weights`、`bench` は `--config FILE` を受け取る。ファイルは、マッピングを書いた `.json`、`.yaml`、`.yml`、`.toml` のファイルである。それぞれの例は{doc}`../how-to/run-from-a-config-file`にある。
+`compress`、`decompress`、`ls`、`verify`、`export-weights`、`bench`、`codecs` は `--config FILE` を受け取る。ファイルは、マッピングを書いた `.json`、`.yaml`、`.yml`、`.toml` のファイルである。それぞれの例は{doc}`../how-to/run-from-a-config-file`にある。
 
 - キーは、コマンド自身のオプションと引数の宛先である。長いオプション名（ハイフンの代わりにアンダースコアを使う。`base`、`keep`、`threads`、`candidates`）と、位置引数の名前（`path`、`archive`、`out`）がキーになる。上の生成されたセクションにキーの一覧がある。あとのバージョンで追加されたオプションは、ほかに変更しなくてもキーになる。
 - 優先順位は、コマンドライン、ファイル、デフォルトの順である。コマンドラインの位置引数は、ファイルの同じ引数を置き換え、左から埋まる。

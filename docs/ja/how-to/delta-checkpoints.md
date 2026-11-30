@@ -1,4 +1,4 @@
-% translated-from: blob af15d461b381
+% translated-from: blob 051799da053f
 # ベースとの差分としてチェックポイントを保存する
 
 差分アーカイブは、チェックポイントを、以前のチェックポイントであるベースとの差分として保存する。このガイドは、`jabara compress` と `jabara decompress` を知っていることを前提にする（{doc}`../getting-started/tutorial` を参照）。
@@ -81,6 +81,20 @@ checkpoint-1100/optimizer.pt
 - ベースのディレクトリは圧縮済みでなければならない。アーカイブのないチェックポイントのファイルがあると、何も書き出す前に拒否される。
 - `decompress` と `verify` には同じディレクトリを指定する。各ベースのアーカイブは、インデックスの CRC-32 で探す。見つからないか中身が変わっていれば、そのアーカイブの名前を示し、終了ステータス 1 で終了し、ファイルはすべて元のまま残る。
 - 一つのファイルにもベースのディレクトリを指定できる。`jabara compress checkpoint-1100/optimizer.pt --base checkpoint-1000` のように使う。
+
+## 実行全体を最初のチェックポイントとの差分にする
+
+学習を実行すると、一つのディレクトリに `checkpoint-1000`、`checkpoint-1100` などが残る。`--recursive` はそのすべてを対象にし、`--delta first` は最初のものを完全なアーカイブとして、ほかのすべてをそれとの差分として保存する。
+
+```text
+$ jabara compress run --recursive --delta first
+$ jabara verify run --recursive
+$ jabara decompress run --recursive
+```
+
+`verify --recursive` と `decompress --recursive` は、ベースのアーカイブを他のチェックポイントのアーカイブの中から見つけ、`decompress --recursive` は最初のチェックポイントを最後に復元する。`first` しかないので、どの差分アーカイブも完全なアーカイブを指す。`compress` に `--dry-run` を付けると、何をするかを先に確認できる。チェックポイントの順序、失敗したときに出力される行、コマンドを再実行できるようにする飛ばしたチェックポイントなどの詳細は、{doc}`../reference/cli` にある。
+
+ほかのチェックポイントが必要な間は、最初のチェックポイントを残しておく。ほかのものが圧縮されている間は、削除も移動もしないこと。最初のチェックポイントだけを `decompress` すると、ほかのものを復元するか `--keep` を渡すまで拒否される。`Trainer` は古いチェックポイントのディレクトリを削除するので、Hugging Face のアダプタは差分を書かない。
 
 ## Python を使う
 
