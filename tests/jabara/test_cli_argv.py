@@ -61,7 +61,7 @@ POOL = [
     *(f"--{flag}" for _, flags in SPEC.values() for flag in flags),
     "--keep=true", "--keep=false", "--keep=0", "--keep=FALSE", "--json=false", "--json=1",
     "--threads=0", "--threads=2", "--repeats=1", "--candidates=raw/1", f"--base={BASE}",
-    "-h", "--help", "-hx", "-hh", "--help=x", "-k", "-t", "-b", "--kepp", "--nokeep", "--kepp now", "--thr", "--bas",
+    "-h", "-H", "--help", "-hx", "-hh", "-Hx", "--help=x", "-k", "-t", "-b", "--kepp", "--nokeep", "--kepp now", "--thr", "--bas",
     "@run", "@args", "@", "--keep=True", "--json=TRUE", "--repeats=", "--threads=+1", "--threads= 1", "--no-keep",
     "--keep_", "--", "-", "-1", "-1e3", "-1k", "./-1", "", "0", "1", "2", "123", "1e3", "1_0", "\u0662", "--threads=\u0662",
     "True", "None", "a,b", "x=y", "run#2", "ckpt", "arch", BASE, "out.safetensors", "raw/1",
@@ -71,7 +71,7 @@ POOL = [
 def reading(argv: list[str]) -> str | list[str]:
     """HELP, USAGE, or the canonical command line that `argv` means under the documented rules (numbered as in
     DESIGN.md)."""
-    if "-h" in argv or "--help" in argv:  # 1
+    if "-h" in argv or "-H" in argv or "--help" in argv:  # 1
         return HELP
     if "--" in argv:  # 2
         return USAGE
@@ -206,6 +206,7 @@ def test_reading_matches_the_documented_examples() -> None:
     ):
         assert reading(argv) == USAGE, argv
     assert reading(["frobnicate", "-h"]) == HELP
+    assert reading(["compress", "x", "-H"]) == HELP
     assert reading(["compress", "--", "--kepp", "-h"]) == HELP
 
 

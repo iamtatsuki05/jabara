@@ -56,12 +56,16 @@ Sizes are tensor bytes, not file sizes: `<raw>` counts the bytes of the tensors,
 
 `jabara` parses and checks the whole argument list before it runs a command, so an argument list that it refuses, or that asks for help, changes no file. The first of these rules that matches decides:
 
-1. `-h` or `--help`, spelled exactly that way and placed anywhere, prints the help of the command named first, or the overview if the first argument is not a command. It exits 0 and runs nothing. Another spelling, such as `-hx`, `-hh`, or `--help=x`, is a usage error. No other short flag exists.
+1. `-h`, `-H`, or `--help`, spelled exactly that way and placed anywhere, prints the help of the command named first, or the overview if the first argument is not a command. `-h` prints the short help, and `-H` and `--help` print the full help. It exits 0 and runs nothing. Another spelling, such as `-hx`, `-hh`, or `--help=x`, is a usage error. No other short flag exists.
 2. `--` is a usage error wherever it stands.
 3. Every other argument that starts with `-` must be a flag of the command. It is never a path or a value. Write a path that starts with `-` as `./-name`. An unknown flag, a misspelled flag, a prefix of a flag (`--kee`), and a flag of another command are usage errors.
 4. Every other argument is a string. Nothing is read as a Python literal, so `run#2`, `123`, `a,b`, and `True` are paths. An empty path, such as the one an unset `"$CKPT"` gives, is a usage error. A missing positional argument or a surplus one is a usage error.
 5. `--keep`, `--json`, `--recursive`, and `--dry-run` are switches. `--keep`, `--keep=true`, and `--keep=false` are accepted, and any other value, such as `--keep=0`, is a usage error. A switch takes no separate value, so in `--keep false` the word `false` is a surplus argument.
 6. `--threads` and `--repeats` take a positive integer in ASCII digits, as `--threads 2` or `--threads=2`. `--candidates` takes one codec id, or several separated by commas. A flag given twice takes the last value.
+
+## Help
+
+`jabara help COMMAND` prints the same text as `jabara COMMAND --help`. `jabara` with no argument prints the short overview on standard error and exits 2, as a usage error.
 
 ## Exit status
 

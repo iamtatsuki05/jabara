@@ -3,7 +3,7 @@
 ### `jabara compress`
 
 ```text
-jabara compress PATH [--threads N] [--base BASE] [--recursive] [--keep] [--dry-run] [--delta first]
+jabara compress [-h] [--threads N] [--base BASE] [--recursive] [--keep] [--dry-run] [--delta first] PATH
 ```
 
 Compress a checkpoint file, or the files it recognises in a checkpoint directory.
@@ -16,10 +16,10 @@ compressed and changes nothing.
 
 | Argument | Description |
 | --- | --- |
-| `-h, --help` | show this help and exit |
-| `PATH` | a file, a checkpoint directory, or with --recursive their parent |
-| `--threads N` | worker threads (default: up to 8) |
-| `--base BASE` | an archive of an earlier checkpoint, or its directory |
+| `-h, -H, --help` | print the short (-h) or the full help and exit |
+| `PATH` | a file, a checkpoint directory, or with --recursive their parent [path] |
+| `--threads N` | worker threads (default: up to 8) [positive integer] |
+| `--base BASE` | an archive of an earlier checkpoint, or its directory [path] |
 | `--recursive` | take every checkpoint directory in PATH, one level down (also --recursive=true or --recursive=false) |
 | `--keep` | keep the input files (also --keep=true or --keep=false) |
 | `--dry-run` | print what would be compressed, with its size on disk, and change nothing (also --dry-run=true or --dry-run=false) |
@@ -28,7 +28,7 @@ compressed and changes nothing.
 ### `jabara decompress`
 
 ```text
-jabara decompress PATH [--threads N] [--base BASE] [--recursive] [--keep]
+jabara decompress [-h] [--threads N] [--base BASE] [--recursive] [--keep] PATH
 ```
 
 Restore the original file from an archive, or every archive in a directory.
@@ -40,17 +40,17 @@ its base is not restored before that sibling.
 
 | Argument | Description |
 | --- | --- |
-| `-h, --help` | show this help and exit |
-| `PATH` | an archive, a checkpoint directory, or with --recursive their parent |
-| `--threads N` | worker threads (default: up to 8) |
-| `--base BASE` | an archive of an earlier checkpoint, or its directory |
+| `-h, -H, --help` | print the short (-h) or the full help and exit |
+| `PATH` | an archive, a checkpoint directory, or with --recursive their parent [path] |
+| `--threads N` | worker threads (default: up to 8) [positive integer] |
+| `--base BASE` | an archive of an earlier checkpoint, or its directory [path] |
 | `--recursive` | take every checkpoint directory in PATH, one level down (also --recursive=true or --recursive=false) |
 | `--keep` | keep the input files (also --keep=true or --keep=false) |
 
 ### `jabara ls`
 
 ```text
-jabara ls PATH [--json] [--recursive]
+jabara ls [-h] [--json] [--recursive] PATH
 ```
 
 List the tensors of an archive, or of every archive in a directory. A directory without one is an error.
@@ -59,15 +59,15 @@ With --recursive, PATH holds several checkpoint directories, and the archives of
 
 | Argument | Description |
 | --- | --- |
-| `-h, --help` | show this help and exit |
-| `PATH` | an archive or a directory, or with --recursive their parent |
+| `-h, -H, --help` | print the short (-h) or the full help and exit |
+| `PATH` | an archive or a directory, or with --recursive their parent [path] |
 | `--json` | print JSON (also --json=true or --json=false) |
 | `--recursive` | take every checkpoint directory in PATH, one level down (also --recursive=true or --recursive=false) |
 
 ### `jabara verify`
 
 ```text
-jabara verify PATH [--threads N] [--base BASE] [--recursive]
+jabara verify [-h] [--threads N] [--base BASE] [--recursive] PATH
 ```
 
 Decode every chunk of an archive, or of every archive in a directory, and check its checksum.
@@ -78,30 +78,30 @@ the archives of the other checkpoints that it names, and a failure does not stop
 
 | Argument | Description |
 | --- | --- |
-| `-h, --help` | show this help and exit |
-| `PATH` | an archive or a directory, or with --recursive their parent |
-| `--threads N` | worker threads (default: up to 8) |
-| `--base BASE` | the base archive of a delta archive, or its directory |
+| `-h, -H, --help` | print the short (-h) or the full help and exit |
+| `PATH` | an archive or a directory, or with --recursive their parent [path] |
+| `--threads N` | worker threads (default: up to 8) [positive integer] |
+| `--base BASE` | the base archive of a delta archive, or its directory [path] |
 | `--recursive` | take every checkpoint directory in PATH, one level down (also --recursive=true or --recursive=false) |
 
 ### `jabara export-weights`
 
 ```text
-jabara export-weights ARCHIVE OUT
+jabara export-weights [-h] ARCHIVE OUT
 ```
 
 Write the weight tensors of ARCHIVE as a safetensors file.
 
 | Argument | Description |
 | --- | --- |
-| `-h, --help` | show this help and exit |
-| `ARCHIVE` |  |
-| `OUT` | the safetensors file to write; must not exist |
+| `-h, -H, --help` | print the short (-h) or the full help and exit |
+| `ARCHIVE` |  [path] |
+| `OUT` | the safetensors file to write; must not exist [path] |
 
 ### `jabara bench`
 
 ```text
-jabara bench PATH [--json] [--base BASE] [--repeats N] [--threads N] [--candidates a,b,c]
+jabara bench [-h] [--json] [--base BASE] [--repeats N] [--threads N] [--candidates a,b,c] PATH
 ```
 
 Compare codecs in memory on the tensors of PATH: an archive, a safetensors or torch file, or a directory.
@@ -112,22 +112,35 @@ it holds every tensor in memory, and a parent of several checkpoints would multi
 
 | Argument | Description |
 | --- | --- |
-| `-h, --help` | show this help and exit |
-| `PATH` | an archive, a safetensors or torch file, or a directory |
+| `-h, -H, --help` | print the short (-h) or the full help and exit |
+| `PATH` | an archive, a safetensors or torch file, or a directory [path] |
 | `--json` | print the report as JSON (also --json=true or --json=false) |
-| `--base BASE` | the base tensors, a path of the same kinds |
-| `--repeats N` | timed runs per codec (default: 3) |
-| `--threads N` | worker threads (default: up to 8) |
-| `--candidates a,b,c` | codec ids, comma-separated |
+| `--base BASE` | the base tensors, a path of the same kinds [path] |
+| `--repeats N` | timed runs per codec [positive integer, default 3] |
+| `--threads N` | worker threads (default: up to 8) [positive integer] |
+| `--candidates a,b,c` | the codecs to compare instead of the default ones [codec ids, comma-separated] |
 
 ### `jabara codecs`
 
 ```text
-jabara codecs
+jabara codecs [-h]
 ```
 
 List the registered codec ids.
 
 | Argument | Description |
 | --- | --- |
-| `-h, --help` | show this help and exit |
+| `-h, -H, --help` | print the short (-h) or the full help and exit |
+
+### `jabara help`
+
+```text
+jabara help [-h] [COMMAND]
+```
+
+Print the full help of jabara or of a command.
+
+| Argument | Description |
+| --- | --- |
+| `-h, -H, --help` | print the short (-h) or the full help and exit |
+| `COMMAND` | a command; jabara itself without it [command name] |
