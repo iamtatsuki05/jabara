@@ -1,5 +1,6 @@
 ---
 import Base from '../../layouts/Base.astro'
+import NewTabLink from '../../components/NewTabLink.astro'
 ---
 
 <Base
@@ -16,10 +17,10 @@ import Base from '../../layouts/Base.astro'
          shows it and points the links at the published site. -->
     <style is:inline>
       :root {
-        --file-paper: oklch(96% 0.009 82);
-        --file-ink: oklch(19% 0.006 60);
-        --file-code: oklch(92.5% 0.012 82);
-        --file-bad: oklch(48% 0.17 25);
+        --file-paper: oklch(97% 0.012 85);
+        --file-ink: oklch(22% 0.065 268);
+        --file-code: oklch(92.5% 0.02 85);
+        --file-bad: oklch(50% 0.19 20);
         --file-font: system-ui, sans-serif;
         --file-space-2xs: 4px;
         --file-space-xs: 8px;
@@ -28,8 +29,10 @@ import Base from '../../layouts/Base.astro'
         --file-space-lg: 24px;
       }
       .from-file body { margin: 0; font: 16px/1.6 var(--file-font); background: var(--file-paper); color: var(--file-ink); }
-      .from-file .skip, .from-file .mark, .from-file .site-foot { display: none; }
-      .from-file .site-nav { display: flex; flex-wrap: wrap; gap: var(--file-space-2xs) var(--file-space-lg); max-width: 64rem; margin: 0 auto; padding: var(--file-space-md); border-bottom: 2px solid var(--file-ink); }
+      .from-file .skip, .from-file .mark, .from-file .site-foot, .from-file .theme-switch { display: none; }
+      .from-file .site-bar { display: flex; flex-wrap: wrap; gap: var(--file-space-2xs) var(--file-space-lg); max-width: 64rem; margin: 0 auto; padding: var(--file-space-md); border-bottom: 2px solid var(--file-ink); }
+      .from-file .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+      .from-file .site-nav a { display: inline-flex; align-items: center; gap: var(--file-space-2xs); }
       .from-file .site-nav ul { display: flex; flex-wrap: wrap; gap: var(--file-space-2xs) var(--file-space-lg); margin: 0; padding: 0; list-style: none; }
       .from-file .brand { margin-right: auto; font-weight: 700; text-decoration: none; color: inherit; }
       #from-file { max-width: 64rem; margin: var(--file-space-lg) auto; padding: 0 var(--file-space-md); }
@@ -58,7 +61,7 @@ import Base from '../../layouts/Base.astro'
       <p><strong>This page was opened from a file, so the demo cannot run. It must be served over HTTP.</strong></p>
       <p>
         A browser does not let a page opened from disk start the Python runtime or read the checkpoints beside it.
-        Open the published demo at <a href="https://iamtatsuki05.github.io/jabara/demo/">iamtatsuki05.github.io/jabara/demo/</a>,
+        Open the published demo at <NewTabLink href="https://iamtatsuki05.github.io/jabara/demo/">iamtatsuki05.github.io/jabara/demo/</NewTabLink>,
         or serve the site from a clone of the repository:
       </p>
       <pre translate="no"><code>cd web
@@ -80,7 +83,15 @@ npm run preview</code></pre>
             your device, and see how many bytes each codec stores and whether it decodes to the same bytes.
           </p>
 
-          <noscript><p class="error">The demo needs JavaScript.</p></noscript>
+          <noscript>
+            <div class="banner caution">
+              <p><strong>The demo needs JavaScript and WebAssembly.</strong> It runs the Jabara library in your browser through Pyodide.</p>
+              <p>
+                Without them, install Jabara and run <code>jabara bench</code> on a checkpoint to compare the codecs: see the <NewTabLink href="../docs/how-to/compare-codecs.html">guide to comparing codecs</NewTabLink>. The <NewTabLink href="../docs/getting-started/tutorial.html">tutorial</NewTabLink> compresses, verifies, and restores a checkpoint
+                with the <code>jabara</code> command.
+              </p>
+            </div>
+          </noscript>
 
           <div class="cta">
             <button type="button" id="run" class="primary big" aria-describedby="consent" disabled>Run the demo</button>

@@ -1,0 +1,20 @@
+---
+import { Code } from 'astro:components'
+import { codeTheme, LANGUAGES, type Language } from '../code-theme'
+
+interface Props {
+  code: string
+  lang: Language
+  /** What the block holds, as the copy button's name says it: 'the install commands' gives 'Copy the install commands'. */
+  copy: string
+}
+
+const { code, lang, copy } = Astro.props
+---
+
+<div class="code-box" data-copy={copy}>
+  <div class="code-head">
+    <span class="code-lang">{LANGUAGES[lang]}</span>
+  </div>
+  <Code code={code} lang={lang} theme={codeTheme} translate="no" />
+</div>

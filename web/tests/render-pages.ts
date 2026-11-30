@@ -1,6 +1,8 @@
 import type { TestProject } from 'vitest/node'
 import { experimental_AstroContainer as AstroContainer } from 'astro/container'
+import About from '../src/pages/about/index.astro'
 import Demo from '../src/pages/demo/index.astro'
+import NewTabLink from '../src/components/NewTabLink.astro'
 import Index from '../src/pages/index.astro'
 import Results from '../src/pages/results/index.astro'
 
@@ -12,14 +14,16 @@ import Results from '../src/pages/results/index.astro'
 export default async function setup(project: TestProject): Promise<void> {
   const container = await AstroContainer.create()
   project.provide('pages', {
+    about: await container.renderToString(About),
     index: await container.renderToString(Index),
     demo: await container.renderToString(Demo),
     results: await container.renderToString(Results),
+    newTabLink: await container.renderToString(NewTabLink, { props: { href: 'https://example.invalid/pull/2' }, slots: { default: '#2' } }),
   })
 }
 
 declare module 'vitest' {
   export interface ProvidedContext {
-    pages: { index: string; demo: string; results: string }
+    pages: { about: string; index: string; demo: string; results: string; newTabLink: string }
   }
 }

@@ -154,7 +154,7 @@ describe('the page opened from a file', () => {
   /** The page as a browser at `url` builds it: its inline script runs, then the document finishes loading. */
   const open = (url: string) => {
     const doc = new DOMParser().parseFromString(inject('pages').demo, 'text/html')
-    const script = [...doc.querySelectorAll('script:not([src])')].map((s) => s.textContent).join('\n')
+    const script = [...doc.querySelectorAll('script:not([src]):not([type="application/ld+json"])')].map((s) => s.textContent).join('\n')
     new Function('location', 'document', script)(new URL(url), doc)
     doc.dispatchEvent(new Event('DOMContentLoaded'))
     return doc
@@ -165,7 +165,7 @@ describe('the page opened from a file', () => {
     expect(doc.getElementById('from-file')!.hidden).toBe(false)
     expect(doc.getElementById('from-file')!.textContent).toContain('opened from a file')
     expect(doc.querySelector('main')!.hidden).toBe(true)
-    const hrefs = Object.fromEntries([...doc.querySelectorAll<HTMLAnchorElement>('nav a')].map((a) => [a.textContent, a.href]))
+    const hrefs = Object.fromEntries([...doc.querySelectorAll<HTMLAnchorElement>('header a')].map((a) => [a.textContent, a.href]))
     expect(hrefs).toMatchObject({
       Jabara: 'https://iamtatsuki05.github.io/jabara/',
       Docs: 'https://iamtatsuki05.github.io/jabara/docs/',

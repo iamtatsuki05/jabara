@@ -4,7 +4,12 @@ import '@fontsource/biz-udpgothic/700.css'
 import '../style.css'
 import latin400 from '@fontsource/biz-udpgothic/files/biz-udpgothic-latin-400-normal.woff2?url'
 import latin700 from '@fontsource/biz-udpgothic/files/biz-udpgothic-latin-700-normal.woff2?url'
+import Icon from '../components/Icon.astro'
 import Mark from '../components/Mark.astro'
+import NewTabLink from '../components/NewTabLink.astro'
+import type { IconName } from '../icons'
+import { structuredData } from '../structured-data'
+import themeInit from '../theme-init.js?raw'
 
 interface Props {
   title: string
@@ -13,7 +18,7 @@ interface Props {
   path: string | null
   /** The prefix of the links to the other pages: relative on a page with an address, base-absolute on the 404 page. */
   root: string
-  current?: 'demo' | 'results' | null
+  current?: 'demo' | 'results' | 'about' | null
   bodyClass?: string
 }
 
@@ -23,12 +28,25 @@ const SITE = 'https://iamtatsuki05.github.io/jabara/'
 const REPO = 'https://github.com/iamtatsuki05/jabara'
 const base = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`
 const asset = (file: string) => `${base}${file}`
+/** The navigation. A link with no page of its own here (null) leaves the Astro pages and opens in a new tab. */
 const links: [string, string, Props['current']][] = [
   ['Demo', `${root}demo/`, 'demo'],
   ['Results', `${root}results/`, 'results'],
   ['Docs', `${root}docs/`, null],
+  ['About', `${root}about/`, 'about'],
   ['Design', `${REPO}/blob/main/DESIGN.md`, null],
   ['Repository', REPO, null],
+]
+/** The icon before each navigation link; a link added above needs one here, or the build fails. */
+const NAV_ICONS: Record<string, IconName> = { Demo: 'play', Results: 'chart', Docs: 'book', About: 'about', Design: 'design', Repository: 'repository' }
+const navIcon = (text: string): IconName => {
+  if (!(text in NAV_ICONS)) throw new Error(`the navigation link ${text} has no icon in NAV_ICONS`)
+  return NAV_ICONS[text]
+}
+const THEMES: [IconName, string][] = [
+  ['system', 'Match the system'],
+  ['light', 'Light'],
+  ['dark', 'Dark'],
 ]
 ---
 
@@ -40,8 +58,9 @@ const links: [string, string, Props['current']][] = [
     <title>{title}</title>
     <meta name="description" content={description} />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f1eb" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0d0b09" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f9f5ec" data-scheme="light" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b1121" data-scheme="dark" />
+    <script is:inline set:html={themeInit} />
     {path === null ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={SITE + path} />}
     <link rel="icon" href={asset('favicon.svg')} type="image/svg+xml" />
     <link rel="icon" href={asset('favicon-32.png')} sizes="32x32" type="image/png" />
@@ -62,25 +81,45 @@ const links: [string, string, Props['current']][] = [
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={`${SITE}og.png`} />
+    <link rel="alternate" type="application/rss+xml" title="Jabara updates" href={asset('rss.xml')} />
+    <link rel="sitemap" type="application/xml" href={asset('sitemap.xml')} />
+    {path !== null && <script type="application/ld+json" set:html={structuredData(path, title, description)} />}
     <slot name="head" />
   </head>
   <body class={bodyClass}>
     <a class="skip" href="#main">Skip to the content</a>
+    <span id="new-tab-hint" hidden>Opens in a new tab</span>
     <header class="site-head">
-      <nav class="site-nav container" aria-label="Site">
+      <div class="site-bar container">
         <a class="brand" href={root}><Mark />Jabara</a>
-        <ul>
+        <nav class="site-nav" aria-label="Site">
+          <ul>
+            {
+              links.map(([text, href, page]) => (
+                <li>
+                  {page === null ? (
+                    <NewTabLink href={href}><Icon name={navIcon(text)} />{text}</NewTabLink>
+                  ) : (
+                    <a href={href} aria-current={page === current ? 'page' : undefined}><Icon name={navIcon(text)} />{text}</a>
+                  )}
+                </li>
+              ))
+            }
+          </ul>
+        </nav>
+        <fieldset class="theme-switch">
+          <legend class="sr-only">Theme</legend>
           {
-            links.map(([text, href, page]) => (
-              <li>
-                <a href={href} aria-current={page !== null && page === current ? 'page' : undefined}>
-                  {text}
-                </a>
-              </li>
+            THEMES.map(([value, text]) => (
+              <label title={text}>
+                <input type="radio" name="theme" value={value} checked={value === 'system'} />
+                <Icon name={value} />
+                <span class="sr-only">{text}</span>
+              </label>
             ))
           }
-        </ul>
-      </nav>
+        </fieldset>
+      </div>
     </header>
     <slot name="before-main" />
     <slot />
@@ -91,9 +130,12 @@ const links: [string, string, Props['current']][] = [
           <p>A Python library that compresses the weights and optimizer state of training checkpoints. MIT License.</p>
         </div>
         <ul>
-          <li><a href={`${root}docs/`}>Documentation</a></li>
-          <li><a href={`${root}docs/ja/`} lang="ja">日本語のドキュメント</a></li>
-          <li><a href={REPO}>Source on GitHub</a></li>
+          <li><a href={`${root}about/`}>About</a></li>
+          <li><a href={`${root}updates/`}>Updates</a></li>
+          <li><NewTabLink href={`${root}rss.xml`}>RSS feed</NewTabLink></li>
+          <li><NewTabLink href={`${root}docs/`}>Documentation</NewTabLink></li>
+          <li><NewTabLink href={`${root}docs/ja/`} lang="ja">日本語のドキュメント</NewTabLink></li>
+          <li><NewTabLink href={REPO}>Source on GitHub</NewTabLink></li>
         </ul>
       </div>
     </footer>

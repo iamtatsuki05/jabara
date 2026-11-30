@@ -7,7 +7,8 @@ import { Runtime } from './client'
 import { inspect, isError, type Picked } from './safetensors'
 import { initial, progress, step, STEPS, type Effect, type Event, type Outcome, type State, type Step } from './state'
 import { bars, chartedRoles, summarize, type Summary } from './summary'
-import { apply, chart, CHECK, code, CROSS, icon, partsFigure, type RowSpec } from './view'
+import { icon, type IconName } from '../icons'
+import { apply, chart, code, partsFigure, type RowSpec } from './view'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const busy = (s: State) => s.kind === 'loading' || s.kind === 'running'
@@ -317,7 +318,9 @@ export async function init(): Promise<void> {
       for (const s of STEPS) {
         const li = document.createElement('li')
         li.dataset.step = s
-        li.append(Object.assign(document.createElement('span'), { className: 'dot' }), Object.assign(document.createElement('span'), { className: 'text' }))
+        const dot = Object.assign(document.createElement('span'), { className: 'dot' })
+        dot.append(icon('check'), icon('cross'))
+        li.append(dot, Object.assign(document.createElement('span'), { className: 'text' }))
         list.append(li)
       }
     }
@@ -395,7 +398,7 @@ export async function init(): Promise<void> {
     const v = $('verdict')
     const set = (s: string, title: string, text: string) => {
       v.dataset.state = s
-      const mark = s === 'pass' ? CHECK : s === 'fail' || s === 'error' ? CROSS : null
+      const mark: IconName | null = s === 'pass' ? 'check' : s === 'fail' || s === 'error' ? 'cross' : s === 'lossy' ? 'warning' : null
       v.querySelector('.verdict-icon')!.replaceChildren(...(mark ? [icon(mark)] : []))
       $('verdict-title').textContent = title
       $('verdict-text').textContent = text

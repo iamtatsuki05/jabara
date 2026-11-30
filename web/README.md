@@ -10,6 +10,24 @@ isolation, so it works without response headers that GitHub Pages cannot set.
 `index.html` is not a page: it holds the blocks that `scripts/gen_site_data.py` generates from the library (the
 install lines, the three code samples, the codec table), and `src/pages/index.astro` places them.
 
+The About page (`about/`) says what Jabara is, how a checkpoint becomes an archive, what it does not do, and how to
+cite it. It reads the package version from `../pyproject.toml` when the site is built (`src/package-version.ts`). The Updates page (`updates/`) and the RSS feed (`rss.xml`) list the entries of the `updates` content
+collection, one Markdown file each in `src/content/updates/`, dated by the merge of the last pull request it names. To
+add an entry, add a file there.
+
+Files for crawlers and agents:
+
+- `rss.xml`, built from the `updates` collection by `src/pages/rss.xml.ts`.
+- `sitemap.xml`, written by `scripts/assemble-site.mjs`, because only the assembled site holds the documentation pages.
+  Every page links it with `<link rel="sitemap">`.
+- `robots.txt`, in `public/`. It names the sitemap, but crawlers read `robots.txt` only at the root of a host, and
+  this site is served under `/jabara/`.
+- `llms.txt`, in `public/`, written by hand: a summary and a link to every page of the site and of the English
+  documentation. `check-surfaces.mjs` fails when an English documentation page is not linked from it.
+- `llms-full.txt`, built by `src/pages/llms-full.txt.ts` from the Markdown sources in `../docs/`, in toctree order,
+  with each `{include}` and `{literalinclude}` replaced by its file.
+- JSON-LD in the head of every page but the 404 page, from `src/structured-data.ts`.
+
 ```bash
 npm ci
 npm run dev          # development server at /
@@ -23,8 +41,8 @@ npm run icons        # renders the PNG icons and og.png from public/favicon.svg 
 `.github/workflows/pages.yml` runs on every push to `main` and on manual dispatch. It first calls `ci.yml` (the
 test suite and the documentation build), so a failing `main` does not deploy, and `ci.yml` itself no longer runs on
 a push to `main`. The `build` job then builds the wheel and the site with `JABARA_BASE=/<repository>/`, assembles
-`_site/` (the web build at the root, the Sphinx html under `docs/` with the Japanese site in `docs/ja/`, and an
-empty `.nojekyll`), checks the links, serves `_site/` under the base path and fetches both documentation sites, and
+`_site/` (the web build at the root, the Sphinx html under `docs/` with the Japanese site in `docs/ja/`, an
+empty `.nojekyll`, and `sitemap.xml`), checks the links, serves `_site/` under the base path and fetches both documentation sites, and
 uploads `_site/` as the Pages artifact. Pull requests never deploy. The site is served at
 `https://iamtatsuki05.github.io/jabara/`, the documentation at `https://iamtatsuki05.github.io/jabara/docs/` and
 its Japanese version at `https://iamtatsuki05.github.io/jabara/docs/ja/`.
@@ -37,6 +55,18 @@ stay relative, so that a page opened from a file can point them at the published
 The text is set in BIZ UDPGothic, bundled from the `@fontsource/biz-udpgothic` package, and code in JetBrains Mono, served
 from `public/fonts/`; both come with the SIL Open Font License. The site loads nothing from a third-party host except
 Pyodide from cdn.jsdelivr.net.
+
+The colours are tokens on `:root` in `src/style.css`, each written as `light-dark(<light>, <dark>)`. The page follows
+the system's setting; the theme switch in the header stores a choice in `localStorage`, and `src/theme-init.js`, inlined
+at the top of every head, applies it before the first paint. `tests/contrast.test.ts` measures every text and control
+colour pair against WCAG in both themes. Code blocks are highlighted at build time by Shiki, through Astro's `<Code>`,
+with `src/code-theme.ts`, whose colours are the same tokens. Icons come from Lucide (`lucide`, ISC license), drawn inline
+by `src/icons.ts`.
+
+A link that leaves the Astro pages (the documentation, GitHub), and every link in the body of the project page and the
+demo, is a `<NewTabLink>` (`src/components/NewTabLink.astro`): it opens in a new tab, shows the external-link icon, and
+is described as such to assistive technology by `#new-tab-hint` in the layout. Links between the Astro pages in the
+header stay in the tab.
 
 ### One-time repository setting
 
@@ -58,7 +88,8 @@ npm run e2e:base     # builds, checks links, and runs the demo test against that
 
 # With the documentation built (uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html):
 # (and, for the Japanese site: uv run --group docs sphinx-build -W --keep-going -b html docs/ja docs/_build/html/ja)
-npm run assemble:site && npm run check:site   # adds docs/ and .nojekyll, then checks both documentation sites and
-                                              # the README links over HTTP under /jabara/
+npm run assemble:site && npm run check:site   # adds docs/, .nojekyll and sitemap.xml, then checks both
+                                              # documentation sites and the README links over HTTP under /jabara/,
+                                              # and the sitemap, the feed, llms.txt and llms-full.txt
 npm run check:external   # fetches the Repository and Design links; skipped offline, a failure when CI=true
 ```
