@@ -7,10 +7,12 @@ interface Shifts {
   computed: number[]
   /** What moved, for the failure message. */
   moved: string[]
+  /** Whether the page painted, which starts the computed scores. */
+  painted: boolean
 }
 
 /**
- * Score, from the page's first frame, how far its layout moves. Chromium reports layout shifts to a
+ * Score, from the page's first paint, how far its layout moves. Chromium reports layout shifts to a
  * PerformanceObserver; Firefox and WebKit do not, so the page also scores each frame itself, as the Layout Instability
  * spec does: an element in the viewport whose layout position (its offsets, without transforms or scrolling) moved by
  * 3 px or more is unstable, and the frame scores the area its old and new boxes cover, as a share of the viewport,
@@ -19,7 +21,7 @@ interface Shifts {
  */
 export async function watchShifts(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    const shifts: Shifts = { reported: null, computed: [], moved: [] }
+    const shifts: Shifts = { reported: null, computed: [], moved: [], painted: false }
     ;(window as unknown as { shifts: Shifts }).shifts = shifts
     if (PerformanceObserver.supportedEntryTypes.includes('layout-shift')) {
       const reported: number[] = []
@@ -78,13 +80,21 @@ export async function watchShifts(page: Page): Promise<void> {
       last = seen
       requestAnimationFrame(frame)
     }
-    requestAnimationFrame(frame)
+    // Only what was painted can be seen to move. Asked for positions before the first paint, Firefox lays the page out
+    // without its stylesheets or fonts, and the scores would count moves no one saw.
+    new PerformanceObserver((list, observer) => {
+      if (!list.getEntriesByName('first-contentful-paint').length) return
+      observer.disconnect()
+      shifts.painted = true
+      requestAnimationFrame(frame)
+    }).observe({ type: 'paint', buffered: true })
   })
 }
 
 /** The page has moved less than the budget: by the browser's own scores where it reports them, and by the computed ones. */
 export async function expectStill(page: Page, budget = 0.02): Promise<void> {
-  const { reported, computed, moved } = await page.evaluate(() => (window as unknown as { shifts: Shifts }).shifts)
+  const { reported, computed, moved, painted } = await page.evaluate(() => (window as unknown as { shifts: Shifts }).shifts)
+  expect(painted, 'the page reported its first paint, so the computed scores started').toBe(true)
   const sum = (scores: number[]) => scores.reduce((a, b) => a + b, 0)
   if (reported) expect(sum(reported), `layout shifts ${JSON.stringify(reported)}`).toBeLessThan(budget)
   expect(sum(computed), `computed shifts ${JSON.stringify(computed)} of ${JSON.stringify(moved)}`).toBeLessThan(budget)

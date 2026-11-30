@@ -58,8 +58,8 @@ path decides which URLs resolve, and that does not depend on the browser.
 A few tests do not run the same way in every browser:
 
 - The layout tests read the browser's own layout-shift scores only in Chromium, the one browser that reports them.
-  In every browser the page also scores each frame itself with the formula of the Layout Instability spec
-  (`e2e/shifts.ts`), against the same budget.
+  In every browser the page also scores each frame from the first paint itself, with the formula of the Layout
+  Instability spec (`e2e/shifts.ts`), against the same budget.
 - The copy test grants the clipboard permissions each browser knows: both in Chromium, `clipboard-read` in WebKit, none
   in Firefox, which lets a page read what its own origin wrote.
 - WebKit on macOS moves Tab only between text fields and elements with a tabindex unless Option is held, as Safari does,

@@ -7,30 +7,6 @@
   font-display: swap;
 }
 
-/*
- * The Latin faces of BIZ UDPGothic again, as `optional`: the later face wins for the characters both cover. With
- * `swap`, from the package, Firefox painted a first visit in the fallback font, and the header and the text moved when
- * the font arrived. Both faces are preloaded in the head, so they are almost always in time; when one is not, the
- * page keeps the fallback rather than moving.
- */
-@font-face {
-  font-family: 'BIZ UDPGothic';
-  font-style: normal;
-  font-display: optional;
-  font-weight: 400;
-  src: url('@fontsource/biz-udpgothic/files/biz-udpgothic-latin-400-normal.woff2') format('woff2');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-
-@font-face {
-  font-family: 'BIZ UDPGothic';
-  font-style: normal;
-  font-display: optional;
-  font-weight: 700;
-  src: url('@fontsource/biz-udpgothic/files/biz-udpgothic-latin-700-normal.woff2') format('woff2');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-
 :root {
   color-scheme: light dark;
 
