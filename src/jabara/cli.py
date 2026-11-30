@@ -427,6 +427,8 @@ class Decompress(_Archives):
         dirs = _parent_dirs(root)
         scan = ParentScan(dirs)
         _refuse_pairs([(a.with_suffix(""), a) for d in dirs for a in scan.archives(d)])
+        if not self.keep and root in dirs:  # the order protects the checkpoints inside PATH, not what sits beside it
+            refuse_to_orphan(root, scan.archives(root))
         try:
             bases = {d: scan.bases(d) for d in dirs}
         except ValueError as e:

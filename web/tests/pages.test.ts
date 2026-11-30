@@ -136,7 +136,7 @@ describe('the About page as it is served, before any script runs', () => {
     expect(doc.querySelectorAll('h1')).toHaveLength(1)
     expect([...doc.querySelectorAll('main h2')].map((h) => h.textContent)).toEqual([
       'What Jabara does',
-      'Why it exists',
+      'Who it is for',
       'How a checkpoint becomes an archive',
       'What the repository contains',
       'What Jabara does not do',

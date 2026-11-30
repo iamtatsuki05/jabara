@@ -85,6 +85,14 @@ def _kind(archive: Archive) -> object:
     return source.get("kind") if isinstance(source, dict) else None
 
 
+def check_source(src: Path) -> None:
+    """Raise unless `src` is a file `compress_file` takes."""
+    if not src.is_file():
+        raise FileNotFoundError(f"{src}: no such file")
+    if src.suffix != ".safetensors" and src.suffix not in _TORCH_SUFFIXES:
+        raise ValueError(f"{src}: not a checkpoint file Jabara recognises (*.safetensors, *.pt, *.pth)")
+
+
 def compress_file(
     path: str | os.PathLike[str],
     *,
@@ -100,46 +108,33 @@ def compress_file(
 
     The archive is written and verified under a temporary name and only then renamed to its own, so an archive
     under the final name has always been verified."""
-    with open_bases(base, to_write=True) as bases:
-        return _compress_file(Path(path), bases, keep=keep, threads=threads, assign=assign, allow_lossy=allow_lossy)
-
-
-def check_source(src: Path) -> None:
-    """Raise unless `src` is a file `compress_file` takes."""
-    if not src.is_file():
-        raise FileNotFoundError(f"{src}: no such file")
-    if src.suffix != ".safetensors" and src.suffix not in _TORCH_SUFFIXES:
-        raise ValueError(f"{src}: not a checkpoint file Jabara recognises (*.safetensors, *.pt, *.pth)")
-
-
-def _compress_file(
-    src: Path, bases: list[Archive], *, keep: bool, threads: int | None, assign: Assigner | None, allow_lossy: bool
-) -> ArchiveInfo:
+    src = Path(path)
     check_source(src)
     out = src.with_name(src.name + SUFFIX)
     if out.exists() and (needing := dependants(src.parent, [out])):
         raise ValueError(f"{out}: is the base of {_names(needing)}; replacing it would make them unreadable")
-    if bases and assign is None:
-        assign = UniformAssigner(DELTA_CODEC)
-    _refuse_base_as_output(out, bases)
-    with _durable.writing(out) as tmp:
-        if src.suffix == ".safetensors":
-            header, records = read_safetensors(src)
-            source: JsonValue = {"kind": "safetensors", "header": header.decode("utf-8")}
-            info = write_archive(
-                tmp,
-                records,
-                source=source,
-                assign=assign,
-                threads=threads,
-                allow_lossy=allow_lossy,
-                base=bases,
-            )
-        else:
-            state = _load_torch_file(src)
-            info = save_state(state, tmp, assign=assign, threads=threads, allow_lossy=allow_lossy, base=bases)
-        with Archive.open(tmp, base=bases) as archive:
-            archive.verify(threads=threads)
+    with open_bases(base, to_write=True) as bases:
+        if bases and assign is None:
+            assign = UniformAssigner(DELTA_CODEC)
+        _refuse_base_as_output(out, bases)
+        with _durable.writing(out) as tmp:
+            if src.suffix == ".safetensors":
+                header, records = read_safetensors(src)
+                source: JsonValue = {"kind": "safetensors", "header": header.decode("utf-8")}
+                info = write_archive(
+                    tmp,
+                    records,
+                    source=source,
+                    assign=assign,
+                    threads=threads,
+                    allow_lossy=allow_lossy,
+                    base=bases,
+                )
+            else:
+                state = _load_torch_file(src)
+                info = save_state(state, tmp, assign=assign, threads=threads, allow_lossy=allow_lossy, base=bases)
+            with Archive.open(tmp, base=bases) as archive:
+                archive.verify(threads=threads)
     if not keep:
         src.unlink()
     return info.model_copy(update={"path": os.fspath(out)})
@@ -169,21 +164,17 @@ def decompress_file(
     *,
     keep: bool = False,
     threads: int | None = None,
-    base: str | os.PathLike[str] | None = None,
+    base: str | os.PathLike[str] | Sequence[str | os.PathLike[str]] | None = None,
 ) -> Path:
     """Restore the file an archive was made from. A delta archive needs `base`, the archive it was written against or
     a directory that holds the archives it was written against."""
-    with open_bases(base) as bases:
-        return _decompress_file(Path(path), bases, keep=keep, threads=threads)
-
-
-def _decompress_file(src: Path, bases: list[Archive], *, keep: bool, threads: int | None) -> Path:
+    src = Path(path)
     if src.suffix != SUFFIX:
         raise ValueError(f"{src}: not a {SUFFIX} archive")
     out = src.with_suffix("")
     if out.exists():
         raise FileExistsError(f"{out}: already exists")
-    with Archive.open(src, base=bases) as archive:
+    with open_bases(base) as bases, Archive.open(src, base=bases) as archive:
         kind = _kind(archive)
         if kind == "safetensors":
             _restore_safetensors(archive, out, threads)
@@ -255,9 +246,9 @@ def _names(paths: Sequence[Path]) -> str:
 
 
 def _sibling_dirs(directory: Path) -> list[Path]:
-    """The directories beside `directory` in its parent that hold an archive, and the parent itself if it does. Looks
-    at indexes only where an archive exists, and skips what it may not read: the parent can be any directory."""
-    parent = directory.absolute().parent
+    """The directories beside `directory` in its parent that hold an archive, and the parent itself if it does. Skips
+    what it may not read: the parent can be any directory. Links are followed (the scan only reads)."""
+    parent = Path(os.path.abspath(directory)).parent  # normalises `..` without resolving links
     try:
         beside = sorted(
             d for d in parent.iterdir() if not d.name.startswith(".") and not d.is_symlink() and d.is_dir()
@@ -276,12 +267,12 @@ def _sibling_dirs(directory: Path) -> list[Path]:
 
 def dependants(directory: Path, archives: Sequence[Path]) -> list[Path]:
     """The delta archives in the sibling checkpoint directories of `directory` that are written against one of
-    `archives`, matched by file name and index CRC-32 as a parent compressed with `--delta first` records them. They
-    cannot be read once `archives` are gone. An archive that cannot be read names no base and is nobody's."""
+    `archives`, matched by index CRC-32 alone, as `Archive.open` matches (a renamed base still decodes). They cannot
+    be read once `archives` are gone. Only reads, so unlike the walk of `checkpoint_dirs` it follows links. An archive that cannot be read names no base and is nobody's."""
     keys = set()
     for a in archives:
         try:
-            keys.add((a.name, _index_of(a).crc))
+            keys.add(_index_of(a).crc)
         except (JabaraError, OSError):
             continue
     found = []
@@ -291,7 +282,7 @@ def dependants(directory: Path, archives: Sequence[Path]) -> list[Path]:
                 refs = _index_of(a).refs
             except (JabaraError, OSError):
                 continue
-            if any((r.name, r.index_crc) in keys for r in refs):
+            if any(r.index_crc in keys for r in refs):
                 found.append(a)
     return found
 
@@ -422,7 +413,7 @@ def compress_dir(
                 before = _file_id(out)
                 try:
                     infos.append(
-                        _compress_file(p, bases, keep=True, threads=threads, assign=assign, allow_lossy=allow_lossy)
+                        compress_file(p, keep=True, threads=threads, assign=assign, allow_lossy=allow_lossy, base=base)
                     )
                 finally:
                     # Not from `infos`: compress_file can raise after the rename. A new inode means this call put the
@@ -455,12 +446,11 @@ def decompress_dir(
     archives = _archive_files(Path(path))
     restored: list[Path] = []
     try:
-        with open_bases(base) as bases:
-            for p in archives:
-                out = p.with_suffix("")
-                if not out.exists():  # _decompress_file refuses an existing file, which is then not ours to delete
-                    restored.append(out)
-                _decompress_file(p, bases, keep=True, threads=threads)
+        for p in archives:
+            out = p.with_suffix("")
+            if not out.exists():  # decompress_file refuses an existing file, which is then not this call's to delete
+                restored.append(out)
+            decompress_file(p, keep=True, threads=threads, base=base)
     except BaseException:
         for out in restored:
             out.unlink(missing_ok=True)

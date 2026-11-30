@@ -371,3 +371,15 @@ def test_the_restore_order_puts_dependants_first_whatever_their_names(tmp_path: 
     assert scan.restore_order() == [a, c, b]
     assert scan.bases(a) == scan.bases(c)
     assert {p.parent for p in scan.bases(a)} == {b}
+
+
+def test_recursive_decompress_protects_what_sits_beside_its_own_directory(tmp_path: Path, capsys: Capture) -> None:
+    base, other = make(tmp_path, ["base", "other"])
+    compress_dir(base)
+    compress_dir(other, base=base)
+    before = snapshot(tmp_path)
+    _, err = fails(capsys, "decompress", str(base), "--recursive")
+    assert "decompress those first, or pass --keep" in err
+    assert snapshot(tmp_path) == before
+    run(capsys, "decompress", str(base), "--recursive", "--keep")
+    assert (base / "optimizer.pt").exists()

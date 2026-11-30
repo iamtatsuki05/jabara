@@ -17,6 +17,7 @@ how-to/
     hugging-face-trainer.md
     pytorch-lightning.md
     pytorch-loop.md
+    compress-many-runs.md
     choose-codecs.md
     delta-checkpoints.md
     lossy.md
@@ -24,6 +25,8 @@ how-to/
     compare-codecs.md
     extend.md
 explanation/
+    use-cases.md
+    archivers.md
     tensor-roles.md
     lossless-by-default.md
     synchronous-save.md

@@ -1,7 +1,9 @@
-% translated-from: blob e94e6951b49e
+% translated-from: blob 45083c0cb4e7
 # Jabara
 
 Jabara は、学習のチェックポイントに含まれるモデルの重みとオプティマイザ状態を圧縮する。可逆圧縮、以前のチェックポイントとの差分、量子化はどれも一つのコーデックインタフェースを実装しているので、どのコーデックも同じ方法で使い、比較し、追加できる。
+
+Jabara は、残しておいて後で読み込むチェックポイント、つまり学習の再開や分析に使うチェックポイントを対象にする。シードのスイープのチェックポイントがその例である。モデルを配信するための形式ではない。{doc}`explanation/use-cases` では、用途ごとに Jabara が何をし、何が遅くなるかを説明する。
 
 既定では、すべてのテンソルをビット単位で同一に復元し、読み出すたびにチャンクごとの CRC-32 を検査する。非可逆コーデックでアーカイブを書くには `allow_lossy=True` が必要で、アーカイブには、そのコーデックで生じた最大の誤差が記録される。
 
@@ -26,6 +28,7 @@ getting-started/tutorial
 how-to/hugging-face-trainer
 how-to/pytorch-lightning
 how-to/pytorch-loop
+how-to/compress-many-runs
 how-to/choose-codecs
 how-to/delta-checkpoints
 how-to/lossy
@@ -38,6 +41,8 @@ how-to/extend
 :maxdepth: 2
 :caption: 解説
 
+explanation/use-cases
+explanation/archivers
 explanation/tensor-roles
 explanation/lossless-by-default
 explanation/synchronous-save
