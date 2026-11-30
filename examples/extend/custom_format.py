@@ -1,11 +1,11 @@
 """A checkpoint file format: NumPy's .npy, a text header and then the bytes of one array."""
 
+import ast
 import tempfile
 from collections.abc import Iterable
 from pathlib import Path
 
 import numpy as np
-from numpy.lib import format as npy
 from pydantic import JsonValue
 
 from jabara.errors import ArchiveFormatError
@@ -22,14 +22,16 @@ class Npy(CheckpointFormat):
     frameworks = (("NumPy", "*.npy"),)
 
     def split(self, path: Path) -> Split:
-        with path.open("rb") as f:
-            read = npy.read_array_header_1_0 if npy.read_magic(f) == (1, 0) else npy.read_array_header_2_0
-            shape, _, dtype = read(f)  # the header is a Python literal, read without eval or pickle
-            start = f.tell()
+        raw = path.read_bytes()
+        if raw[:6] != b"\x93NUMPY":
+            raise ArchiveFormatError(f"{path}: not a .npy file")
+        size = 2 if raw[6] == 1 else 4  # the header length is a uint16 in version 1, a uint32 later
+        start = 8 + size + int.from_bytes(raw[8 : 8 + size], "little")
+        header = ast.literal_eval(raw[8 + size : start].decode("latin1"))  # a Python literal: no code runs
+        dtype = np.dtype(header["descr"])
         if dtype.hasobject or dtype.byteorder == ">":
             raise ArchiveFormatError(f"{path}: an array of Python objects or big-endian items")
-        raw = path.read_bytes()
-        record = TensorRecord(TensorMeta(name="array", dtype=dtype.name, shape=shape), raw[start:])
+        record = TensorRecord(TensorMeta(name="array", dtype=dtype.name, shape=header["shape"]), raw[start:])
         return Split([record], {"header": raw[:start].hex()})
 
     def join(

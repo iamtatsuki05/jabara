@@ -15,5 +15,5 @@ elsewhere come from this table.
 | `codec_with_params.py` | `ZlibCodec` | 11 |
 | `custom_assigner.py` | `MomentsLossy` | 5 |
 | `custom_schema.py` | `ROLES`, `AdafactorSchema` | 4 |
-| `custom_format.py` | `Npy` | 20 |
+| `custom_format.py` | `Npy` | 22 |
 <!-- /extension-lines -->
