@@ -2,7 +2,7 @@ import type { BenchReport, BenchRow } from './report.generated'
 
 export type { BenchReport, BenchRow }
 
-/** The unit of a rate, as in the paper and `jabara bench`: 1 MB is 10^6 bytes. */
+/** The unit of a rate, as `jabara bench` reports it: 1 MB is 10^6 bytes. */
 export const MB = 1e6
 /** Below this many raw bytes a run is too short to time: the throughput would measure the clock. */
 export const MIN_TIMED_BYTES = 64 * 1024

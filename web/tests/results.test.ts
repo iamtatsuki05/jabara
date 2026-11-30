@@ -132,6 +132,7 @@ describe('results viewer', () => {
     expect(rawRow.querySelector('td[data-label="Encode"]')!.textContent).toContain('reference')
     expect(zstdRow.querySelectorAll('td[data-label="Encode"] svg')).toHaveLength(1)
     expect(text('throughput-note')).toMatch(/MB\/s of raw data, 1 MB being 10\^6 bytes.*KiB and MiB.*best of 5 repeats/)
+    expect(document.body.textContent).not.toMatch(/\bpapers?\b/i) // the work is not announced as a paper
   })
 
   it('lists a role under 1 KiB in a note with its raw size and draws no table for it', async () => {

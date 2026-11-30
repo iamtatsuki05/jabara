@@ -472,7 +472,7 @@ export async function init(): Promise<void> {
     $('results').dataset.report = JSON.stringify(outcome.report.rows)
     const e = outcome.report.environment
     $('throughput-note').textContent =
-      `Throughput is in MB/s of raw data, 1 MB being 10^6 bytes, the unit of the paper and of jabara bench; sizes are in KiB and MiB, powers of 1024 bytes. The best time is beside it. Each value is the best of ${e.repeats} repeat(s); the line under it runs from the slowest repeat to the best. Each chart is scaled to the codecs of its role. ` +
+      `Throughput is in MB/s of raw data, 1 MB being 10^6 bytes, the unit jabara bench reports; sizes are in KiB and MiB, powers of 1024 bytes. The best time is beside it. Each value is the best of ${e.repeats} repeat(s); the line under it runs from the slowest repeat to the best. Each chart is scaled to the codecs of its role. ` +
       `The clock of this browser ticks every ${fmtTick(tick)}, so a time read off it can be off by one tick. ` +
       `A cell whose best time is under ${TIMED_TICKS} ticks (${fmtSeconds(TIMED_TICKS * tick, tick)}) says "below timer resolution" instead of a time and a throughput. Sizes and the round-trip column do not depend on the clock.`
     $('env-note').textContent =
@@ -682,7 +682,7 @@ export async function init(): Promise<void> {
   $('about').textContent =
     `The page calls jabara.bench.compare on the tensors you choose, one codec at a time, inside a Web Worker, with Pyodide ${PYODIDE_VERSION}. The sizes and the bit-exact flag are the library's own and do not depend on the device.`
   $('units').textContent =
-    'Sizes are in KiB and MiB, powers of 1024 bytes. The download size beside the button is in MB, and the throughput in the table in MB/s of raw data, 1 MB being 10^6 bytes, the unit of the paper and of jabara bench. ' +
+    'Sizes are in KiB and MiB, powers of 1024 bytes. The download size beside the button is in MB, and the throughput in the table in MB/s of raw data, 1 MB being 10^6 bytes, the unit jabara bench reports. ' +
     `Browsers round their clocks. The table shows the tick of this browser's clock, measured before the run, and a best time under ${TIMED_TICKS} ticks says "below timer resolution" instead of a time.`
   const limits = [
     `A dropped file may be at most ${MAX_FILE_BYTES / MIB} MiB, with at most ${cap} values in any one tensor. The memory a run takes grows with the largest tensor. ` +

@@ -88,6 +88,8 @@ test('one press runs the bundled checkpoint, and the browser matches the host li
   await expect(device).not.toContainText(/known after the run|…/)
   await expect(page.getByRole('link', { name: /results page/ })).toHaveAttribute('href', '../results/')
   await expect(page.locator('#env')).toContainText('Browser (user agent)')
+  // The work is not announced as a paper: no text the run puts on the page says one exists.
+  await expect(page.locator('body')).not.toContainText(/\bpapers?\b/i)
   await expect(page.locator('#env')).not.toContainText(/load average|CPU count/i)
   // A time is shown only when it spans enough ticks of the browser's clock to mean something.
   await expect(page.locator('#env')).toContainText('Clock tick, measured before the run')
