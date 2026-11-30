@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "jabara"
-version = "0.0.1"
+version = "0.1.0"
 description = "A unified library for compressing LLM training checkpoints: weights and optimizer state"
 authors = [{ name = "Tatsuki Okada" }]
 license = { file = "LICENSE" }
