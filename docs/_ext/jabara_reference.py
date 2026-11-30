@@ -13,6 +13,7 @@ As a Sphinx extension it rewrites the files that changed when a build starts. As
 
 from __future__ import annotations
 
+import ast
 import inspect
 import json
 import sys
@@ -28,7 +29,8 @@ from jabara.bench import BenchReport
 from jabara.cli import _parsers
 from jabara.codecs import Codec, codec_ids, get_codec
 from jabara.container import ArchiveIndex
-from jabara.formats import formats
+from jabara.formats import UNSUPPORTED, formats
+from jabara.formats.npy import Npy, array_span, dtype_name
 from jabara.types import DTYPE_ITEMSIZE
 
 GENERATED = Path(__file__).resolve().parents[1] / "_generated"
@@ -102,21 +104,47 @@ def codecs_markdown() -> str:
     return "\n".join(out)
 
 
+def _non_blank(lines: list[str]) -> int:
+    return sum(1 for line in lines if line.strip())
+
+
 def formats_markdown() -> str:
-    """A table of the registered formats: one row per framework that writes it, then the size of each module."""
+    """The formats table: one row per framework that writes a registered format, then the formats no entry takes and
+    why; then the size of each entry, its class and its whole module, in non-blank lines."""
+    registered = sorted(formats(), key=lambda f: f.kind)
     out = [HEADER, "| Framework | Files | Format | Status |", "| --- | --- | --- | --- |"]
-    for fmt in formats():
+    for fmt in registered:
         out += [f"| {_cell(fw)} | {_cell(names)} | `{fmt.kind}` | supported |" for fw, names in fmt.frameworks]
-    out += ["", "| Format | Class | Module | Non-blank lines |", "| --- | --- | --- | --- |"]
-    for fmt in formats():
+    out += [
+        f"| {_cell(u.framework)} | {_cell(u.files)} | none | not supported: {_cell(u.reason)} |" for u in UNSUPPORTED
+    ]
+    out += ["", "| Format | Class | Class lines | Module lines |", "| --- | --- | --- | --- |"]
+    for fmt in registered:
         cls = type(fmt)
+        lines, _ = inspect.getsourcelines(cls)
         module = inspect.getsourcefile(cls)
         assert module is not None
-        lines = sum(1 for line in Path(module).read_text(encoding="utf-8").splitlines() if line.strip())
+        whole = _non_blank(Path(module).read_text(encoding="utf-8").splitlines())
         out.append(
-            f"| `{fmt.kind}` | {{py:class}}`{cls.__module__}.{cls.__qualname__}` | `{cls.__module__}` | {lines} |"
+            f"| `{fmt.kind}` | {{py:class}}`{cls.__module__}.{cls.__qualname__}` | {_non_blank(lines)} | {whole} |"
         )
     return "\n".join(out) + "\n"
+
+
+def format_entry() -> str:
+    """The built-in NumPy format as the extend how-to shows it: the class and the two functions it calls."""
+    return "\n\n".join(inspect.getsource(obj) for obj in (dtype_name, array_span, Npy))
+
+
+def format_entry_test() -> str:
+    """The test of that format, from tests/jabara/test_more_formats.py."""
+    tests = Path(__file__).resolve().parents[2] / "tests" / "jabara" / "test_more_formats.py"
+    tree = ast.parse(tests.read_text(encoding="utf-8"))
+    name = "test_a_npy_file_comes_back_byte_for_byte"
+    node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
+    lines = tests.read_text(encoding="utf-8").splitlines()
+    start = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+    return "\n".join(lines[start - 1 : node.end_lineno]) + "\n"
 
 
 def _schema(model: type[BaseModel]) -> str:
@@ -129,6 +157,8 @@ def generate() -> dict[str, str]:
         "cli.md": cli_markdown(),
         "codecs.md": codecs_markdown(),
         "formats.md": formats_markdown(),
+        "format-entry.txt": format_entry(),
+        "format-entry-test.txt": format_entry_test(),
         "archive-index.schema.json": _schema(ArchiveIndex),
         "bench-report.schema.json": _schema(BenchReport),
     }
