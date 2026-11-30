@@ -13,7 +13,7 @@ from safetensors.torch import load_file, save_file
 import jabara._durable
 from jabara.assign import CodecChoice, UniformAssigner
 from jabara.codecs import Codec, register_codec
-from jabara.container import Archive, write_archive
+from jabara.container import Archive, BaseRef, write_archive
 from jabara.errors import (
     ArchiveFormatError,
     BaseMismatchError,
@@ -450,7 +450,7 @@ def test_safetensors_delta_round_trips_through_its_base(tmp_path: Path) -> None:
     digest = sha(src)
     compress_file(src, base=base)
     with Archive.open(src.parent / "model.safetensors.jbr") as archive:
-        assert archive.index.base is not None
+        assert isinstance(archive.index.base, BaseRef)  # one base: format 1, as 0.1.0 writes it
         assert archive.index.base.name == base.name
     assert decompress_file(src.parent / "model.safetensors.jbr", base=base) == src
     assert sha(src) == digest

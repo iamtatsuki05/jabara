@@ -19,7 +19,7 @@ from pydantic import BaseModel, JsonValue
 from jabara.assign import CodecChoice, DefaultAssigner, UniformAssigner
 from jabara.bench import compare
 from jabara.codecs import Codec, get_codec, register_codec, registry
-from jabara.container import MAGIC_END, MAX_CHUNK_SIZE, Archive, decode_chunks, write_archive
+from jabara.container import MAGIC_END, MAX_CHUNK_SIZE, Archive, BaseRef, decode_chunks, write_archive
 from jabara.errors import (
     ArchiveFormatError,
     BaseMismatchError,
@@ -685,7 +685,7 @@ def test_delta_round_trip(tmp_path: Path) -> None:
         write_archive(tmp_path / "delta.jbr", new, assign=delta_assign, base=base, chunk_size=64)
         # a delta tensor keeps the base's chunk boundaries, not the writer's chunk_size
         with Archive.open(tmp_path / "delta.jbr", base=base) as d:
-            assert d.index.base is not None
+            assert isinstance(d.index.base, BaseRef)  # one base: format 1, as 0.1.0 writes it
             assert (d.index.base.name, d.index.base.index_crc) == ("full.jbr", base.index_crc)
             assert d.chunk_lengths("a") == base.chunk_lengths("a")
             for r in new:

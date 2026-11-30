@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 
 from pydantic import JsonValue
@@ -26,13 +26,35 @@ BASE_FALLBACK = CodecChoice(codec_id="bytegroup-zstd/1")
 DELTA_CODEC = CodecChoice(codec_id="xor-delta/1", fallback=BASE_FALLBACK)
 
 
+def _archive_files(directory: Path) -> list[Path]:
+    return [p for p in sorted(directory.glob(f"*{SUFFIX}")) if p.is_file()]
+
+
 @contextmanager
-def _open_base(base: str | os.PathLike[str] | None) -> Iterator[Archive | None]:
+def open_bases(base: str | os.PathLike[str] | None, *, to_write: bool = False) -> Iterator[list[Archive]]:
+    """The base archives `base` names, open: none for None, the archive itself for a file, and every `*.jbr` file of a
+    directory, in name order. To write against a directory, it must hold an archive, and every checkpoint file in it
+    must have its archive beside it, so that no tensor silently loses its reference."""
     if base is None:
-        yield None
+        yield []
         return
-    with Archive.open(base) as archive:
-        yield archive
+    b = Path(base)
+    if not b.is_dir():
+        with Archive.open(b) as archive:
+            yield [archive]
+        return
+    dangling = [p.name for p in sorted(b.glob(f"*{SUFFIX}")) if p.is_symlink() and not p.exists()]
+    if dangling:
+        raise FileNotFoundError(f"{b}: base archive {', '.join(dangling)} is a symbolic link to nothing")
+    paths = _archive_files(b)
+    if not paths:
+        raise FileNotFoundError(f"{b}: no *{SUFFIX} archives in this base directory; compress it first")
+    if to_write:
+        bare = [p.name for p in _checkpoint_files(b) if not p.with_name(p.name + SUFFIX).exists()]
+        if bare:
+            raise ValueError(f"{b}: base directory holds {', '.join(bare)} without an archive; compress it first")
+    with ExitStack() as stack:
+        yield [stack.enter_context(Archive.open(p)) for p in paths]
 
 
 def _load_torch_file(path: Path) -> object:
@@ -63,8 +85,9 @@ def compress_file(
     allow_lossy: bool = False,
     base: str | os.PathLike[str] | None = None,
 ) -> ArchiveInfo:
-    """Compress one file next to itself. With `base`, an archive of an earlier checkpoint, float tensors are
-    stored as `xor-delta/1` against it unless `assign` says otherwise; tensors the base lacks are stored whole.
+    """Compress one file next to itself. With `base`, an archive of an earlier checkpoint or a directory of such
+    archives, float tensors are stored as `xor-delta/1` against the tensor of the same name, dtype, and shape in
+    them unless `assign` says otherwise; tensors without one are stored whole.
 
     The archive is written and verified under a temporary name and only then renamed to its own, so an archive
     under the final name has always been verified."""
@@ -74,12 +97,10 @@ def compress_file(
     if src.suffix != ".safetensors" and src.suffix not in _TORCH_SUFFIXES:
         raise ValueError(f"{src}: not a checkpoint file Jabara recognises (*.safetensors, *.pt, *.pth)")
     out = src.with_name(src.name + SUFFIX)
-    if base is not None and assign is None:
-        assign = UniformAssigner(DELTA_CODEC)
-    with _open_base(base) as base_archive:
-        # write_archive refuses to replace its base, but it writes to the temporary name; the check is on `out`.
-        if base is not None and out.exists() and out.samefile(base):
-            raise ValueError(f"{out}: is the base archive {base}; the new archive would replace the base it needs")
+    with open_bases(base, to_write=True) as bases:
+        if bases and assign is None:
+            assign = UniformAssigner(DELTA_CODEC)
+        _refuse_base_as_output(out, bases)
         with _durable.writing(out) as tmp:
             if src.suffix == ".safetensors":
                 header, records = read_safetensors(src)
@@ -91,18 +112,23 @@ def compress_file(
                     assign=assign,
                     threads=threads,
                     allow_lossy=allow_lossy,
-                    base=base_archive,
+                    base=bases,
                 )
             else:
                 state = _load_torch_file(src)
-                info = save_state(
-                    state, tmp, assign=assign, threads=threads, allow_lossy=allow_lossy, base=base_archive
-                )
-            with Archive.open(tmp, base=base_archive) as archive:
+                info = save_state(state, tmp, assign=assign, threads=threads, allow_lossy=allow_lossy, base=bases)
+            with Archive.open(tmp, base=bases) as archive:
                 archive.verify(threads=threads)
     if not keep:
         src.unlink()
     return info.model_copy(update={"path": os.fspath(out)})
+
+
+def _refuse_base_as_output(out: Path, bases: list[Archive]) -> None:
+    # write_archive refuses to replace its base, but it writes to the temporary name; the check is on `out`.
+    for b in bases:
+        if out.exists() and out.samefile(b.path):
+            raise ValueError(f"{out}: is the base archive {b.path}; the new archive would replace the base it needs")
 
 
 def _restore_safetensors(archive: Archive, out: Path, threads: int | None) -> None:
@@ -124,14 +150,15 @@ def decompress_file(
     threads: int | None = None,
     base: str | os.PathLike[str] | None = None,
 ) -> Path:
-    """Restore the file an archive was made from. A delta archive needs `base`, the archive it was written against."""
+    """Restore the file an archive was made from. A delta archive needs `base`, the archive it was written against or
+    a directory that holds the archives it was written against."""
     src = Path(path)
     if src.suffix != SUFFIX:
         raise ValueError(f"{src}: not a {SUFFIX} archive")
     out = src.with_suffix("")
     if out.exists():
         raise FileExistsError(f"{out}: already exists")
-    with _open_base(base) as base_archive, Archive.open(src, base=base_archive) as archive:
+    with open_bases(base) as bases, Archive.open(src, base=bases) as archive:
         kind = _kind(archive)
         if kind == "safetensors":
             _restore_safetensors(archive, out, threads)
@@ -139,7 +166,7 @@ def decompress_file(
             import torch
 
             with _durable.writing(out) as tmp:
-                torch.save(load_state(src, threads=threads, base=base_archive), tmp)
+                torch.save(load_state(src, threads=threads, base=bases), tmp)
         else:
             raise ArchiveFormatError(f"{src}: source kind {kind!r} has no file to restore; use export-weights")
     if not keep:
@@ -168,29 +195,40 @@ def compress_dir(
     threads: int | None = None,
     assign: Assigner | None = None,
     allow_lossy: bool = False,
+    base: str | os.PathLike[str] | None = None,
 ) -> list[ArchiveInfo]:
     """Compress each `*.safetensors` file and `optimizer.pt` in the directory, in name order, and return one
-    `ArchiveInfo` per file. Other files stay. It takes no base.
+    `ArchiveInfo` per file. Other files stay. With `base`, the directory of an earlier compressed checkpoint (or one
+    archive of it), each file is delta-coded as `compress_file` codes it: every tensor against the tensor of the same
+    name in any archive of the base, so the two checkpoints may split their tensors over files differently.
 
     All or nothing, so the directory stays loadable without Jabara when anything fails: every archive is
     written and verified next to its original first, and the originals are deleted (unless `keep`) only once
     all are. A failure deletes the archives this call put in place, an existing archive it replaced included,
     and re-raises; every original is still in place, and an archive this call did not replace stays.
     """
+    if base is not None and Path(base).is_dir() and Path(base).samefile(path):
+        raise ValueError(f"{base}: is the directory being compressed; a base must be an earlier checkpoint")
     sources = list(_checkpoint_files(path))
     infos: list[ArchiveInfo] = []
     written: list[Path] = []
     try:
-        for p in sources:
-            out = p.with_name(p.name + SUFFIX)
-            before = _file_id(out)
-            try:
-                infos.append(compress_file(p, keep=True, threads=threads, assign=assign, allow_lossy=allow_lossy))
-            finally:
-                # Not from `infos`: compress_file can raise after the rename. A new inode means this call put the
-                # archive there, since its temporary file was created while any older archive still existed.
-                if _file_id(out) != before:
-                    written.append(out)
+        with open_bases(base, to_write=True) as bases:
+            # Checked for every file before the first is written, so that a refusal replaces no archive.
+            for p in sources:
+                _refuse_base_as_output(p.with_name(p.name + SUFFIX), bases)
+            for p in sources:
+                out = p.with_name(p.name + SUFFIX)
+                before = _file_id(out)
+                try:
+                    infos.append(
+                        compress_file(p, keep=True, threads=threads, assign=assign, allow_lossy=allow_lossy, base=base)
+                    )
+                finally:
+                    # Not from `infos`: compress_file can raise after the rename. A new inode means this call put the
+                    # archive there, since its temporary file was created while any older archive still existed.
+                    if _file_id(out) != before:
+                        written.append(out)
     except BaseException:
         for out in written:
             out.unlink(missing_ok=True)
@@ -201,20 +239,27 @@ def compress_dir(
     return infos
 
 
-def decompress_dir(path: str | os.PathLike[str], *, keep: bool = False, threads: int | None = None) -> list[Path]:
-    """Restore every `*.jbr` file in the directory, in name order, and return the restored paths.
+def decompress_dir(
+    path: str | os.PathLike[str],
+    *,
+    keep: bool = False,
+    threads: int | None = None,
+    base: str | os.PathLike[str] | None = None,
+) -> list[Path]:
+    """Restore every `*.jbr` file in the directory, in name order, and return the restored paths. Delta archives need
+    `base`, as `decompress_file` does.
 
     All or nothing, as `compress_dir`: every file is restored and checked first, and the archives are deleted (unless
     `keep`) only once all are. A failure deletes the files this call restored and re-raises; every archive stays.
     """
-    archives = [p for p in sorted(Path(path).glob(f"*{SUFFIX}")) if p.is_file()]
+    archives = _archive_files(Path(path))
     restored: list[Path] = []
     try:
         for p in archives:
             out = p.with_suffix("")
             if not out.exists():  # decompress_file refuses an existing file, which is then not this call's to delete
                 restored.append(out)
-            decompress_file(p, keep=True, threads=threads)
+            decompress_file(p, keep=True, threads=threads, base=base)
     except BaseException:
         for out in restored:
             out.unlink(missing_ok=True)

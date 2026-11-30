@@ -1,4 +1,4 @@
-% translated-from: blob be903ef1a81a
+% translated-from: blob af15d461b381
 # ベースとの差分としてチェックポイントを保存する
 
 差分アーカイブは、チェックポイントを、以前のチェックポイントであるベースとの差分として保存する。このガイドは、`jabara compress` と `jabara decompress` を知っていることを前提にする（{doc}`../getting-started/tutorial` を参照）。
@@ -48,7 +48,7 @@ $ jabara bench checkpoint-1100/ --candidates zstd/1,quant8-linear/1 --repeats 1 
 ```
 
 1. 最初のコマンドは `model.safetensors` を残す。このコマンドが書き出すアーカイブが、次のアーカイブのベースになるからである。
-2. 二つ目のコマンドは、差分アーカイブを書き出して検証し、`checkpoint-1100/model.safetensors` を削除する。`--base` に指定できるのは一つのファイルで、ディレクトリは指定できない。このコマンドにはコーデックを指定するオプションがない。浮動小数点のテンソルには `xor-delta/1`、それ以外のテンソルには `zstd/1` が使われる。
+2. 二つ目のコマンドは、差分アーカイブを書き出して検証し、`checkpoint-1100/model.safetensors` を削除する。`--base` にはアーカイブかディレクトリを指定できる（次の節を参照）。このコマンドにはコーデックを指定するオプションがない。浮動小数点のテンソルには `xor-delta/1`、それ以外のテンソルには `zstd/1` が使われる。
 3. `decompress` にも `verify` にも、同じベースが必要である。`decompress` は元のファイルを書き戻し、アーカイブを削除する。
 4. `--base` を指定すると、`bench` は候補に差分コーデックを加える。`xor-delta/1` の後に `zipnn/1` の行が続くのは、オプションの `zipnn` パッケージをインストールしているときだけである。インストールしていなければ、`bench` は標準エラー出力に `jabara: skipped zipnn/1: ...` を出力する。
 5. 二つ目の `bench` はディレクトリを読み、指定した二つのコーデックを実行して、キー `bench`、`environment`、`rows` を持つ一行の JSON としてレポートを出力する。`...` は、実行ごとに変わる部分を表す。`bench` はアーカイブを書き出さないので、`quant8-linear/1` のような非可逆な候補にも明示的な許可は要らない。
@@ -62,9 +62,29 @@ xor-delta/1 weight: ... bytes (...% of original), encode ... MB/s, decode ... MB
 bytegroup-zstd/1 weight: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, exact
 ```
 
+## チェックポイントのディレクトリ全体を圧縮する
+
+後のチェックポイントのファイルをすべてまとめて差分にするには、以前のチェックポイントのディレクトリを `--base` に指定する。ベースのディレクトリでは、チェックポイントのファイルごとにアーカイブが必要である。`checkpoint-1000/model.safetensors.jbr` は前の節で作ったので、オプティマイザ状態も圧縮する。
+
+```console
+$ jabara compress checkpoint-1000/optimizer.pt --keep
+checkpoint-1000/optimizer.pt.jbr: ... -> ... bytes (...% of original)
+$ jabara compress checkpoint-1100 --base checkpoint-1000
+checkpoint-1100/model.safetensors.jbr: ... -> ... bytes (...% of original)
+checkpoint-1100/optimizer.pt.jbr: ... -> ... bytes (...% of original)
+$ jabara decompress checkpoint-1100 --base checkpoint-1000
+checkpoint-1100/model.safetensors
+checkpoint-1100/optimizer.pt
+```
+
+- 各テンソルは、ベースのディレクトリにあるどれかのアーカイブの中で、名前、dtype、形状が等しいテンソルとの差分として書かれる。そのため、二つのチェックポイントで重みのファイルへの分け方が違ってもよい。たとえば、別の `max_shard_size` で保存したモデルである。
+- ベースのディレクトリは圧縮済みでなければならない。アーカイブのないチェックポイントのファイルがあると、何も書き出す前に拒否される。
+- `decompress` と `verify` には同じディレクトリを指定する。各ベースのアーカイブは、インデックスの CRC-32 で探す。見つからないか中身が変わっていれば、そのアーカイブの名前を示し、終了ステータス 1 で終了し、ファイルはすべて元のまま残る。
+- 一つのファイルにもベースのディレクトリを指定できる。`jabara compress checkpoint-1100/optimizer.pt --base checkpoint-1000` のように使う。
+
 ## Python を使う
 
-`compress_file` と `decompress_file` は `base` をパスとして受け取り、`save_state` と `load_state` は開いた `Archive` として受け取る。次の例は、後のチェックポイントのオプティマイザ状態を、以前のチェックポイントとの差分として保存する。
+`compress_file`、`decompress_file`、`compress_dir`、`decompress_dir` は `base` をアーカイブかディレクトリのパスとして受け取り、`save_state` と `load_state` は開いた `Archive` かそのリストとして受け取る。次の例は、後のチェックポイントのオプティマイザ状態を、以前のチェックポイントとの差分として保存する。
 
 ```{testsetup}
 import runpy
@@ -104,12 +124,13 @@ True
 
 ## アーカイブがベースについて記録すること
 
-差分アーカイブは、ベースのファイル名（ディレクトリは含まない）と、ベースのインデックスの CRC-32 を記録する。`jabara ls` ではどちらも表示されないので、インデックスから読む。
+差分アーカイブは、ベースのファイル名（ディレクトリは含まない）と、ベースのインデックスの CRC-32 を記録する。テンソルが複数のベースのアーカイブを参照するときは、それらのリストを記録し、アーカイブ形式 2 になる。Jabara 0.1.0 は形式 2 を `ArchiveFormatError` で拒否する。`jabara ls` ではどちらも表示されないので、インデックスから `base_refs()` で読む。`base_refs()` はどちらの場合もリストを返す。
 
 ```{testcode}
 with Archive.open("optimizer-1100.jbr") as archive, Archive.open("optimizer-1000.jbr") as base:
-    print(archive.index.base.name)
-    print(archive.index.base.index_crc == base.index_crc)
+    (ref,) = archive.index.base_refs()
+    print(ref.name)
+    print(ref.index_crc == base.index_crc)
 ```
 
 ```{testoutput}
@@ -145,7 +166,7 @@ BaseMismatchError
 
 - ベースを渡さずに差分のテンソルを読むと、`MissingBaseError` が発生する。コマンドラインでは、`decompress` と `verify` が `jabara: <archive>: tensor '<name>' is a delta and needs its base archive` を出力し、終了ステータス 1 で終了する。
 - インデックスの CRC が記録された値と異なるベースを渡すと、アーカイブを開くときに `BaseMismatchError` が発生する。エラーには両方の CRC の値が含まれる。チェックポイントを書き出したときにベースにしたアーカイブを使う。
-- 差分アーカイブをベースにして書き出そうとすると `BaseMismatchError` が発生するので、差分を連鎖させることはできない。後のチェックポイントは、すべて同じ完全なアーカイブをベースにして保存する。そうすれば、復元に必要なファイルはちょうど二つになる。
+- 差分アーカイブをベースにして書き出そうとすると `BaseMismatchError` が発生するので、差分を連鎖させることはできない。後のチェックポイントは、すべて同じ完全なチェックポイントをベースにして保存する。そうすれば、復元に必要なのは、そのアーカイブと、それが名前を挙げる完全なアーカイブだけで、どれもそのチェックポイントのものになる。
 
 ベースのアーカイブは、それを参照するアーカイブを使う間は残しておく。ベースがなければ、それらのアーカイブは読めない。
 

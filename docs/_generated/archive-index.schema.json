@@ -139,12 +139,22 @@
           "$ref": "#/$defs/BaseRef"
         },
         {
+          "items": {
+            "$ref": "#/$defs/BaseRef"
+          },
+          "type": "array"
+        },
+        {
           "type": "null"
         }
-      ]
+      ],
+      "title": "Base"
     },
     "format": {
-      "const": 1,
+      "enum": [
+        1,
+        2
+      ],
       "title": "Format",
       "type": "integer"
     },

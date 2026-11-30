@@ -3,6 +3,10 @@
 Notable changes to the `jabara` package, the `jabara` command, the site, and the docs.
 Each version is a [GitHub release](https://github.com/iamtatsuki05/jabara/releases). Jabara is not on PyPI.
 
+## [Unreleased]
+
+- `jabara compress`, `decompress`, and `verify` take `--base` as the directory of an earlier compressed checkpoint, for a single file or for a checkpoint directory, and so do `compress_file`, `decompress_file`, `compress_dir`, and `decompress_dir` in Python. Each tensor is coded against the tensor of the same name in any archive of that directory, so the two checkpoints may split their weights over files differently. An archive whose tensors refer to more than one base archive is archive format 2, which 0.1.0 refuses with `ArchiveFormatError`; every other archive stays format 1.
+
 ## [0.1.0] - 2026-11-30
 
 First release.

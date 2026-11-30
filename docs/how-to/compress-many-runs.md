@@ -107,7 +107,7 @@ xor-delta/1 adam_m: ... bytes (...% of original), encode ... MB/s, decode ... MB
 xor-delta/1 adam_v: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, exact
 ```
 
-Store a delta only for the roles where the `xor-delta/1` row is smaller than the `bytegroup-zstd/1` row. For these two runs from different seeds, it is not. For runs that start from the same pretrained weights, use an archive of those weights as the base. `jabara compress FILE --base ARCHIVE` takes one file at a time, and every archive written against a base needs that base to be read.
+Store a delta only for the roles where the `xor-delta/1` row is smaller than the `bytegroup-zstd/1` row. For these two runs from different seeds, it is not. For runs that start from the same pretrained weights, use those weights, compressed, as the base. `jabara compress DIR --base BASE` codes a whole checkpoint directory against an archive or a compressed directory, and every archive written against a base needs that base to be read.
 
 ## Resume one of the runs
 

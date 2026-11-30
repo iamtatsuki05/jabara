@@ -67,12 +67,12 @@ with Archive.open("w.jbr") as archive:
 
 | Field | Meaning |
 | --- | --- |
-| `format` | `1`. |
+| `format` | `1`, or `2` when `base` is a list. Jabara 0.1.0 reads only `1`. |
 | `writer` | `jabara <version>` of the writer. |
 | `tensors` | One entry per tensor, in the order that the writer received them. |
 | `skeleton` | The nested structure of a saved state, as `jabara.skeleton.flatten` returns it, with each tensor replaced by a reference to its name. `save_state` writes one. `null` when the writer was given none. |
 | `source` | What the archive restores to. Jabara writes `{"kind": "tensors"}` (plain tensors, no file to restore, and the value when the writer was given none), `{"kind": "safetensors", "header": "<the file's JSON header>"}`, and `{"kind": "torch"}` (a state written by `save_state`). |
-| `base` | `null`, unless a tensor uses a delta codec. Then it is `{"name": "<file name of the base archive>", "index_crc": <CRC-32 of the base index>}`. |
+| `base` | `null`, unless a tensor uses a delta codec. Then it is `{"name": "<file name of the base archive>", "index_crc": <CRC-32 of the base index>}`, or, when the delta tensors refer to several base archives, a list of two or more such objects. A tensor's reference is in the first archive of the list that holds a tensor of the same name, dtype, and shape. |
 
 A tensor entry has the fields of `TensorMeta` (`name`, `dtype`, `shape`, `role`) and these:
 
@@ -96,7 +96,7 @@ A chunk entry has `offset` and `length`, the position and size of the encoded ch
 
 - Before it reads any chunk, `Archive.open` raises `ArchiveFormatError` for a wrong magic number at either end, an index whose CRC-32 does not match, an unknown `format`, or an index that contradicts itself or the file. The index must have unique tensor names, chunk sizes that are whole numbers of items and add up to the size of each tensor, and chunks that lie between the magic number and the index without overlapping.
 - After decoding a chunk, a reader compares its length and CRC-32 with the index and raises `ChecksumError` on a mismatch.
-- A delta archive needs its base. Reading a delta tensor without it raises `MissingBaseError`, and reading it with a base that has no tensor of the same name, dtype, and shape raises `BaseMismatchError`. Opening a delta archive with a base whose index CRC-32 differs from the recorded `index_crc` also raises `BaseMismatchError`. A delta archive always refers to a full archive, never to another delta archive, so restoring one needs exactly two files.
+- A delta archive needs its base. Reading a delta tensor without it raises `MissingBaseError`, and reading it with a base that has no tensor of the same name, dtype, and shape raises `BaseMismatchError`. Opening a delta archive with base archives that lack one with a recorded `index_crc` also raises `BaseMismatchError`, naming it. A delta archive always refers to full archives, never to another delta archive, so restoring one needs the archive and the full archives it names.
 
 ## How the writer protects the file
 

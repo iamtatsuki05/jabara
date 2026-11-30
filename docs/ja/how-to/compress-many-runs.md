@@ -1,4 +1,4 @@
-% translated-from: blob 721ce9057f04
+% translated-from: blob bd803232cc8a
 # 多数の学習のチェックポイントを圧縮する
 
 シードのスイープやハイパーパラメータの探索を行うと、学習ごとに一つのフォルダができ、その中にチェックポイントのディレクトリがいくつも残る。このガイドでは、それらをすべて圧縮し、アーカイブを検証し、別の学習に対する差分が役に立つかを測る。`jabara compress` と `jabara verify` を知っていることを前提にする（{doc}`../getting-started/tutorial` を参照）。
@@ -108,7 +108,7 @@ xor-delta/1 adam_m: ... bytes (...% of original), encode ... MB/s, decode ... MB
 xor-delta/1 adam_v: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, exact
 ```
 
-差分で保存するのは、`xor-delta/1` の行が `bytegroup-zstd/1` の行より小さい役割だけにする。シードの異なるこの二つの学習では、そうならない。同じ事前学習済みの重みから始めた学習なら、その重みのアーカイブをベースにする。`jabara compress FILE --base ARCHIVE` は一度に一つのファイルしか受け取らず、ベースに対して書き出したアーカイブを読み出すには、必ずそのベースが要る。
+差分で保存するのは、`xor-delta/1` の行が `bytegroup-zstd/1` の行より小さい役割だけにする。シードの異なるこの二つの学習では、そうならない。同じ事前学習済みの重みから始めた学習なら、その重みを圧縮してベースにする。`jabara compress DIR --base BASE` は、チェックポイントのディレクトリ全体を、アーカイブか圧縮済みのディレクトリとの差分にする。ベースに対して書き出したアーカイブを読み出すには、必ずそのベースが要る。
 
 ## 学習の一つを再開する
 

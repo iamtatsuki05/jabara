@@ -28,6 +28,7 @@ from jabara.files import (
     decompress_file,
     export_weights,
     load_records,
+    open_bases,
 )
 
 if TYPE_CHECKING:
@@ -84,11 +85,6 @@ def _sizes(raw: int, stored: int) -> str:
 
 def _report(info: ArchiveInfo) -> None:
     print(f"{info.path}: {_sizes(info.raw_bytes, info.stored_bytes)}")
-
-
-def _no_base_for_dir(path: str, base: str | None) -> None:
-    if base is not None and Path(path).is_dir():
-        raise ValueError(f"{path}: --base works on a single file, not a directory")
 
 
 def _refuse_pairs(pairs: list[tuple[Path, Path]]) -> None:
@@ -193,7 +189,8 @@ class _Command(_Parser):
 class Compress(_Command):
     """Compress a checkpoint file, or the files it recognises in a checkpoint directory.
 
-    With --base ARCHIVE (an archive of an earlier checkpoint), float tensors are stored as differences from it.
+    With --base BASE (an archive of an earlier checkpoint, or the directory of one), float tensors are stored as
+    differences from the tensors of the same name in it.
     """
 
     path: Positional[PathArg]
@@ -205,20 +202,17 @@ class Compress(_Command):
         self.add_argument("path", metavar="PATH", help="a file or a checkpoint directory")
         self.switch("keep", "keep the input files")
         self.add_argument("--threads", metavar="N", help="worker threads (default: up to 8)")
-        self.add_argument(
-            "--base", metavar="ARCHIVE", help="the archive of an earlier checkpoint (a single file only)"
-        )
+        self.add_argument("--base", metavar="BASE", help="an archive of an earlier checkpoint, or its directory")
 
     @_guard
     def run(self) -> None:
-        _no_base_for_dir(self.path, self.base)
         p = Path(self.path)
         targets = _compress_targets(p)
         if p.is_dir() and not targets:
             raise ValueError(f"{p}: no *.safetensors files or optimizer.pt to compress")
         _refuse_pairs([(t, t.with_name(t.name + SUFFIX)) for t in targets])
         infos = (
-            compress_dir(p, keep=self.keep, threads=self.threads)
+            compress_dir(p, keep=self.keep, threads=self.threads, base=self.base)
             if p.is_dir()
             else [compress_file(p, keep=self.keep, threads=self.threads, base=self.base)]
         )
@@ -229,17 +223,16 @@ class Compress(_Command):
 class Decompress(Compress):
     """Restore the original file from an archive, or every archive in a directory.
 
-    An archive written with --base needs the same --base ARCHIVE here.
+    An archive written with --base needs the same --base BASE here.
     """
 
     @_guard
     def run(self) -> None:
-        _no_base_for_dir(self.path, self.base)
         p = Path(self.path)
         if p.is_dir():
             archives = _archives(p)
             _refuse_pairs([(a.with_suffix(""), a) for a in archives])
-            outs = decompress_dir(p, keep=self.keep, threads=self.threads)
+            outs = decompress_dir(p, keep=self.keep, threads=self.threads, base=self.base)
         else:
             outs = [decompress_file(p, keep=self.keep, threads=self.threads, base=self.base)]
         for out in outs:
@@ -279,7 +272,7 @@ class Ls(_Command):
 class Verify(_Command):
     """Decode every chunk of an archive, or of every archive in a directory, and check its checksum.
 
-    A directory without an archive is an error. A delta archive needs --base ARCHIVE, for a single file only.
+    A directory without an archive is an error. A delta archive needs --base BASE, as for decompress.
     """
 
     path: Positional[PathArg]
@@ -289,19 +282,16 @@ class Verify(_Command):
     def arguments(self) -> None:
         self.add_argument("path", metavar="PATH", help="an archive or a directory")
         self.add_argument("--threads", metavar="N", help="worker threads (default: up to 8)")
-        self.add_argument("--base", metavar="ARCHIVE", help="the base archive of a delta archive (a single file only)")
+        self.add_argument("--base", metavar="BASE", help="the base archive of a delta archive, or its directory")
 
     @_guard
     def run(self) -> None:
-        _no_base_for_dir(self.path, self.base)
-        for p in _archives(self.path):
-            if self.base is None:
-                with Archive.open(p) as archive:
+        archives = _archives(self.path)
+        with open_bases(self.base) as bases:
+            for p in archives:
+                with Archive.open(p, base=bases) as archive:
                     archive.verify(threads=self.threads)
-            else:
-                with Archive.open(self.base) as base_archive, Archive.open(p, base=base_archive) as archive:
-                    archive.verify(threads=self.threads)
-            print(f"ok {p}")
+                print(f"ok {p}")
 
 
 class ExportWeights(_Command):

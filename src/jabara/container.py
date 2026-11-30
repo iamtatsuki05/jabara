@@ -38,6 +38,8 @@ MAGIC = b"JABARA\x00\x01"
 #: The last 8 bytes of every archive.
 MAGIC_END = b"\x01\x00ARABAJ"
 FORMAT: Literal[1] = 1
+#: The format of an archive whose delta tensors refer to more than one base archive.
+FORMAT_BASES: Literal[2] = 2
 _TRAILER = 8 + 4 + len(MAGIC_END)  # index length, index crc, end magic
 #: The default `chunk_size` of `write_archive`, in bytes (16 MiB).
 CHUNK_SIZE = 16 << 20
@@ -138,8 +140,8 @@ class BaseRef(BaseModel, frozen=True, extra="forbid"):
 class ArchiveIndex(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="constants"):
     """The JSON index at the end of an archive. `model_json_schema()` is the schema of the format."""
 
-    #: The format version, always 1.
-    format: Literal[1]
+    #: The format version: 2 when `base` lists several base archives, 1 otherwise.
+    format: Literal[1, 2]
     #: The name and version of the library that wrote the archive.
     writer: str
     #: One entry per tensor.
@@ -148,8 +150,23 @@ class ArchiveIndex(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="con
     skeleton: JsonValue
     #: Where the tensors came from, as an object with a `kind`; JSON the container does not read.
     source: JsonValue
-    #: The base archive that delta-coded tensors refer to; `None` when no tensor is delta-coded.
-    base: BaseRef | None
+    #: The base archive that delta-coded tensors refer to, a list of two or more in format 2; `None` when no tensor is
+    #: delta-coded.
+    base: BaseRef | list[BaseRef] | None
+
+    @model_validator(mode="after")
+    def _base_fits_the_format(self) -> ArchiveIndex:
+        if self.format == FORMAT_BASES and not (isinstance(self.base, list) and len(self.base) > 1):
+            raise ValueError("format 2 needs a list of two or more base archives")
+        if self.format == FORMAT and isinstance(self.base, list):
+            raise ValueError("format 1 names one base archive; a list of them needs format 2")
+        return self
+
+    def base_refs(self) -> list[BaseRef]:
+        """The base archives, in the order the delta tensors look them up; empty when there is none."""
+        if self.base is None:
+            return []
+        return self.base if isinstance(self.base, list) else [self.base]
 
     @model_validator(mode="after")
     def _names_are_unique(self) -> ArchiveIndex:
@@ -565,8 +582,19 @@ def is_reference(base: TensorMeta, meta: TensorMeta) -> bool:
     return base.name == meta.name and base.dtype == meta.dtype and base.shape == meta.shape
 
 
-def _has_reference(base: Archive | None, meta: TensorMeta) -> bool:
-    return base is not None and meta.name in base.index_by_name and is_reference(base.meta(meta.name), meta)
+def _reference(bases: Sequence[Archive], meta: TensorMeta) -> Archive | None:
+    """The first of `bases` that holds the reference of `meta`. The writer and the reader both look it up this way, in
+    the order of the base archives the index lists, so they agree on the reference when two base archives hold one."""
+    for base in bases:
+        if meta.name in base.index_by_name and is_reference(base.meta(meta.name), meta):
+            return base
+    return None
+
+
+def _bases(base: Archive | Sequence[Archive] | None) -> list[Archive]:
+    if base is None:
+        return []
+    return [base] if isinstance(base, Archive) else list(base)
 
 
 def _resolve(meta: TensorMeta, choice: CodecChoice, *, has_base: bool) -> tuple[CodecChoice, Codec]:
@@ -603,7 +631,7 @@ def write_archive(
     assign: Assigner | None = None,
     threads: int | None = None,
     chunk_size: int = CHUNK_SIZE,
-    base: Archive | None = None,
+    base: Archive | Sequence[Archive] | None = None,
     allow_lossy: bool = False,
 ) -> ArchiveInfo:
     """Write `tensors` to an archive at `path` and return its sizes. Each tensor is coded chunk by chunk with the
@@ -613,7 +641,7 @@ def write_archive(
     record writes an archive with wrong contents, and no error is raised. The file is written to a new temporary file next to
     `path`, synced to stable storage, and renamed at the end. Raises `LossyNotAllowedError` for a lossy codec
     unless `allow_lossy`, `MissingBaseError` for a delta tensor with no base match and no fallback,
-    `BaseMismatchError` if `base` is a delta archive, and `ValueError` for a `path` that is the base archive itself,
+    `BaseMismatchError` if a base is a delta archive, and `ValueError` for a `path` that is a base archive itself,
     a duplicate tensor name, a wrong data length, a lossy decode of the wrong length, a `max_abs_err` that is not
     finite, a `skeleton` or `source` that would not read back, `threads` below 1, or `chunk_size` above
     `MAX_CHUNK_SIZE`.
@@ -625,24 +653,27 @@ def write_archive(
     assign = assign or DefaultAssigner()
     final = os.fspath(path)
     n_threads = _thread_count(threads)
-    if base is not None and base.index.base is not None:
-        raise BaseMismatchError(f"{base.path}: a delta archive cannot be used as a base")
-    # Compared by inode, not by name, so neither a symlink nor another spelling of the path gets past it.
-    if base is not None and os.path.exists(final) and os.path.samestat(Path(final).stat(), os.fstat(base._f.fileno())):  # noqa: SLF001 - Archive and write_archive share this module
-        raise ValueError(f"{final}: is the base archive {base.path}; the new archive would replace the base it needs")
+    bases = _bases(base)
+    for b in bases:
+        if b.index.base is not None:
+            raise BaseMismatchError(f"{b.path}: a delta archive cannot be used as a base")
+        # Compared by inode, not by name, so neither a symlink nor another spelling of the path gets past it.
+        if os.path.exists(final) and os.path.samestat(Path(final).stat(), os.fstat(b._f.fileno())):  # noqa: SLF001 - Archive and write_archive share this module
+            raise ValueError(f"{final}: is the base archive {b.path}; the new archive would replace the base it needs")
     entries: list[TensorEntry] = []
     with _Workers(n_threads) as workers, _durable.writing(final) as tmp, tmp.open("wb") as f:
         f.write(MAGIC)
-        tasks = _write_tasks(tensors, assign, base, chunk_size, workers, allow_lossy=allow_lossy)
+        tasks = _write_tasks(tensors, assign, bases, chunk_size, workers, allow_lossy=allow_lossy)
         # Payloads arrive in tensor and chunk order, whichever chunk finished first, so the layout is fixed.
-        uses_delta = False
+        used: set[int] = set()
         for state, results in workers.ordered(tasks):
             if results is None:
                 entries.append(state.entry())
-                uses_delta |= state.codec.needs_ref
+                if state.base is not None:
+                    used.add(id(state.base))
             else:
                 state.write(f, results)
-        index = _index(entries, skeleton, source, base, uses_delta=uses_delta)
+        index = _index(entries, skeleton, source, [b for b in bases if id(b) in used])
         blob = index.model_dump_json().encode("utf-8")
         f.write(blob + struct.pack("<QI", len(blob), zlib.crc32(blob)) + MAGIC_END)
     return ArchiveInfo(
@@ -653,16 +684,17 @@ def write_archive(
     )
 
 
-def _index(
-    entries: list[TensorEntry], skeleton: JsonValue, source: JsonValue, base: Archive | None, *, uses_delta: bool
-) -> ArchiveIndex:
+def _index(entries: list[TensorEntry], skeleton: JsonValue, source: JsonValue, used: list[Archive]) -> ArchiveIndex:
+    """`used` holds the base archives that some tensor refers to, in the order the writer was given them. One of them
+    is written as format 1, which 0.1.0 reads; several need format 2."""
+    refs = [BaseRef(name=Path(b.path).name, index_crc=b.index_crc) for b in used]
     return ArchiveIndex(
-        format=FORMAT,
+        format=FORMAT_BASES if len(refs) > 1 else FORMAT,
         writer=f"jabara {__version__}",
         tensors=entries,
         skeleton=skeleton,
         source=source if source is not None else {"kind": "tensors"},
-        base=BaseRef(name=Path(base.path).name, index_crc=base.index_crc) if uses_delta and base is not None else None,
+        base=refs if len(refs) > 1 else (refs[0] if refs else None),
     )
 
 
@@ -676,6 +708,8 @@ class _Writing:
     choice: CodecChoice
     codec: Codec
     lengths: list[int]
+    #: The base archive whose tensor this delta tensor refers to; None for a tensor coded on its own.
+    base: Archive | None = None
     chunks: list[ChunkEntry] = field(default_factory=list)
     max_err: float = 0.0
     failed: Exception | None = None
@@ -714,7 +748,7 @@ class _Writing:
 def _write_tasks(
     tensors: Iterable[TensorRecord],
     assign: Assigner,
-    base: Archive | None,
+    bases: Sequence[Archive],
     chunk_size: int,
     workers: _Workers,
     *,
@@ -732,13 +766,14 @@ def _write_tasks(
         data = as_memoryview(record.data)
         if len(data) != meta.nbytes:
             raise ValueError(f"tensor {meta.name!r}: got {len(data)} bytes, expected {meta.nbytes}")
-        choice, codec = _resolve(meta, assign.choose(meta), has_base=_has_reference(base, meta))
+        base = _reference(bases, meta)
+        choice, codec = _resolve(meta, assign.choose(meta), has_base=base is not None)
         if not codec.lossless and not allow_lossy:
             raise LossyNotAllowedError(f"tensor {meta.name!r}: codec {choice.codec_id} is lossy")
         ref_all: memoryview | None = None
         if codec.needs_ref:
             assert base is not None
-            state = _Writing(meta, choice, codec, base.chunk_lengths(meta.name))  # the base's chunk boundaries
+            state = _Writing(meta, choice, codec, base.chunk_lengths(meta.name), base)  # the base's chunk boundaries
             # The base is decoded on these threads once the window is empty, so its chunks fit in the window too.
             yield _Task(state, None, alone=True)
             ref_all = memoryview(base._read_with(meta.name, workers))  # noqa: SLF001 - Archive and its readers share this module
@@ -751,42 +786,36 @@ def _write_tasks(
 
 class Archive:
     """A reader for one archive, usable as a context manager. Build it with `Archive.open`. `base` is the open full
-    archive that a delta archive was written against.
+    archive that a delta archive was written against, or the several that a format 2 archive names.
 
     `path` is the path it was opened with, `index` the validated `ArchiveIndex`, `index_crc` the CRC-32 of the index
     bytes (what a delta archive records of its base), and `index_by_name` maps each tensor name to its
     `TensorEntry`.
     """
 
-    def __init__(self, path: str, f: BinaryIO, index: ArchiveIndex, index_crc: int, base: Archive | None) -> None:
+    def __init__(self, path: str, f: BinaryIO, index: ArchiveIndex, index_crc: int, bases: list[Archive]) -> None:
         self.path = path
         self.index = index
         self.index_crc = index_crc
         self._f = f
         self._lock = threading.Lock()
-        self._base = base
+        self._bases = bases
         self.index_by_name: dict[str, TensorEntry] = {t.name: t for t in index.tensors}
         self._codecs: dict[str, Codec] = {}
 
     @classmethod
-    def open(cls, path: str | os.PathLike[str], *, base: Archive | None = None) -> Archive:
+    def open(cls, path: str | os.PathLike[str], *, base: Archive | Sequence[Archive] | None = None) -> Archive:
         """Open the archive at `path`. Raises `ArchiveFormatError` for a file that is not a readable archive,
         including an index that contradicts itself or the file (see `ChunkEntry`, `TensorEntry`, and the unique
-        names of `ArchiveIndex`) or a chunk
-        outside the data area or overlapping another, and `BaseMismatchError` if `base` is not the archive that this one was written
-        against. All of this is checked before any chunk is read.
+        names of `ArchiveIndex`) or a chunk outside the data area or overlapping another, and `BaseMismatchError`
+        when `base` is given and lacks an archive this one was written against, matched by index CRC-32. All of this
+        is checked before any chunk is read. `base` may hold more archives than the index names.
         """
         p = os.fspath(path)
         f = Path(p).open("rb")  # noqa: SIM115 - the handle lives as long as the Archive
         try:
             index, crc = cls._parse(p, f)
-            wanted = index.base
-            if wanted is not None and base is not None and base.index_crc != wanted.index_crc:
-                raise BaseMismatchError(  # noqa: TRY301 - the handler only closes the file and re-raises
-                    f"{p}: written against base {wanted.name!r} (index crc {wanted.index_crc}), "
-                    f"got {base.path!r} (index crc {base.index_crc})"
-                )
-            return cls(p, f, index, crc, base)
+            return cls(p, f, index, crc, _matched_bases(p, index.base_refs(), _bases(base)))
         except BaseException:
             f.close()
             raise
@@ -920,13 +949,14 @@ class Archive:
             key: tuple[str, list[_Decoded]] = (name, [])
             ref_all: memoryview | None = None
             if codec.needs_ref:
-                if self._base is None:
+                if not self._bases:
                     raise MissingBaseError(f"{self.path}: tensor {name!r} is a delta and needs its base archive")
-                if not _has_reference(self._base, meta):
+                base = _reference(self._bases, meta)
+                if base is None:
                     raise BaseMismatchError(f"{self.path}: base has no tensor {name!r} with the same dtype and shape")
                 # The base is decoded on these threads once the window is empty, so its chunks fit in the window too.
                 yield _Task(key, None, alone=True)
-                ref_all = memoryview(self._base._read_with(name, workers))  # noqa: SLF001 - Archive and its readers share this module
+                ref_all = memoryview(base._read_with(name, workers))  # noqa: SLF001 - Archive and its readers share this module
             chunks = ((self._read_at(c.offset, c.length), c.raw_length, c.crc32) for c in entry.chunks)
             where = f"{self.path}: tensor {name!r}"
             yield from _decode_tasks(key, codec, meta, chunks, ref_all, workers, where, alone=alone)
@@ -945,3 +975,22 @@ class Archive:
             )
             for t in self.index.tensors
         ]
+
+
+def _matched_bases(path: str, refs: list[BaseRef], given: list[Archive]) -> list[Archive]:
+    """For each base archive the index names, the given archive with its index CRC-32, in the index's order. Empty
+    when nothing was given, so that reading a delta tensor raises `MissingBaseError`."""
+    if not refs or not given:
+        return []
+    matched = []
+    for ref in refs:
+        found = next((b for b in given if b.index_crc == ref.index_crc), None)
+        if found is None:
+            got = (
+                f"got {given[0].path!r} (index crc {given[0].index_crc})"
+                if len(given) == 1
+                else f"and none of the {len(given)} given base archives has that index crc"
+            )
+            raise BaseMismatchError(f"{path}: written against base {ref.name!r} (index crc {ref.index_crc}), {got}")
+        matched.append(found)
+    return matched
