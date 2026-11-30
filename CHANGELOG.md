@@ -6,6 +6,7 @@ Each version is a [GitHub release](https://github.com/iamtatsuki05/jabara/releas
 ## [Unreleased]
 
 - `jabara compress`, `decompress`, and `verify` take `--base` as the directory of an earlier compressed checkpoint, for a single file or for a checkpoint directory, and so do `compress_file`, `decompress_file`, `compress_dir`, and `decompress_dir` in Python. Each tensor is coded against the tensor of the same name in any archive of that directory, so the two checkpoints may split their weights over files differently. An archive whose tensors refer to more than one base archive is archive format 2, which 0.1.0 refuses with `ArchiveFormatError`; every other archive stays format 1.
+- `jabara -h` and `jabara COMMAND -h` print a short help: the usage, one line per option, and an example. `--help`, `-H`, and `jabara help COMMAND` print the full help: what the command reads, writes, and prints, every option with the values it takes and its default, the exit status, examples, and related commands. `jabara` with no argument prints the short help and still exits 2.
 
 ## [0.1.0] - 2026-11-30
 

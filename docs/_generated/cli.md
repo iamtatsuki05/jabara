@@ -3,7 +3,7 @@
 ### `jabara compress`
 
 ```text
-jabara compress PATH [--keep] [--threads N] [--base BASE]
+jabara compress [-h] [--keep] [--threads N] [--base BASE] PATH
 ```
 
 Compress a checkpoint file, or the files it recognises in a checkpoint directory.
@@ -13,16 +13,16 @@ differences from the tensors of the same name in it.
 
 | Argument | Description |
 | --- | --- |
-| `-h, --help` | show this help and exit |
-| `PATH` | a file or a checkpoint directory |
+| `-h, -H, --help` | print the short (-h) or the full help and exit |
+| `PATH` | a file or a checkpoint directory [path] |
 | `--keep` | keep the input files (also --keep=true or --keep=false) |
-| `--threads N` | worker threads (default: up to 8) |
-| `--base BASE` | an archive of an earlier checkpoint, or its directory |
+| `--threads N` | worker threads (default: up to 8) [positive integer] |
+| `--base BASE` | an archive of an earlier checkpoint, or its directory [path] |
 
 ### `jabara decompress`
 
 ```text
-jabara decompress PATH [--keep] [--threads N] [--base BASE]
+jabara decompress [-h] [--keep] [--threads N] [--base BASE] PATH
 ```
 
 Restore the original file from an archive, or every archive in a directory.
@@ -31,30 +31,30 @@ An archive written with --base needs the same --base BASE here.
 
 | Argument | Description |
 | --- | --- |
-| `-h, --help` | show this help and exit |
-| `PATH` | a file or a checkpoint directory |
+| `-h, -H, --help` | print the short (-h) or the full help and exit |
+| `PATH` | a file or a checkpoint directory [path] |
 | `--keep` | keep the input files (also --keep=true or --keep=false) |
-| `--threads N` | worker threads (default: up to 8) |
-| `--base BASE` | an archive of an earlier checkpoint, or its directory |
+| `--threads N` | worker threads (default: up to 8) [positive integer] |
+| `--base BASE` | an archive of an earlier checkpoint, or its directory [path] |
 
 ### `jabara ls`
 
 ```text
-jabara ls PATH [--json]
+jabara ls [-h] [--json] PATH
 ```
 
 List the tensors of an archive, or of every archive in a directory. A directory without one is an error.
 
 | Argument | Description |
 | --- | --- |
-| `-h, --help` | show this help and exit |
-| `PATH` | an archive or a directory |
+| `-h, -H, --help` | print the short (-h) or the full help and exit |
+| `PATH` | an archive or a directory [path] |
 | `--json` | print JSON (also --json=true or --json=false) |
 
 ### `jabara verify`
 
 ```text
-jabara verify PATH [--threads N] [--base BASE]
+jabara verify [-h] [--threads N] [--base BASE] PATH
 ```
 
 Decode every chunk of an archive, or of every archive in a directory, and check its checksum.
@@ -63,29 +63,29 @@ A directory without an archive is an error. A delta archive needs --base BASE, a
 
 | Argument | Description |
 | --- | --- |
-| `-h, --help` | show this help and exit |
-| `PATH` | an archive or a directory |
-| `--threads N` | worker threads (default: up to 8) |
-| `--base BASE` | the base archive of a delta archive, or its directory |
+| `-h, -H, --help` | print the short (-h) or the full help and exit |
+| `PATH` | an archive or a directory [path] |
+| `--threads N` | worker threads (default: up to 8) [positive integer] |
+| `--base BASE` | the base archive of a delta archive, or its directory [path] |
 
 ### `jabara export-weights`
 
 ```text
-jabara export-weights ARCHIVE OUT
+jabara export-weights [-h] ARCHIVE OUT
 ```
 
 Write the weight tensors of ARCHIVE as a safetensors file.
 
 | Argument | Description |
 | --- | --- |
-| `-h, --help` | show this help and exit |
-| `ARCHIVE` |  |
-| `OUT` | the safetensors file to write; must not exist |
+| `-h, -H, --help` | print the short (-h) or the full help and exit |
+| `ARCHIVE` |  [path] |
+| `OUT` | the safetensors file to write; must not exist [path] |
 
 ### `jabara bench`
 
 ```text
-jabara bench PATH [--json] [--base BASE] [--repeats N] [--threads N] [--candidates a,b,c]
+jabara bench [-h] [--json] [--base BASE] [--repeats N] [--threads N] [--candidates a,b,c] PATH
 ```
 
 Compare codecs in memory on the tensors of PATH: an archive, a safetensors or torch file, or a directory.
@@ -95,22 +95,35 @@ delta codecs join them. --candidates a,b,c names codecs instead, lossy ones incl
 
 | Argument | Description |
 | --- | --- |
-| `-h, --help` | show this help and exit |
-| `PATH` | an archive, a safetensors or torch file, or a directory |
+| `-h, -H, --help` | print the short (-h) or the full help and exit |
+| `PATH` | an archive, a safetensors or torch file, or a directory [path] |
 | `--json` | print the report as JSON (also --json=true or --json=false) |
-| `--base BASE` | the base tensors, a path of the same kinds |
-| `--repeats N` | timed runs per codec (default: 3) |
-| `--threads N` | worker threads (default: up to 8) |
-| `--candidates a,b,c` | codec ids, comma-separated |
+| `--base BASE` | the base tensors, a path of the same kinds [path] |
+| `--repeats N` | timed runs per codec [positive integer, default 3] |
+| `--threads N` | worker threads (default: up to 8) [positive integer] |
+| `--candidates a,b,c` | the codecs to compare instead of the default ones [codec ids, comma-separated] |
 
 ### `jabara codecs`
 
 ```text
-jabara codecs
+jabara codecs [-h]
 ```
 
 List the registered codec ids.
 
 | Argument | Description |
 | --- | --- |
-| `-h, --help` | show this help and exit |
+| `-h, -H, --help` | print the short (-h) or the full help and exit |
+
+### `jabara help`
+
+```text
+jabara help [-h] [COMMAND]
+```
+
+Print the full help of jabara or of a command.
+
+| Argument | Description |
+| --- | --- |
+| `-h, -H, --help` | print the short (-h) or the full help and exit |
+| `COMMAND` | a command; jabara itself without it [command name] |
