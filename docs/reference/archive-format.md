@@ -15,7 +15,7 @@ end           MAGIC_END  8 bytes   b"\x01\x00ARABAJ"
 
 ## Index
 
-The index is the JSON form of the pydantic model `jabara.container.ArchiveIndex`. {doc}`schemas` shows its JSON schema. This archive holds one tensor stored with `raw/1`, so the chunk length equals the raw length:
+The index is the JSON form of the pydantic model `jabara.container.ArchiveIndex`, whose JSON schema is in {doc}`schemas`. This archive holds one tensor stored with `raw/1`, so the chunk length equals the raw length:
 
 ```{testcode}
 import numpy as np
@@ -69,7 +69,7 @@ with Archive.open("w.jbr") as archive:
 | --- | --- |
 | `format` | `1`. |
 | `writer` | `jabara <version>` of the writer. |
-| `tensors` | One entry per tensor, in the order the writer received them. |
+| `tensors` | One entry per tensor, in the order that the writer received them. |
 | `skeleton` | The nested structure of a saved state, as `jabara.skeleton.flatten` returns it, with each tensor replaced by a reference to its name. `save_state` writes one. `null` when the writer was given none. |
 | `source` | What the archive restores to. Jabara writes `{"kind": "tensors"}` (plain tensors, no file to restore, and the value when the writer was given none), `{"kind": "safetensors", "header": "<the file's JSON header>"}`, and `{"kind": "torch"}` (a state written by `save_state`). |
 | `base` | `null`, unless a tensor uses a delta codec. Then it is `{"name": "<file name of the base archive>", "index_crc": <CRC-32 of the base index>}`. |
@@ -84,23 +84,23 @@ A tensor entry has the fields of `TensorMeta` (`name`, `dtype`, `shape`, `role`)
 | `max_abs_err` | For a lossy codec, the largest absolute difference between the input and the decoded values over the tensor, measured by the writer. `null` for a lossless codec. |
 | `chunks` | The chunks of the tensor, in order. A zero-byte tensor has none. |
 
-A chunk entry has `offset` and `length`, the position and size of the encoded chunk in the file, `raw_length`, the size of the decoded chunk, and `crc32`, the CRC-32 (`zlib.crc32`) of the bytes a reader must produce. For a lossless codec those are the original bytes. For a lossy codec they are the decoded bytes.
+A chunk entry has `offset` and `length`, the position and size of the encoded chunk in the file, `raw_length`, the size of the decoded chunk, and `crc32`, the CRC-32 (`zlib.crc32`) of the bytes that a reader must produce. Those are the original bytes for a lossless codec and the decoded bytes for a lossy one.
 
 ## Chunks
 
 - The writer splits the raw bytes of each tensor into chunks of `chunk_size` bytes, rounded down to a whole number of items and never less than one item. The default is 16 MiB (`CHUNK_SIZE`). The largest allowed value is 256 MiB (`MAX_CHUNK_SIZE`).
-- Each chunk is encoded on its own, so chunks can be coded in parallel on a thread pool of `threads` workers, the chunks of different tensors together. The writer writes the chunks in tensor and chunk order, whichever finishes first.
+- Each chunk is coded on its own, so chunks can be coded in parallel on a thread pool of `threads` workers, the chunks of different tensors together. The writer writes the chunks in tensor and chunk order, whichever finishes first.
 - A delta tensor has the same chunk boundaries as its reference in the base, so the reference of chunk *k* is chunk *k* of the base tensor.
 
 ## What a reader checks
 
 - Before it reads any chunk, `Archive.open` raises `ArchiveFormatError` for a wrong magic number at either end, an index whose CRC-32 does not match, an unknown `format`, or an index that contradicts itself or the file. The index must have unique tensor names, chunk sizes that are whole numbers of items and add up to the size of each tensor, and chunks that lie between the magic number and the index without overlapping.
 - After decoding a chunk, a reader compares its length and CRC-32 with the index and raises `ChecksumError` on a mismatch.
-- A delta archive needs its base. Reading a delta tensor without it raises `MissingBaseError`, and reading it with a base that has no tensor of the same name, dtype, and shape raises `BaseMismatchError`. Opening a delta archive with a base whose index CRC-32 differs from the recorded `index_crc` raises `BaseMismatchError`. A delta archive always refers to a full archive, never to another delta archive, so restoring one needs exactly two files.
+- A delta archive needs its base. Reading a delta tensor without it raises `MissingBaseError`, and reading it with a base that has no tensor of the same name, dtype, and shape raises `BaseMismatchError`. Opening a delta archive with a base whose index CRC-32 differs from the recorded `index_crc` also raises `BaseMismatchError`. A delta archive always refers to a full archive, never to another delta archive, so restoring one needs exactly two files.
 
 ## How the writer protects the file
 
-- `write_archive` writes to a new temporary file next to the target, named after it with `.<random hex>.tmp` added, and created so that it cannot replace an existing file. It syncs the file to disk, renames it to the target, and on POSIX syncs the directory. A crash never leaves a partly written archive under the final name. On macOS, `fsync` does not flush the write cache of the drive.
-- `write_archive` accepts a lazy iterable of records, such as a generator. It reads the bytes of each record in place, without a copy, and with `threads` above 1 it takes the next record while chunks of earlier records are still being coded. The bytes of a record must not change until `write_archive` returns, so a generator must make a new buffer for each record. `write_archive` does not detect a generator that refills one buffer: the archive then holds wrong bytes, and no error is raised.
+- `write_archive` writes to a new temporary file next to the target, named after it with `.<random hex>.tmp` added and created so that it cannot replace an existing file. It syncs the file to disk, renames it to the target, and on POSIX syncs the directory. A crash never leaves a partly written archive under the final name. On macOS, `fsync` does not flush the write cache of the drive.
+- `write_archive` accepts a lazy iterable of records, such as a generator. It reads the bytes of each record in place, without a copy. With `threads` above 1, it takes the next record while chunks of earlier records are still being coded. The bytes of a record must not change until `write_archive` returns, so a generator must make a new buffer for each record. A generator that refills one buffer goes undetected: the archive then holds wrong bytes, and no error is raised.
 - `write_archive` refuses, before it creates the file, a `skeleton` or `source` that would not read back, such as JSON nested deeper than the reader's parser accepts.
 - For a lossy tensor, the writer decodes every chunk once, compares it with the input, and records the result in `max_abs_err`. It raises `ValueError` if the error is not finite.
