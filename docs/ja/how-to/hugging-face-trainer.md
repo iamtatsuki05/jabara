@@ -1,4 +1,4 @@
-% translated-from: blob fbd861fa9970
+% translated-from: blob 6f8e73002ef8
 # Hugging Face の Trainer で Jabara を使う
 
 Jabara は、Hugging Face の `Trainer` が保存するすべてのチェックポイントを圧縮し、そこから学習を再開できるようにする。Jabara が対応するのはシングルプロセスの学習だけである。Jabara は `hf` extra 付きでインストールする（{doc}`../getting-started/installation` を参照）。

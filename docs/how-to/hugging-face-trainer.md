@@ -2,7 +2,7 @@
 
 Jabara can compress every checkpoint that a Hugging Face `Trainer` saves, and the `Trainer` can resume from a compressed checkpoint. Jabara supports single-process training only. Install Jabara with the `hf` extra (see {doc}`../getting-started/installation`).
 
-The examples train a tiny, randomly initialised GPT-2 on CPU. Save this file as `tiny_trainer.py` (`docs/_snippets/tiny_trainer.py` in the clone), because the examples import it. Your own script keeps its `TrainingArguments` and `Trainer`.
+The examples train a tiny, randomly initialized GPT-2 on CPU. Save this file as `tiny_trainer.py` (`docs/_snippets/tiny_trainer.py` in the clone), because the examples import it. Your own script keeps its `TrainingArguments` and `Trainer`.
 
 ```{literalinclude} ../_snippets/tiny_trainer.py
 :language: python
@@ -113,7 +113,7 @@ print(sorted(n for n in os.listdir(best.state.best_model_checkpoint) if n.endswi
 An `Exception`, `KeyboardInterrupt`, or `SystemExit` during a save leaves each model file and `optimizer.pt` in one of three states. Every archive on disk is complete and verified, and no temporary file remains.
 
 - **The original alone.** The interrupt came while the archives were written. Jabara removed the archives of this save, so a `Trainer` without Jabara can load the directory.
-- **The original beside its archive.** The interrupt came after all archives were written and verified, while the originals were deleted. The archive encodes the original.
+- **The original beside its archive.** The interrupt came after all archives were written and verified, while Jabara was deleting the originals. The archive encodes the original.
 - **The archive alone.** The original of this file was deleted. Only a `Trainer` with Jabara attached can load the directory.
 
 An older save into the same directory can also leave an archive beside an original. That archive may not encode the original, and nothing on disk tells the two cases apart.
