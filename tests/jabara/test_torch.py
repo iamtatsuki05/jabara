@@ -13,7 +13,7 @@ import torch
 from pydantic import JsonValue
 
 from jabara.assign import CodecChoice, UniformAssigner
-from jabara.container import Archive, write_archive
+from jabara.container import Archive, BaseRef, write_archive
 from jabara.errors import (
     ArchiveFormatError,
     BaseMismatchError,
@@ -241,7 +241,7 @@ def test_delta_state_round_trips_through_base(tmp_path: Path) -> None:
         assert_same_state(load_state(tmp_path / "new.jbr", base=base), new)
     with Archive.open(tmp_path / "new.jbr") as ar:
         codecs = {t.meta.name: t.codec for t in ar.stats()}
-        assert ar.index.base is not None
+        assert isinstance(ar.index.base, BaseRef)  # one base: format 1, as 0.1.0 writes it
         assert ar.index.base.name == "old.jbr"
     assert set(codecs.values()) == {"xor-delta/1"}
 

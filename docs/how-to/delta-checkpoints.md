@@ -47,7 +47,7 @@ $ jabara bench checkpoint-1100/ --candidates zstd/1,quant8-linear/1 --repeats 1 
 ```
 
 1. The first command keeps `model.safetensors`, because its archive is the base of the next one.
-2. The second command writes a delta archive, verifies it, and deletes `checkpoint-1100/model.safetensors`. `--base` takes one file, not a directory. The command has no codec option. Float tensors get `xor-delta/1`, and the rest get `zstd/1`.
+2. The second command writes a delta archive, verifies it, and deletes `checkpoint-1100/model.safetensors`. `--base` takes an archive or a directory (see the next section). The command has no codec option. Float tensors get `xor-delta/1`, and the rest get `zstd/1`.
 3. `decompress` needs the same base, and so does `verify`. `decompress` writes the original file back and deletes the archive.
 4. With `--base`, `bench` adds the delta codecs to the candidates. A `zipnn/1` row follows `xor-delta/1` only when the optional `zipnn` package is installed. Without it, `bench` prints `jabara: skipped zipnn/1: ...` on stderr.
 5. The second `bench` reads a directory, runs the two named codecs, and prints the report as one line of JSON with the keys `bench`, `environment`, and `rows`. `...` stands for the parts that differ from run to run. A lossy candidate such as `quant8-linear/1` needs no opt-in, because `bench` writes no archive.
@@ -61,9 +61,29 @@ xor-delta/1 weight: ... bytes (...% of original), encode ... MB/s, decode ... MB
 bytegroup-zstd/1 weight: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, exact
 ```
 
+## Compress a whole checkpoint directory
+
+Give `--base` the directory of the earlier checkpoint to code every file of the later one against it. Every checkpoint file in the base directory needs its archive. `checkpoint-1000/model.safetensors.jbr` is there from the previous section, so compress the optimizer state too:
+
+```console
+$ jabara compress checkpoint-1000/optimizer.pt --keep
+checkpoint-1000/optimizer.pt.jbr: ... -> ... bytes (...% of original)
+$ jabara compress checkpoint-1100 --base checkpoint-1000
+checkpoint-1100/model.safetensors.jbr: ... -> ... bytes (...% of original)
+checkpoint-1100/optimizer.pt.jbr: ... -> ... bytes (...% of original)
+$ jabara decompress checkpoint-1100 --base checkpoint-1000
+checkpoint-1100/model.safetensors
+checkpoint-1100/optimizer.pt
+```
+
+- Each tensor is coded against the tensor of the same name, dtype, and shape in any archive of the base directory. The two checkpoints may therefore split their weights over files differently, as when a model is saved with another `max_shard_size`.
+- The base directory must be compressed. A checkpoint file there without its archive is refused before anything is written.
+- `decompress` and `verify` take the same directory and find each base archive by the CRC-32 of its index. If one is missing or changed, they name it, exit with status 1, and leave every file as it was.
+- A single file takes a base directory too: `jabara compress checkpoint-1100/optimizer.pt --base checkpoint-1000`.
+
 ## Use Python
 
-`compress_file` and `decompress_file` take `base` as a path, and `save_state` and `load_state` take it as an open `Archive`. This example stores the optimizer state of the later checkpoint against the earlier one:
+`compress_file`, `decompress_file`, `compress_dir`, and `decompress_dir` take `base` as the path of an archive or a directory, and `save_state` and `load_state` take it as an open `Archive` or a list of them. This example stores the optimizer state of the later checkpoint against the earlier one:
 
 ```{testsetup}
 import runpy
@@ -103,7 +123,7 @@ Give a delta `CodecChoice` a `fallback` for the tensors that the base cannot sup
 
 ## What the archive records about its base
 
-A delta archive records the file name of its base, without the directory, and the CRC-32 of the base's index. `jabara ls` does not show them, so read them from the index:
+A delta archive records the file name of its base, without the directory, and the CRC-32 of the base's index. When its tensors refer to several base archives, it records a list of them and is archive format 2, which Jabara 0.1.0 refuses with `ArchiveFormatError`. `jabara ls` does not show them, so read them from the index:
 
 ```{testcode}
 with Archive.open("optimizer-1100.jbr") as archive, Archive.open("optimizer-1000.jbr") as base:
@@ -144,7 +164,7 @@ BaseMismatchError
 
 - With no base, reading a delta tensor raises `MissingBaseError`. On the command line, `decompress` and `verify` print `jabara: <archive>: tensor '<name>' is a delta and needs its base archive` and exit with status 1.
 - With a base whose index CRC differs from the recorded one, opening the archive raises `BaseMismatchError` with both CRC values. Use the archive that the checkpoint was written against.
-- Writing against a base that is itself a delta archive raises `BaseMismatchError`, so deltas cannot form a chain. Store every later checkpoint against the same full archive. A restore then needs exactly two files.
+- Writing against a base that is itself a delta archive raises `BaseMismatchError`, so deltas cannot form a chain. Store every later checkpoint against the same full checkpoint. A restore then needs the archive and the full archives it names, all from that checkpoint.
 
 Keep the base archive for as long as you need the archives that refer to it. Without it, they cannot be read.
 

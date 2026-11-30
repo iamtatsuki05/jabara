@@ -211,11 +211,6 @@ def test_compress_with_the_archive_itself_as_base(model: Path, capsys: Capture) 
     assert model.exists()
 
 
-@pytest.mark.parametrize("command", ["compress", "decompress"])
-def test_base_is_refused_for_a_directory(tmp_path: Path, capsys: Capture, command: str) -> None:
-    assert "single file" in fails_in_one_line(capsys, command, str(tmp_path), "--base", "x.jbr")
-
-
 def test_verify_with_base(pair: tuple[Path, Path], capsys: Capture) -> None:
     new, base = pair
     run("compress", str(new), "--base", str(base))
@@ -225,9 +220,13 @@ def test_verify_with_base(pair: tuple[Path, Path], capsys: Capture) -> None:
     assert capsys.readouterr().out == f"ok {new}.jbr\n"
 
 
-def test_verify_base_is_refused_for_a_directory(pair: tuple[Path, Path], capsys: Capture) -> None:
-    _, base = pair
-    assert "single file" in fails_in_one_line(capsys, "verify", str(base.parent), "--base", str(base))
+def test_verify_takes_the_base_as_an_archive_or_its_directory(pair: tuple[Path, Path], capsys: Capture) -> None:
+    new, base = pair
+    run("compress", str(new.parent), "--base", str(base))
+    capsys.readouterr()
+    for given in (base, base.parent):
+        run("verify", str(new.parent), "--base", str(given))
+        assert capsys.readouterr().out == f"ok {new}.jbr\n"
 
 
 # --- ls, verify, export-weights, codecs ---

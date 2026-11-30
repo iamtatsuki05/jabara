@@ -3,12 +3,13 @@
 ### `jabara compress`
 
 ```text
-jabara compress PATH [--keep] [--threads N] [--base ARCHIVE]
+jabara compress PATH [--keep] [--threads N] [--base BASE]
 ```
 
 Compress a checkpoint file, or the files it recognises in a checkpoint directory.
 
-With --base ARCHIVE (an archive of an earlier checkpoint), float tensors are stored as differences from it.
+With --base BASE (an archive of an earlier checkpoint, or the directory of one), float tensors are stored as
+differences from the tensors of the same name in it.
 
 | Argument | Description |
 | --- | --- |
@@ -16,17 +17,17 @@ With --base ARCHIVE (an archive of an earlier checkpoint), float tensors are sto
 | `PATH` | a file or a checkpoint directory |
 | `--keep` | keep the input files (also --keep=true or --keep=false) |
 | `--threads N` | worker threads (default: up to 8) |
-| `--base ARCHIVE` | the archive of an earlier checkpoint (a single file only) |
+| `--base BASE` | an archive of an earlier checkpoint, or its directory |
 
 ### `jabara decompress`
 
 ```text
-jabara decompress PATH [--keep] [--threads N] [--base ARCHIVE]
+jabara decompress PATH [--keep] [--threads N] [--base BASE]
 ```
 
 Restore the original file from an archive, or every archive in a directory.
 
-An archive written with --base needs the same --base ARCHIVE here.
+An archive written with --base needs the same --base BASE here.
 
 | Argument | Description |
 | --- | --- |
@@ -34,7 +35,7 @@ An archive written with --base needs the same --base ARCHIVE here.
 | `PATH` | a file or a checkpoint directory |
 | `--keep` | keep the input files (also --keep=true or --keep=false) |
 | `--threads N` | worker threads (default: up to 8) |
-| `--base ARCHIVE` | the archive of an earlier checkpoint (a single file only) |
+| `--base BASE` | an archive of an earlier checkpoint, or its directory |
 
 ### `jabara ls`
 
@@ -53,19 +54,19 @@ List the tensors of an archive, or of every archive in a directory. A directory 
 ### `jabara verify`
 
 ```text
-jabara verify PATH [--threads N] [--base ARCHIVE]
+jabara verify PATH [--threads N] [--base BASE]
 ```
 
 Decode every chunk of an archive, or of every archive in a directory, and check its checksum.
 
-A directory without an archive is an error. A delta archive needs --base ARCHIVE, for a single file only.
+A directory without an archive is an error. A delta archive needs --base BASE, as for decompress.
 
 | Argument | Description |
 | --- | --- |
 | `-h, --help` | show this help and exit |
 | `PATH` | an archive or a directory |
 | `--threads N` | worker threads (default: up to 8) |
-| `--base ARCHIVE` | the base archive of a delta archive (a single file only) |
+| `--base BASE` | the base archive of a delta archive, or its directory |
 
 ### `jabara export-weights`
 

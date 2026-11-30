@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing
 from typing import TYPE_CHECKING, Any, cast
 
@@ -88,7 +88,7 @@ def save_state(
     schema: StateSchema | None = None,
     threads: int | None = None,
     assign: Assigner | None = None,
-    base: Archive | None = None,
+    base: Archive | Sequence[Archive] | None = None,
     allow_lossy: bool = False,
 ) -> ArchiveInfo:
     """Write a nested state of tensors and plain values to an archive at `path`, with roles from `schema`
@@ -136,7 +136,7 @@ def load_state(
     *,
     map_location: str | torch.device | None = "cpu",
     threads: int | None = None,
-    base: Archive | None = None,
+    base: Archive | Sequence[Archive] | None = None,
 ) -> object:
     """Read an archive that `save_state` wrote and return the same nested state, with every tensor on
     the device `map_location` names (None is CPU), `nn.Parameter` leaves as `nn.Parameter`, `requires_grad` as saved,

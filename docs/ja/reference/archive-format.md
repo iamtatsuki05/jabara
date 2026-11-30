@@ -1,4 +1,4 @@
-% translated-from: blob 24edef1f3cee
+% translated-from: blob 778734b350f2
 # アーカイブ形式
 
 アーカイブは一つのファイルで、名前は慣例として `<original name>.jbr` とする。書き出し側は先頭から末尾まで一度で書き出し、読み出し側は末尾から読み始める。このページが説明するのはバージョン 1 で、これが唯一のバージョンである。
@@ -68,12 +68,12 @@ with Archive.open("w.jbr") as archive:
 
 | フィールド | 意味 |
 | --- | --- |
-| `format` | `1`。 |
+| `format` | `1`。`base` がリストのときは `2`。Jabara 0.1.0 が読めるのは `1` だけである。 |
 | `writer` | アーカイブを書き出した Jabara のバージョン（`jabara <version>`）。 |
 | `tensors` | テンソルごとに一つの要素。書き出し側が受け取った順に並ぶ。 |
 | `skeleton` | 保存した状態の入れ子の構造。`jabara.skeleton.flatten` が返すもので、各テンソルはその名前への参照に置き換えられている。`save_state` が書き込む。`write_archive` に渡されなかったときは `null`。 |
 | `source` | アーカイブの復元先。Jabara は `{"kind": "tensors"}`（復元先のファイルがない単純なテンソル。`write_archive` に何も渡されなかったときもこの値になる）、`{"kind": "safetensors", "header": "<the file's JSON header>"}`、`{"kind": "torch"}`（`save_state` が書いた状態）を書き込む。 |
-| `base` | テンソルが差分コーデックを使わない限り `null`。使う場合は `{"name": "<file name of the base archive>", "index_crc": <CRC-32 of the base index>}` になる。 |
+| `base` | テンソルが差分コーデックを使わない限り `null`。使う場合は `{"name": "<file name of the base archive>", "index_crc": <CRC-32 of the base index>}` になる。差分のテンソルが複数のベースのアーカイブを参照するときは、このオブジェクト二つ以上のリストになる。テンソルの参照は、リストの中で、名前、dtype、形状が等しいテンソルを持つ最初のアーカイブにある。 |
 
 テンソルの要素には、`TensorMeta` のフィールド（`name`、`dtype`、`shape`、`role`）と、次のフィールドがある。
 
@@ -100,7 +100,7 @@ with Archive.open("w.jbr") as archive:
   - チャンクのサイズが要素の整数個分で、その合計が各テンソルのサイズに一致する。
   - チャンクが、マジックナンバーとインデックスの間に重ならずに収まっている。
 - チャンクを復号した後、読み出し側はその長さと CRC-32 をインデックスと比べ、一致しなければ `ChecksumError` を発生させる。
-- 差分アーカイブにはベースが必要である。ベースなしで差分のテンソルを読むと `MissingBaseError` が発生し、同じ名前、dtype、形状のテンソルがないベースで読むと `BaseMismatchError` が発生する。ベースのインデックスの CRC-32 が、記録されている `index_crc` と異なるベースで差分アーカイブを開いた場合も、`BaseMismatchError` が発生する。差分アーカイブが参照するのは常に完全なアーカイブで、別の差分アーカイブを参照することはないので、復元に必要なファイルは、ちょうど二つである。
+- 差分アーカイブにはベースが必要である。ベースなしで差分のテンソルを読むと `MissingBaseError` が発生し、同じ名前、dtype、形状のテンソルがないベースで読むと `BaseMismatchError` が発生する。記録されている `index_crc` を持つアーカイブが含まれないベースで差分アーカイブを開いた場合も、`BaseMismatchError` が発生し、足りないベースの名前が示される。差分アーカイブが参照するのは常に完全なアーカイブで、別の差分アーカイブを参照することはないので、復元に必要なのは、そのアーカイブと、それが名前を挙げる完全なアーカイブだけである。
 
 ## 書き出し側がファイルを保護する方法
 
