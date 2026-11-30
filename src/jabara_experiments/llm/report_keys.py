@@ -10,7 +10,8 @@ from functools import partial
 from typing import Any, Literal, TypeVar
 
 from jabara.bench import BenchRow
-from jabara_experiments.llm.overhead import PageCache
+from jabara_experiments.llm.compare import TIMED_ZSTD_LEVEL
+from jabara_experiments.llm.overhead import ORIGINALS, PageCache
 from jabara_experiments.llm.report_format import (
     ENGLISH,
     JAPANESE,
@@ -26,6 +27,7 @@ from jabara_experiments.llm.report_runs import (
     Compared,
     ReportConfig,
     ReportRefused,
+    ResultFile,
     Run,
     VisionRun,
     by_model,
@@ -43,7 +45,7 @@ DTYPE_NAMES = {"float32": "FP32", "float16": "FP16", "bfloat16": "BF16", "float6
 @dataclass(frozen=True)
 class Context:
     """What a global key reads: the runs, the report config, and the vision run when the config names one (which
-    only the keys of the measurement conditions and the commit read)."""
+    only the keys of the measurement conditions, the machines and software of every result, and the commit read)."""
 
     runs: list[Run]
     config: ReportConfig
@@ -240,6 +242,46 @@ def _archive_sum(runs: list[Run], field: Literal["identical", "tensors"]) -> Val
     return Value(total, f"sum({field})", fields)
 
 
+def _train_steps(runs: list[Run]) -> Value:
+    values = [(r.train.config.steps, str(r.files["train"].path)) for r in runs]
+    fields = tuple(f"{r.files['train'].shown}: config.steps" for r in runs)
+    return Value(one(values, "training steps"), "the one value of every TrainConfig.steps", fields)
+
+
+def _dataset(runs: list[Run]) -> Value:
+    values = [
+        (
+            (r.train.config.dataset_path.parent.name, r.train.config.dataset_url, r.train.config.dataset_sha256),
+            str(r.files["train"].path),
+        )
+        for r in runs
+    ]
+    name, _, _ = one(values, "datasets")
+    if not name:
+        raise ReportRefused(f"{runs[0].files['train'].path}: dataset_path has no directory to name the dataset by")
+    fields = tuple(f"{r.files['train'].shown}: config.{{dataset_path,dataset_url,dataset_sha256}}" for r in runs)
+    return Value(name, "the name of the directory that holds dataset_path", fields)
+
+
+def _tar_zstd(runs: list[Run]) -> Value:
+    level = TIMED_ZSTD_LEVEL
+    found = []
+    for r in runs:
+        for ckpt in r.compare.checkpoints:
+            entries = [t for t in ckpt.tar_zstd if t.level == level]
+            if len(entries) != 1:
+                raise ReportRefused(
+                    f"{r.files['compare'].path} step {ckpt.step}: {len(entries)} tar_zstd entries of level {level}"
+                )
+            found += entries
+    fields = tuple(
+        f"{r.files['compare'].shown}: checkpoints[*].tar_zstd[level={level}].{{stored_bytes,files_bytes}}"
+        for r in runs
+    )
+    size = Fraction(100 * sum(t.stored_bytes for t in found), sum(t.files_bytes for t in found))
+    return Value(size, f"100 * sum(stored_bytes) / sum(files_bytes), level {level}", fields)
+
+
 def _num_checkpoints(runs: Sequence[Compared]) -> Value:
     return Value(
         sum(len(r.compare.checkpoints) for r in runs),
@@ -323,6 +365,28 @@ def _mean(run: Run, field: str, samples: list[float]) -> Value:
 def _save(run: Run, arm: Literal["plain", "jabara"], *, durable: bool) -> Value:
     field = "save_durable_seconds" if durable else "save_blocking_seconds"
     return _mean(run, f"{field}.{arm}", getattr(run.measured, field)[arm].samples)
+
+
+def _stored_percent(run: Run) -> Value:
+    path = run.files["overhead"].path
+    archives = one(
+        (
+            (sum(s.files[f"{n}.jbr"] for n in ORIGINALS), f"{path} save {s.order}")
+            for s in run.measured.saves
+            if s.arm == "jabara"
+        ),
+        "archive sizes of the jabara saves",
+    )
+    originals = one(
+        (
+            (sum(s.files[n] for n in ORIGINALS), f"{path} save {s.order}")
+            for s in run.measured.saves
+            if s.arm == "plain"
+        ),
+        "sizes of the originals of the plain saves",
+    )
+    formula = f"100 * sum of {', '.join(f'{n}.jbr' for n in ORIGINALS)} of a jabara save / sum of {', '.join(ORIGINALS)} of a plain save"
+    return Value(Fraction(100 * archives, originals), formula, (f"{run.files['overhead'].shown}: saves[*].files",))
 
 
 def _load(run: Run, arm: Literal["plain", "jabara"], state: PageCache) -> Value:
@@ -427,18 +491,32 @@ def _cpu(ctx: Context, words: Words = ENGLISH) -> Value:
     return Value(words.cpu.format(model=model, count=count), "cpu_model (cpu_count logical CPUs)", fields)
 
 
-def _overhead_cpu(ctx: Context) -> Value:
-    values = [
-        ((r.measured.environment.cpu_model, r.measured.environment.cpu_count), str(r.files["overhead"].path))
-        for r in _with_overhead(ctx)
-    ]
-    model, count = one(values, "CPU models and counts of the overhead measurements")
+def _overhead_files(ctx: Context) -> list[ResultFile]:
+    return [r.files["overhead"] for r in _with_overhead(ctx)]
+
+
+def _training_files(ctx: Context) -> list[ResultFile]:
+    """The train.json and resume.json of every run, the vision run's train.json included: the training machine's keys
+    read these only."""
+    return [f for r in ctx.compared for stage, f in r.files.items() if stage in ("train", "resume")]
+
+
+def _machine_cpu(files: list[ResultFile], what: str, words: Words) -> Value:
+    values = [((f.result.environment.cpu_model, f.result.environment.cpu_count), str(f.path)) for f in files]
+    model, count = one(values, f"CPU models and counts of {what}")
     if model is None or count is None:
-        raise ReportRefused(
-            f"{', '.join(str(r.files['overhead'].path) for r in _with_overhead(ctx))}: the CPU model or count is unknown"
-        )
-    fields = tuple(f"{r.files['overhead'].shown}: environment.{{cpu_model,cpu_count}}" for r in _with_overhead(ctx))
-    return Value(ENGLISH.cpu.format(model=model, count=count), "cpu_model (cpu_count logical CPUs)", fields)
+        raise ReportRefused(f"{', '.join(str(f.path) for f in files)}: the CPU model or count is unknown")
+    fields = tuple(f"{f.shown}: environment.{{cpu_model,cpu_count}}" for f in files)
+    return Value(words.cpu.format(model=model, count=count), "cpu_model (cpu_count logical CPUs)", fields)
+
+
+def _machine_gpu(files: list[ResultFile], what: str) -> Value:
+    values = [((f.result.environment.device, f.result.environment.device_name), str(f.path)) for f in files]
+    device, name = one(values, f"devices of {what}")
+    if device == "cuda" and name is None:
+        raise ReportRefused(f"{', '.join(str(f.path) for f in files)}: a cuda run records no GPU name")
+    fields = tuple(f"{f.shown}: environment.{{device,device_name}}" for f in files)
+    return Value(name if name is not None else "none", "device_name; none for cpu and mps", fields)
 
 
 def _overhead_device(ctx: Context) -> Value:
@@ -455,6 +533,71 @@ def _overhead_filesystem(ctx: Context) -> Value:
     values = [(r.measured.storage.filesystem, str(r.files["overhead"].path)) for r in _with_overhead(ctx)]
     fields = tuple(f"{r.files['overhead'].shown}: storage.filesystem" for r in _with_overhead(ctx))
     return Value(one(values, "file systems of the overhead measurements"), "storage.filesystem", fields)
+
+
+def _result_files(ctx: Context) -> list[ResultFile]:
+    """Every result file of every run, the vision run's included."""
+    return [f for r in ctx.compared for f in r.files.values()]
+
+
+def _section_fields(ctx: Context, names: str) -> tuple[str, ...]:
+    return tuple(
+        f"{r.files['compare'].shown}: checkpoints[*].sections[*].report.environment.{names}" for r in ctx.compared
+    )
+
+
+def _python(ctx: Context) -> Value:
+    files = _result_files(ctx)
+    values = [(f.result.environment.python, str(f.path)) for f in files]
+    values += [(env.python, where) for env, where in _sections(ctx)]
+    fields = (*(f"{f.shown}: environment.python" for f in files), *_section_fields(ctx, "python"))
+    return Value(one(values, "Python versions"), "the one value of every python", fields)
+
+
+def _os_name(platform: str, machine: str, where: str) -> str:
+    """'Linux 6.8.0 (x86_64, glibc 2.39)' from `platform.platform()` 'Linux-6.8.0-151-generic-x86_64-with-glibc2.39'
+    and the machine: the system, its release up to the first '-' (a Linux distribution's kernel build after it differs
+    between machines of one cluster), the machine, and the C library when the platform names one."""
+    system, _, rest = platform.partition("-")
+    release = rest.split("-")[0]
+    if not system or not release:
+        raise ReportRefused(f"{where}: platform {platform!r} is not <system>-<release>[-...]")
+    libc = re.search(r"-with-([a-z]+)([\d.]+)$", platform)
+    return f"{system} {release} ({machine}" + (f", {libc[1]} {libc[2]}" if libc else "") + ")"
+
+
+def _os(ctx: Context) -> Value:
+    files = _result_files(ctx)
+    values = [
+        (_os_name(f.result.environment.platform, f.result.environment.machine, str(f.path)), str(f.path))
+        for f in files
+    ]
+    values += [(_os_name(env.platform, env.machine, where), where) for env, where in _sections(ctx)]
+    fields = (
+        *(f"{f.shown}: environment.{{platform,machine}}" for f in files),
+        *_section_fields(ctx, "{platform,machine}"),
+    )
+    formula = "system release (machine, C library) of every platform, the release up to its first '-'"
+    return Value(one(values, "operating systems"), formula, fields)
+
+
+def _torch(ctx: Context) -> Value:
+    """The release without the PEP 440 local label: the label names the build (+cu132 on a GPU machine, +cpu on a CPU
+    machine), which differs between the stages' machines while the release is the same."""
+    files = _result_files(ctx)
+    values = [(f.result.environment.packages["torch"].split("+")[0], str(f.path)) for f in files]
+    values += [
+        (env.optional_packages["torch"].split("+")[0], where)
+        for env, where in _sections(ctx)
+        if "torch" in env.optional_packages
+    ]
+    fields = (
+        *(f"{f.shown}: environment.packages.torch" for f in files),
+        *_section_fields(ctx, "optional_packages.torch"),
+    )
+    return Value(
+        one(values, "torch versions"), "the one torch version of every result, without its local label", fields
+    )
 
 
 def _commit(ctx: Context) -> Value:
@@ -482,8 +625,8 @@ class KeyDef:
     """How one key of the spec is computed. `reads` names what `compute` takes: `global` the `Context`; `pooled` the
     runs the key is over; `vision` the vision run, as a list of one; `resume` and `overhead` (the spec's scope `run`)
     one run that has that stage, and with `config` the report config as `cfg` too. `japanese` computes the key's value
-    in Japanese from the same data, for numbers-ja.tex: the paper keys whose value is an English phrase, and
-    setup-allocator."""
+    in Japanese from the same data, for numbers-ja.tex: the paper keys whose value is an English phrase,
+    setup-allocator, train-cpu and overhead-cpu."""
 
     reads: Literal["global", "pooled", "vision", "resume", "overhead"]
     compute: Callable[..., Value]
@@ -499,7 +642,21 @@ KEYS: dict[str, KeyDef] = {
     "setup-candidates-per-process": KeyDef("global", _isolation),
     "setup-allocator": KeyDef("global", _allocator, japanese=partial(_allocator, words=JAPANESE)),
     "setup-commit": KeyDef("global", _commit),
-    "overhead-cpu": KeyDef("global", _overhead_cpu),
+    "setup-os": KeyDef("global", _os),
+    "setup-python": KeyDef("global", _python),
+    "setup-torch": KeyDef("global", _torch),
+    "train-cpu": KeyDef(
+        "global",
+        lambda ctx: _machine_cpu(_training_files(ctx), "the train and resume stages", ENGLISH),
+        japanese=lambda ctx: _machine_cpu(_training_files(ctx), "the train and resume stages", JAPANESE),
+    ),
+    "train-gpu": KeyDef("global", lambda ctx: _machine_gpu(_training_files(ctx), "the train and resume stages")),
+    "overhead-cpu": KeyDef(
+        "global",
+        lambda ctx: _machine_cpu(_overhead_files(ctx), "the overhead measurements", ENGLISH),
+        japanese=lambda ctx: _machine_cpu(_overhead_files(ctx), "the overhead measurements", JAPANESE),
+    ),
+    "overhead-gpu": KeyDef("global", lambda ctx: _machine_gpu(_overhead_files(ctx), "the overhead measurements")),
     "overhead-device": KeyDef("global", _overhead_device),
     "overhead-filesystem": KeyDef("global", _overhead_filesystem),
     "quant-resume-codec": KeyDef(
@@ -515,6 +672,9 @@ KEYS: dict[str, KeyDef] = {
     "setup-num-checkpoints": KeyDef("pooled", _num_checkpoints),
     "setup-dtypes": KeyDef("pooled", _dtypes_text, japanese=lambda ctx: _dtypes_text(ctx.runs, JAPANESE)),
     "setup-raw-gb": KeyDef("pooled", _raw_gb),
+    "setup-train-steps": KeyDef("pooled", _train_steps),
+    "setup-dataset": KeyDef("pooled", _dataset),
+    "ratio-whole-tarzstd": KeyDef("pooled", _tar_zstd),
     "ratio-whole-best-codec": KeyDef("pooled", _best_codec_value),
     "ratio-whole-best": KeyDef("pooled", partial(_whole, candidate=None)),
     "ratio-whole-zstd": KeyDef("pooled", partial(_whole, candidate="zstd/1")),
@@ -578,6 +738,7 @@ KEYS: dict[str, KeyDef] = {
             (f"{run.files['overhead'].shown}: raw_tensor_bytes",),
         ),
     ),
+    "save-stored-percent": KeyDef("overhead", _stored_percent),
     "save-seconds-plain": KeyDef("overhead", partial(_save, arm="plain", durable=False)),
     "save-seconds-jabara": KeyDef("overhead", partial(_save, arm="jabara", durable=False)),
     "save-seconds-plain-durable": KeyDef("overhead", partial(_save, arm="plain", durable=True)),

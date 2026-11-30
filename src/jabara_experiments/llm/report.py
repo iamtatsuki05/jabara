@@ -6,7 +6,8 @@ and columns. `run_report` validates every result file (`load_runs`), computes ev
 and `Fraction`s of the recorded floats), formats each value once (`format_value`), and writes:
 
 - `generated/numbers.tex`: `\\jbrset{<key>}{<value>}` for every key the paper cites (`in_paper`);
-  `generated/numbers-ja.tex` the paper keys whose value is an English phrase, and setup-allocator, in Japanese;
+  `generated/numbers-ja.tex` the paper keys whose value is an English phrase, setup-allocator, train-cpu and
+  overhead-cpu, in Japanese;
   `generated/numbers-extra.tex` the same as numbers.tex for every other key; `generated/table-lossless.tex` and
   `generated/table-lossy.tex` the body rows of the two tables.
 - `numbers.json`: every key and cell with its value, unit, format, definition, and provenance (the result files and

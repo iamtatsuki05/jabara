@@ -41,6 +41,20 @@
     "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zstd/1].raw_bytes"
    ]
   ],
+  "setup-train-steps": [
+   "the one value of every TrainConfig.steps",
+   [
+    "../train/smoke_cpu/train.json: config.steps",
+    "../train/smoke_cpu_muon/train.json: config.steps"
+   ]
+  ],
+  "setup-dataset": [
+   "the name of the directory that holds dataset_path",
+   [
+    "../train/smoke_cpu/train.json: config.{dataset_path,dataset_url,dataset_sha256}",
+    "../train/smoke_cpu_muon/train.json: config.{dataset_path,dataset_url,dataset_sha256}"
+   ]
+  ],
   "setup-threads": [
    "the one value of every thread count",
    [
@@ -112,11 +126,92 @@
     "../vision/compare/smoke_cpu/compare.json: environment.git_commit"
    ]
   ],
+  "setup-os": [
+   "system release (machine, C library) of every platform, the release up to its first '-'",
+   [
+    "../train/smoke_cpu/train.json: environment.{platform,machine}",
+    "../compare/smoke_cpu/compare.json: environment.{platform,machine}",
+    "../resume/smoke_cpu/resume.json: environment.{platform,machine}",
+    "../overhead/smoke_cpu/overhead.json: environment.{platform,machine}",
+    "../train/smoke_cpu_muon/train.json: environment.{platform,machine}",
+    "../compare/smoke_cpu_muon/compare.json: environment.{platform,machine}",
+    "../resume/smoke_cpu_muon/resume.json: environment.{platform,machine}",
+    "../overhead/smoke_cpu_muon/overhead.json: environment.{platform,machine}",
+    "../vision/train/smoke_cpu/train.json: environment.{platform,machine}",
+    "../vision/compare/smoke_cpu/compare.json: environment.{platform,machine}",
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[*].report.environment.{platform,machine}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[*].report.environment.{platform,machine}",
+    "../vision/compare/smoke_cpu/compare.json: checkpoints[*].sections[*].report.environment.{platform,machine}"
+   ]
+  ],
+  "setup-python": [
+   "the one value of every python",
+   [
+    "../train/smoke_cpu/train.json: environment.python",
+    "../compare/smoke_cpu/compare.json: environment.python",
+    "../resume/smoke_cpu/resume.json: environment.python",
+    "../overhead/smoke_cpu/overhead.json: environment.python",
+    "../train/smoke_cpu_muon/train.json: environment.python",
+    "../compare/smoke_cpu_muon/compare.json: environment.python",
+    "../resume/smoke_cpu_muon/resume.json: environment.python",
+    "../overhead/smoke_cpu_muon/overhead.json: environment.python",
+    "../vision/train/smoke_cpu/train.json: environment.python",
+    "../vision/compare/smoke_cpu/compare.json: environment.python",
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[*].report.environment.python",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[*].report.environment.python",
+    "../vision/compare/smoke_cpu/compare.json: checkpoints[*].sections[*].report.environment.python"
+   ]
+  ],
+  "setup-torch": [
+   "the one torch version of every result, without its local label",
+   [
+    "../train/smoke_cpu/train.json: environment.packages.torch",
+    "../compare/smoke_cpu/compare.json: environment.packages.torch",
+    "../resume/smoke_cpu/resume.json: environment.packages.torch",
+    "../overhead/smoke_cpu/overhead.json: environment.packages.torch",
+    "../train/smoke_cpu_muon/train.json: environment.packages.torch",
+    "../compare/smoke_cpu_muon/compare.json: environment.packages.torch",
+    "../resume/smoke_cpu_muon/resume.json: environment.packages.torch",
+    "../overhead/smoke_cpu_muon/overhead.json: environment.packages.torch",
+    "../vision/train/smoke_cpu/train.json: environment.packages.torch",
+    "../vision/compare/smoke_cpu/compare.json: environment.packages.torch",
+    "../compare/smoke_cpu/compare.json: checkpoints[*].sections[*].report.environment.optional_packages.torch",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[*].report.environment.optional_packages.torch",
+    "../vision/compare/smoke_cpu/compare.json: checkpoints[*].sections[*].report.environment.optional_packages.torch"
+   ]
+  ],
+  "train-cpu": [
+   "cpu_model (cpu_count logical CPUs)",
+   [
+    "../train/smoke_cpu/train.json: environment.{cpu_model,cpu_count}",
+    "../resume/smoke_cpu/resume.json: environment.{cpu_model,cpu_count}",
+    "../train/smoke_cpu_muon/train.json: environment.{cpu_model,cpu_count}",
+    "../resume/smoke_cpu_muon/resume.json: environment.{cpu_model,cpu_count}",
+    "../vision/train/smoke_cpu/train.json: environment.{cpu_model,cpu_count}"
+   ]
+  ],
+  "train-gpu": [
+   "device_name; none for cpu and mps",
+   [
+    "../train/smoke_cpu/train.json: environment.{device,device_name}",
+    "../resume/smoke_cpu/resume.json: environment.{device,device_name}",
+    "../train/smoke_cpu_muon/train.json: environment.{device,device_name}",
+    "../resume/smoke_cpu_muon/resume.json: environment.{device,device_name}",
+    "../vision/train/smoke_cpu/train.json: environment.{device,device_name}"
+   ]
+  ],
   "overhead-cpu": [
    "cpu_model (cpu_count logical CPUs)",
    [
     "../overhead/smoke_cpu/overhead.json: environment.{cpu_model,cpu_count}",
     "../overhead/smoke_cpu_muon/overhead.json: environment.{cpu_model,cpu_count}"
+   ]
+  ],
+  "overhead-gpu": [
+   "device_name; none for cpu and mps",
+   [
+    "../overhead/smoke_cpu/overhead.json: environment.{device,device_name}",
+    "../overhead/smoke_cpu_muon/overhead.json: environment.{device,device_name}"
    ]
   ],
   "overhead-device": [
@@ -156,6 +251,13 @@
    [
     "../compare/smoke_cpu/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zstd/1].{stored_bytes,raw_bytes}",
     "../compare/smoke_cpu_muon/compare.json: checkpoints[*].sections[name=lossless].report.rows[candidate=zstd/1].{stored_bytes,raw_bytes}"
+   ]
+  ],
+  "ratio-whole-tarzstd": [
+   "100 * sum(stored_bytes) / sum(files_bytes), level 3",
+   [
+    "../compare/smoke_cpu/compare.json: checkpoints[*].tar_zstd[level=3].{stored_bytes,files_bytes}",
+    "../compare/smoke_cpu_muon/compare.json: checkpoints[*].tar_zstd[level=3].{stored_bytes,files_bytes}"
    ]
   ],
   "delta-interval": [
@@ -520,6 +622,18 @@
    "raw_tensor_bytes / 1e9",
    [
     "../overhead/smoke_cpu_muon/overhead.json: raw_tensor_bytes"
+   ]
+  ],
+  "save-stored-percent": [
+   "100 * sum of model.safetensors.jbr, optimizer.pt.jbr of a jabara save / sum of model.safetensors, optimizer.pt of a plain save",
+   [
+    "../overhead/smoke_cpu/overhead.json: saves[*].files"
+   ]
+  ],
+  "save-stored-percent-muon": [
+   "100 * sum of model.safetensors.jbr, optimizer.pt.jbr of a jabara save / sum of model.safetensors, optimizer.pt of a plain save",
+   [
+    "../overhead/smoke_cpu_muon/overhead.json: saves[*].files"
    ]
   ],
   "save-seconds-plain": [

@@ -45,7 +45,7 @@ Optimizer = Literal["adamw", "muon"]
 Format = Literal["text", "count", "decimal1", "integer", "sci2", "loss", "yesno"]
 Scope = Literal["global", "pooled", "run", "vision"]
 Measure = Literal["size", "encode_mb_per_s", "decode_mb_per_s", "max_abs_err"]
-Machine = Literal["comparison", "overhead"]
+Machine = Literal["comparison", "overhead", "training"]
 
 
 class KeySpec(Frozen):
@@ -54,8 +54,8 @@ class KeySpec(Frozen):
     the Muon run), `vision` (the vision run of the report config alone, mirroring a pooled key; not emitted when the
     config names no vision run). `optimizers` lists the runs a `run` key exists for; `page_cache` names the state a key
     needs the report config to declare; `per_model: false` keeps a pooled key from getting per-model copies. `machine`
-    names the machine whose speed the value measures or which it describes: the one of the comparisons or the one of
-    the overhead stage."""
+    names the machine whose speed the value measures or which it describes: the one of the comparisons, the one of
+    the overhead stage, or the one of the train and resume stages."""
 
     key: str
     scope: Scope
@@ -153,10 +153,7 @@ def latex_text(s: str) -> str:
     return "".join(special.get(c, c) for c in s)
 
 
-def _sci2(x: Fraction | float) -> str:
-    d = _decimal(x)
-    if d == 0:
-        return "0"
+def _scientific(d: Decimal) -> str:
     exponent = d.adjusted()
     with localcontext() as ctx:
         ctx.prec = PRECISION  # scaleb rounds to the context's precision; this keeps it exact
@@ -181,14 +178,14 @@ def _two_significant(d: Decimal) -> str:
     return format(_round_two_significant(d), "f")
 
 
-def _loss(x: Fraction | float) -> str:
-    """A loss difference to two significant digits, positional from 1 up (59, 1.2, 12,000) and `_sci2` below 1. The
-    rounded value picks the form, so 0.999 prints as 1.0 and 9.95 as 10."""
+def _sci2(x: Fraction | float) -> str:
+    """Two significant digits, positional from 1 up (59, 2.2, 12,000) and scientific below 1 ($3.1{\\times}10^{-4}$).
+    The rounded value picks the form, so 0.999 prints as 1.0 and 9.95 as 10."""
     d = _decimal(x)
     if d == 0:
         return "0"
     q = _round_two_significant(d)
-    return format(q, ",f") if q.adjusted() >= 0 else _sci2(x)
+    return format(q, ",f") if q.adjusted() >= 0 else _scientific(d)
 
 
 def _rounded(d: Decimal, fmt: Literal["decimal1", "integer"]) -> Decimal:
@@ -206,8 +203,8 @@ def two_significant_digits(x: Exact, fmt: Format) -> bool:
 
 def format_value(x: Exact, fmt: Format) -> str:
     """The one place a value is rounded: `decimal1` to one decimal place, `integer` to a whole number, both half up,
-    `sci2` to two significant digits as `$3.1{\\times}10^{-4}$` (exactly zero is `0`), `loss` the same below 1 and in
-    positional notation from 1 up (59, 1.2, 12,000), `count` exactly; `integer`, `count`
+    `sci2` and `loss` to two significant digits, as `$3.1{\\times}10^{-4}$` below 1 and in positional notation from 1
+    up (59, 2.2, 12,000), exactly zero as `0`; `count` exactly; `integer`, `count`, `sci2`
     and `loss` from 1 up with thousands separators (the paper's checker reads only key names, `&` and `\\\\`). A value that is not
     zero but that `decimal1` or `integer` would print as zero is printed with two significant digits instead
     (`two_significant_digits`), such as 0.043; exactly zero prints as `0.0` and `0`. `loss` for a
@@ -228,7 +225,7 @@ def format_value(x: Exact, fmt: Format) -> str:
     if fmt == "loss" and isinstance(x, Diverged):
         if x.before is None:
             return f"diverged at step {x.step}"
-        return f"diverged at step {x.step}, after differing by at most {_loss(x.before)}"
+        return f"diverged at step {x.step}, after differing by at most {_sci2(x.before)}"
     number = as_number(x)
     if fmt in ("decimal1", "integer"):
         d = _decimal(number)
@@ -236,7 +233,7 @@ def format_value(x: Exact, fmt: Format) -> str:
             return _two_significant(d)
         rounded = _rounded(d, "decimal1" if fmt == "decimal1" else "integer")
         return str(rounded) if fmt == "decimal1" else f"{int(rounded):,}"
-    return _loss(number) if fmt == "loss" else _sci2(number)
+    return _sci2(number)
 
 
 @dataclass(frozen=True)
