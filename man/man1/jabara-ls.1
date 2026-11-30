@@ -5,7 +5,7 @@ jabara\-ls \- List the tensors of an archive, or of every archive in a
 directory. A directory without one is an error.
 .SH SYNOPSIS
 .B jabara ls
-[\-h] [\-\-json] [\-\-recursive] PATH
+[\-h] [\-\-json] [\-\-recursive] [\-\-config FILE] [\-\-show\-config] PATH
 .SH DESCRIPTION
 With \-\-recursive, PATH holds several checkpoint directories, and the archives
 of each are listed.
@@ -34,6 +34,12 @@ print JSON (also \-\-json=true or \-\-json=false).
 \fB\-\-recursive\fR
 take every checkpoint directory in PATH, one level down (also \-\-recursive=true
 or \-\-recursive=false).
+.TP
+\fB\-\-config\fR \fIFILE\fR
+read options from a .json, .yaml, .yml, or .toml file. Takes a path.
+.TP
+\fB\-\-show\-config\fR
+print the settings to be used, as JSON, and exit.
 .SH EXIT STATUS
 .TP
 .B 0

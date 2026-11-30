@@ -63,6 +63,17 @@ Sizes are tensor bytes, not file sizes: `<raw>` counts the bytes of the tensors,
 5. `--keep`, `--json`, `--recursive`, and `--dry-run` are switches. `--keep`, `--keep=true`, and `--keep=false` are accepted, and any other value, such as `--keep=0`, is a usage error. A switch takes no separate value, so in `--keep false` the word `false` is a surplus argument.
 6. `--threads` and `--repeats` take a positive integer in ASCII digits, as `--threads 2` or `--threads=2`. `--candidates` takes one codec id, or several separated by commas. A flag given twice takes the last value.
 
+## Configuration files
+
+`compress`, `decompress`, `ls`, `verify`, `export-weights`, `bench`, and `codecs` take `--config FILE`, a `.json`, `.yaml`, `.yml`, or `.toml` file that holds a mapping. {doc}`../how-to/run-from-a-config-file` shows one of each.
+
+- The keys are the destinations of the command's own options and arguments: the long option names with underscores (`base`, `keep`, `threads`, `candidates`) and the names of the positional arguments (`path`, `archive`, `out`). The generated sections above list them. An option that a later version adds is a key without another change.
+- The precedence is the command line, then the file, then the defaults. A positional argument on the command line replaces the same one of the file, and the command line fills them from the left.
+- The values have the types of the command line: a string for a path, an integer for a count, `true` or `false` for a switch, and a list of strings for `candidates`. Each value goes through the checks of its option, so `threads = 0` fails as `--threads 0` does. A key that the command lacks, a value of another type, `null`, a suffix that is not listed, text that does not parse, and a top level that is not a mapping are usage errors. `config` and `show_config` are not keys.
+- A usage error from a file prints one line, `jabara: <file>: key '<key>': <reason>` or `jabara: <file>: <reason>`, and exits with status 2. A file that cannot be read exits with status 1. A YAML file without PyYAML exits with status 1 and says to install `jabara[yaml]`.
+- `--show-config` prints `{"command": ..., "config": ..., "settings": {...}}` as JSON, with every key of the command, and exits with status 0. It runs nothing.
+- YAML is read with PyYAML's `safe_load`. TOML is read with `tomllib`, or with `tomli` on Python 3.10.
+
 ## Help and manual pages
 
 `jabara help COMMAND` prints the same text as `jabara COMMAND --help`. `jabara` with no argument prints the short overview on standard error and exits 2, as a usage error.
@@ -75,6 +86,6 @@ The package installs a manual page for `jabara` and for each command, such as `j
 | --- | --- |
 | 0 | The command succeeded, or help was printed. |
 | 1 | The command raised a `JabaraError`, an `OSError`, or a `ValueError`. `jabara` prints one line, `jabara: <message>`, to standard error. |
-| 2 | Usage error. `jabara` prints the usage line and one error line to standard error, and runs no command. |
+| 2 | Usage error. `jabara` prints the usage line and one error line to standard error, and runs no command. A bad configuration file gives one line, `jabara: <file>: <message>`, and no usage line. |
 
 Any other exception is not caught and ends the command with a Python traceback.

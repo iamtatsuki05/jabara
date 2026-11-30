@@ -115,7 +115,8 @@ TEXTS: dict[str, _Text] = {
 
             PATH is a checkpoint file (*.safetensors, *.pt, *.pth) or a checkpoint directory, such as one that a
             Hugging Face Trainer writes. 'jabara COMMAND -h' lists the options of a command, 'jabara help COMMAND'
-            prints its full help, and 'jabara codecs' lists the codecs.
+            prints its full help, and 'jabara codecs' lists the codecs. Every command with options also reads them from a JSON,
+            YAML, or TOML file: 'jabara COMMAND --config FILE'.
         """,
         examples="""
             $ jabara compress checkpoint-1000

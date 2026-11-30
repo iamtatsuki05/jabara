@@ -29,7 +29,7 @@ $ pip install ".[torch]"
 
 With uv, replace the last three lines with `uv sync --no-dev --extra torch` and `source .venv/bin/activate`.
 
-The extras are `torch` (PyTorch state and `.pt` files), `hf` (the Hugging Face `Trainer` adapter), `lightning` (the PyTorch Lightning plugin), and `zipnn` (the `zipnn/1` codec). See [Installation](https://iamtatsuki05.github.io/jabara/docs/getting-started/installation.html).
+The extras are `torch` (PyTorch state and `.pt` files), `hf` (the Hugging Face `Trainer` adapter), `lightning` (the PyTorch Lightning plugin), `zipnn` (the `zipnn/1` codec), and `yaml` (YAML config files). See [Installation](https://iamtatsuki05.github.io/jabara/docs/getting-started/installation.html).
 
 ## Quickstart
 
@@ -62,7 +62,7 @@ save_state(optimizer.state_dict(), "optimizer.jbr")
 optimizer.load_state_dict(load_state("optimizer.jbr"))
 ```
 
-The [tutorial](https://iamtatsuki05.github.io/jabara/docs/getting-started/tutorial.html) explains both examples.
+The [tutorial](https://iamtatsuki05.github.io/jabara/docs/getting-started/tutorial.html) explains both examples. Every command that has options also reads them from a JSON, YAML, or TOML file with `--config FILE`; see [Run from a config file](https://iamtatsuki05.github.io/jabara/docs/how-to/run-from-a-config-file.html).
 
 ## Codecs
 

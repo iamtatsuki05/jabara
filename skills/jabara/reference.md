@@ -9,16 +9,21 @@ No command prompts or reads standard input, and every command writes to standard
 
 | Command | Writes | Deletes | Standard output |
 | --- | --- | --- | --- |
-| `compress PATH [--keep] [--threads N] [--base BASE] [--recursive] [--dry-run] [--delta first]` | `<file>.jbr` next to each input (nothing with `--dry-run`) | the inputs, after every archive is verified, unless `--keep` | `<archive>: <raw> -> <stored> bytes (<p>% of original)` per archive; `--dry-run`: `<path>: would compress, <n> bytes on disk` per file |
-| `decompress PATH [--keep] [--threads N] [--base BASE] [--recursive]` | the original file names | the archives, after every file is restored, unless `--keep` | the restored path, one per line |
-| `verify PATH [--threads N] [--base BASE] [--recursive]` | nothing | nothing | `ok <archive>` per archive |
-| `ls PATH [--json] [--recursive]` | nothing | nothing | one summary line per archive, then one line per tensor; `--json`: see below |
-| `export-weights ARCHIVE OUT` | `OUT`, which must not exist | nothing | nothing |
-| `bench PATH [--json] [--base BASE] [--repeats N] [--threads N] [--candidates a,b,c]` | nothing (in memory) | nothing | a header line and one line per codec and role; `--json`: one line |
-| `codecs [ID] [--long] [--json]` | nothing | nothing | one codec id per line; `--long`, `--json`, or an `ID`: what each codec is, its properties, and references |
+| `compress PATH [--keep] [--threads N] [--base BASE] [--recursive] [--dry-run] [--delta first] [--config FILE] [--show-config]` | `<file>.jbr` next to each input (nothing with `--dry-run`) | the inputs, after every archive is verified, unless `--keep` | `<archive>: <raw> -> <stored> bytes (<p>% of original)` per archive; `--dry-run`: `<path>: would compress, <n> bytes on disk` per file |
+| `decompress PATH [--keep] [--threads N] [--base BASE] [--recursive] [--config FILE] [--show-config]` | the original file names | the archives, after every file is restored, unless `--keep` | the restored path, one per line |
+| `verify PATH [--threads N] [--base BASE] [--recursive] [--config FILE] [--show-config]` | nothing | nothing | `ok <archive>` per archive |
+| `ls PATH [--json] [--recursive] [--config FILE] [--show-config]` | nothing | nothing | one summary line per archive, then one line per tensor; `--json`: see below |
+| `export-weights ARCHIVE OUT [--config FILE] [--show-config]` | `OUT`, which must not exist | nothing | nothing |
+| `bench PATH [--json] [--base BASE] [--repeats N] [--threads N] [--candidates a,b,c] [--config FILE] [--show-config]` | nothing (in memory) | nothing | a header line and one line per codec and role; `--json`: one line |
+| `codecs [ID] [--long] [--json] [--config FILE] [--show-config]` | nothing | nothing | one codec id per line; `--long`, `--json`, or an `ID`: what each codec is, its properties, and references |
 | `help [COMMAND]` | nothing | nothing | the full help of `jabara` or of `COMMAND` |
 | `man [COMMAND]` | nothing | nothing | the manual page as roff source; on a terminal it opens `man` instead, so an agent should use `help` |
 
+- `--config FILE` (every command above except `help` and `man`) reads the options from a `.json`, `.yaml`, `.yml`, or
+  `.toml` file whose keys are the long option names with underscores and the positional names (`path`, `archive`, `out`,
+  `codec`). The command line wins over the file. `--show-config` prints the settings that would be used, as JSON, and
+  runs nothing. A bad file is a usage error: one `jabara: <file>: ...` line and exit status 2. YAML needs PyYAML
+  (`pip install 'jabara[yaml]'`).
 - `PATH` for `compress` is a `*.safetensors`, `*.pt`, or `*.pth` file, or a directory (its `*.safetensors` files and
   `optimizer.pt`). For `decompress`, `verify`, and `ls` it is a `.jbr` file or a directory (its `*.jbr` files).
 - On a directory, `compress` and `decompress` are all or nothing: when one file fails, the outputs of this call are

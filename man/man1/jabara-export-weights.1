@@ -5,7 +5,7 @@ jabara\-export\-weights \- Write the weight tensors of ARCHIVE as a safetensors
 file.
 .SH SYNOPSIS
 .B jabara export\-weights
-[\-h] ARCHIVE OUT
+[\-h] [\-\-config FILE] [\-\-show\-config] ARCHIVE OUT
 .SH DESCRIPTION
 It writes the tensors of ARCHIVE that have the role 'weight' to OUT, a
 safetensors file, and keeps the archive. For an archive of a safetensors file,
@@ -25,6 +25,12 @@ the safetensors file to write; must not exist. Takes a path.
 .TP
 \fB\-h\fR, \fB\-H\fR, \fB\-\-help\fR
 print the short (\-h) or the full help and exit.
+.TP
+\fB\-\-config\fR \fIFILE\fR
+read options from a .json, .yaml, .yml, or .toml file. Takes a path.
+.TP
+\fB\-\-show\-config\fR
+print the settings to be used, as JSON, and exit.
 .SH EXIT STATUS
 .TP
 .B 0

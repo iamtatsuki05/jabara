@@ -3,7 +3,7 @@
 ### `jabara compress`
 
 ```text
-jabara compress [-h] [--threads N] [--base BASE] [--recursive] [--keep] [--dry-run] [--delta first] PATH
+jabara compress [-h] [--threads N] [--base BASE] [--recursive] [--keep] [--dry-run] [--delta first] [--config FILE] [--show-config] PATH
 ```
 
 Compress a checkpoint file, or the files it recognises in a checkpoint directory.
@@ -24,11 +24,13 @@ compressed and changes nothing.
 | `--keep` | keep the input files (also --keep=true or --keep=false) |
 | `--dry-run` | print what would be compressed, with its size on disk, and change nothing (also --dry-run=true or --dry-run=false) |
 | `--delta first` | with --recursive: code each checkpoint but the first against the first checkpoint |
+| `--config FILE` | read options from a .json, .yaml, .yml, or .toml file [path] |
+| `--show-config` | print the settings to be used, as JSON, and exit |
 
 ### `jabara decompress`
 
 ```text
-jabara decompress [-h] [--threads N] [--base BASE] [--recursive] [--keep] PATH
+jabara decompress [-h] [--threads N] [--base BASE] [--recursive] [--keep] [--config FILE] [--show-config] PATH
 ```
 
 Restore the original file from an archive, or every archive in a directory.
@@ -46,11 +48,13 @@ its base is not restored before that sibling.
 | `--base BASE` | an archive of an earlier checkpoint, or its directory [path] |
 | `--recursive` | take every checkpoint directory in PATH, one level down (also --recursive=true or --recursive=false) |
 | `--keep` | keep the input files (also --keep=true or --keep=false) |
+| `--config FILE` | read options from a .json, .yaml, .yml, or .toml file [path] |
+| `--show-config` | print the settings to be used, as JSON, and exit |
 
 ### `jabara ls`
 
 ```text
-jabara ls [-h] [--json] [--recursive] PATH
+jabara ls [-h] [--json] [--recursive] [--config FILE] [--show-config] PATH
 ```
 
 List the tensors of an archive, or of every archive in a directory. A directory without one is an error.
@@ -63,11 +67,13 @@ With --recursive, PATH holds several checkpoint directories, and the archives of
 | `PATH` | an archive or a directory, or with --recursive their parent [path] |
 | `--json` | print JSON (also --json=true or --json=false) |
 | `--recursive` | take every checkpoint directory in PATH, one level down (also --recursive=true or --recursive=false) |
+| `--config FILE` | read options from a .json, .yaml, .yml, or .toml file [path] |
+| `--show-config` | print the settings to be used, as JSON, and exit |
 
 ### `jabara verify`
 
 ```text
-jabara verify [-h] [--threads N] [--base BASE] [--recursive] PATH
+jabara verify [-h] [--threads N] [--base BASE] [--recursive] [--config FILE] [--show-config] PATH
 ```
 
 Decode every chunk of an archive, or of every archive in a directory, and check its checksum.
@@ -83,11 +89,13 @@ the archives of the other checkpoints that it names, and a failure does not stop
 | `--threads N` | worker threads (default: up to 8) [positive integer] |
 | `--base BASE` | the base archive of a delta archive, or its directory [path] |
 | `--recursive` | take every checkpoint directory in PATH, one level down (also --recursive=true or --recursive=false) |
+| `--config FILE` | read options from a .json, .yaml, .yml, or .toml file [path] |
+| `--show-config` | print the settings to be used, as JSON, and exit |
 
 ### `jabara export-weights`
 
 ```text
-jabara export-weights [-h] ARCHIVE OUT
+jabara export-weights [-h] [--config FILE] [--show-config] ARCHIVE OUT
 ```
 
 Write the weight tensors of ARCHIVE as a safetensors file.
@@ -97,11 +105,13 @@ Write the weight tensors of ARCHIVE as a safetensors file.
 | `-h, -H, --help` | print the short (-h) or the full help and exit |
 | `ARCHIVE` |  [path] |
 | `OUT` | the safetensors file to write; must not exist [path] |
+| `--config FILE` | read options from a .json, .yaml, .yml, or .toml file [path] |
+| `--show-config` | print the settings to be used, as JSON, and exit |
 
 ### `jabara bench`
 
 ```text
-jabara bench [-h] [--json] [--base BASE] [--repeats N] [--threads N] [--candidates a,b,c] PATH
+jabara bench [-h] [--json] [--base BASE] [--repeats N] [--threads N] [--candidates a,b,c] [--config FILE] [--show-config] PATH
 ```
 
 Compare codecs in memory on the tensors of PATH: an archive, a safetensors or torch file, or a directory.
@@ -119,11 +129,13 @@ it holds every tensor in memory, and a parent of several checkpoints would multi
 | `--repeats N` | timed runs per codec [positive integer, default 3] |
 | `--threads N` | worker threads (default: up to 8) [positive integer] |
 | `--candidates a,b,c` | the codecs to compare instead of the default ones [codec ids, comma-separated] |
+| `--config FILE` | read options from a .json, .yaml, .yml, or .toml file [path] |
+| `--show-config` | print the settings to be used, as JSON, and exit |
 
 ### `jabara codecs`
 
 ```text
-jabara codecs [-h] [--long] [--json] [ID]
+jabara codecs [-h] [--long] [--json] [--config FILE] [--show-config] [ID]
 ```
 
 List the registered codecs: their ids, or with --long, --json or an ID what each is and builds on.
@@ -134,6 +146,8 @@ List the registered codecs: their ids, or with --long, --json or an ID what each
 | `ID` | show everything about this codec |
 | `--long` | show each codec's properties and references (also --long=true or --long=false) |
 | `--json` | print JSON: a list of codecs, or one codec for an ID (also --json=true or --json=false) |
+| `--config FILE` | read options from a .json, .yaml, .yml, or .toml file [path] |
+| `--show-config` | print the settings to be used, as JSON, and exit |
 
 ### `jabara help`
 

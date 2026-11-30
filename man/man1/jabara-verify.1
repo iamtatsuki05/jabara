@@ -5,7 +5,8 @@ jabara\-verify \- Decode every chunk of an archive, or of every archive in a
 directory, and check its checksum.
 .SH SYNOPSIS
 .B jabara verify
-[\-h] [\-\-threads N] [\-\-base BASE] [\-\-recursive] PATH
+[\-h] [\-\-threads N] [\-\-base BASE] [\-\-recursive] [\-\-config FILE] [\-\-show\-config]
+PATH
 .SH DESCRIPTION
 A directory without an archive is an error. A delta archive needs \-\-base BASE,
 as for decompress. With \-\-recursive, PATH holds several checkpoint
@@ -36,6 +37,12 @@ the base archive of a delta archive, or its directory. Takes a path.
 \fB\-\-recursive\fR
 take every checkpoint directory in PATH, one level down (also \-\-recursive=true
 or \-\-recursive=false).
+.TP
+\fB\-\-config\fR \fIFILE\fR
+read options from a .json, .yaml, .yml, or .toml file. Takes a path.
+.TP
+\fB\-\-show\-config\fR
+print the settings to be used, as JSON, and exit.
 .SH EXIT STATUS
 .TP
 .B 0
