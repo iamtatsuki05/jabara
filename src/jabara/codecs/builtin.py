@@ -86,7 +86,6 @@ class ByteGroupZstdCodec(Codec):
 
     id = "bytegroup-zstd/1"
     lossless = True
-    # ZipNN names the technique byte grouping; LMC evaluates it on checkpoint tensors.
     references = (
         Reference(relation="related", work=ZIPNN_PAPER),
         Reference(relation="related", work=LMC),

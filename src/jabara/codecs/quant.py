@@ -124,7 +124,6 @@ class Quant8LinearCodec(_Quant8):
     """
 
     id = "quant8-linear/1"
-    # BitSnap quantizes checkpoint state to uint8 between a minimum and a maximum, per cluster of values.
     references = (Reference(relation="related", work=BITSNAP), Reference(relation="wraps", work=PYTHON_ZSTANDARD))
 
     def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
@@ -173,7 +172,6 @@ class Quant8LogCodec(_Quant8):
     """
 
     id = "quant8-log/1"
-    # The 8-bit optimizers quantize optimizer state non-linearly, precise for both large and small magnitudes.
     references = (
         Reference(relation="related", work=EIGHT_BIT_OPTIMIZERS),
         Reference(relation="wraps", work=PYTHON_ZSTANDARD),

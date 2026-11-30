@@ -75,7 +75,6 @@ class XorDeltaCodec(_DeltaCodec):
     """Codes the bitwise XOR of the chunk and the same chunk of the base, with the inner codec. Accepts every dtype."""
 
     id = "xor-delta/1"
-    # ZipNN codes the delta of two models as their XOR; LMC studies the XOR of consecutive checkpoint snapshots.
     references = (Reference(relation="related", work=ZIPNN_PAPER), Reference(relation="related", work=LMC))
 
     def _diff(self, data: Array, ref: Array) -> Array:
@@ -93,8 +92,6 @@ class SubDeltaCodec(_DeltaCodec):
 
     id = "sub-delta/1"
     dtypes = _SUB_DTYPES
-    # ULPack differences the bit patterns of a checkpoint and a reference checkpoint as integers (after mapping
-    # them to monotonic keys, which this codec does not).
     references = (Reference(relation="related", work=ULPACK),)
 
     def _view(self, buf: memoryview | bytes | bytearray, meta: TensorMeta) -> Array:
