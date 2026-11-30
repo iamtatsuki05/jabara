@@ -1,14 +1,77 @@
 name: CI
 
-# A push to main does not trigger this workflow directly: pages.yml calls it, so the tests and the docs build run
-# once per push and the deployment waits for them.
+# A push to main does not trigger this workflow directly: pages.yml calls it, without the Python jobs, for the checks
+# the deployment waits for, and runs the Python jobs in the same run.
 on:
   pull_request:
   workflow_call:
+    inputs:
+      python:
+        description: Run the Python jobs of tests.yml. A pull request chooses them from its changed paths instead.
+        type: boolean
+        default: true
 
 jobs:
+  # A pull request runs the Python jobs only when it changes a path they read. Each rule below matches only paths that
+  # the jobs it turns off do not read; any other path runs every job.
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      python: ${{ steps.paths.outputs.python }}
+      experiments: ${{ steps.paths.outputs.experiments }}
+    steps:
+      - name: Checkout repository
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Choose the jobs from the changed paths
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+          PYTHON: ${{ inputs.python }}
+        run: |
+          # Any other event runs every Python job unless its caller turned them off.
+          if [ "$EVENT" != pull_request ]; then
+            run=true
+            [ "$PYTHON" != false ] || run=false
+            echo "python=$run" >> "$GITHUB_OUTPUT"
+            echo "experiments=$run" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The checkout is the merge commit, whose first parent is the base. --no-renames lists a moved file's old path.
+          changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          python=false
+          experiments=false
+          while IFS= read -r path; do
+            case "$path" in
+              # Read by tests/web, or Python files and settings that the linters read.
+              web/index.html | web/public/data/* | web/public/demo/* | web/src/demo/*.json | web/src/*.generated.ts | \
+                web/*.py | web/*.pyi | web/*.ipynb | web/*.toml | web/*.gitignore)
+                python=true ;;
+              # The rest of the web app; the web, web-e2e and site jobs check it.
+              web/*) ;;
+              # Read by tests/docs, test_wheel.py and the linters, not by tests/jabara_experiments.
+              docs/* | README.md | README_JA.md | DESIGN.md | LICENSE)
+                python=true ;;
+              *)
+                python=true
+                experiments=true ;;
+            esac
+          done <<< "$changed"
+          printf '%s\n' "$changed"
+          echo "python=$python" | tee -a "$GITHUB_OUTPUT"
+          echo "experiments=$experiments" | tee -a "$GITHUB_OUTPUT"
+
   tests:
+    needs: changes
     uses: ./.github/workflows/tests.yml
+    with:
+      python: ${{ needs.changes.outputs.python == 'true' }}
+      experiments: ${{ needs.changes.outputs.experiments == 'true' }}
 
   docs:
     runs-on: ubuntu-latest
@@ -86,3 +149,19 @@ jobs:
       # (CI=true) an unreachable network fails it.
       - name: Check the external links of the site
         run: npm run check:external
+
+  # One check that passes only when every job above passed, whichever of them the changed paths skipped: a skipped
+  # job's own check counts as passed, and a skipped matrix job reports under its unexpanded name. Branch protection
+  # should require this check.
+  ci-ok:
+    if: always()
+    needs: [changes, tests, docs, site]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Fail unless every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [ "$result" = success ] || exit 1; done
