@@ -38,6 +38,18 @@ The text is set in BIZ UDPGothic, bundled from the `@fontsource/biz-udpgothic` p
 from `public/fonts/`; both come with the SIL Open Font License. The site loads nothing from a third-party host except
 Pyodide from cdn.jsdelivr.net.
 
+The colours are tokens on `:root` in `src/style.css`, each written as `light-dark(<light>, <dark>)`. The page follows
+the system's setting; the theme switch in the header stores a choice in `localStorage`, and `src/theme-init.js`, inlined
+at the top of every head, applies it before the first paint. `tests/contrast.test.ts` measures every text and control
+colour pair against WCAG in both themes. Code blocks are highlighted at build time by Shiki, through Astro's `<Code>`,
+with `src/code-theme.ts`, whose colours are the same tokens. Icons come from Lucide (`lucide`, ISC license), drawn inline
+by `src/icons.ts`.
+
+A link that leaves the Astro pages (the documentation, GitHub), and every link in the body of the project page and the
+demo, is a `<NewTabLink>` (`src/components/NewTabLink.astro`): it opens in a new tab, shows the external-link icon, and
+is described as such to assistive technology by `#new-tab-hint` in the layout. Links between the Astro pages in the
+header stay in the tab.
+
 ### One-time repository setting
 
 The Pages source is GitHub Actions. Apply it once, before the first run of the workflow:

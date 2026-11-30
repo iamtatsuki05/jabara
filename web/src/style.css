@@ -58,97 +58,79 @@
   --rule-bar: 2px;
   --offset: 10px;
 
-  /* Terrazzo, off-white: paper, ink, one rust signal. */
-  --color-paper: oklch(96% 0.009 82);
-  --color-paper-2: oklch(92.5% 0.012 82);
-  --color-paper-3: oklch(87.5% 0.014 80);
-  --color-plate: oklch(99.5% 0.003 82);
-  --color-ink: oklch(19% 0.006 60);
-  --color-ink-2: oklch(30% 0.006 60);
-  --color-muted: oklch(45% 0.01 60);
-  --color-rule: oklch(82% 0.012 80);
-  --color-edge: oklch(55% 0.01 60);
-  --color-accent: oklch(52% 0.15 38);
-  --color-accent-soft: oklch(92% 0.03 45);
-  --color-accent-ink: oklch(99.5% 0.003 82);
-  --color-focus: oklch(50% 0.16 38);
-  --color-code: oklch(93% 0.01 82);
+  /* Ai and shu on kinari: indigo ink, one vermilion signal, unbleached paper. Each token is light-dark(<light>,
+     <dark>); the dark half keeps every hue and re-derives the lightness, on an indigo night rather than black. */
+  --color-paper: light-dark(oklch(97% 0.012 85), oklch(18% 0.035 268));
+  --color-paper-2: light-dark(oklch(93.5% 0.017 85), oklch(22% 0.04 268));
+  --color-paper-3: light-dark(oklch(89% 0.022 84), oklch(28% 0.045 268));
+  --color-plate: light-dark(oklch(99.4% 0.004 85), oklch(21% 0.04 268));
+  --color-ink: light-dark(oklch(22% 0.065 268), oklch(95% 0.014 85));
+  --color-ink-2: light-dark(oklch(36% 0.06 268), oklch(86% 0.018 85));
+  --color-muted: light-dark(oklch(48% 0.04 268), oklch(74% 0.03 268));
+  --color-rule: light-dark(oklch(85% 0.02 268), oklch(33% 0.04 268));
+  --color-edge: light-dark(oklch(56% 0.035 268), oklch(62% 0.04 268));
+  --color-accent: light-dark(oklch(55% 0.2 38), oklch(72% 0.16 40));
+  --color-accent-soft: light-dark(oklch(95.5% 0.03 45), oklch(31% 0.07 40));
+  --color-accent-ink: light-dark(var(--color-plate), var(--color-paper));
+  --color-focus: light-dark(oklch(52% 0.2 38), oklch(74% 0.16 40));
+  --color-code: light-dark(oklch(92.5% 0.02 85), oklch(25% 0.045 268));
   --color-shadow: var(--color-paper-3);
 
   /* States carry an icon and a word as well as a colour. */
-  --color-good: oklch(45% 0.11 150);
-  --color-good-soft: oklch(94% 0.035 150);
-  --color-warn: oklch(47% 0.1 70);
-  --color-warn-soft: oklch(94% 0.045 85);
-  --color-bad: oklch(48% 0.17 25);
-  --color-bad-soft: oklch(94% 0.03 25);
+  --color-good: light-dark(oklch(46% 0.12 150), oklch(80% 0.14 150));
+  --color-good-soft: light-dark(oklch(94% 0.04 150), oklch(27% 0.05 150));
+  --color-warn: light-dark(oklch(48% 0.1 70), oklch(84% 0.12 80));
+  --color-warn-soft: light-dark(oklch(94% 0.05 85), oklch(28% 0.05 80));
+  --color-bad: light-dark(oklch(50% 0.19 20), oklch(75% 0.15 20));
+  --color-bad-soft: light-dark(oklch(94% 0.03 20), oklch(28% 0.06 20));
+
+  /* A code block is an indigo well in both themes, darker than the page in the dark one. */
+  --code-bg: light-dark(oklch(24% 0.065 268), oklch(15% 0.03 268));
+  --code-ink: oklch(94% 0.014 85);
+  --code-muted: oklch(74% 0.03 268);
+  --code-rule: oklch(36% 0.05 268);
+  --code-raised: oklch(32% 0.06 268);
+  --code-frame: light-dark(var(--code-bg), var(--color-rule));
+  --code-good: oklch(80% 0.14 150);
+  --code-bad: oklch(76% 0.15 20);
+  --syntax-keyword: oklch(74% 0.14 35);
+  --syntax-string: oklch(82% 0.12 145);
+  --syntax-constant: oklch(80% 0.1 305);
+  --syntax-function: oklch(80% 0.09 235);
+  --syntax-type: oklch(86% 0.12 88);
+  --syntax-comment: oklch(72% 0.03 268);
 
   /* The parts of a checkpoint, one categorical slot per tensor role, validated for colour-vision deficiency. */
-  --role-1: #3567b0;
-  --role-2: #c07a12;
-  --role-3: #0a9479;
-  --role-4: #6f54b8;
-  --role-5: #dc6287;
-  --role-6: #527a12;
+  --role-1: light-dark(#3567b0, #5a8ad6);
+  --role-2: light-dark(#c07a12, #d18f2c);
+  --role-3: light-dark(#0a9479, #1fae90);
+  --role-4: light-dark(#6f54b8, #9079d6);
+  --role-5: light-dark(#dc6287, #e06b8f);
+  --role-6: light-dark(#527a12, #6f9a2a);
   /* The text inside a part: the plate or the ink, whichever reads at 4.5:1 or better on that colour. */
-  --on-role-1: var(--color-plate);
-  --on-role-2: var(--color-ink);
-  --on-role-3: var(--color-ink);
-  --on-role-4: var(--color-plate);
-  --on-role-5: var(--color-ink);
-  --on-role-6: var(--color-plate);
-  --hatch: oklch(99.5% 0.003 82 / 0.5);
+  --on-role-1: light-dark(var(--color-plate), var(--color-paper));
+  --on-role-2: light-dark(var(--color-ink), var(--color-paper));
+  --on-role-3: light-dark(var(--color-ink), var(--color-paper));
+  --on-role-4: light-dark(var(--color-plate), var(--color-paper));
+  --on-role-5: light-dark(var(--color-ink), var(--color-paper));
+  --on-role-6: light-dark(var(--color-plate), var(--color-paper));
+  --hatch: light-dark(oklch(99.4% 0.004 85 / 0.5), oklch(18% 0.035 268 / 0.45));
 
   /* The results viewer: lossless rows in ink, lossy rows in the signal. */
-  --band: var(--color-ink);
-  --band-ink: var(--color-paper);
+  --band: light-dark(var(--color-ink), var(--color-paper-3));
+  --band-ink: light-dark(var(--color-paper), var(--color-ink));
   --lossless: var(--color-ink-2);
   --lossy: var(--color-accent);
   --track: var(--color-paper-2);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    /* Terrazzo, black: the same hues, the lightness re-derived. */
-    --color-paper: oklch(15% 0.005 60);
-    --color-paper-2: oklch(20% 0.006 60);
-    --color-paper-3: oklch(27% 0.007 60);
-    --color-plate: oklch(18.5% 0.006 60);
-    --color-ink: oklch(95% 0.01 80);
-    --color-ink-2: oklch(86% 0.01 80);
-    --color-muted: oklch(72% 0.012 70);
-    --color-rule: oklch(33% 0.008 60);
-    --color-edge: oklch(60% 0.01 60);
-    --color-accent: oklch(70% 0.14 42);
-    --color-accent-soft: oklch(28% 0.045 42);
-    --color-accent-ink: oklch(15% 0.005 60);
-    --color-focus: oklch(72% 0.15 42);
-    --color-code: oklch(21% 0.006 60);
-    --color-shadow: oklch(30% 0.008 60);
-    --band: var(--color-paper-3);
-    --band-ink: var(--color-ink);
+/* A choice made with the theme switch overrides the system's; without one, or without scripting, the system decides. */
+:root[data-theme='light'] {
+  color-scheme: light;
+}
 
-    --color-good: oklch(78% 0.13 150);
-    --color-good-soft: oklch(25% 0.04 150);
-    --color-warn: oklch(82% 0.12 80);
-    --color-warn-soft: oklch(27% 0.045 80);
-    --color-bad: oklch(74% 0.14 25);
-    --color-bad-soft: oklch(26% 0.05 25);
-
-    --role-1: #5a8ad6;
-    --role-2: #d18f2c;
-    --role-3: #1fae90;
-    --role-4: #9079d6;
-    --role-5: #e06b8f;
-    --role-6: #6f9a2a;
-    --on-role-1: var(--color-paper);
-    --on-role-2: var(--color-paper);
-    --on-role-3: var(--color-paper);
-    --on-role-4: var(--color-paper);
-    --on-role-5: var(--color-paper);
-    --on-role-6: var(--color-paper);
-    --hatch: oklch(15% 0.005 60 / 0.45);
-  }
+:root[data-theme='dark'] {
+  color-scheme: dark;
 }
 
 @media (max-width: 60rem) {
@@ -278,6 +260,27 @@ svg {
   display: block;
 }
 
+/* An icon of the one set (src/icons.ts): a stroke in the colour of the text beside it. */
+.icon {
+  flex: none;
+  width: 1.125em;
+  height: 1.125em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The mark after a link that leaves the site, set in the line of its text. */
+a .icon-external {
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  margin-left: 0.3em;
+  vertical-align: -0.05em;
+}
+
 img {
   max-width: 100%;
   height: auto;
@@ -391,11 +394,11 @@ th {
   border-bottom: var(--rule-bar) solid var(--color-ink);
 }
 
-.site-nav {
+/* The brand on the left; the links, then the theme switch, on the right. A narrow screen gives the links a row. */
+.site-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-xs) var(--space-xl);
   min-height: 68px;
   padding-block: var(--space-sm);
@@ -410,6 +413,10 @@ th {
   font-weight: 700;
   letter-spacing: -0.01em;
   text-decoration: none;
+}
+
+.site-bar .brand {
+  margin-right: auto;
 }
 
 .brand .mark {
@@ -428,12 +435,25 @@ th {
 }
 
 .site-nav li a {
-  display: inline-block;
-  padding-block: var(--space-xs);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: 44px;
   white-space: nowrap;
   text-decoration: none;
   border-bottom: var(--rule-bar) solid transparent;
   transition: border-color var(--dur-micro) var(--ease-out);
+}
+
+.site-nav li a .icon:first-child {
+  width: 18px;
+  height: 18px;
+  color: var(--color-muted);
+  transition: color var(--dur-micro) var(--ease-out);
+}
+
+.site-nav li a .icon-external {
+  margin-left: calc(var(--space-2xs) * -1);
 }
 
 .site-nav li a:hover {
@@ -442,6 +462,66 @@ th {
 
 .site-nav li a[aria-current='page'] {
   border-bottom-color: var(--color-accent);
+}
+
+.site-nav li a:hover .icon:first-child,
+.site-nav li a[aria-current='page'] .icon:first-child {
+  color: var(--color-accent);
+}
+
+/* System, light or dark: three radio buttons drawn as one segmented control. It needs the head script to work, so
+   without scripting it is not shown and the page follows the system. */
+.theme-switch {
+  display: inline-flex;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: var(--rule-hair) solid var(--color-edge);
+}
+
+:root:not([data-js]) .theme-switch {
+  display: none;
+}
+
+.theme-switch label {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--color-ink-2);
+  cursor: pointer;
+  transition: background-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out);
+}
+
+.theme-switch input[type='radio'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.theme-switch .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.theme-switch label:hover {
+  background: var(--color-paper-2);
+}
+
+.theme-switch label:has(input:checked) {
+  background: var(--color-ink);
+  color: var(--color-paper);
+}
+
+.theme-switch label:has(input:focus-visible) {
+  z-index: var(--z-raised);
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
 }
 
 .site-foot {
@@ -471,6 +551,12 @@ th {
   list-style: none;
 }
 
+.site-foot ul a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
 .site-foot .brand {
   margin-bottom: var(--space-sm);
 }
@@ -485,10 +571,10 @@ button.primary {
   gap: var(--space-xs);
   min-height: 48px;
   padding: 0 var(--space-lg);
-  border: var(--rule-bar) solid var(--color-ink);
+  border: var(--rule-bar) solid var(--color-accent);
   border-radius: 0;
-  background: var(--color-ink);
-  color: var(--color-paper);
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -497,10 +583,22 @@ button.primary {
   transition: background-color var(--dur-short) var(--ease-out), color var(--dur-short) var(--ease-out), transform var(--dur-micro) var(--ease-out);
 }
 
+.btn .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.btn .icon-external {
+  width: 14px;
+  height: 14px;
+  margin-left: 0;
+}
+
 .btn:hover,
 button.primary:not([aria-disabled='true']):not(:disabled):hover {
-  background: var(--color-ink-2);
-  border-color: var(--color-ink-2);
+  background: var(--color-ink);
+  border-color: var(--color-ink);
+  color: var(--color-paper);
 }
 
 .btn:active,
@@ -509,6 +607,7 @@ button.primary:not([aria-disabled='true']):not(:disabled):active {
 }
 
 .btn.quiet {
+  border-color: var(--color-ink);
   background: transparent;
   color: var(--color-ink);
 }
@@ -516,6 +615,7 @@ button.primary:not([aria-disabled='true']):not(:disabled):active {
 .btn.quiet:hover {
   background: var(--color-paper-2);
   border-color: var(--color-ink);
+  color: var(--color-ink);
 }
 
 button.primary:disabled,
@@ -543,25 +643,6 @@ button.big {
 
 button {
   cursor: pointer;
-}
-
-.copy {
-  min-height: 44px;
-  padding: 0 var(--space-sm);
-  border: var(--rule-hair) solid var(--color-edge);
-  background: var(--color-plate);
-  color: var(--color-ink);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  transition: background-color var(--dur-micro) var(--ease-out);
-}
-
-.copy:hover {
-  background: var(--color-paper-2);
-}
-
-.copy:active {
-  transform: translateY(1px);
 }
 
 select {
@@ -762,22 +843,14 @@ input:disabled {
   padding: var(--space-lg);
 }
 
-.install-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-md);
+.install h2 {
   margin-bottom: var(--space-sm);
-}
-
-.install-head h2 {
   font-size: var(--text-title);
   letter-spacing: -0.015em;
 }
 
-.install pre {
+.install .code-box {
   margin-block: var(--space-sm);
-  padding-inline: var(--space-md);
 }
 
 .install p {
@@ -785,15 +858,98 @@ input:disabled {
   color: var(--color-ink-2);
 }
 
-/* A code block with a copy button the script adds; without the script the block reads the same. */
-.code {
-  display: grid;
+/* A code block: an indigo well, highlighted at build time (src/code-theme.ts), under a head that names the language
+   and, once the script runs, holds the copy button. A long line scrolls inside the well. */
+.code-box {
   min-width: 0;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  border: var(--rule-hair) solid var(--code-frame);
 }
 
-.code .copy {
-  justify-self: end;
-  margin-bottom: var(--space-xs);
+.code-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 44px;
+  padding-left: var(--space-md);
+  border-bottom: var(--rule-hair) solid var(--code-rule);
+  color: var(--code-muted);
+  font-size: var(--text-xs);
+}
+
+.code-lang {
+  margin-right: auto;
+  font-family: var(--font-code);
+}
+
+.code-status {
+  color: var(--code-good);
+  font-weight: 500;
+}
+
+.code-head:has(.copy[data-state='failed']) .code-status {
+  color: var(--code-bad);
+}
+
+.code-box pre {
+  padding: var(--space-md) var(--space-lg);
+  border: 0;
+}
+
+.copy {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-left: var(--rule-hair) solid var(--code-rule);
+  background: none;
+  color: var(--code-ink);
+  transition: background-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out);
+}
+
+.copy:hover {
+  background: var(--code-raised);
+}
+
+.copy:active {
+  background: var(--code-rule);
+}
+
+.copy:focus-visible {
+  outline-color: var(--code-ink);
+  outline-offset: -4px;
+}
+
+.copy .icon {
+  grid-area: 1 / 1;
+  width: 18px;
+  height: 18px;
+  transition: opacity var(--dur-short) var(--ease-out), transform var(--dur-short) var(--ease-out);
+}
+
+.copy .icon-check,
+.copy .icon-cross,
+.copy[data-state] .icon-copy {
+  opacity: 0;
+  transform: scale(0.6);
+}
+
+.copy[data-state='copied'] .icon-check,
+.copy[data-state='failed'] .icon-cross {
+  opacity: 1;
+  transform: none;
+}
+
+.copy[data-state='copied'] {
+  color: var(--code-good);
+}
+
+.copy[data-state='failed'] {
+  color: var(--code-bad);
 }
 
 .section {
@@ -975,6 +1131,7 @@ main:has(> .band:last-child) {
   flex-direction: column;
   gap: var(--space-sm);
   height: 100%;
+  position: relative;
   min-height: 176px;
   padding: var(--space-lg);
   border: var(--rule-bar) solid var(--band-ink);
@@ -990,6 +1147,25 @@ main:has(> .band:last-child) {
 .destinations a:focus-visible {
   outline-color: var(--band-ink);
   outline-offset: 3px;
+}
+
+.destinations a > .icon:first-child {
+  width: 28px;
+  height: 28px;
+}
+
+.destinations .lead-card a > .icon:first-child {
+  width: 40px;
+  height: 40px;
+}
+
+.destinations a > .icon-external {
+  position: absolute;
+  top: var(--space-lg);
+  right: var(--space-lg);
+  width: 18px;
+  height: 18px;
+  margin: 0;
 }
 
 .destinations strong {
@@ -1172,13 +1348,21 @@ main:has(> .band:last-child) {
   background: var(--color-ink);
 }
 
-.steps li[data-status='done'] .dot::after {
-  content: '';
-  width: 10px;
-  height: 5px;
-  border-left: var(--rule-bar) solid var(--color-paper);
-  border-bottom: var(--rule-bar) solid var(--color-paper);
-  transform: translateY(-1px) rotate(-45deg);
+.steps .dot .icon {
+  display: none;
+  width: 16px;
+  height: 16px;
+  stroke-width: 3;
+}
+
+.steps li[data-status='done'] .dot::after,
+.steps li[data-status='failed'] .dot::after {
+  content: none;
+}
+
+.steps li[data-status='done'] .dot .icon-check {
+  display: block;
+  color: var(--color-paper);
 }
 
 .steps li[data-status='failed'] {
@@ -1192,13 +1376,8 @@ main:has(> .band:last-child) {
   color: var(--color-plate);
 }
 
-.steps li[data-status='failed'] .dot::after {
-  content: '';
-  width: 10px;
-  height: 10px;
-  background:
-    linear-gradient(45deg, transparent 43%, var(--color-plate) 43% 57%, transparent 57%),
-    linear-gradient(-45deg, transparent 43%, var(--color-plate) 43% 57%, transparent 57%);
+.steps li[data-status='failed'] .dot .icon-cross {
+  display: block;
 }
 
 @keyframes spin {
@@ -1531,18 +1710,10 @@ main:has(> .band:last-child) {
   color: var(--color-plate);
 }
 
-.verdict-icon .icon,
-.chip .icon {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 3;
-  stroke-linecap: square;
-  stroke-linejoin: miter;
-}
-
 .verdict-icon .icon {
   width: 26px;
   height: 26px;
+  stroke-width: 2.5;
 }
 
 .verdict[data-state='checking'] .verdict-icon {
@@ -1580,6 +1751,12 @@ main:has(> .band:last-child) {
 .verdict[data-state='lossy'] {
   background: var(--color-warn-soft);
   border-top-color: var(--color-warn);
+}
+
+.verdict[data-state='lossy'] .verdict-icon {
+  border: 0;
+  background: var(--color-warn);
+  color: var(--color-warn-soft);
 }
 
 @keyframes settle {
@@ -2168,6 +2345,14 @@ main:has(> .band:last-child) {
 
 /* ---------------------------------------------------------------- narrow screens */
 
+/* Below this width the links, the brand and the switch do not fit on one line: the links take a row of their own. */
+@media (max-width: 70rem) {
+  .site-nav {
+    order: 1;
+    width: 100%;
+  }
+}
+
 @media (max-width: 60rem) {
   .intro-grid,
   .section-head,
@@ -2209,16 +2394,12 @@ main:has(> .band:last-child) {
   .site-foot .container {
     grid-template-columns: minmax(0, 1fr);
   }
+
 }
 
 @media (max-width: 40rem) {
-  .site-nav {
-    gap: 0;
-  }
-
   .site-nav ul {
     gap: 0 var(--space-md);
-    width: 100%;
   }
 
   .tabs [role='tab'] {
@@ -2245,7 +2426,8 @@ main:has(> .band:last-child) {
     padding: var(--space-md);
   }
 
-  pre {
+  pre,
+  .code-box pre {
     padding: var(--space-sm) var(--space-md);
   }
 

@@ -17,11 +17,11 @@ const gothic = (weight) =>
   pathToFileURL(join(PUBLIC, '..', 'node_modules', '@fontsource', 'biz-udpgothic', 'files', `biz-udpgothic-latin-${weight}-normal.woff2`)).href
 
 // The light colours of the mark; a PNG cannot follow the visitor's colour scheme.
-const TILE = '#ad411c'
-const FOLD = '#fefdfb'
-const PAPER = '#f5f1eb'
-const INK = '#161311'
-const MUTED = '#5a5450'
+const TILE = '#cb3000'
+const FOLD = '#fefdfa'
+const PAPER = '#f9f5ec'
+const INK = '#0e1838'
+const MUTED = '#545d75'
 const ROLES = ['#3567b0', '#c07a12', '#0a9479', '#6f54b8']
 
 /** The mark alone, the folds drawn at `scale` of the tile so that a maskable icon keeps them inside its safe zone. */

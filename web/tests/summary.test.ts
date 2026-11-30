@@ -165,7 +165,7 @@ describe('the page opened from a file', () => {
     expect(doc.getElementById('from-file')!.hidden).toBe(false)
     expect(doc.getElementById('from-file')!.textContent).toContain('opened from a file')
     expect(doc.querySelector('main')!.hidden).toBe(true)
-    const hrefs = Object.fromEntries([...doc.querySelectorAll<HTMLAnchorElement>('nav a')].map((a) => [a.textContent, a.href]))
+    const hrefs = Object.fromEntries([...doc.querySelectorAll<HTMLAnchorElement>('header a')].map((a) => [a.textContent, a.href]))
     expect(hrefs).toMatchObject({
       Jabara: 'https://iamtatsuki05.github.io/jabara/',
       Docs: 'https://iamtatsuki05.github.io/jabara/docs/',
