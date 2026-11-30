@@ -7,7 +7,8 @@ on:
   push:
     branches: [main]
 
-# A second push waits for this run instead of racing it to create the same release.
+# A later push waits for this run instead of racing it to create the same release. GitHub keeps only the newest
+# waiting run, so of two version bumps merged while one run is in progress, the older is never released.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -65,7 +66,7 @@ jobs:
 
       # Fails, before anything is created, when CHANGELOG.md has no section for the version.
       - name: Write the release notes
-        run: python3 scripts/release_notes.py --version "$VERSION" --target "$GITHUB_SHA" > "$RUNNER_TEMP/release-notes.md"
+        run: python3 scripts/release_notes.py --repo "$GITHUB_REPOSITORY" --version "$VERSION" --target "$GITHUB_SHA" > "$RUNNER_TEMP/release-notes.md"
 
       - name: Create the release
         run: gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file "$RUNNER_TEMP/release-notes.md" --latest
