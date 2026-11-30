@@ -1,4 +1,4 @@
-% translated-from: blob 9b9aca04ff77
+% translated-from: blob fbd861fa9970
 # Hugging Face の Trainer で Jabara を使う
 
 Jabara は、Hugging Face の `Trainer` が保存するすべてのチェックポイントを圧縮し、そこから学習を再開できるようにする。Jabara が対応するのはシングルプロセスの学習だけである。Jabara は `hf` extra 付きでインストールする（{doc}`../getting-started/installation` を参照）。
@@ -51,7 +51,7 @@ False False
 True True
 ```
 
-重みとオプティマイザ状態はアーカイブになる。ほかのファイル、つまり `trainer_state.json`、`scheduler.pt`、`rng_state.pth`、設定ファイルは、`Trainer` が書いたままである。アーカイブの中身を確認するには、ディレクトリに対して `jabara ls` か `jabara verify` を実行する。
+重みとオプティマイザ状態はアーカイブになる。`save_pretrained` が重みを複数のファイル（`model-00001-of-00002.safetensors` など）に分けたモデルでは、ファイルごとにアーカイブができ、`model.safetensors.index.json` はそのまま残る。ほかのファイル、つまり `trainer_state.json`、`scheduler.pt`、`rng_state.pth`、設定ファイルは、`Trainer` が書いたままである。アーカイブの中身を確認するには、ディレクトリに対して `jabara ls` か `jabara verify` を実行する。
 
 Jabara は、ファイルを追加または削除したあと、ディレクトリの更新時刻を元に戻す。`Trainer` はこの時刻を基準にチェックポイントをローテーションするので、どのチェックポイントが最新に見えるかは Jabara によって変わらない。
 
@@ -73,7 +73,7 @@ print(sorted(os.listdir("out/checkpoint-2")) == before)
 True
 ```
 
-`Trainer` は、`model.safetensors` と `optimizer.pt` を名前で開く。アタッチした `Trainer` は、読み込みのたびにこの二つをアーカイブの隣に復元し、元の読み込み処理を実行してから削除する。アーカイブには手を付けず、ディレクトリは最後には元の状態に戻る。
+`Trainer` は、`model.safetensors`（または `model.safetensors.index.json` が挙げるファイル）と `optimizer.pt` を名前で開く。アタッチした `Trainer` は、読み込みのたびにこれらをアーカイブの隣に復元し、元の読み込み処理を実行してから削除する。アーカイブには手を付けず、ディレクトリは最後には元の状態に戻る。
 
 再開すると、Jabara を使わない場合と同じように `There were missing keys in the checkpoint model loaded: ['lm_head.weight']` と表示される。このモデルは `lm_head.weight` を埋め込みと共有しているので、失われた重みはない。
 
