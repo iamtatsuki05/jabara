@@ -14,4 +14,4 @@ An interrupted save leaves each file as the original, the archive, or both. A re
 
 ## Why the Hub strategies are refused
 
-With `hub_strategy` set to `checkpoint` or `all_checkpoints`, the `Trainer` uploads the checkpoint folder in the background. That upload would race with compression, so `check_arguments` and `attach` refuse both strategies.
+With `hub_strategy` set to `checkpoint` or `all_checkpoints`, the `Trainer` uploads the checkpoint directory in the background. That upload would race with compression, so `check_arguments` and `attach` refuse both strategies.

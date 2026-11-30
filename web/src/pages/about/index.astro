@@ -26,7 +26,7 @@ const bibtex = `@misc{okada2026jabara,
       <h1 id="h-about">About Jabara</h1>
       <p class="lead">
         Jabara is a Python library that compresses the checkpoints of a training run: the model weights and the optimizer
-        state. Lossless coders, differences against an earlier checkpoint, and quantizers all implement one codec
+        state. Lossless compressors, deltas against an earlier checkpoint, and quantizers all implement one codec
         interface.
       </p>
       <p class="page-note">
@@ -79,14 +79,14 @@ const bibtex = `@misc{okada2026jabara,
           It is not a format to serve a model from. A framework cannot memory-map an archive, so Jabara decodes it before the framework reads it, and saves and loads take longer than without Jabara. <NewTabLink href="../docs/explanation/use-cases.html">Who Jabara is for</NewTabLink> gives the measured sizes and costs, and <NewTabLink href="../docs/explanation/archivers.html">Jabara and general-purpose archivers</NewTabLink> compares it with <code>tar</code>, <code>zip</code>, <code>gzip</code>, and <code>zstd</code>.
         </p>
         <p>
-          Lossless coders, differences between checkpoints, and quantization are known methods, and Jabara adds no new
+          Lossless compression, deltas between checkpoints, and quantization are known methods, and Jabara adds no new
           one. It gives them one interface, so that you use them, compare them on the same tensors, and add your own in
           the same way. <code>jabara.bench</code> measures each codec it is given on the same tensors: the stored size,
-          the encode and decode time, and whether the tensor decodes back.
+          the encode and decode time, and whether each tensor decodes to the same bytes.
         </p>
         <p>
           Lossless is the default because a run should resume as if nothing had happened. A checkpoint that restores
-          approximately cannot promise that, so you ask for approximation in code, for each tensor.
+          approximately cannot promise that, so you opt in to a lossy codec in code, per tensor.
         </p>
       </div>
     </section>
@@ -98,12 +98,12 @@ const bibtex = `@misc{okada2026jabara,
           <svg viewBox="0 0 440 612" role="img" aria-labelledby="flow-title flow-desc">
             <title id="flow-title">From a checkpoint directory to a .jbr archive</title>
             <desc id="flow-desc">
-              A checkpoint directory holds model.safetensors and optimizer.pt. A schema gives each tensor a role: weight,
+              A checkpoint directory holds model.safetensors and optimizer.pt. A state schema gives each tensor a role: weight,
               adam_m, adam_v, or step. An assigner picks a codec for each tensor, such as bytegroup-zstd/1, zstd/1,
-              xor-delta/1, or the lossy quant8-linear/1, which an archive takes only on request. Each tensor is split into
+              xor-delta/1, or the lossy quant8-linear/1, which an archive accepts only with allow_lossy=True. Each tensor is split into
               chunks of 16 MiB, each with a CRC-32. Each file becomes its own archive, which holds a magic number, the
-              chunks, the JSON index, its length and CRC-32, and a closing magic number, and a reader reads it from the
-              back.
+              chunks, the JSON index, its length and CRC-32, and a closing magic number, and a reader starts from the
+              end.
             </desc>
 
             <rect class="flow-stage" x="1" y="1" width="438" height="96" />
@@ -115,7 +115,7 @@ const bibtex = `@misc{okada2026jabara,
 
             <path class="flow-arrow" d="M40 97 V145" />
             <path class="flow-head" d="M33 139 L40 151 L47 139 Z" />
-            <text class="flow-step" x="60" y="130">A schema names the role of each tensor</text>
+            <text class="flow-step" x="60" y="130">A state schema names the role of each tensor</text>
 
             <rect class="flow-stage" x="1" y="151" width="438" height="96" />
             <text class="flow-title" x="16" y="178">Tensors, each with a role</text>
@@ -171,18 +171,18 @@ const bibtex = `@misc{okada2026jabara,
             <text class="flow-note" x="16" y="598">A reader starts from the end</text>
           </svg>
           <figcaption>
-            Each checkpoint file becomes its own archive. <code>jabara compress</code> picks <code>bytegroup-zstd/1</code> or <code>zstd/1</code>, or <code>xor-delta/1</code> for one file given <code>--base</code>. A lossy codec is chosen from Python. The four codecs shown are half of the built-in ones.
+            Each checkpoint file becomes its own archive. <code>jabara compress</code> picks <code>bytegroup-zstd/1</code> or <code>zstd/1</code>, or <code>xor-delta/1</code> for a single file when you pass <code>--base</code>. You choose a lossy codec from Python. The four codecs shown are half of the built-in ones.
           </figcaption>
         </figure>
 
         <ol class="flow-steps">
           <li>
-            <strong>Roles.</strong> A schema names the role of each tensor from its path in the saved state. <code>OptimizerSchema</code> gives <code>exp_avg</code> the role <code>adam_m</code>, <code>exp_avg_sq</code> the role <code>adam_v</code>, and <code>step</code> the role <code>step</code>. Every tensor of a safetensors
+            <strong>Roles.</strong> A state schema names the role of each tensor from its path in the saved state. <code>OptimizerSchema</code> gives <code>exp_avg</code> the role <code>adam_m</code>, <code>exp_avg_sq</code> the role <code>adam_v</code>, and <code>step</code> the role <code>step</code>. Every tensor of a safetensors
             file is a <code>weight</code>.
           </li>
           <li>
             <strong>Codecs.</strong> An assigner chooses a codec for each tensor. By default, float tensors go to <code>bytegroup-zstd/1</code> and all other tensors to <code>zstd/1</code>. <code>RoleAssigner</code> chooses
-            by role, so the weights and each kind of optimizer state can use different codecs. A delta codec such as <code>xor-delta/1</code> stores a tensor as its difference from the same tensor of an earlier full archive.
+            by role, so the weights and each kind of optimizer state can use different codecs. A delta codec such as <code>xor-delta/1</code> stores a tensor as its difference from the same tensor of its base, the archive of an earlier checkpoint.
           </li>
           <li>
             <strong>Chunks.</strong> The writer splits each tensor into chunks of 16 MiB by default and codes them on a
@@ -208,13 +208,13 @@ const bibtex = `@misc{okada2026jabara,
           <dt>The library</dt>
           <dd>
             The <code>jabara</code> package for Python 3.10 or newer: the archive writer and reader, eight built-in
-            codecs, the assigners and schemas, and the PyTorch layer. See the <NewTabLink href="../docs/reference/api.html">Python API</NewTabLink>.
+            codecs, the assigners and state schemas, and the PyTorch layer. See the <NewTabLink href="../docs/reference/api.html">Python API</NewTabLink>.
           </dd>
         </div>
         <div>
           <dt>The command</dt>
           <dd>
-            <code>jabara compress</code>, <code>decompress</code>, <code>ls</code>, <code>verify</code>, <code>export-weights</code>, <code>bench</code>, and <code>codecs</code>. See the <NewTabLink href="../docs/reference/cli.html">command line reference</NewTabLink>.
+            <code>jabara compress</code>, <code>decompress</code>, <code>ls</code>, <code>verify</code>, <code>export-weights</code>, <code>bench</code>, and <code>codecs</code>. See the <NewTabLink href="../docs/reference/cli.html">command-line reference</NewTabLink>.
           </dd>
         </div>
         <div>
@@ -246,7 +246,7 @@ const bibtex = `@misc{okada2026jabara,
         <div>
           <dt>Examples</dt>
           <dd>
-            Complete scripts in <code>examples/extend/</code> that add a codec, an assigner, and a schema. A test runs
+            Complete scripts in <code>examples/extend/</code> that add a codec, an assigner, and a state schema. A test runs
             each one.
           </dd>
         </div>
@@ -257,7 +257,7 @@ const bibtex = `@misc{okada2026jabara,
       <h2 id="h-limits">What Jabara does not do</h2>
       <div class="about-text">
         <ul>
-          <li>It does not introduce a compression method, and it does not aim to beat other codecs on ratio.</li>
+          <li>It does not introduce a compression method, and it does not aim to store checkpoints in fewer bytes than other tools.</li>
           <li>It does not compress on a GPU. It runs on the CPU inside the training loop, and a save returns once the archive is written.</li>
           <li>The <code>Trainer</code> adapter refuses multi-process training, DeepSpeed, and FSDP.</li>
           <li>The Lightning plugin reads and writes local paths only.</li>
