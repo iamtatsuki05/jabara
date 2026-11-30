@@ -1,0 +1,11 @@
+{
+  "name": "jabara",
+  "owner": { "name": "iamtatsuki05" },
+  "plugins": [
+    {
+      "name": "jabara",
+      "source": "./",
+      "description": "A skill for compressing, verifying, and restoring training checkpoints with the jabara command"
+    }
+  ]
+}
