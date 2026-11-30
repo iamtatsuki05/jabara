@@ -16,19 +16,19 @@ import NewTabLink from '../../components/NewTabLink.astro'
       <header class="app-head">
         <h1>Results</h1>
         <p class="lead">
-          Each report comes from <code>jabara.bench.compare</code>. For every tensor role it lists each codec with its
-          stored size as a percentage of the original, and its encode and decode throughput. Lossless and lossy codecs
-          are listed apart.
+          Each report comes from <code>jabara.bench.compare</code>. For every tensor role it lists each codec's stored
+          size as a percentage of the original and its encode and decode throughput, with lossless and lossy codecs
+          apart.
         </p>
         <p>
-          The measured results are the checkpoints of language-model training runs, coded on the machine that each
-          report names under <a href="#environment">Machine and software</a>. The one synthetic report, made from seeded
-          random tensors, is listed last and says so.
+          The measured reports come from coding the checkpoints of language-model training runs on the machine that each
+          report names under <a href="#environment">Machine and software</a>. One synthetic report, made from seeded random
+          tensors, is listed last and says so.
         </p>
 
         <div class="notes">
-          <p>Stored is the sum of the chunk payloads over the raw tensor bytes; smaller is better, and 100% means no saving. A role under 1 KiB is listed in a note and not charted.</p>
-          <p>Throughput is raw bytes over the codec's own encode or decode time, in memory, without reading or writing a file. A role under 64 KiB is too short to time. <code>raw/1</code> copies memory; it is shown as a reference value and not charted. A row marked <em>needs base</em> also decodes the whole base tensor in a real save and load; a row marked <em>check decode</em> also decodes every chunk once more in a real save; a row marked <em>coded losslessly</em> belongs to a lossy candidate but was coded by a lossless fallback. Those costs are not in these numbers.</p>
+          <p>Stored is the sum of the chunk payloads over the raw tensor bytes. Smaller is better, and 100% means no saving. A role under 1 KiB is listed in a note, not charted.</p>
+          <p>Throughput is raw bytes over the codec's own encode or decode time, in memory, without reading or writing a file. A role under 64 KiB is too short to time. <code>raw/1</code> copies memory, so it is shown as a reference value and not charted. In a real save and load, a row marked <em>needs base</em> also decodes the whole base tensor, and a row marked <em>check decode</em> also decodes every chunk once more on save. These numbers leave out both costs. A row marked <em>coded losslessly</em> belongs to a lossy candidate that a lossless fallback coded.</p>
         </div>
       </header>
 

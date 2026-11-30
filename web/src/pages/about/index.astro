@@ -69,11 +69,10 @@ const bibtex = `@misc{okada2026jabara,
           twice the space of the weights, and a run saves such a checkpoint again and again.
         </p>
         <p>
-          Lossless coders, differences between checkpoints, and quantization are different methods. Jabara does not add a
-          new one. It puts the known methods behind one interface, so that you can use them, compare them on the same
-          tensors, and add your own in the same way. <code>jabara.bench</code> measures every codec it is given on the
-          same tensors in the same way: the stored size, the encode and decode time, and a check that the tensor decodes
-          back.
+          Lossless coders, differences between checkpoints, and quantization are known methods, and Jabara adds no new
+          one. It gives them one interface, so that you use them, compare them on the same tensors, and add your own in
+          the same way. <code>jabara.bench</code> measures each codec it is given on the same tensors: the stored size,
+          the encode and decode time, and whether the tensor decodes back.
         </p>
         <p>
           Lossless is the default because a run should resume as if nothing had happened. A checkpoint that restores
@@ -224,8 +223,8 @@ const bibtex = `@misc{okada2026jabara,
         <div>
           <dt>The results viewer</dt>
           <dd>
-            The reports of <code>jabara.bench</code> as tables, one for each tensor role. The report it shows now comes
-            from seeded random tensors, not from a trained checkpoint. <NewTabLink href="../results/">Open the results viewer</NewTabLink>.
+            The reports of <code>jabara.bench</code> as tables, one for each tensor role: measured reports on the
+            checkpoints of language-model training runs, and one synthetic report from seeded random tensors. <NewTabLink href="../results/">Open the results viewer</NewTabLink>.
           </dd>
         </div>
         <div>
@@ -238,7 +237,7 @@ const bibtex = `@misc{okada2026jabara,
           <dt>Examples</dt>
           <dd>
             Complete scripts in <code>examples/extend/</code> that add a codec, an assigner, and a schema. A test runs
-            each of them.
+            each one.
           </dd>
         </div>
       </dl>
