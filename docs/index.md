@@ -30,6 +30,7 @@ how-to/lossy
 how-to/export-weights
 how-to/run-from-a-config-file
 how-to/compare-codecs
+how-to/use-from-an-agent
 how-to/extend
 ```
 

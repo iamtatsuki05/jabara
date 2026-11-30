@@ -24,6 +24,7 @@ how-to/
     export-weights.md
     run-from-a-config-file.md
     compare-codecs.md
+    use-from-an-agent.md
     extend.md
 explanation/
     use-cases.md
