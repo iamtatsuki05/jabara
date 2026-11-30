@@ -697,13 +697,15 @@ English text of the four paper keys (the paper cites no `setup-allocator`), with
 that `quant-resume-maxdiff-log` and `quant-resume-maxdiff-linear` print when the lossy resume diverged, and the codec
 ids `ratio-whole-best-codec` and `vision-ratio-whole-best-codec`, which stay as they are. The checker reads only `numbers.tex`.
 
-Into the site: copy `site/data/` into `web/public/data/`. Its `manifest.json` replaces the committed one, which
-lists the synthetic report, so the results page then shows the measured reports without the synthetic banner.
-`web/tests/bench.test.ts` pins the shipped manifest's first report as synthetic, so change that test in the same
-commit. Then check the copied files:
+Into the site: `web/scripts/publish_report.py` copies the report files of `site/data/` into `web/public/data/`
+unchanged and removes the measured files of an earlier publication. It writes `web/public/data/manifest.json` with
+the measured entries first, each with the commit of its run's `compare.json` from `numbers.json`, and the synthetic
+report last. The results page labels each report measured or synthetic. The script then checks every published file
+for fields beyond the ones listed below, absolute paths, host names, job ids, and e-mail addresses, and fails on any;
+`tests/web/test_site_data.py` runs the same check in CI.
 
 ```bash
-cp data/outputs/llm/report/paper/site/data/*.json web/public/data/
+uv run python web/scripts/publish_report.py data/outputs/llm/report/paper
 uv run pytest tests/web
 ```
 
@@ -717,7 +719,7 @@ What the site data make public, and nothing else:
 - `manifest.json`: per file, its name, a title (model name, optimizer, step, section), and a note with the run's
   directory name, the model's Hub id (or, for a local directory, only its name), the random init, the optimizer, the
   steps, the seed, the training device, the CPU model, the threads, the repeats, the commit, and the SHA-256 of the
-  run's `compare.json`.
+  run's `compare.json`; and `commit`, the same commit as a field of its own.
 
 No site file holds a path, a user name, or a host name. `numbers.json` and `summary.md`, which go into the paper's
 repository, name every path relative to the output directory. The report refuses a result directory whose path

@@ -50,9 +50,14 @@ function row(over: Partial<BenchRow> = {}): BenchRow {
 const report = (rows: BenchRow[]): BenchReport => ({ bench: 1, environment, rows })
 
 describe('shipped data', () => {
-  it('parses the manifest and the synthetic report it lists', () => {
+  it('parses the manifest: the measured reports first, each with its commit, then the synthetic report', () => {
     const entries = parseManifest(manifest)
-    expect(entries[0].synthetic).toBe(true)
+    const measured = entries.filter((e) => !e.synthetic)
+    expect(measured.length).toBeGreaterThan(0)
+    expect(entries.slice(0, measured.length)).toEqual(measured)
+    expect(measured.every((e) => /^[0-9a-f]{40}$/.test(e.commit ?? ''))).toBe(true)
+    expect(entries.at(-1)).toMatchObject({ file: 'bench-synthetic.json', synthetic: true })
+    expect(entries.at(-1)!.commit).toBeUndefined()
     expect(parseBench(shipped).rows.length).toBeGreaterThan(0)
   })
 })
@@ -202,5 +207,8 @@ describe('validation', () => {
   it('rejects an empty or malformed manifest', () => {
     expect(() => parseManifest({ reports: [] })).toThrow(/manifest/)
     expect(() => parseManifest({ reports: [{ file: 'a.json' }] })).toThrow(/reports\[0\]/)
+    const entry = { file: 'a.json', title: 'a', synthetic: false, note: '' }
+    expect(() => parseManifest({ reports: [{ ...entry, commit: 'main' }] })).toThrow(/reports\[0\]\.commit/)
+    expect(parseManifest({ reports: [{ ...entry, commit: 'a'.repeat(40) }] })[0].commit).toBe('a'.repeat(40))
   })
 })

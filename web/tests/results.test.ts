@@ -141,6 +141,42 @@ describe('results viewer', () => {
     expect(text('roles')).toContain('step (8 B)')
   })
 
+  it('says a measured report is measured, with its note, and names the machine and the commit', async () => {
+    const commit = '0123456789abcdef0123456789abcdef01234567'
+    const measured = { ...entry('m.json', false), note: 'Measured, not synthetic: run r.', commit }
+    serve({ 'm.json': good({ cpu_model: 'Test CPU', cpu_count: 32, optional_packages: { zipnn: '0.5.4' } }), 's.json': good() })
+    await show(measured)
+    expect([hidden('provenance'), hidden('banner')]).toEqual([false, true])
+    expect(text('provenance')).toBe('Measured results. Measured, not synthetic: run r.')
+    const env = Object.fromEntries([...document.querySelectorAll('#env dt')].map((dt) => [dt.textContent, dt.nextElementSibling!.textContent]))
+    expect(env).toMatchObject({
+      CPU: 'Test CPU, 32 logical CPUs',
+      GPU: 'none: jabara bench codes on the CPU',
+      Threads: '1',
+      Repeats: '5',
+      'Operating system': 'test',
+      Python: '3.13',
+      zstandard: '0.25',
+      zipnn: '0.5.4',
+      torch: 'not loaded',
+      Commit: commit,
+      'Load average, 1 min, before the run': '1.00',
+    })
+
+    await show(entry('s.json'))
+    expect([hidden('provenance'), hidden('banner')]).toEqual([true, false])
+    expect(text('env')).not.toContain('Commit')
+  })
+
+  it('groups the picker into measured and synthetic reports in the order of the manifest', async () => {
+    const manifest = { reports: [entry('m1.json', false), entry('m2.json', false), entry('s.json')] }
+    serve({ 'manifest.json': manifest, 'm1.json': good(), 'm2.json': good(), 's.json': good() })
+    await init()
+    const groups = [...document.querySelectorAll('#report optgroup')].map((g) => [(g as HTMLOptGroupElement).label, g.children.length])
+    expect(groups).toEqual([['Measured results', 2], ['Synthetic data', 1]])
+    expect(hidden('provenance')).toBe(false)
+  })
+
   it('renders the shipped report: lossy candidates apart, the 8-byte step role not charted', async () => {
     serve({ s: shipped })
     await show(entry('s'))

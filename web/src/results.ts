@@ -261,28 +261,40 @@ function cautionText(e: BenchReport['environment']): string {
   )
 }
 
-export function renderReport(report: BenchReport, opts: RenderOptions = {}): void {
-  const lossy = lossyCandidates(report)
-  const { charted, tiny } = splitTiny(groupByRole(report))
-  $('roles').replaceChildren(...charted.map((g) => roleSection(g, lossy, opts)), ...tinyNote(tiny))
-  const e = report.environment
-  const fields: [string, string][] = opts.environment ?? [
-    ['jabara', e.jabara],
-    ['Python', e.python],
-    ['Platform', e.platform],
-    ['Machine', e.machine],
-    ['CPU', e.cpu_model ?? 'not reported'],
-    ['CPU count', e.cpu_count === null ? 'not reported' : String(e.cpu_count)],
-    ['Load average, 1 min, before the run', e.load_average_1m === null ? 'not reported' : e.load_average_1m.toFixed(2)],
+/**
+ * The machine and the software that measured a report, from its environment, and the commit of the code when the
+ * manifest records one. `jabara bench` codes on the CPU, so no GPU took part in any timing.
+ */
+export function machineRows(e: BenchReport['environment'], commit?: string): [string, string][] {
+  const { torch, zipnn, ...others } = e.optional_packages
+  return [
+    ['CPU', `${e.cpu_model ?? 'model not reported'}, ${e.cpu_count === null ? 'count not reported' : `${e.cpu_count} logical CPUs`}`],
+    ['GPU', 'none: jabara bench codes on the CPU'],
     ['Threads', String(e.threads)],
     ['Repeats', String(e.repeats)],
     ['Warm-up passes', String(e.warmup_passes)],
     ['Busy spin before each timed pass', fmtSpin(e.spin_seconds)],
     ['Chunk size', fmtBytes(e.chunk_size)],
+    ['Operating system', e.platform],
+    ['Machine', e.machine],
+    ['Python', e.python],
+    ['jabara', e.jabara],
     ['numpy', e.numpy],
     ['zstandard', e.zstandard],
-    ['Optional packages', Object.entries(e.optional_packages).map(([k, v]) => `${k} ${v}`).join(', ') || 'none loaded'],
+    ['zipnn', zipnn ?? 'not loaded'],
+    ['torch', torch ?? 'not loaded'],
+    ...Object.entries(others).map(([k, v]): [string, string] => [k, v]),
+    ...(commit === undefined ? [] : [['Commit', commit] as [string, string]]),
+    ['Load average, 1 min, before the run', e.load_average_1m === null ? 'not reported' : e.load_average_1m.toFixed(2)],
   ]
+}
+
+export function renderReport(report: BenchReport, opts: RenderOptions = {}): void {
+  const lossy = lossyCandidates(report)
+  const { charted, tiny } = splitTiny(groupByRole(report))
+  $('roles').replaceChildren(...charted.map((g) => roleSection(g, lossy, opts)), ...tinyNote(tiny))
+  const e = report.environment
+  const fields = opts.environment ?? machineRows(e)
   $('env').replaceChildren(...fields.flatMap(([k, v]) => [el('dt', '', k), el('dd', '', v)]))
   $('env-note').textContent = environmentNote(e)
   $('throughput-note').textContent =
@@ -301,6 +313,8 @@ function clear(): void {
   $('environment').hidden = true
   $('banner').hidden = true
   $('banner-text').textContent = ''
+  $('provenance').hidden = true
+  $('provenance-text').textContent = ''
   $('caution').hidden = true
   $('caution-text').textContent = ''
 }
@@ -324,9 +338,11 @@ export async function show(entry: ManifestEntry): Promise<void> {
   try {
     const report = parseBench(await fetchJson(entry.file))
     if (mine !== latest) return
-    renderReport(report)
+    renderReport(report, { environment: machineRows(report.environment, entry.commit) })
     $('banner').hidden = !entry.synthetic
     $('banner-text').textContent = entry.synthetic ? `Synthetic data. ${entry.note}` : ''
+    $('provenance').hidden = entry.synthetic
+    $('provenance-text').textContent = entry.synthetic ? '' : entry.note
   } catch (e) {
     if (mine !== latest) return
     clear()
@@ -338,7 +354,16 @@ export async function init(): Promise<void> {
   try {
     const entries = parseManifest(await fetchJson('manifest.json'))
     const select = $<HTMLSelectElement>('report')
-    entries.forEach((entry, i) => select.add(new Option(entry.title, String(i))))
+    // One group per run of measured or synthetic entries, so the options keep the manifest's order.
+    let group: HTMLOptGroupElement | undefined
+    entries.forEach((entry, i) => {
+      if (!group || (group.label === 'Synthetic data') !== entry.synthetic) {
+        group = document.createElement('optgroup')
+        group.label = entry.synthetic ? 'Synthetic data' : 'Measured results'
+        select.append(group)
+      }
+      group.append(new Option(entry.title, String(i)))
+    })
     select.onchange = () => void show(entries[Number(select.value)])
     $('picker').hidden = entries.length < 2
     await show(entries[0])

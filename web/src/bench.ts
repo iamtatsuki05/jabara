@@ -14,6 +14,8 @@ export interface ManifestEntry {
   title: string
   synthetic: boolean
   note: string
+  /** The git commit of the code that measured a measured report; absent for synthetic data. */
+  commit?: string
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -33,7 +35,11 @@ export function parseManifest(json: unknown): ManifestEntry[] {
     ) {
       throw new Error(`manifest: reports[${i}] needs string file, title, note and boolean synthetic`)
     }
-    return { file: e.file, title: e.title, synthetic: e.synthetic, note: e.note }
+    if (e.commit !== undefined && !(typeof e.commit === 'string' && /^[0-9a-f]{40}$/.test(e.commit))) {
+      throw new Error(`manifest: reports[${i}].commit must be a 40-digit git commit`)
+    }
+    const entry: ManifestEntry = { file: e.file, title: e.title, synthetic: e.synthetic, note: e.note }
+    return e.commit === undefined ? entry : { ...entry, commit: e.commit }
   })
 }
 
