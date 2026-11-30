@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import struct
+import sys
+from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -101,3 +103,109 @@ def test_every_non_cli_dependency_is_a_pinned_pyodide_package() -> None:
     names = {re.split(r"[<>=]", d)[0].replace("_", "-").lower() for d in re.findall(r'"([^"]+)"', block.group(1))}
     assert names - set(pins["notInstalled"]) <= set(pins["packages"])
     assert set(pins["notInstalled"]) <= names
+
+
+@pytest.fixture
+def visitor(demo: ModuleType) -> Iterator[ModuleType]:
+    """The demo module, with every codec of the visitor's removed from the registry after the test."""
+    yield demo
+    demo.define("")
+    sys.modules.pop(demo.VISITOR_MODULE, None)
+
+
+def codec_source(codec_id: str = "mine/1", decode: str = "return bytes(payload)", extra: str = "") -> str:
+    return (
+        "from jabara.codecs import Codec, register_codec\n"
+        "\n"
+        "@register_codec\n"
+        "class Mine(Codec):\n"
+        f"    id = {codec_id!r}\n"
+        "    lossless = True\n"
+        "\n"
+        "    def encode(self, data, meta, ref=None):\n"
+        "        return bytes(data)\n"
+        "\n"
+        "    def decode(self, payload, meta, raw_length, ref=None):\n"
+        f"        {decode}\n"
+        f"{extra}"
+    )
+
+
+def test_the_example_codec_registers_and_runs_bit_exact_twice(visitor: ModuleType) -> None:
+    """The editor's example, from examples/extend/custom_codec.py, and a second run of the same code."""
+    example = json.loads((WEB / "src" / "demo" / "example-codec.generated.ts").read_text().split(" = ", 1)[1])
+    records = visitor.load_archive(PRESETS / "tiny-gpt-step-100.jbr")
+    for _ in range(2):
+        assert json.loads(visitor.define(example)) == {
+            "ok": True,
+            "codecs": [{"id": "bytegroup-lzma/1", "lossless": True, "needsBase": False}],
+        }
+    out = json.loads(visitor.run_visitor(records, "bytegroup-lzma/1"))
+    assert out["ok"]
+    assert all(r["lossless"] and r["bit_exact"] for r in out["report"]["rows"])
+
+
+def test_a_lossless_codec_that_decodes_other_bytes_fails_its_round_trip(visitor: ModuleType) -> None:
+    json.loads(visitor.define(codec_source(decode="return bytes(raw_length)")))
+    records = visitor.load_archive(PRESETS / "tiny-gpt-step-100.jbr")
+    rows = json.loads(visitor.run_visitor(records, "mine/1"))["report"]["rows"]
+    assert all(not r["bit_exact"] and r["decode_error"].endswith("checksum mismatch") for r in rows)
+    weights = next(r for r in rows if r["role"] == "weight")
+    assert weights["decode_error"].startswith("model/")
+
+
+def test_an_exception_shows_only_the_lines_of_the_visitors_code(visitor: ModuleType) -> None:
+    source = codec_source(decode="return bytes(payload)", extra="\ndef helper():\n    raise ValueError('nope')\n")
+    source = source.replace("return bytes(data)", "return helper()")
+    visitor.define(source)
+    records = visitor.load_archive(PRESETS / "tiny-gpt-step-100.jbr")
+    error = json.loads(visitor.run_visitor(records, "mine/1"))["error"]
+    assert error["code"] == "codec-raised"
+    assert error["line"] == 15
+    assert error["detail"].splitlines()[0] == "Traceback (most recent call last):"
+    assert 'File "my_codec.py", line 9, in encode' in error["detail"]
+    assert error["detail"].endswith("ValueError: nope")
+    assert "jabara" not in error["detail"]
+
+
+@pytest.mark.parametrize(
+    ("source", "code", "detail", "line"),
+    [
+        ("x = 1\ny = (\n", "codec-syntax", "SyntaxError", 2),
+        ("import math\nmath.floor('x')\n", "codec-raised", "TypeError:", 2),
+        ("import sys\nsys.exit(1)\n", "codec-raised", "SystemExit: 1", 2),
+        ("x = 1\n", "codec-none", "", None),
+        (
+            codec_source() + "\n@register_codec\nclass Again(Mine):\n    id = 'mine/1'\n",
+            "codec-duplicate",
+            "mine/1",
+            14,
+        ),
+        (codec_source("zstd/1"), "codec-builtin-id", "zstd/1", 3),
+        (codec_source("my codec"), "codec-bad-id", "id = 'my codec'", 3),
+        (codec_source("mine"), "codec-bad-id", "id = 'mine'", 3),
+        (codec_source().replace("id = 'mine/1'", "id = ['mine/1']"), "codec-bad-id", "id = ['mine/1']", 3),
+        (codec_source().replace("    id = 'mine/1'\n", ""), "codec-bad-id", "Mine sets no id", 3),
+        (codec_source().replace("    lossless = True\n", ""), "codec-invalid", "Mine does not set lossless", 3),
+        (codec_source().replace("    def decode", "    def other"), "codec-invalid", "Mine cannot be built", 3),
+    ],
+)
+def test_each_way_the_code_can_fail_has_its_code(
+    visitor: ModuleType, source: str, code: str, detail: str, line: int | None
+) -> None:
+    out = json.loads(visitor.define(source))
+    assert out["ok"] is False
+    assert out["error"]["code"] == code
+    assert detail in out["error"]["detail"]
+    assert out["error"]["line"] == line
+
+
+def test_a_failed_definition_leaves_no_codec_behind(visitor: ModuleType) -> None:
+    from jabara.codecs import codec_ids
+
+    before = codec_ids()
+    visitor.define(codec_source() + "\nraise RuntimeError('after the class')\n")
+    assert "mine/1" in codec_ids()
+    assert json.loads(visitor.define(codec_source()))["ok"]
+    visitor.define("")
+    assert codec_ids() == before
