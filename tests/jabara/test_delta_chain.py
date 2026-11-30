@@ -230,3 +230,13 @@ def test_a_first_checkpoint_that_holds_a_delta_archive_is_refused_for_previous_t
     _, err = fails(capsys, "compress", str(tmp_path / "run"), "--recursive", "--delta", "previous")
     assert "is a delta archive" in err
     assert snapshot(tmp_path) == before
+
+
+def test_a_chain_longer_than_the_limit_is_refused_before_anything_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Capture
+) -> None:
+    monkeypatch.setattr("jabara.files.MAX_CHAIN", 2)
+    make(tmp_path / "run", NAMES)
+    _, err = fails(capsys, "compress", str(tmp_path / "run"), "--recursive", "--delta", "previous")
+    assert "chain of bases" in err
+    assert not any(p.suffix == ".jbr" for p in (tmp_path / "run" / NAMES[3]).iterdir())

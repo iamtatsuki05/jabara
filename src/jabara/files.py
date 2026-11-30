@@ -71,6 +71,10 @@ def open_bases(
         yield [chain.open(p) for p in paths]
 
 
+#: The longest chain of bases that is read or written; decoding recurses once per link.
+MAX_CHAIN = 100
+
+
 class _Chain:
     """Opens archives together with the archives they are written against, found beside them, and closes all of them
     with `stack`. An archive is opened once, however many others are written against it."""
@@ -86,16 +90,21 @@ class _Chain:
             return self._opened[key]
         if key in trail:
             raise BaseMismatchError(f"{path}: is, through its bases, written against itself")
+        if len(trail) >= MAX_CHAIN:
+            raise BaseMismatchError(
+                f"{path}: is more than {MAX_CHAIN} archives down a chain of bases; keep a long run as several parents"
+            )
         bases = [self.open(self._find(path, ref), (*trail, key)) for ref in _index_of(path).refs]
         archive = self.stack.enter_context(Archive.open(path, base=bases))
         self._opened[key] = archive
         return archive
 
     def _find(self, path: Path, ref: BaseRef) -> Path:
-        directory = path.parent
+        # Every directory of one parent sees the same archives beside it, so one scan serves the whole chain.
+        directory = Path(os.path.abspath(path.parent)).parent
         if directory not in self._beside:
             by_crc: dict[int, list[Path]] = {}
-            for a in _scanned_archives(directory):
+            for a in _scanned_archives(path.parent):
                 try:
                     by_crc.setdefault(_index_of(a).crc, []).append(a)
                 except (JabaraError, OSError):
