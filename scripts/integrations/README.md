@@ -62,9 +62,9 @@ ok pytorch_imagenet/main.py: pytorch/examples@42068585f7da:imagenet/main.py plus
   line 461: write the checkpoint with save_state in place of torch.save, and copy that archive as the best model
 ok pytorch_lightning/imagenet.py: Lightning-AI/pytorch-lightning@2.6.6:examples/pytorch/domain_templates/imagenet.py plus 4 jabara blocks
   line 14: state that this copy is modified, as Apache License 2.0 section 4(b) requires
-  line 57: import the checkpoint IO plugin that writes and reads Jabara archives
-  line 183: define --jabara, put the Jabara checkpoint IO in the Trainer, and let ckpt_path name an archive
-  line 203: run the CLI that understands --jabara
+  line 57: import the checkpoint IO plugin that writes and reads Jabara archives, and the reader of one, and the base class of checkpoint IO plugins
+  line 186: define --jabara, put the Jabara checkpoint IO in the Trainer, and let ckpt_path name an archive
+  line 235: run the CLI that understands --jabara
 ```
 
 The check proves that no line outside the blocks changed, not that the blocks are right. It rejects a fence line inside a multi-line string literal, because such a string would turn upstream lines into text. It runs offline, and `tests/integrations/test_check_upstream.py` runs it on every script in the manifest.

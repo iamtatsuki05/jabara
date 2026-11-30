@@ -50,7 +50,7 @@ False False
 True True
 ```
 
-The weights and the optimizer state are archives. The other files stay as the `Trainer` wrote them: `trainer_state.json`, `scheduler.pt`, `rng_state.pth`, and the configuration files. To inspect the archives, run `jabara ls` or `jabara verify` on the directory.
+The weights and the optimizer state are archives. A model that `save_pretrained` splits over several files, `model-00001-of-00002.safetensors` and the rest, gets one archive per file, and `model.safetensors.index.json` stays as it is. The other files stay as the `Trainer` wrote them: `trainer_state.json`, `scheduler.pt`, `rng_state.pth`, and the configuration files. To inspect the archives, run `jabara ls` or `jabara verify` on the directory.
 
 After Jabara adds or removes files, it sets the directory's modification time back. The `Trainer` rotates checkpoints by that time, so Jabara does not change which checkpoint looks newest.
 
@@ -72,7 +72,7 @@ print(sorted(os.listdir("out/checkpoint-2")) == before)
 True
 ```
 
-The `Trainer` opens `model.safetensors` and `optimizer.pt` by name. For each load, the attached `Trainer` restores them next to their archives, runs the original loader, and deletes them. The archives stay untouched, and the directory ends as it was.
+The `Trainer` opens `model.safetensors`, or the files that `model.safetensors.index.json` lists, and `optimizer.pt` by name. For each load, the attached `Trainer` restores them next to their archives, runs the original loader, and deletes them. The archives stay untouched, and the directory ends as it was.
 
 The resume prints `There were missing keys in the checkpoint model loaded: ['lm_head.weight']`, as it does without Jabara. The model ties `lm_head.weight` to the embeddings, so no weights are lost.
 
