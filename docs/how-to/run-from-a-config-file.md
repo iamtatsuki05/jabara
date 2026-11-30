@@ -85,6 +85,7 @@ $ jabara compress --config config-compress.toml --threads 4 --keep=false --show-
 
 ## What a file may hold
 
+- The whole file is checked even where the command line replaces a value, so a bad value in the file is an error even then.
 - A key that the command does not have is a usage error, so a misspelled key never goes unnoticed. `config` and `show_config` are not keys.
 - A value must have the type of its option: a string for a path, an integer for a count such as `threads`, `true` or `false` for a switch such as `keep`, a list of strings for `candidates`. A value of the wrong type, such as `threads = "2"`, or one that the option refuses, such as `threads = 0`, is a usage error. So is `null`.
 - A suffix other than `.json`, `.yaml`, `.yml`, and `.toml`, a file that does not parse, and a top level that is not a mapping are usage errors too.

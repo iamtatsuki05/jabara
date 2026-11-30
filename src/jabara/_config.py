@@ -48,7 +48,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
             data = _yaml(text)
     except OSError as e:
         raise OSError(f"{p}: {e.strerror or e}") from None
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:
         raise ConfigError(f"{p}: not valid {suffix[1:].upper()}: {' '.join(str(e).split())}") from None
     if not isinstance(data, dict):
         raise ConfigError(f"{p}: the top level must be a mapping of option names to values")
@@ -134,14 +134,15 @@ def _tokens(values: dict[str, Any], parser: ArgumentParser) -> tuple[list[str], 
     positionals: dict[str, str] = {}
     positional = {a.dest for a in actions(parser) if not a.option_strings}
     for name, value in sorted(values.items()):
+        flag = name.replace("_", "-")
         if name in positional:
             positionals[name] = str(value)
         elif isinstance(value, bool):
-            options.append(f"--{name}={str(value).lower()}")
+            options.append(f"--{flag}={str(value).lower()}")
         elif isinstance(value, list):
-            options.append(f"--{name}={','.join(value)}")
+            options.append(f"--{flag}={','.join(value)}")
         else:
-            options.append(f"--{name}={value}")
+            options.append(f"--{flag}={value}")
     return options, positionals
 
 

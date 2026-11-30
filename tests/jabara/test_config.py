@@ -262,3 +262,9 @@ def test_every_command_with_options_takes_a_file() -> None:
 @pytest.mark.parametrize("name", ["codecs", "help", "man"])
 def test_commands_without_options_refuse_a_file(capsys: Capture, name: str) -> None:
     fails(capsys, name, "--config", "c.toml", code=2)
+
+
+def test_a_file_nested_too_deeply_is_a_usage_error(tmp_path: Path, capsys: Capture) -> None:
+    config = tmp_path / "deep.json"
+    config.write_text("[" * 200000)
+    assert "not valid JSON" in usage_error(capsys, "compress", "--config", str(config))
