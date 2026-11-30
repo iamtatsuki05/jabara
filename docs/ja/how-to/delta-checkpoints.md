@@ -1,4 +1,4 @@
-% translated-from: blob 3114735bc6ec
+% translated-from: blob af15d461b381
 # ベースとの差分としてチェックポイントを保存する
 
 差分アーカイブは、チェックポイントを、以前のチェックポイントであるベースとの差分として保存する。このガイドは、`jabara compress` と `jabara decompress` を知っていることを前提にする（{doc}`../getting-started/tutorial` を参照）。
@@ -124,12 +124,13 @@ True
 
 ## アーカイブがベースについて記録すること
 
-差分アーカイブは、ベースのファイル名（ディレクトリは含まない）と、ベースのインデックスの CRC-32 を記録する。テンソルが複数のベースのアーカイブを参照するときは、それらのリストを記録し、アーカイブ形式 2 になる。Jabara 0.1.0 は形式 2 を `ArchiveFormatError` で拒否する。`jabara ls` ではどちらも表示されないので、インデックスから読む。
+差分アーカイブは、ベースのファイル名（ディレクトリは含まない）と、ベースのインデックスの CRC-32 を記録する。テンソルが複数のベースのアーカイブを参照するときは、それらのリストを記録し、アーカイブ形式 2 になる。Jabara 0.1.0 は形式 2 を `ArchiveFormatError` で拒否する。`jabara ls` ではどちらも表示されないので、インデックスから `base_refs()` で読む。`base_refs()` はどちらの場合もリストを返す。
 
 ```{testcode}
 with Archive.open("optimizer-1100.jbr") as archive, Archive.open("optimizer-1000.jbr") as base:
-    print(archive.index.base.name)
-    print(archive.index.base.index_crc == base.index_crc)
+    (ref,) = archive.index.base_refs()
+    print(ref.name)
+    print(ref.index_crc == base.index_crc)
 ```
 
 ```{testoutput}

@@ -123,12 +123,13 @@ Give a delta `CodecChoice` a `fallback` for the tensors that the base cannot sup
 
 ## What the archive records about its base
 
-A delta archive records the file name of its base, without the directory, and the CRC-32 of the base's index. When its tensors refer to several base archives, it records a list of them and is archive format 2, which Jabara 0.1.0 refuses with `ArchiveFormatError`. `jabara ls` does not show them, so read them from the index:
+A delta archive records the file name of its base, without the directory, and the CRC-32 of the base's index. When its tensors refer to several base archives, it records a list of them and is archive format 2, which Jabara 0.1.0 refuses with `ArchiveFormatError`. `jabara ls` does not show them, so read them from the index with `base_refs()`, which gives a list in either case:
 
 ```{testcode}
 with Archive.open("optimizer-1100.jbr") as archive, Archive.open("optimizer-1000.jbr") as base:
-    print(archive.index.base.name)
-    print(archive.index.base.index_crc == base.index_crc)
+    (ref,) = archive.index.base_refs()
+    print(ref.name)
+    print(ref.index_crc == base.index_crc)
 ```
 
 ```{testoutput}

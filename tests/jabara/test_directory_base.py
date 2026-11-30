@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import shutil
 from pathlib import Path
 from typing import Literal
 
@@ -130,26 +132,72 @@ def test_a_base_directory_missing_one_archive_fails_clearly(old: Path, tmp_path:
     assert digests(new) == before
 
 
-@pytest.mark.parametrize("problem", ["uncompressed", "itself", "delta", "empty"])
+@pytest.mark.parametrize(
+    ("problem", "error", "message"),
+    [
+        ("uncompressed", ValueError, "without an archive"),
+        ("itself", ValueError, "is the directory being compressed"),
+        ("itself-compressed", ValueError, "is the directory being compressed"),
+        ("delta", BaseMismatchError, "a delta archive cannot be used as a base"),
+        ("empty", FileNotFoundError, "no \\*\\.jbr archives"),
+        ("dangling", FileNotFoundError, "symbolic link to nothing"),
+    ],
+)
 def test_an_unusable_base_directory_is_refused_before_anything_is_written(
-    old: Path, tmp_path: Path, problem: str
+    old: Path, tmp_path: Path, problem: str, error: type[Exception], message: str
 ) -> None:
     new = tmp_path / "checkpoint-200"
     checkpoint(new, step=2, shard="40KB")
-    base = {"uncompressed": tmp_path / "raw", "itself": new, "delta": tmp_path / "delta", "empty": tmp_path / "e"}[
-        problem
-    ]
+    base = tmp_path / "base"
     if problem == "uncompressed":
-        checkpoint(base, step=1, shard="40KB")
+        shutil.copytree(old, base)
+        torch.save(stepped("sgd").state_dict(), base / "optimizer.pt")  # beside its archive: fine
+        (base / f"optimizer.pt{SUFFIX}").unlink()  # now without one
+    elif problem in ("itself", "itself-compressed"):
+        base = new
+        if problem == "itself-compressed":  # only archives left, so only the same-directory check can stop it
+            compress_dir(new)
     elif problem == "delta":
         checkpoint(base, step=1, shard="40KB")
         compress_dir(base, base=old)
     elif problem == "empty":
         base.mkdir()
+    elif problem == "dangling":
+        shutil.copytree(old, base)
+        (base / f"extra{SUFFIX}").symlink_to(tmp_path / "nowhere.jbr")
     before = digests(new)
-    with pytest.raises((ValueError, FileNotFoundError, JabaraError)):
+    with pytest.raises(error, match=message):
         compress_dir(new, base=base)
     assert digests(new) == before
+
+
+def test_a_base_archive_that_is_an_output_is_refused_before_any_archive_is_replaced(old: Path, tmp_path: Path) -> None:
+    new = tmp_path / "checkpoint-200"
+    checkpoint(new, step=2, shard="40KB")
+    compress_dir(new, keep=True)  # archives beside every original, as an interrupted save leaves them
+    base = tmp_path / "base"
+    shutil.copytree(old, base)
+    last = new / f"model-00004-of-00004.safetensors{SUFFIX}"
+    (base / last.name).unlink()
+    (base / last.name).symlink_to(last)
+    before = digests(new)
+    with pytest.raises(ValueError, match="would replace the base it needs"):
+        compress_dir(new, base=base)
+    assert digests(new) == before
+
+
+def test_the_reader_finds_each_reference_whatever_order_the_bases_are_given_in(old: Path, tmp_path: Path) -> None:
+    new = tmp_path / "checkpoint-200"
+    checkpoint(new, step=2, shard="70KB")
+    compress_dir(new, base=old)
+    archive = new / f"model-00001-of-00002.safetensors{SUFFIX}"
+    with Archive.open(archive) as a:
+        names = [r.name for r in a.index.base_refs()]
+    assert len(names) > 1
+    with contextlib.ExitStack() as stack:
+        given = [stack.enter_context(Archive.open(old / n)) for n in reversed(names)]
+        with Archive.open(archive, base=given) as a:
+            a.verify()
 
 
 def test_a_failure_part_way_leaves_the_directory_as_it_was(old: Path, tmp_path: Path) -> None:
