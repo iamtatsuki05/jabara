@@ -162,3 +162,14 @@ def test_a_missing_base_fails_the_resume_and_names_it(tmp_path: Path) -> None:
     with pytest.raises(Exception, match=r"is missing or changed"):
         trainer.train(resume_from_checkpoint=str(out / "checkpoint-6"))
     assert not list((out / "checkpoint-6").glob("model.safetensors"))
+
+
+def test_a_damaged_archive_in_an_old_checkpoint_does_not_stop_later_saves(tmp_path: Path) -> None:
+    trainer = delta_trainer(tmp_path, max_steps=2)
+    trainer.train()
+    damaged = tmp_path / "checkpoint-2" / f"model.safetensors{SUFFIX}"
+    damaged.write_bytes(damaged.read_bytes()[:20])
+    trainer.state.global_step = 4
+    trainer._save_checkpoint(trainer.model, None)
+    assert (tmp_path / "checkpoint-4" / f"model.safetensors{SUFFIX}").exists()
+    assert not refs(tmp_path / "checkpoint-4")  # the damaged checkpoint is no base: this one is written in full

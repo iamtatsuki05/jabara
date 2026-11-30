@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING, Literal
 
 from jabara.assign import Assigner
 from jabara.container import Archive, _check_threads
-from jabara.errors import BaseMismatchError
+from jabara.errors import BaseMismatchError, JabaraError
 from jabara.files import (
     SUFFIX,
     ParentScan,
@@ -126,9 +126,12 @@ def _is_full(directory: Path) -> bool:
     if not archives or any(not p.with_name(p.name + SUFFIX).exists() for p in checkpoint_files(directory)):
         return False
     for a in archives:
-        with Archive.open(a) as opened:
-            if opened.index.base_refs():
-                return False
+        try:
+            with Archive.open(a) as opened:
+                if opened.index.base_refs():
+                    return False
+        except (JabaraError, OSError):
+            return False  # a damaged archive is no base; it must not stop every later save
     return True
 
 
@@ -149,7 +152,8 @@ def _rotate(run_dir: str, limit: int | None, newest: Path, best: str | None) -> 
     scan = ParentScan(dirs)
     needs = {d: {b.parent for a in scan.archives(d) for b in scan.resolve(a)[0]} for d in dirs}
     protected: set[Path] = set()
-    pending = [d for d in (newest, Path(best) if best else None) if d in dirs]
+    best_dir = next((d for d in dirs if best and d.resolve() == Path(best).resolve()), None)
+    pending = [d for d in (newest, best_dir) if d in dirs]
     while pending:
         d = pending.pop()
         if d not in protected:
