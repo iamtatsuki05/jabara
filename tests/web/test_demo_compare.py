@@ -13,6 +13,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from jabara.codecs import registry
 from jabara.errors import ArchiveFormatError
 from tests.scripts import load_script
 
@@ -107,9 +108,13 @@ def test_every_non_cli_dependency_is_a_pinned_pyodide_package() -> None:
 
 @pytest.fixture
 def visitor(demo: ModuleType) -> Iterator[ModuleType]:
-    """The demo module, with every codec of the visitor's removed from the registry after the test."""
+    """The demo module, with the registry put back after the test: `define` removes every codec but the built-in
+    ones, including those that other tests of the same process registered, such as the examples' `bytegroup-lzma/1`.
+    """
+    saved = dict(registry._CODECS)
     yield demo
-    demo.define("")
+    registry._CODECS.clear()
+    registry._CODECS.update(saved)
     sys.modules.pop(demo.VISITOR_MODULE, None)
 
 
@@ -200,12 +205,26 @@ def test_each_way_the_code_can_fail_has_its_code(
     assert out["error"]["line"] == line
 
 
-def test_a_failed_definition_leaves_no_codec_behind(visitor: ModuleType) -> None:
+def test_a_renamed_codec_replaces_the_old_one_and_a_built_in_id_stays_built_in(visitor: ModuleType) -> None:
+    """Each run starts from the built-in codecs: the id of the last run is gone, and the visitor's own id from an
+    earlier run is never taken for a built-in one.
+    """
     from jabara.codecs import codec_ids
 
-    before = codec_ids()
+    assert json.loads(visitor.define(codec_source("first/1")))["codecs"][0]["id"] == "first/1"
+    out = json.loads(visitor.define(codec_source("second/1")))
+    assert [c["id"] for c in out["codecs"]] == ["second/1"]
+    assert "first/1" not in codec_ids()
+    assert json.loads(visitor.define(codec_source("second/1")))["ok"]
+    assert "zstd/1" in visitor.BUILTIN_IDS
+    assert "second/1" not in visitor.BUILTIN_IDS
+
+
+def test_the_next_run_after_a_failed_definition_starts_from_the_built_in_codecs(visitor: ModuleType) -> None:
+    from jabara.codecs import codec_ids
+
     visitor.define(codec_source() + "\nraise RuntimeError('after the class')\n")
     assert "mine/1" in codec_ids()
     assert json.loads(visitor.define(codec_source()))["ok"]
     visitor.define("")
-    assert codec_ids() == before
+    assert codec_ids() == sorted(visitor.BUILTIN_IDS)

@@ -35,9 +35,13 @@ VISITOR_FILE = f"{VISITOR_MODULE}.py"
 #: `<name>/<version>`, as the ids of the built-in codecs are; the version is a whole number.
 CODEC_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[0-9]+")
 
-# The codecs the visitor's last code registered. The library has no way to unregister a codec, so `define` removes
-# them from the registry itself before it runs new code: otherwise a second run of the same code would raise.
-_visitor_ids: set[str] = set()
+#: The codecs that ship with the library, taken when this module loads, before any of the visitor's code runs. Every
+#: other codec in the registry is the visitor's, which `define` removes before it runs new code.
+BUILTIN_IDS = frozenset(
+    i
+    for i, cls in registry._CODECS.items()  # noqa: SLF001 - the library lists ids, not their classes
+    if cls.__module__.startswith("jabara.codecs.")
+)
 
 
 def load_archive(path: str | os.PathLike[str]) -> list[TensorRecord]:
@@ -143,12 +147,12 @@ def _not_a_codec(cls: object) -> str | None:
 
 def define(source: str) -> str:
     """Run the visitor's code as the module `my_codec` and return, as JSON, the codecs it registered or why it cannot
-    be used. The codecs that earlier code registered are removed first, so running the same code twice works.
+    be used. Every codec but the built-in ones is removed first, so running the same code twice works, and a codec
+    that earlier code registered under another id is gone.
     """
-    for codec_id in _visitor_ids:
-        registry._CODECS.pop(codec_id, None)  # noqa: SLF001 - the library has no unregister; see _visitor_ids
-    _visitor_ids.clear()
-    before = set(registry._CODECS)  # noqa: SLF001
+    codecs = registry._CODECS  # noqa: SLF001 - the library has no unregister
+    for codec_id in set(codecs) - BUILTIN_IDS:
+        del codecs[codec_id]
     linecache.cache[VISITOR_FILE] = (len(source), None, source.splitlines(keepends=True), VISITOR_FILE)
     try:
         code = compile(source, VISITOR_FILE, "exec")
@@ -173,26 +177,24 @@ def define(source: str) -> str:
             taken = None
         if taken is None:
             return _error("codec-bad-id", f"{getattr(cls, '__name__', cls)} sets no id", _line_of(cls))
-        # Checked before the lookup in `before`: an id that is not a string can be unhashable.
+        # Checked before the lookup in BUILTIN_IDS: an id that is not a string can be unhashable.
         if not isinstance(taken, str) or not CODEC_ID.fullmatch(taken):
             return _error("codec-bad-id", f"id = {taken!r}", _line_of(cls))
-        return _error("codec-builtin-id" if taken in before else "codec-duplicate", taken, _line_of(cls))
-    finally:
-        _visitor_ids.update(set(registry._CODECS) - before)  # noqa: SLF001
-    if not _visitor_ids:
-        return _error("codec-none", "")
+        return _error("codec-builtin-id" if taken in BUILTIN_IDS else "codec-duplicate", taken, _line_of(cls))
     # Sorted by their text, since a malformed id need not be a string.
-    ids = sorted(_visitor_ids, key=str)
+    ids = sorted(set(codecs) - BUILTIN_IDS, key=str)
+    if not ids:
+        return _error("codec-none", "")
     for codec_id in ids:
-        cls = registry._CODECS[codec_id]  # noqa: SLF001
+        cls = codecs[codec_id]
         if not isinstance(codec_id, str) or not CODEC_ID.fullmatch(codec_id):
             return _error("codec-bad-id", f"id = {codec_id!r}", _line_of(cls))
         problem = _not_a_codec(cls)
         if problem is not None:
             return _error("codec-invalid", problem, _line_of(cls))
-    codecs = [get_codec(i) for i in ids]
+    built = [get_codec(i) for i in ids]
     return json.dumps(
-        {"ok": True, "codecs": [{"id": c.id, "lossless": c.lossless, "needsBase": bool(c.needs_ref)} for c in codecs]}
+        {"ok": True, "codecs": [{"id": c.id, "lossless": c.lossless, "needsBase": bool(c.needs_ref)} for c in built]}
     )
 
 
