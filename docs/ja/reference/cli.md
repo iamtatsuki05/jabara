@@ -1,4 +1,4 @@
-% translated-from: blob 8e887c518e49
+% translated-from: blob 34617a1d5ef5
 # コマンドライン
 
 `jabara` コマンドは、チェックポイントの圧縮、復元、一覧表示、検証、比較を行う。`PATH` は、チェックポイントのファイルまたはディレクトリである。下のコマンドごとの節は、引数パーサから生成している。
@@ -10,7 +10,7 @@
 
 ## ファイルとディレクトリ
 
-- ファイルに対する `compress` が対象にするのは `*.safetensors`、`*.pt`、`*.pth` で、隣に `<name>.jbr` を書く。ディレクトリに対しては、名前が `*.safetensors` または `optimizer.pt` の通常のファイルを、再帰せずに対象にし、ほかのファイルには触れない。`model-00001-of-00002.safetensors` のように分割したモデルのファイルは、それぞれ一つのアーカイブになり、`model.safetensors.index.json` はそのまま残る。どれもないディレクトリはエラーになる。
+- ファイルに対する `compress` が対象にするのは `*.safetensors`、`*.pt`、`*.pth`、`*.bin`、`*.ckpt` で、隣に `<name>.jbr` を書く。ディレクトリに対しては、名前が `*.safetensors`、`optimizer.pt`、`optimizer.bin`、`pytorch_model*.bin`、`*.ckpt`、`mp_rank_*_model_states.pt`、`*_optim_states.pt`、`model_optim_rng.pt` の通常のファイルを、再帰せずに対象にし、ほかのファイルには触れない。これらのファイルを書くフレームワークは {doc}`formats` にある。アーカイブが可逆なら、`decompress` は各ファイルをバイト単位で同一に書き戻す。`model-00001-of-00002.safetensors` のように分割したモデルのファイルは、それぞれ一つのアーカイブになり、`model.safetensors.index.json` はそのまま残る。どれもないディレクトリはエラーになる。
 - ファイルに対する `decompress` が対象にするのは `*.jbr` で、接尾辞を除いた名前で書き出す。既存のファイルへの上書きは拒否する。ディレクトリに対しては、すべての `*.jbr` ファイルを復元する。
 - `compress` と `decompress` は、何かを変更する前に、隣に自身のアーカイブがあるファイル（`model.safetensors` と `model.safetensors.jbr`）を拒否する。先にどちらか一方を削除すること。
 - ディレクトリに対する `compress` と `decompress` は、すべてが成功するか、何も変わらないかのどちらかである。まずすべての出力を書いて検証し、`--keep` を渡さない限り、そのあとで入力を削除する。一つのファイルでも失敗すると、書き出した出力を削除し、入力はすべて元の場所に残る。
@@ -19,16 +19,16 @@
 - `export-weights` は、役割が `weight` のテンソルを safetensors ファイルに書き出す。
   - safetensors ファイルのアーカイブでは、すべてのテンソルがこの役割を持ち、出力は元のファイルとバイト単位で同一になる。
   - それ以外のアーカイブでは、出力には役割が `weight` のテンソルが入り、残りは含まれない。`save_state` と `WeightsSchema` で作ったアーカイブには、そのようなテンソルしかない。
-  - `compress` は、`.pt` ファイルと `.pth` ファイルをオプティマイザの役割で `save_state` を通して保存するので、モデルの `state_dict` のテンソルには役割 `other` が付く。`export-weights` はそのアーカイブを拒否し、`jabara: model.pt.jbr: no tensors with role 'weight'` を出力して終了ステータス 1 で終了する。`optimizer.pt` のアーカイブも同じである。
+  - `compress` は、torch のファイルのテンソルに、パスからオプティマイザの役割を付けるので、モデルの `state_dict` のテンソルには役割 `other` が付く。`export-weights` はそのアーカイブを拒否し、`jabara: model.pt.jbr: no tensors with role 'weight'` を出力して終了ステータス 1 で終了する。`optimizer.pt` のアーカイブも同じである。
   - `OUT` は存在してはならない。
   - `export-weights` はベースを受け取らないので、差分アーカイブは読めない。
-- `bench` は、アーカイブ、safetensors ファイル、torch のファイル、ディレクトリのどれかを読む。ディレクトリでは、`compress` が対象にするファイルと `*.jbr` ファイルを読み、各テンソルの名前の前にファイル名と `/` を付ける。アーカイブは、復元先のファイルの名前で数えるので、圧縮したディレクトリと圧縮していないディレクトリで、テンソル名は同じになる。ファイルとそのアーカイブが並んでいるディレクトリはエラーになる。`bench` は差分アーカイブを読めない。
+- `bench` は、アーカイブ、`compress` が対象にするファイル、ディレクトリのどれかを読む。ディレクトリでは、`compress` が対象にするファイルと `*.jbr` ファイルを読み、各テンソルの名前の前にファイル名と `/` を付ける。アーカイブは、復元先のファイルの名前で数えるので、圧縮したディレクトリと圧縮していないディレクトリで、テンソル名は同じになる。ファイルとそのアーカイブが並んでいるディレクトリはエラーになる。`bench` は差分アーカイブを読めない。
 
 ## チェックポイントの親ディレクトリ
 
 `compress`、`decompress`、`verify`、`ls` は `--recursive` を受け取る。このとき `PATH` は、Hugging Face の `Trainer` の `output_dir` のような親ディレクトリで、コマンドはその中のチェックポイントを一つずつ順に処理する。
 
-- チェックポイントのディレクトリとは、名前が `*.safetensors` または `optimizer.pt` の通常のファイルか、`*.jbr` アーカイブを直接に持つディレクトリである。チェックポイントは、そのようなディレクトリである直下のサブディレクトリを、名前の自然順（`checkpoint-200` が `checkpoint-1000` より前）に並べたもので、`PATH` 自身がそのようなディレクトリなら最後に加わる。`best` のような名前は `checkpoint-*` より前に並び、`--delta first` ではそれがベースになるので、順序は `--dry-run` で確認すること。たどるのは一階層だけで、それより深くは入らず、隠しディレクトリとディレクトリへのシンボリックリンクは飛ばす。チェックポイントのファイルでないものには触れない。Python では `jabara.files.checkpoint_dirs(path)` が同じ一覧を返す。
+- チェックポイントのディレクトリとは、`compress` がディレクトリで対象にする通常のファイルか、`*.jbr` アーカイブを直接に持つディレクトリである。チェックポイントは、そのようなディレクトリである直下のサブディレクトリを、名前の自然順（`checkpoint-200` が `checkpoint-1000` より前）に並べたもので、`PATH` 自身がそのようなディレクトリなら最後に加わる。`best` のような名前は `checkpoint-*` より前に並び、`--delta first` ではそれがベースになるので、順序は `--dry-run` で確認すること。たどるのは一階層だけで、それより深くは入らず、隠しディレクトリとディレクトリへのシンボリックリンクは飛ばす。チェックポイントのファイルでないものには触れない。Python では `jabara.files.checkpoint_dirs(path)` が同じ一覧を返す。
 - `--recursive` がないとき、自分で処理するファイルを持たない `PATH` は、これまでどおりエラーである。メッセージには、見つけたチェックポイントのディレクトリの名前と、`--recursive` を使う案内が入る。
 - `compress` と `decompress` は、チェックポイントを一つずつ、それぞれすべて成功するか何も変わらないかのどちらかで処理し、最初の失敗で止まる。それより前のチェックポイントは完了したままなので、実行しながらディスク容量が空く。失敗したものと、それ以降のものは元のままである。コマンドは終了ステータス 1 で終了し、`jabara: <checkpoint>: <error>; stopped there: <k> checkpoints done or skipped before it, this one and <n> after it left as they were` の一行を出力する。何かを変更する前に、どのチェックポイントでも、隣に自身のアーカイブがあるファイルを拒否する。
 - やることがないチェックポイントは `<dir>: skipped, already compressed`（`decompress` では `already decompressed`）を出力し、エラーにはならない。止まったあとは、同じコマンドをもう一度実行する。

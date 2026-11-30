@@ -31,7 +31,7 @@ Each optional feature needs its extra. Name it after `--extra` for uv, or in bra
 
 | Extra | Installs | Needed for |
 | --- | --- | --- |
-| `torch` | `torch` | `jabara.torch` (`save_state`, `load_state`), `jabara compress` and `jabara bench` on `.pt` and `.pth` files, and `jabara decompress` of their archives |
+| `torch` | `torch` | `jabara.torch` (`save_state`, `load_state`), the names and roles of the tensors of a `torch.save` file when `jabara compress` or `jabara bench` reads one (without it they are `storage/<key>` with the role `other`), and `jabara decompress` of an archive that Jabara 0.1.0 wrote from a torch file |
 | `hf` | `torch`, `transformers`, `accelerate` | `jabara.hf`, the Hugging Face `Trainer` adapter |
 | `lightning` | `torch`, `lightning` | `jabara.lightning`, the PyTorch Lightning plugin |
 | `zipnn` | `zipnn` | the `zipnn/1` codec, which raises `MissingDependencyError` without it (`jabara bench` skips it with a notice on stderr) |

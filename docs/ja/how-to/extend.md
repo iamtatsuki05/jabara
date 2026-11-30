@@ -1,7 +1,7 @@
-% translated-from: blob dbb5a5a5f47c
-# コーデック、Assigner、状態スキーマを追加する
+% translated-from: blob 99582a842bd1
+# コーデック、Assigner、状態スキーマ、ファイル形式を追加する
 
-コーデック、Assigner、状態スキーマは、Jabara のほかの部分を変えずに追加できる。どれも抽象基底クラスのサブクラスである。四つの例は、クローンの `examples/extend/` にある完全なスクリプトである。各スクリプトはクラスを定義し、一時ディレクトリにアーカイブを書き出し、読み込んだ内容を検査する。リポジトリのテストは、この四つをすべて実行する。
+コーデック、Assigner、状態スキーマ、チェックポイントのファイル形式は、Jabara のほかの部分を変えずに追加できる。どれも抽象基底クラスのサブクラスである。五つの例は、クローンの `examples/extend/` にある完全なスクリプトである。各スクリプトはクラスを定義し、一時ディレクトリにアーカイブを書き出し、読み込んだ内容を検査する。リポジトリのテストは、この五つをすべて実行する。
 
 ## コーデックを追加する
 
@@ -54,3 +54,18 @@ Assigner は、各テンソルの `CodecChoice` を選ぶ。`Assigner` のサブ
 ```
 
 `path` は、テンソルに至るキーとインデックスのタプルなので、`path[-1]` はテンソル自身のキーである。このスクリプトは、NumPy 配列の入れ子の状態を平坦化し、`write_archive` でアーカイブを書き出す。PyTorch の状態では、{doc}`pytorch-loop` と同じように、スキーマのインスタンスを `schema=` として `save_state` に渡す。役割は任意の文字列なので、スキーマで `adafactor_row` のような役割を追加でき、`RoleAssigner` でそれらの役割にコーデックを選べる。
+
+## チェックポイントのファイル形式を追加する
+
+形式は、チェックポイントのファイルをテンソルに分解し、元のファイルに組み立て直す。形式を追加すると、`compress_file`、`decompress_file`、`load_records` がそのファイルを受け取るようになる。`CheckpointFormat` のサブクラスを作り、`kind`、`names`、`in_directory`、`frameworks` を設定し、`split` と `join` を実装して、`@register_format` で登録する。この形式は、テキストのヘッダのあとに一つの配列のバイト列が続く、NumPy の `.npy` ファイルを受け取る。クラスは空行を除いて 22 行である（行数は `examples/extend/README.md` に記録してあり、テストが確かめる）。
+
+```{literalinclude} ../../../examples/extend/custom_format.py
+:language: python
+```
+
+- `kind` はアーカイブのインデックスに保存され、`decompress_file` はそれで形式を見つける。そのため、一度決めたら変えないこと。登録済みの kind や名前のパターンを登録すると、`register_format` は `ValueError` を発生させる。
+- `names` は、単独で指定されたファイルの `fnmatch` パターンである。`in_directory` は、`compress_dir` と `jabara compress DIR` がチェックポイントのディレクトリから取るファイルのパターンである。スケジューラの状態のように、チェックポイントがテンソルと並べて保存するファイルは含めないこと。
+- `split` は `Split` を返す。中身は、`join` がバイト列を受け取る順に並べたテンソルと、それ以外に `join` が必要とする JSON の `source` で、`source` はアーカイブのインデックスに保存される。テンソル以外のバイト列を持つファイルの形式は、それを `remainder` として返せる。Jabara はそれをもう一つのテンソル `(remainder)` として常に可逆に保存し、`join` に返す。組み込みの `torch-zip` 形式は、`torch.save` のファイルの pickle と zip のヘッダをこの方法で保持する。
+- `split` は、ファイルが持つコードを実行してはならない。この例は、Python のリテラルである `.npy` のヘッダを、コードを実行しない `ast.literal_eval` で読み、バイト列が pickle になる Python オブジェクトの配列は拒否する。
+- テンソルがビット単位で同一に戻るとき、`join(split(f))` は `f` をバイト単位で同一に組み立て直さなければならない。同一に戻ったかどうかは `exact` が `join` に伝える。非可逆なコーデックがどれかのテンソルを保存したときは偽になり、独自のチェックサムを持つ形式は、`torch-zip` のように新しいチェックサムを書き込む。
+- `jabara` コマンドが知っているのは組み込みの形式だけで、{doc}`../reference/formats` に各モジュールの大きさとともに一覧がある。自分のモジュールで登録した形式は、そのモジュールを import する Python のコードで、`compress_file`、`decompress_file`、`compress_dir`、`load_records` とともに使える。

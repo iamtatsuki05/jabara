@@ -43,3 +43,7 @@ class MissingDependencyError(JabaraError):
 
 class NonFiniteError(JabaraError):
     """A lossy codec was given NaN or an infinity, or a range it cannot represent."""
+
+
+class RolesUnknownWarning(UserWarning):
+    """A checkpoint file was compressed without the names and roles of its tensors, which only loading it gives."""

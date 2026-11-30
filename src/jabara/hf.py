@@ -2,7 +2,7 @@
 
 This adapter relies on private `Trainer` methods that transformers does not keep stable: `_save_checkpoint`,
 `_load_from_checkpoint`, `_load_optimizer_and_scheduler`, and `_load_best_model`, and on the checkpoint file
-names `model*.safetensors` and `optimizer.pt`. The tests cover transformers 5.20.2 (Python 3.10) and 5.24.1;
+names `model*.safetensors`, `pytorch_model*.bin`, and `optimizer.pt`. The tests cover transformers 5.20.2 (Python 3.10) and 5.24.1;
 `pyproject.toml` allows `>=5.0`, so other releases are untested. A transformers release that renames one of
 these methods or changes its signature breaks `attach`.
 
@@ -38,8 +38,9 @@ if TYPE_CHECKING:
     import torch
     from transformers import Trainer, TrainingArguments
 
-_WEIGHTS = f"*.safetensors{SUFFIX}"
-_OPTIMIZER = f"optimizer.pt{SUFFIX}"
+# The weights files the Trainer's loaders read, of those `compress_dir` takes.
+_WEIGHTS = (f"*.safetensors{SUFFIX}", f"pytorch_model*.bin{SUFFIX}")
+_OPTIMIZER = (f"optimizer.pt{SUFFIX}",)
 _ABSENT = object()
 
 
@@ -60,14 +61,14 @@ def _keep_mtime(directory: str) -> Iterator[None]:
 
 
 @contextmanager
-def _restored(directory: str | None, pattern: str, threads: int | None) -> Iterator[None]:
+def _restored(directory: str | None, patterns: tuple[str, ...], threads: int | None) -> Iterator[None]:
     if directory is None or not os.path.isdir(directory):
         yield
         return
     restored: list[Path] = []
     with _keep_mtime(directory):
         try:
-            for archive in sorted(Path(directory).glob(pattern)):
+            for archive in sorted(a for pattern in patterns for a in Path(directory).glob(pattern)):
                 original = archive.with_suffix("")
                 # An original next to its archive wins: the archive was made from it or is older. Not deleted, since
                 # the two cases look alike (DESIGN.md, "jabara.hf", interrupted saves).

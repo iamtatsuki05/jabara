@@ -36,6 +36,7 @@ explanation/
 reference/
     cli.md
     codecs.md
+    formats.md
     archive-format.md
     schemas.md
     api.md
@@ -78,6 +79,7 @@ Three checks cover these links. `tests/docs/test_pages.py` requires each link in
 
 - `cli.md` from the parsers of `jabara.cli` (Tap classes, which are `argparse` parsers).
 - `codecs.md` from the codec registry: flags, `Params` defaults, docstrings, and the dtypes each codec accepts, found by coding a chunk of every dtype.
+- `formats.md` from the format registry: the frameworks and file names of each checkpoint file format, and the size of its module in non-blank lines.
 - `archive-index.schema.json` and `bench-report.schema.json` from `model_json_schema()`.
 
 The Sphinx build runs the generator when it starts, so the site shows the current code. The generator imports every codec's package, so it needs the `dev` group, which `uv run --group docs` installs with the `docs` group. `tests/docs/test_reference.py` fails when a committed file differs from the generator's output, so commit the regenerated files with the code change.

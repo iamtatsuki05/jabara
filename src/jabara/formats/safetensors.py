@@ -10,10 +10,12 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import BaseModel, NonNegativeInt, Strict, ValidationError
+from pydantic import BaseModel, JsonValue, NonNegativeInt, Strict, ValidationError
 
 from jabara import _durable
 from jabara.errors import ArchiveFormatError
+from jabara.formats.base import CheckpointFormat, Split
+from jabara.formats.registry import register_format
 from jabara.types import TensorMeta, TensorRecord
 
 # The header length that starts the file: a little-endian uint64.
@@ -123,3 +125,34 @@ def write_safetensors(path: str | os.PathLike[str], header: bytes, tensors: Iter
             written += len(chunk)
         if written != expected:
             raise ValueError(f"tensor bytes ({written}) do not match the header ({expected})")
+
+
+@register_format
+class Safetensors(CheckpointFormat):
+    """A safetensors file: a JSON header, then the bytes of every tensor. The header is kept as text."""
+
+    kind = "safetensors"
+    names = ("*.safetensors",)
+    in_directory = ("*.safetensors",)
+    frameworks = (("Hugging Face Transformers, Accelerate, PEFT, Diffusers, MLX", "*.safetensors"),)
+
+    def split(self, path: Path) -> Split:
+        header, records = read_safetensors(path)
+        return Split(records, {"header": header.decode("utf-8")})
+
+    def join(
+        self,
+        source: dict[str, JsonValue],
+        remainder: bytes,  # noqa: ARG002 - CheckpointFormat.join's signature; the header is the whole remainder
+        tensors: Iterable[bytes],
+        out: Path,
+        *,
+        exact: bool,  # noqa: ARG002 - CheckpointFormat.join's signature; the header holds no checksum
+    ) -> None:
+        header = source.get("header")
+        if not isinstance(header, str):
+            raise ArchiveFormatError(f"{out}: safetensors source has no header text")
+        try:
+            write_safetensors(out, header.encode("utf-8"), tensors)
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError) as e:
+            raise ArchiveFormatError(f"{out}: stored safetensors header does not fit its tensors ({e})") from e

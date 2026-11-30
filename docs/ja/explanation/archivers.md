@@ -1,4 +1,4 @@
-% translated-from: blob 321b1e1fed6d
+% translated-from: blob ecd48ea8e036
 # Jabara と汎用のアーカイバ
 
 `tar` と `zip` はチェックポイントのディレクトリを一つのファイルにまとめ、`zip`、`gzip`、`zstd` はファイルをバイト列として圧縮する。Jabara はそのファイルの中のテンソルを読み、テンソルごとに、役割と dtype に合わせて選んだコーデックで符号化する。次の表では、`model.safetensors` と `optimizer.pt` を含むチェックポイントについて、二つのやり方を比べる。
@@ -21,7 +21,7 @@
 ## 汎用のツールのほうが向いている場合
 
 - どれも Python のパッケージを必要とせず、`tar` と `gzip` は多くの Unix 系のシステムに最初から入っている。Jabara はまだ PyPI にない。
-- どんなファイルでも扱える。`jabara compress` が受け取るのは `*.safetensors`、`*.pt`、`*.pth` のファイルで、ディレクトリでは `*.safetensors` のファイルと `optimizer.pt` だけである。`trainer_state.json` のような、チェックポイントのディレクトリのほかのファイルはそのまま残すので、Jabara はバックアップのツールではない。
+- どんなファイルでも扱える。`jabara compress` が受け取るのは {doc}`../reference/formats` にある形式のファイルで、ディレクトリではそこに挙げたファイル名だけである。`trainer_state.json` のような、チェックポイントのディレクトリのほかのファイルはそのまま残すので、Jabara はバックアップのツールではない。
 - 形式の仕様が公開されている。`gzip` は RFC 1952、Zstandard は RFC 8878、`zip` は PKWARE の APPNOTE である。Jabara のアーカイブ形式はバージョン 1 である（{doc}`../reference/archive-format` を参照）。
 - 学習ループの外で動く。学習ループの中で Jabara を使った保存は、通常の保存より時間がかかり（{doc}`use-cases` を参照）、フレームワークはアーカイブをメモリマップできない。
 

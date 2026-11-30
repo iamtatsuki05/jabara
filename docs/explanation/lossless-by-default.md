@@ -12,7 +12,7 @@ Jabara restores every tensor bit for bit unless you opt in to a lossy codec, so 
 
 ## What lossless means for each file type
 
-A safetensors file is restored byte for byte. A torch file is restored with the same nested types, key order, dtypes, shapes, and tensor bits, NaN and `-0.0` included. Its file bytes can differ, because the restore pickles it again with `torch.save`.
+A file in any format that `jabara compress` takes, safetensors or a `torch.save` zip, is restored byte for byte (see {doc}`../reference/formats`). An archive that Jabara 0.1.0 wrote from a torch file is restored with the same nested types, key order, dtypes, shapes, and tensor bits, NaN and `-0.0` included, but its file bytes can differ, because that restore pickles the state again with `torch.save`.
 
 ## The opt-in
 

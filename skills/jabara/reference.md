@@ -24,8 +24,8 @@ No command prompts or reads standard input, and every command writes to standard
   `codec`). The command line wins over the file. `--show-config` prints the settings that would be used, as JSON, and
   runs nothing. A bad file is a usage error: one `jabara: <file>: ...` line and exit status 2. YAML needs PyYAML
   (`pip install 'jabara[yaml]'`).
-- `PATH` for `compress` is a `*.safetensors`, `*.pt`, or `*.pth` file, or a directory (its `*.safetensors` files and
-  `optimizer.pt`). For `decompress`, `verify`, and `ls` it is a `.jbr` file or a directory (its `*.jbr` files).
+- `PATH` for `compress` is a `*.safetensors`, `*.pt`, `*.pth`, `*.bin`, or `*.ckpt` file, or a directory (its files
+  named as in https://iamtatsuki05.github.io/jabara/docs/reference/formats.html). For `decompress`, `verify`, and `ls` it is a `.jbr` file or a directory (its `*.jbr` files).
 - On a directory, `compress` and `decompress` are all or nothing: when one file fails, the outputs of this call are
   removed and every input stays.
 - `compress` and `decompress` refuse a directory where a file sits next to its own archive, and `decompress` and
@@ -93,9 +93,10 @@ https://iamtatsuki05.github.io/jabara/docs/reference/codecs.html.
 
 ## What "restored" means
 
-A restored `*.safetensors` file is the original, byte for byte, so `cmp` works. A restored `.pt` file (such as
-`optimizer.pt`) holds the same nested state with every tensor bit for bit, but `torch.save` pickles it again, so its
-bytes differ. Compare tensors, not file hashes:
+A file restored from a lossless archive is the original, byte for byte, so `cmp` works: a `*.safetensors` file and a
+`torch.save` file alike. An archive that Jabara 0.1.0 wrote from a `.pt` file (such as `optimizer.pt`) restores the
+same nested state with every tensor bit for bit, but `torch.save` pickles it again, so its bytes differ. For those,
+compare tensors, not file hashes:
 
 ```python
 import torch
@@ -157,7 +158,7 @@ Signatures: `compress_dir(path, *, keep=False, threads=None, assign=None, allow_
   the command, `compress_file` and `compress_dir` replace an archive that sits next to its original, and
   `export_weights` replaces an existing output, so check for those pairs first.
 - `jabara.torch.save_state(state, path)` and `load_state(path)`: a nested PyTorch state in an archive, read without
-  unpickling.
+  unpickling. `load_state` also reads the archive of a torch file, through `torch.load(weights_only=True)`.
 - `jabara.hf.attach(trainer)`: compresses every checkpoint a Hugging Face `Trainer` saves and restores it on resume.
   `jabara.lightning.JabaraCheckpointIO()`: the same for PyTorch Lightning.
 - Roles that the built-in schemas produce: `weight`, `adam_m`, `adam_v`, `adam_vmax`, `momentum`, `muon_momentum`,

@@ -191,7 +191,7 @@ def test_the_error_messages_the_skill_quotes_are_what_the_cli_prints(workspace: 
     (tmp_path / "empty").mkdir()
     cases = [
         (("compress", str(both)), "holds both model.safetensors and model.safetensors.jbr; remove one"),
-        (("compress", "arch"), "no *.safetensors files or optimizer.pt to compress"),
+        (("compress", "arch"), "no checkpoint files to compress"),
         (("ls", str(tmp_path / "empty")), "no *.jbr archives"),
     ]
     text = skill_text()

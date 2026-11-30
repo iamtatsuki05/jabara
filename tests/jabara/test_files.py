@@ -275,20 +275,16 @@ def test_load_records_refuses_a_file_next_to_its_archive(tmp_path: Path) -> None
         load_records(tmp_path)
 
 
-class Opaque:
-    pass
-
-
-@pytest.fixture(params=["garbage", "truncated", "pickled-object"])
+@pytest.fixture(params=["garbage", "truncated", "empty"])
 def bad_torch_file(request: pytest.FixtureRequest, tmp_path: Path) -> Path:
     path = tmp_path / "optimizer.pt"
-    if request.param == "garbage":
+    if request.param == "empty":
+        path.write_bytes(b"")
+    elif request.param == "garbage":
         path.write_bytes(b"this is not a torch file" * 8)
     elif request.param == "truncated":
         torch.save({"w": torch.ones(64)}, path)
         path.write_bytes(path.read_bytes()[:100])
-    else:
-        torch.save({"w": Opaque()}, path)  # needs pickle; weights_only=True refuses it
     return path
 
 

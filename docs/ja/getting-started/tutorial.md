@@ -1,4 +1,4 @@
-% translated-from: blob e1e2d33fdce9
+% translated-from: blob 8a3778dc60f3
 # チュートリアル: チェックポイントを圧縮して復元する
 
 このチュートリアルでは、小さなチェックポイントのディレクトリを `jabara` コマンドで圧縮し、中身を確認し、検証し、復元する。そのあと、`save_state` と `load_state` を使って、同じことを Python から行う。
@@ -48,7 +48,7 @@ checkpoint-1000/model.safetensors.jbr: 4 tensors, ... -> ... bytes (...% of orig
   0.weight float32 [256, 256] weight bytegroup-zstd/1 ... -> ... bytes (...% of original)
   2.bias float32 [256] weight bytegroup-zstd/1 ... -> ... bytes (...% of original)
   2.weight float32 [256, 256] weight bytegroup-zstd/1 ... -> ... bytes (...% of original)
-checkpoint-1000/optimizer.pt.jbr: 12 tensors, ... -> ... bytes (...% of original)
+checkpoint-1000/optimizer.pt.jbr: 13 tensors, ... -> ... bytes (...% of original)
   state/0/step float32 [] step bytegroup-zstd/1 ... -> ... bytes (...% of original)
   state/0/exp_avg float32 [256, 256] adam_m bytegroup-zstd/1 ... -> ... bytes (...% of original)
   state/0/exp_avg_sq float32 [256, 256] adam_v bytegroup-zstd/1 ... -> ... bytes (...% of original)
@@ -61,6 +61,7 @@ checkpoint-1000/optimizer.pt.jbr: 12 tensors, ... -> ... bytes (...% of original
   state/3/step float32 [] step bytegroup-zstd/1 ... -> ... bytes (...% of original)
   state/3/exp_avg float32 [256] adam_m bytegroup-zstd/1 ... -> ... bytes (...% of original)
   state/3/exp_avg_sq float32 [256] adam_v bytegroup-zstd/1 ... -> ... bytes (...% of original)
+  (remainder) uint8 [...] other bytegroup-zstd/1 ... -> ... bytes (...% of original)
 ```
 
 テンソルの行には、名前、dtype、形状、役割、コーデックが並ぶ。Jabara は、状態の中での位置から各テンソルに役割を付ける。safetensors ファイルのテンソルの役割は、すべて `weight` である。オプティマイザ状態では、`exp_avg` の役割が `adam_m`、`exp_avg_sq` の役割が `adam_v` になる。
@@ -85,7 +86,7 @@ checkpoint-1000/model.safetensors
 checkpoint-1000/optimizer.pt
 ```
 
-`model.safetensors` は、スクリプトが書いたファイルとバイト単位で同一である。`optimizer.pt` の入れ子の状態は元と同じで、どのテンソルもビット単位で同一である。ただし、`torch.save` がファイルを書き直すので、ファイルのバイト列は異なることがある。アーカイブは削除される。`compress` または `decompress` に `--keep` を付けると、入力のファイルを残せる。`--recursive` を付けると、これらのコマンドは、`checkpoint-1000` と `checkpoint-2000` のように複数のチェックポイントが並ぶディレクトリを受け取る。
+`model.safetensors` と `optimizer.pt` は、スクリプトが書いたファイルとバイト単位で同一である。アーカイブは削除される。`compress` または `decompress` に `--keep` を付けると、入力のファイルを残せる。`--recursive` を付けると、これらのコマンドは、`checkpoint-1000` と `checkpoint-2000` のように複数のチェックポイントが並ぶディレクトリを受け取る。
 
 ## 同じことを Python で行う
 

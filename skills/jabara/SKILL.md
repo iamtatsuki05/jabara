@@ -17,8 +17,9 @@ bit unless a lossy codec was chosen on purpose, and every read checks a CRC-32 p
   read a checkpoint again (resume, `load_best_model_at_end`) and deletes old ones (`save_total_limit`), which may be
   the bases of delta archives. `lsof +D DIR` lists the processes that have a file in `DIR` open. Ask the user if
   unsure.
-- Check the installation: `jabara codecs` exits 0 and lists codec ids. Files named `*.pt`, `*.pth`, and
-  `optimizer.pt` need the `torch` extra; without torch the command ends with a `ModuleNotFoundError` traceback.
+- Check the installation: `jabara codecs` exits 0 and lists codec ids. Without the `torch` extra, a torch file
+  (`*.pt`, `*.pth`, `*.bin`, `*.ckpt`) is still compressed and restored, but its tensors get the role `other`, with one
+  `jabara:` line on stderr that says so.
 
 ## Safe workflow for one checkpoint directory
 
@@ -28,12 +29,13 @@ $ jabara compress DIR              # all or nothing: writes and verifies every a
 $ jabara verify DIR                # one "ok <path>" line per archive, exit 0
 ```
 
-- `compress DIR` takes the `*.safetensors` files and `optimizer.pt` of `DIR`, not recursively, and leaves every other
-  file alone (`trainer_state.json`, `scheduler.pt`, `rng_state.pth`, configs).
+- `compress DIR` takes the checkpoint files of `DIR` (`*.safetensors`, `optimizer.pt`, `optimizer.bin`,
+  `pytorch_model*.bin`, `*.ckpt`, and the DeepSpeed and Megatron-LM names), not recursively, and leaves every other
+  file alone (`trainer_state.json`, `scheduler.pt`, `rng_state.pth`, `training_args.bin`, configs).
 - To keep the originals until you have checked, use `jabara compress --keep DIR`, then `jabara verify DIR`, then
   delete only the originals whose archive printed `ok`. Delete them by name, never with a wildcard.
 - A run directory of several checkpoints (`run/checkpoint-100`, `run/checkpoint-200`, ...): `jabara compress DIR`
-  takes one checkpoint directory and exits 1 with `no *.safetensors files or optimizer.pt to compress` on one that
+  takes one checkpoint directory and exits 1 with `no checkpoint files to compress` on one that
   has none. For the parent, look first with `jabara compress --dry-run --recursive RUN`, which changes nothing and
   lists the checkpoints and files in order. Then run `jabara compress --recursive RUN` and
   `jabara verify --recursive RUN`. A checkpoint that is already done prints `skipped, already compressed`, so a rerun
@@ -57,8 +59,9 @@ $ jabara verify DIR                # one "ok <path>" line per archive, exit 0
   one that failed.
 - A run that was interrupted may have finished its work without printing anything. Look at the directory.
 - `jabara ls` reads only the index. It does not check the data; `jabara verify` does.
-- A restored `*.safetensors` file is byte for byte the original. A restored `.pt` file holds the same tensors but
-  not the same bytes, so compare tensors, not hashes (see [reference.md](reference.md)).
+- A restored file is byte for byte the original when its archive is lossless (the default), so `cmp` works. Only an
+  archive that Jabara 0.1.0 wrote from a `.pt` file restores the same tensors in other bytes (see
+  [reference.md](reference.md)).
 - `ls --json` and `bench --json` are the machine-readable outputs. The other commands print text lines that start
   with the path. [reference.md](reference.md) has the exact formats.
 

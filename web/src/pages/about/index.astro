@@ -262,8 +262,9 @@ const bibtex = `@misc{okada2026jabara,
           <li>The <code>Trainer</code> adapter refuses multi-process training, DeepSpeed, and FSDP.</li>
           <li>The Lightning plugin reads and writes local paths only.</li>
           <li>
-            An archive holds tensors, plain values, and dicts, lists, and tuples of them. It holds no pickle data, so a
-            custom object is refused.
+            Jabara runs no pickle. The archives of its training adapters hold tensors, plain values, and dicts, lists,
+            and tuples of them, and refuse a custom object. A file that <code>torch.save</code> wrote is taken apart
+            without being unpickled, and comes back byte for byte.
           </li>
           <li>
             The codec interface codes one tensor at a time. A method that codes several tensors together, such as one

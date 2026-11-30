@@ -19,6 +19,8 @@ import textwrap
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from jabara.formats import directory_patterns, formats
+
 DOCS_URL = "https://iamtatsuki05.github.io/jabara/docs/"
 CLI_URL = f"{DOCS_URL}reference/cli.html"
 
@@ -103,17 +105,20 @@ class _Text:
 
 
 _SIZES = """Sizes count tensor bytes, not file bytes: RAW is the bytes of the tensors and STORED the bytes of their
-    encoded chunks, and P is 100 * STORED / RAW with one decimal ('empty' when RAW is 0)."""
+    encoded chunks, and P is 100 * STORED / RAW with one decimal ('empty' when RAW is 0). The bytes of a torch file
+    around its tensors count as one more tensor, '(remainder)', so its RAW is the file's size."""
+_FILES = ", ".join(n for f in formats() for n in f.names)
+_IN_DIRECTORY = ", ".join(directory_patterns())
 
 # The examples are commands of the documentation pages with the output those pages show, which
 # tests/docs/test_pages.py runs; tests/jabara/test_help.py checks that each one is there.
 TEXTS: dict[str, _Text] = {
     "": _Text(
-        description="""
+        description=f"""
             Jabara stores the weights and the optimizer state of a training checkpoint as .jbr archives. By default
             every tensor comes back bit for bit, and every read checks a CRC-32 per chunk.
 
-            PATH is a checkpoint file (*.safetensors, *.pt, *.pth) or a checkpoint directory, such as one that a
+            PATH is a checkpoint file ({_FILES}) or a checkpoint directory, such as one that a
             Hugging Face Trainer writes. 'jabara COMMAND -h' lists the options of a command, 'jabara help COMMAND'
             prints its full help, and 'jabara codecs' lists the codecs. Every command with options also reads them from a JSON,
             YAML, or TOML file: 'jabara COMMAND --config FILE'.
@@ -133,11 +138,13 @@ TEXTS: dict[str, _Text] = {
     ),
     "compress": _Text(
         description=f"""
-            On a file (*.safetensors, *.pt, *.pth) it writes FILE.jbr next to it. On a directory it takes the regular
-            files named *.safetensors or optimizer.pt, not recursively, and leaves every other file alone. It writes
+            On a file ({_FILES}) it writes FILE.jbr next to it. On a directory it takes the regular files named
+            {_IN_DIRECTORY}, not recursively, and leaves every other file alone. It writes
             and verifies every archive first, then deletes the inputs unless --keep is given. On a directory, if one
             file fails, it deletes the archives it wrote and every input stays. Before it changes anything, it refuses
-            a file that sits next to its own archive.
+            a file that sits next to its own archive. A torch file is taken apart without unpickling it; when
+            torch.load(weights_only=True) does not read it, it prints one 'jabara:' line on standard error and stores
+            its tensors with the role 'other', and the file still comes back byte for byte.
 
             It prints one line per archive: 'PATH: RAW -> STORED bytes (P% of original)'. {_SIZES}
         """,
@@ -182,7 +189,7 @@ TEXTS: dict[str, _Text] = {
               0.weight float32 [256, 256] weight bytegroup-zstd/1 ... -> ... bytes (...% of original)
               2.bias float32 [256] weight bytegroup-zstd/1 ... -> ... bytes (...% of original)
               2.weight float32 [256, 256] weight bytegroup-zstd/1 ... -> ... bytes (...% of original)
-            checkpoint-1000/optimizer.pt.jbr: 12 tensors, ... -> ... bytes (...% of original)
+            checkpoint-1000/optimizer.pt.jbr: 13 tensors, ... -> ... bytes (...% of original)
               state/0/step float32 [] step bytegroup-zstd/1 ... -> ... bytes (...% of original)
               state/0/exp_avg float32 [256, 256] adam_m bytegroup-zstd/1 ... -> ... bytes (...% of original)
               state/0/exp_avg_sq float32 [256, 256] adam_v bytegroup-zstd/1 ... -> ... bytes (...% of original)
@@ -195,6 +202,7 @@ TEXTS: dict[str, _Text] = {
               state/3/step float32 [] step bytegroup-zstd/1 ... -> ... bytes (...% of original)
               state/3/exp_avg float32 [256] adam_m bytegroup-zstd/1 ... -> ... bytes (...% of original)
               state/3/exp_avg_sq float32 [256] adam_v bytegroup-zstd/1 ... -> ... bytes (...% of original)
+              (remainder) uint8 [...] other bytegroup-zstd/1 ... -> ... bytes (...% of original)
         """,
         see_also=("verify", "codecs"),
     ),

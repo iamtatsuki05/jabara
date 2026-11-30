@@ -47,7 +47,7 @@ checkpoint-1000/model.safetensors.jbr: 4 tensors, ... -> ... bytes (...% of orig
   0.weight float32 [256, 256] weight bytegroup-zstd/1 ... -> ... bytes (...% of original)
   2.bias float32 [256] weight bytegroup-zstd/1 ... -> ... bytes (...% of original)
   2.weight float32 [256, 256] weight bytegroup-zstd/1 ... -> ... bytes (...% of original)
-checkpoint-1000/optimizer.pt.jbr: 12 tensors, ... -> ... bytes (...% of original)
+checkpoint-1000/optimizer.pt.jbr: 13 tensors, ... -> ... bytes (...% of original)
   state/0/step float32 [] step bytegroup-zstd/1 ... -> ... bytes (...% of original)
   state/0/exp_avg float32 [256, 256] adam_m bytegroup-zstd/1 ... -> ... bytes (...% of original)
   state/0/exp_avg_sq float32 [256, 256] adam_v bytegroup-zstd/1 ... -> ... bytes (...% of original)
@@ -60,6 +60,7 @@ checkpoint-1000/optimizer.pt.jbr: 12 tensors, ... -> ... bytes (...% of original
   state/3/step float32 [] step bytegroup-zstd/1 ... -> ... bytes (...% of original)
   state/3/exp_avg float32 [256] adam_m bytegroup-zstd/1 ... -> ... bytes (...% of original)
   state/3/exp_avg_sq float32 [256] adam_v bytegroup-zstd/1 ... -> ... bytes (...% of original)
+  (remainder) uint8 [...] other bytegroup-zstd/1 ... -> ... bytes (...% of original)
 ```
 
 Each tensor line gives the name, dtype, shape, role, and codec. Jabara gives each tensor a role from its place in the state. Every tensor of a safetensors file has the role `weight`. In the optimizer state, `exp_avg` has the role `adam_m` and `exp_avg_sq` has the role `adam_v`.
@@ -84,7 +85,7 @@ checkpoint-1000/model.safetensors
 checkpoint-1000/optimizer.pt
 ```
 
-`model.safetensors` matches the file that the script wrote byte for byte. `optimizer.pt` holds the same nested state with the same bits in every tensor, but its file bytes can differ, because `torch.save` writes the file again. The archives are deleted. Add `--keep` to `compress` or `decompress` to keep the input files. With `--recursive`, these commands take a directory that holds several checkpoints, such as `checkpoint-1000` and `checkpoint-2000` side by side.
+`model.safetensors` and `optimizer.pt` match the files that the script wrote byte for byte. The archives are deleted. Add `--keep` to `compress` or `decompress` to keep the input files. With `--recursive`, these commands take a directory that holds several checkpoints, such as `checkpoint-1000` and `checkpoint-2000` side by side.
 
 ## Do the same from Python
 

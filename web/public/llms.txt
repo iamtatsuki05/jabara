@@ -38,6 +38,7 @@ Jabara needs Python 3.10 or newer. It is not on PyPI yet, so install it from a c
 - [Scope](https://iamtatsuki05.github.io/jabara/docs/explanation/scope.html): what Jabara does not do
 - [Command line](https://iamtatsuki05.github.io/jabara/docs/reference/cli.html): every `jabara` command and its arguments
 - [Built-in codecs](https://iamtatsuki05.github.io/jabara/docs/reference/codecs.html): every codec, its dtypes, parameters, and error bounds
+- [Checkpoint file formats](https://iamtatsuki05.github.io/jabara/docs/reference/formats.html): the file formats and framework file names that `jabara compress` takes, restored byte for byte
 - [Archive format](https://iamtatsuki05.github.io/jabara/docs/reference/archive-format.html): the `.jbr` file layout and its JSON index
 - [JSON schemas](https://iamtatsuki05.github.io/jabara/docs/reference/schemas.html): the schemas of the archive index and the comparison report
 - [Python API](https://iamtatsuki05.github.io/jabara/docs/reference/api.html): the modules, generated from the docstrings
