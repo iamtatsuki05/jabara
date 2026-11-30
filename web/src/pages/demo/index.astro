@@ -1,5 +1,6 @@
 ---
 import Base from '../../layouts/Base.astro'
+import NewTabLink from '../../components/NewTabLink.astro'
 ---
 
 <Base
@@ -60,7 +61,7 @@ import Base from '../../layouts/Base.astro'
       <p><strong>This page was opened from a file, so the demo cannot run. It must be served over HTTP.</strong></p>
       <p>
         A browser does not let a page opened from disk start the Python runtime or read the checkpoints beside it.
-        Open the published demo at <a href="https://iamtatsuki05.github.io/jabara/demo/">iamtatsuki05.github.io/jabara/demo/</a>,
+        Open the published demo at <NewTabLink href="https://iamtatsuki05.github.io/jabara/demo/">iamtatsuki05.github.io/jabara/demo/</NewTabLink>,
         or serve the site from a clone of the repository:
       </p>
       <pre translate="no"><code>cd web

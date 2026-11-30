@@ -582,6 +582,12 @@ button.primary {
   height: 18px;
 }
 
+.btn .icon-external {
+  width: 14px;
+  height: 14px;
+  margin-left: 0;
+}
+
 .btn:hover,
 button.primary:not([aria-disabled='true']):not(:disabled):hover {
   background: var(--color-ink);
@@ -1119,6 +1125,7 @@ main:has(> .band:last-child) {
   flex-direction: column;
   gap: var(--space-sm);
   height: 100%;
+  position: relative;
   min-height: 176px;
   padding: var(--space-lg);
   border: var(--rule-bar) solid var(--band-ink);
@@ -1136,14 +1143,23 @@ main:has(> .band:last-child) {
   outline-offset: 3px;
 }
 
-.destinations a > .icon {
+.destinations a > .icon:first-child {
   width: 28px;
   height: 28px;
 }
 
-.destinations .lead-card a > .icon {
+.destinations .lead-card a > .icon:first-child {
   width: 40px;
   height: 40px;
+}
+
+.destinations a > .icon-external {
+  position: absolute;
+  top: var(--space-lg);
+  right: var(--space-lg);
+  width: 18px;
+  height: 18px;
+  margin: 0;
 }
 
 .destinations strong {

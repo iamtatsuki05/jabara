@@ -1,0 +1,12 @@
+---
+import type { HTMLAttributes } from 'astro/types'
+import Icon from './Icon.astro'
+
+/**
+ * A link that opens in a new tab, so that a reader keeps the page they are on (a running demo, its result). The icon
+ * shows it, and Base.astro's #new-tab-hint says it to assistive technology as the link's description.
+ */
+type Props = Omit<HTMLAttributes<'a'>, 'target' | 'rel'>
+---
+
+<a {...Astro.props} target="_blank" rel="noopener" aria-describedby="new-tab-hint"><slot /><Icon name="external" /></a>

@@ -82,3 +82,41 @@ describe('the head and the header of every page', () => {
     expect([...doc.querySelectorAll('svg.icon')].every((svg) => svg.getAttribute('aria-hidden') === 'true')).toBe(true)
   })
 })
+
+describe('links that open in a new tab', () => {
+  const SITE = 'https://iamtatsuki05.github.io/jabara/'
+  const PAGES: Record<'index' | 'demo' | 'results', string> = { index: '', demo: 'demo/', results: 'results/' }
+  /** Whether a link leads away from the site's Astro pages: to the documentation, GitHub, or another host. */
+  const leaves = (a: HTMLAnchorElement, page: string) => {
+    const href = a.getAttribute('href')!
+    if (href.startsWith('#')) return false
+    const url = new URL(href, SITE + page)
+    return !(url.href.startsWith(SITE) && Object.values(PAGES).includes(url.href.slice(SITE.length)))
+  }
+  const opensNewTab = (a: HTMLAnchorElement) =>
+    a.target === '_blank' &&
+    a.rel.split(' ').includes('noopener') &&
+    a.getAttribute('aria-describedby') === 'new-tab-hint' &&
+    a.querySelector('svg.icon-external') !== null
+
+  it.each(Object.keys(PAGES) as (keyof typeof PAGES)[])('%s: every link that leaves the Astro pages opens in a new tab and says so', (name) => {
+    const doc = parse(inject('pages')[name])
+    const away = [...doc.querySelectorAll('a')].filter((a) => leaves(a, PAGES[name]))
+    expect(away.length).toBeGreaterThan(0)
+    expect(away.filter((a) => !opensNewTab(a)).map((a) => a.getAttribute('href'))).toEqual([])
+    expect(doc.getElementById('new-tab-hint')!.textContent).toBe('Opens in a new tab')
+    // Moving between the Astro pages, from the header, the brand or the skip link, stays in the tab.
+    const stay = [...doc.querySelectorAll<HTMLAnchorElement>('.site-head a, .skip')].filter((a) => !leaves(a, PAGES[name]))
+    expect(stay.map((a) => a.textContent)).toEqual(['Skip to the content', 'Jabara', 'Demo', 'Results'])
+    expect(stay.every((a) => !a.hasAttribute('target'))).toBe(true)
+  })
+
+  it('the project page and the demo open every link of their body in a new tab, their own pages included', () => {
+    const body = [
+      ...parse(inject('pages').index).querySelectorAll<HTMLAnchorElement>('main a'),
+      ...parse(inject('pages').demo).querySelectorAll<HTMLAnchorElement>('main a, #from-file a'),
+    ]
+    expect(body.length).toBeGreaterThanOrEqual(8)
+    expect(body.filter((a) => !opensNewTab(a)).map((a) => a.getAttribute('href'))).toEqual([])
+  })
+})

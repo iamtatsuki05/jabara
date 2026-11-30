@@ -45,6 +45,11 @@ colour pair against WCAG in both themes. Code blocks are highlighted at build ti
 with `src/code-theme.ts`, whose colours are the same tokens. Icons come from Lucide (`lucide`, ISC license), drawn inline
 by `src/icons.ts`.
 
+A link that leaves the Astro pages (the documentation, GitHub), and every link in the body of the project page and the
+demo, is a `<NewTabLink>` (`src/components/NewTabLink.astro`): it opens in a new tab, shows the external-link icon, and
+is described as such to assistive technology by `#new-tab-hint` in the layout. Links between the Astro pages in the
+header stay in the tab.
+
 ### One-time repository setting
 
 The Pages source is GitHub Actions. Apply it once, before the first run of the workflow:

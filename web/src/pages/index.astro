@@ -2,6 +2,7 @@
 import Base from '../layouts/Base.astro'
 import CodeBlock from '../components/CodeBlock.astro'
 import Icon from '../components/Icon.astro'
+import NewTabLink from '../components/NewTabLink.astro'
 import generated from '../../index.html?raw'
 
 /** One block that web/scripts/gen_site_data.py wrote between its markers in web/index.html. */
@@ -60,8 +61,8 @@ const samples = [
             by default.
           </p>
           <div class="actions">
-            <a class="btn" href="./demo/"><Icon name="play" />Run the demo</a>
-            <a class="btn quiet" href="./docs/"><Icon name="book" />Read the documentation</a>
+            <NewTabLink class="btn" href="./demo/"><Icon name="play" />Run the demo</NewTabLink>
+            <NewTabLink class="btn quiet" href="./docs/"><Icon name="book" />Read the documentation</NewTabLink>
           </div>
         </div>
         <div class="install card">
@@ -152,39 +153,39 @@ const samples = [
         <h2 id="h-next">Where to go next</h2>
         <ul class="destinations">
           <li class="lead-card">
-            <a href="./demo/">
+            <NewTabLink href="./demo/">
               <Icon name="play" />
               <strong>Live demo</strong>
               <span>Run the codecs in your browser on a small checkpoint or your own file.</span>
-            </a>
+            </NewTabLink>
           </li>
           <li>
-            <a href="./results/">
+            <NewTabLink href="./results/">
               <Icon name="chart" />
               <strong>Results viewer</strong>
               <span>Compare codecs on the same tensors.</span>
-            </a>
+            </NewTabLink>
           </li>
           <li>
-            <a href="./docs/">
+            <NewTabLink href="./docs/">
               <Icon name="book" />
               <strong>Documentation</strong>
               <span>A tutorial, how-to guides, explanations, and the reference, in English and Japanese.</span>
-            </a>
+            </NewTabLink>
           </li>
           <li>
-            <a href="https://github.com/iamtatsuki05/jabara/blob/main/DESIGN.md">
+            <NewTabLink href="https://github.com/iamtatsuki05/jabara/blob/main/DESIGN.md">
               <Icon name="design" />
-              <strong>Design document<Icon name="external" /><span class="sr-only"> on GitHub</span></strong>
+              <strong>Design document</strong>
               <span>Data shapes and module boundaries.</span>
-            </a>
+            </NewTabLink>
           </li>
           <li>
-            <a href="https://github.com/iamtatsuki05/jabara">
+            <NewTabLink href="https://github.com/iamtatsuki05/jabara">
               <Icon name="repository" />
-              <strong>Repository<Icon name="external" /><span class="sr-only"> on GitHub</span></strong>
+              <strong>Repository</strong>
               <span>The source, the tests, and the examples.</span>
-            </a>
+            </NewTabLink>
           </li>
         </ul>
       </div>
