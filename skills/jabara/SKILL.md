@@ -1,0 +1,113 @@
+---
+name: jabara
+description: Use when compressing, restoring, verifying, or listing training checkpoints with Jabara (the `jabara` command, `.jbr` archives), when freeing the disk space of checkpoint directories that hold `model.safetensors` or `optimizer.pt`, when comparing compression codecs on a checkpoint, or when resuming training from a compressed checkpoint. Not for general file compression (zip, tar, zstd of other files), model serving, or quantizing a model for inference.
+---
+
+# Jabara
+
+Jabara replaces each tensor file of a checkpoint with a `.jbr` archive next to it. Every tensor comes back bit for
+bit unless a lossy codec was chosen on purpose, and every read checks a CRC-32 per chunk.
+
+## Before you start
+
+- Jabara is for stored checkpoints: resuming, keeping, moving. A `.jbr` file cannot be memory-mapped and no other
+  tool reads it (`safetensors`, `torch.load`, `from_pretrained`). Restore it first. `jabara export-weights` writes
+  a safetensors file from the archive of a `*.safetensors` file, without restoring the rest.
+- Do not touch the checkpoints of a run that is still training unless that `Trainer` has `jabara.hf.attach`: it may
+  read a checkpoint again (resume, `load_best_model_at_end`) and deletes old ones (`save_total_limit`), which may be
+  the bases of delta archives. `lsof +D DIR` lists the processes that have a file in `DIR` open. Ask the user if
+  unsure.
+- Check the installation: `jabara codecs` exits 0 and lists codec ids. Files named `*.pt`, `*.pth`, and
+  `optimizer.pt` need the `torch` extra; without torch the command ends with a `ModuleNotFoundError` traceback.
+
+## Safe workflow for one checkpoint directory
+
+```console
+$ jabara ls --json DIR             # exit 1 "no *.jbr archives" means nothing is compressed yet
+$ jabara compress DIR              # all or nothing: writes and verifies every archive, then deletes the originals
+$ jabara verify DIR                # one "ok <path>" line per archive, exit 0
+```
+
+- `compress DIR` takes the `*.safetensors` files and `optimizer.pt` of `DIR`, not recursively, and leaves every other
+  file alone (`trainer_state.json`, `scheduler.pt`, `rng_state.pth`, configs).
+- To keep the originals until you have checked, use `jabara compress --keep DIR`, then `jabara verify DIR`, then
+  delete only the originals whose archive printed `ok`. Delete them by name, never with a wildcard.
+- A run directory of several checkpoints: `jabara compress` takes one checkpoint directory and exits 1 with
+  `no *.safetensors files or optimizer.pt to compress` on one that is already done. Treat only that message as done,
+  so a rerun after an interruption is safe:
+
+  ```sh
+  for d in run/checkpoint-*/; do
+    if ! msg=$(jabara compress "$d" 2>&1); then
+      case $msg in *"or optimizer.pt to compress") ;; *) echo "$msg"; break ;; esac
+    fi
+    jabara verify "$d" || break
+  done
+  ```
+
+## Resume or restore
+
+- `jabara decompress DIR` restores every archive of `DIR`, all or nothing, and then deletes the archives unless you
+  pass `--keep`. Pass `--keep` when other archives may use these as a base (rule 1).
+- Without restoring by hand: a Hugging Face `Trainer` with `jabara.hf.attach(trainer)` before `trainer.train(...)`;
+  PyTorch Lightning with `plugins=[jabara.lightning.JabaraCheckpointIO()]`; a plain loop with
+  `jabara.torch.load_state(path)`, which reads the archive of a `.pt` file (such as `optimizer.pt.jbr`) or one that
+  `save_state` wrote. `attach` cannot restore a delta archive: decompress that checkpoint with its `--base` first.
+
+## Reading the result
+
+- Exit 0: done. Exit 2: usage error, nothing ran. Exit 1: failed or refused; the last line on stderr is
+  `jabara: <message>`, which names the file, and nothing changed. Exit 1 has many causes (not found, checksum
+  mismatch, refusal), so read the line. `verify` on a directory prints `ok` for the archives it checked before the
+  one that failed.
+- A run that was interrupted may have finished its work without printing anything. Look at the directory.
+- `jabara ls` reads only the index. It does not check the data; `jabara verify` does.
+- A restored `*.safetensors` file is byte-identical to the original. A restored `.pt` file holds the same tensors but
+  not the same bytes, so compare tensors, not hashes (see [reference.md](reference.md)).
+- `ls --json` and `bench --json` are the machine-readable outputs. The other commands print text lines that start
+  with the path. [reference.md](reference.md) has the exact formats.
+
+## Rules that prevent data loss
+
+1. Never delete a `.jbr` file that a delta archive needs, and never run `jabara decompress` without `--keep` on it,
+   which deletes it too. An archive written with `--base` restores only with the archives it was written against.
+   Before you delete or restore an archive, check the others for it (see "Delta archives" in
+   [reference.md](reference.md)).
+2. Never pick a lossy codec (`quant8-linear/1`, `quant8-log/1`) without the user's explicit consent. The command
+   never writes one; the Python API needs `allow_lossy=True`. `jabara bench` with a lossy candidate only measures.
+3. Never remove a file only because a command refused. A refusal changes nothing; follow the recovery below.
+4. Do not write `zipnn/1` unless the user asks for it: every machine that restores the archive then needs the
+   `zipnn` package.
+
+## Recover from an interrupted or refused run
+
+A kill (SIGTERM from a timeout or a job scheduler, SIGKILL, out of memory) can leave temporary files and originals
+beside their archives. First make sure that no `jabara` process and no training job uses the directory
+(`lsof +D DIR` prints nothing), then:
+
+1. Delete the temporary files: a checkpoint file or archive name followed by `.<8 hex digits>.tmp`, once or twice
+   (`model.safetensors.jbr.1a2b3c4d.tmp`, `model.safetensors.1a2b3c4d.tmp`,
+   `model.safetensors.jbr.1a2b3c4d.tmp.5e6f7a8b.tmp`). They are unfinished writes that never got their final name; no
+   archive depends on them, and an archive beside one is still complete.
+2. `<dir>: holds both X and X.jbr; remove one`: run `jabara verify DIR/X.jbr`, with the `--base` it was written
+   with if it is a delta archive. If it fails, keep both and ask the user. If the pair was left by an interrupted
+   `jabara compress` or `decompress`, both hold the same tensors: after `ok`, delete `X`. If the archive could be
+   older than `X` (for example, a Trainer saved that step again), copy `X.jbr` to an empty directory, run
+   `jabara decompress --keep` on the copy there (with the same `--base`), and compare the result with `X`; delete `X`
+   only if they match, and ask the user otherwise.
+3. Run the interrupted command again. `compress DIR` compresses the originals that are left and leaves existing
+   archives alone.
+
+## Choosing codecs
+
+Default: `bytegroup-zstd/1` for float tensors, `zstd/1` for the rest; no flag is needed. To compare, run
+`jabara bench --json DIR`: it tries every lossless codec that needs no base on the float tensors, and its `rows` hold
+one entry per codec and `role`. Per role, take the row with `bit_exact` true and the smallest `stored_bytes`, leaving
+out `zipnn/1` unless the user asked for it (rule 4). The command cannot set a codec per role; that is the Python API
+(`RoleAssigner`, see [reference.md](reference.md)).
+
+## More
+
+- [reference.md](reference.md): command contract, JSON shapes, delta archives, the Python API.
+- https://iamtatsuki05.github.io/jabara/llms.txt (index), https://iamtatsuki05.github.io/jabara/llms-full.txt (all
+  English documentation in one file), https://iamtatsuki05.github.io/jabara/docs/reference/cli.html (the command).

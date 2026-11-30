@@ -1,0 +1,146 @@
+# Jabara reference for agents
+
+The full command reference is https://iamtatsuki05.github.io/jabara/docs/reference/cli.html. This file keeps what an
+agent needs to run the command without a terminal and to read its results.
+
+## The command contract
+
+No command prompts, pages, or reads standard input.
+
+| Command | Writes | Deletes | Standard output |
+| --- | --- | --- | --- |
+| `compress PATH [--keep] [--threads N] [--base BASE]` | `<file>.jbr` next to each input | the inputs, after every archive is verified, unless `--keep` | `<archive>: <raw> -> <stored> bytes (<p>% of original)` per archive |
+| `decompress PATH [--keep] [--threads N] [--base BASE]` | the original file names | the archives, after every file is restored, unless `--keep` | the restored path, one per line |
+| `verify PATH [--threads N] [--base BASE]` | nothing | nothing | `ok <archive>` per archive |
+| `ls PATH [--json]` | nothing | nothing | one summary line per archive, then one line per tensor; `--json`: see below |
+| `export-weights ARCHIVE OUT` | `OUT`, which must not exist | nothing | nothing |
+| `bench PATH [--json] [--base BASE] [--repeats N] [--threads N] [--candidates a,b,c]` | nothing (in memory) | nothing | a header line and one line per codec and role; `--json`: one line |
+| `codecs` | nothing | nothing | one codec id per line |
+
+- `PATH` for `compress` is a `*.safetensors`, `*.pt`, or `*.pth` file, or a directory (its `*.safetensors` files and
+  `optimizer.pt`). For `decompress`, `verify`, and `ls` it is a `.jbr` file or a directory (its `*.jbr` files).
+- On a directory, `compress` and `decompress` are all or nothing: when one file fails, the outputs of this call are
+  removed and every input stays.
+- `compress` and `decompress` refuse a directory where a file sits next to its own archive, and `decompress` and
+  `export-weights` refuse to overwrite a file. A refusal changes nothing.
+- `--base` names an archive of an earlier checkpoint or that checkpoint's directory, for a file and for a directory
+  alike. An archive written with `compress --base` needs a `--base` that holds the archives it was written against for
+  `decompress` and `verify`.
+- Every argument that starts with `-` is a flag. Write a path that starts with `-` as `./-name`. `--` is refused.
+
+Exit status:
+
+| Status | Meaning | Output |
+| --- | --- | --- |
+| 0 | success, or help printed | results on stdout |
+| 1 | the command failed or refused: not found, checksum mismatch, missing or wrong base, output exists, file beside its archive, permission denied | one line `jabara: <message>` on stderr, which names the path; stdout is empty, except that `verify` on a directory has printed `ok` for the archives before the one that failed |
+| 2 | usage error; no command ran | the usage line and one error line on stderr |
+
+Any other exception ends with a Python traceback (for example `ModuleNotFoundError` when torch is missing). An
+interrupt (Ctrl-C, SIGINT) removes the temporary files, prints a `KeyboardInterrupt` traceback, and the shell reports
+status 130. SIGTERM (a tool timeout, `timeout`, a job scheduler), SIGKILL, and the out-of-memory killer run no
+cleanup: they can leave `*.tmp` files and originals beside their archives; see the recovery steps in `SKILL.md`.
+
+`bench` exits 0 even when a row is `NOT EXACT`; read the rows.
+
+## JSON outputs
+
+`jabara ls --json PATH` prints a list with one object per archive:
+
+```json
+[{"path": "ckpt/model.safetensors.jbr",
+  "tensors": [{"meta": {"name": "0.weight", "dtype": "float32", "shape": [256, 256], "role": "weight"},
+               "codec": "bytegroup-zstd/1", "lossless": true, "max_abs_err": null,
+               "raw_bytes": 262144, "stored_bytes": 222711}]}]
+```
+
+`jabara bench --json PATH` prints one `BenchReport` on one line, `{"bench": 1, "environment": {...}, "rows": [...]}`.
+Its schema is https://iamtatsuki05.github.io/jabara/docs/reference/schemas.html. Each row has `candidate`, `role`,
+`raw_bytes`, `stored_bytes`, `lossless`, `bit_exact`, `max_abs_err`, `encode_seconds`, and `decode_seconds`. Without
+`--candidates`, the rows cover the lossless codecs that need no base, plus the delta codecs when `--base` is given.
+
+## Codecs
+
+| Codec | Kind | Needs a base | Note |
+| --- | --- | --- | --- |
+| `bytegroup-zstd/1` | lossless | no | default for float tensors |
+| `zstd/1` | lossless | no | default for other tensors |
+| `raw/1` | lossless | no | stores the bytes as they are |
+| `zipnn/1` | lossless | no | needs the `zipnn` package to write and to read |
+| `xor-delta/1`, `sub-delta/1` | lossless | yes | difference from the same tensor in an earlier archive |
+| `quant8-linear/1`, `quant8-log/1` | lossy | no | only with the user's consent and `allow_lossy=True` |
+
+`jabara codecs` lists every registered id, including `zipnn/1` when its package is missing. Parameters and dtypes:
+https://iamtatsuki05.github.io/jabara/docs/reference/codecs.html.
+
+## What "restored" means
+
+A restored `*.safetensors` file is the original, byte for byte, so `cmp` works. A restored `.pt` file (such as
+`optimizer.pt`) holds the same nested state with every tensor bit for bit, but `torch.save` pickles it again, so its
+bytes differ. Compare tensors, not file hashes:
+
+```python
+import torch
+
+a = torch.load("original/optimizer.pt", weights_only=True)
+b = torch.load("restored/optimizer.pt", weights_only=True)
+torch.testing.assert_close(b, a, rtol=0, atol=0, equal_nan=True)  # nested dicts and lists, dtype and shape included
+```
+
+## Delta archives
+
+A delta archive records the file name and the index CRC-32 of each full archive it was written against: one, or
+several when `--base` was a directory whose files split the tensors differently (archive format 2, which the v0.1.0 release
+cannot read). Before you delete or move any `.jbr` file, list which archives depend on which:
+
+```python
+from pathlib import Path
+
+from jabara.container import Archive
+
+archives = {}
+for p in sorted(Path("runs").rglob("*.jbr")):  # the folder that holds every run that may share bases
+    with Archive.open(p) as a:
+        archives[p] = (a.index_crc, a.index.base)
+by_crc = {crc: p for p, (crc, _) in archives.items()}
+for p, (_, base) in archives.items():
+    for ref in [] if base is None else base if isinstance(base, list) else [base]:
+        print(f"{p} needs {by_crc.get(ref.index_crc, f'a missing base named {ref.name}')}")
+```
+
+Keep every archive that this prints after "needs". `jabara ls --json` also shows a delta archive: its tensors have
+the codec `xor-delta/1` or `sub-delta/1`.
+
+## Python API
+
+Import from the modules; `jabara` itself exports only `__version__`.
+
+```python
+from jabara.assign import CodecChoice, RoleAssigner
+from jabara.files import compress_dir
+
+# zstd level 9 for the Adam moments; every other role keeps the default codec.
+assign = RoleAssigner({
+    "adam_m": CodecChoice(codec_id="zstd/1", params={"level": 9}),
+    "adam_v": CodecChoice(codec_id="zstd/1", params={"level": 9}),
+})
+# keep=True leaves the originals; delete them after `jabara verify checkpoint-1000` prints ok for every archive.
+for info in compress_dir("checkpoint-1000", assign=assign, keep=True):
+    print(info.path, info.raw_bytes, info.stored_bytes)
+```
+
+Signatures: `compress_dir(path, *, keep=False, threads=None, assign=None, allow_lossy=False, base=None)` and
+`compress_file(path, *, keep=False, threads=None, assign=None, allow_lossy=False, base=None)`.
+
+- `jabara.files`: `compress_file`, `compress_dir`, `decompress_file`, `decompress_dir`, `export_weights`. They raise
+  instead of printing (`FileNotFoundError`, `FileExistsError`, `ValueError`, or a `jabara.errors.JabaraError`). Unlike
+  the command, `compress_file` and `compress_dir` replace an archive that sits next to its original, and
+  `export_weights` replaces an existing output, so check for those pairs first.
+- `jabara.torch.save_state(state, path)` and `load_state(path)`: a nested PyTorch state in an archive, read without
+  unpickling.
+- `jabara.hf.attach(trainer)`: compresses every checkpoint a Hugging Face `Trainer` saves and restores it on resume.
+  `jabara.lightning.JabaraCheckpointIO()`: the same for PyTorch Lightning.
+- Roles that the built-in schemas produce: `weight`, `adam_m`, `adam_v`, `adam_vmax`, `momentum`, `muon_momentum`,
+  `step`, `other`. A role that `RoleAssigner` does not list keeps the default codec.
+
+API reference: https://iamtatsuki05.github.io/jabara/docs/reference/api.html.
