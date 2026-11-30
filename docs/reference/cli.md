@@ -9,7 +9,7 @@ The `jabara` command compresses, restores, lists, verifies, and compares checkpo
 
 ## Files and directories
 
-- `compress` on a file takes `*.safetensors`, `*.pt`, and `*.pth`, and writes `<name>.jbr` next to it. On a directory it takes the regular files named `*.safetensors` or `optimizer.pt`, not recursively, and leaves every other file alone. A directory with none of them is an error.
+- `compress` on a file takes `*.safetensors`, `*.pt`, and `*.pth`, and writes `<name>.jbr` next to it. On a directory it takes the regular files named `*.safetensors` or `optimizer.pt`, not recursively, and leaves every other file alone. The files of a sharded model, such as `model-00001-of-00002.safetensors`, get one archive each, and `model.safetensors.index.json` stays. A directory with none of them is an error.
 - `decompress` on a file takes `*.jbr` and writes the name without the suffix. It refuses to write over a file that exists. On a directory it restores every `*.jbr` file.
 - Before they change anything, `compress` and `decompress` refuse a file that sits next to its own archive (`model.safetensors` beside `model.safetensors.jbr`). Remove one of the two first.
 - On a directory, `compress` and `decompress` are all or nothing. They write and verify every output first, then delete the inputs unless you pass `--keep`. If one file fails, they delete the outputs that they wrote, and every input stays in place.
