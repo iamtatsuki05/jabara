@@ -156,3 +156,16 @@ describe('the About page as it is served, before any script runs', () => {
     expect(box.querySelector('pre')!.textContent).toMatch(/^@misc\{okada2026jabara,[\s\S]*howpublished = \{\\url\{https:\/\/github\.com\/iamtatsuki05\/jabara\}\}/)
   })
 })
+
+describe('the text of every page', () => {
+  // The work is not announced as a paper, so no page says one exists. CSS (tokens such as --color-paper) and the
+  // attributes of the markup are not text a reader sees.
+  it.each(['index', 'demo', 'results', 'about', 'updates', 'notFound'] as const)('%s: never says "paper"', (name) => {
+    const doc = new DOMParser().parseFromString(inject('pages')[name], 'text/html')
+    doc.querySelectorAll('style, script').forEach((n) => n.remove())
+    const meta = [...doc.querySelectorAll('meta[content]')].map((m) => m.getAttribute('content'))
+    const text = [doc.title, ...meta, doc.body.textContent].join('\n')
+    expect(doc.body.textContent).toMatch(/\S/)
+    expect(text).not.toMatch(/\bpapers?\b/i)
+  })
+})

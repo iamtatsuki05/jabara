@@ -1,6 +1,10 @@
 ---
 import Base from '../../layouts/Base.astro'
 import NewTabLink from '../../components/NewTabLink.astro'
+import { deviceRows } from '../../demo/device'
+
+// The rows are in the page before the script fills them, so that filling them moves nothing.
+const deviceLabels = deviceRows(null, { userAgent: '' }).map(([label]) => label)
 ---
 
 <Base
@@ -171,6 +175,22 @@ npm run preview</code></pre>
           <div id="chart" class="chart"></div>
           <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
         </div>
+
+        <section class="device card" aria-labelledby="h-device">
+          <h3 id="h-device">Computed on this device</h3>
+          <p class="notes-line">
+            The numbers above were computed by Jabara in this browser, on this device. Nothing is uploaded: the
+            checkpoint, the file you choose and the results stay here. This is what the browser tells a page about the
+            device.
+          </p>
+          <dl id="device-list" class="env device-list">
+            {deviceLabels.map((label) => <><dt>{label}</dt><dd>…</dd></>)}
+          </dl>
+          <p class="notes-line">
+            Results measured on full-size checkpoints, and the machine each was measured on, are on
+            the <NewTabLink href="../results/">results page</NewTabLink>.
+          </p>
+        </section>
 
         <details id="full" class="more">
           <summary>Every role in a table, with encode and decode times and the environment</summary>

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { CANDIDATES, DOWNLOAD_MB, MAX_FILE_BYTES, MAX_TENSOR_VALUES } from '../src/demo/config'
+import { CANDIDATES, DOWNLOAD_MB, MAX_FILE_BYTES, MAX_TENSOR_VALUES, PYODIDE_VERSION } from '../src/demo/config'
+import { browserName, deviceRows, operatingSystem } from '../src/demo/device'
+import compareSource from '../src/demo/demo_compare.py?raw'
 import { classify, isFatal, messageFor, type ErrorCode } from '../src/demo/errors'
 import { baseOf, consentText, environmentRows, type Manifest } from '../src/demo/page'
 import { roleFor, rolesFor } from '../src/demo/roles'
@@ -260,5 +262,65 @@ describe('environment', () => {
   })
   it('leaves out what the WebAssembly build cannot measure', () => {
     expect(labels.filter((label) => /load|CPU|machine|platform/i.test(label))).toEqual([])
+  })
+})
+
+describe('the device block', () => {
+  const chrome = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+  const firefox = 'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0'
+  const safari = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1'
+  const edge = `${chrome} Edg/131.0.2903.70`
+
+  it('names the browser and its version from the user agent', () => {
+    expect([chrome, firefox, safari, edge, 'curl/8', chrome.replace('Chrome/', 'HeadlessChrome/')].map(browserName)).toEqual([
+      'Chrome 131.0.0.0',
+      'Firefox 133.0',
+      'Safari 18.1',
+      'Edge 131.0.2903.70',
+      'not recognised; see the user agent in the table',
+      'Chrome 131.0.0.0',
+    ])
+  })
+
+  it('takes the operating system from the client hints, then navigator.platform', () => {
+    expect(operatingSystem({ userAgent: chrome, platform: 'MacIntel', userAgentData: { platform: 'macOS' } })).toBe('macOS')
+    expect(operatingSystem({ userAgent: firefox, platform: 'Linux x86_64' })).toBe('Linux x86_64')
+    expect(operatingSystem({ userAgent: firefox })).toBe('not reported')
+  })
+
+  it('says what a browser cannot tell, and fills the runtime in after the run', () => {
+    const before = Object.fromEntries(deviceRows(null, { userAgent: firefox, hardwareConcurrency: 8 }))
+    expect(before).toMatchObject({
+      Browser: 'Firefox 133.0',
+      'Logical processors, as the browser reports them': '8',
+      'Memory, as the browser reports it': 'not reported by this browser',
+      'Processor model': 'not available in a browser',
+      Python: 'known after the run',
+      Threads: 'known after the run',
+    })
+    const after = Object.fromEntries(deviceRows({ ...environment, threads: 1 }, { userAgent: chrome, deviceMemory: 8 }))
+    expect(after).toMatchObject({
+      'Memory, as the browser reports it': '8 GB, rounded by the browser',
+      Pyodide: PYODIDE_VERSION,
+      Python: '3.13',
+      'Jabara, the wheel that ran': '0.1.0',
+      Threads: '1: Pyodide runs Python on one thread',
+    })
+  })
+
+  it('has the same rows before and after the run, so that filling it in moves nothing', () => {
+    const labels = (e: typeof environment | null) => deviceRows(e, { userAgent: chrome }).map(([label]) => label)
+    expect(labels(environment)).toEqual(labels(null))
+  })
+
+  it('adds the same facts to the environment table', () => {
+    const rows = Object.fromEntries(environmentRows(environment, { userAgent: safari, platform: 'iPhone' }, 0.001))
+    expect(rows).toMatchObject({ Browser: 'Safari 18.1', 'Operating system, as the browser reports it': 'iPhone', 'Processor model': 'not available in a browser' })
+  })
+})
+
+describe('the demo worker', () => {
+  it('runs the library on one thread', () => {
+    expect(compareSource).toMatch(/^THREADS = 1$/m)
   })
 })

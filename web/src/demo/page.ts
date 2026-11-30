@@ -9,6 +9,7 @@ import { initial, progress, step, STEPS, type Effect, type Event, type Outcome, 
 import { bars, chartedRoles, summarize, type Summary } from './summary'
 import { icon, type IconName } from '../icons'
 import { apply, chart, code, partsFigure, type RowSpec } from './view'
+import { browserRows, deviceRows, type BrowserInfo } from './device'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const busy = (s: State) => s.kind === 'loading' || s.kind === 'running'
@@ -56,12 +57,12 @@ const GROUPS: Group[] = ['lossless', 'delta', 'lossy', 'unavailable']
  */
 export function environmentRows(
   e: BenchReport['environment'],
-  browser: { userAgent: string; hardwareConcurrency?: number },
+  browser: BrowserInfo,
   timerResolution: number,
 ): [string, string][] {
   return [
     ['Browser (user agent)', browser.userAgent],
-    ['Logical processors, as the browser reports them', browser.hardwareConcurrency ? String(browser.hardwareConcurrency) : 'not reported'],
+    ...browserRows(browser),
     ['Pyodide', PYODIDE_VERSION],
     ['Python', e.python],
     ['jabara', e.jabara],
@@ -96,9 +97,23 @@ export function consentText(loaded: boolean, selection: Selection, base: Preset 
   return `${runtime} Your file, ${fmtBytes(selection.picked.size)}, is read on this device and is not uploaded.`
 }
 
+/** The device block beside the result: what the browser reports, and the runtime once a run has finished. */
+function renderDevice(e: BenchReport['environment'] | null): void {
+  $('device-list').replaceChildren(
+    ...deviceRows(e, navigator).flatMap(([label, value]) => {
+      const dt = document.createElement('dt')
+      const dd = document.createElement('dd')
+      dt.textContent = label
+      dd.textContent = value
+      return [dt, dd]
+    }),
+  )
+}
+
 export async function init(): Promise<void> {
   // Opened from a file, the inline script of the page explains what to do instead; nothing here can work.
   if (location.protocol === 'file:') return
+  renderDevice(null)
   const here = new URL('./', location.href).href
   let state: State = initial
   let manifest: Manifest = { run: { model: '', optimizer: '', data: '', seed: 0, script: '', torch: '' }, presets: [] }
@@ -453,10 +468,11 @@ export async function init(): Promise<void> {
     $('outcome-summary').textContent = `${outcome.label}: ${mib(kb.rawBytes)} of tensors. The WebAssembly heap grew to ${mib(kb.heapBytes)}.`
     const tick = kb.timerResolution
     renderReport(outcome.report, { timing: { resolution: tick, shortest: TIMED_TICKS * tick }, environment: environmentRows(outcome.report.environment, navigator, tick) })
+    renderDevice(outcome.report.environment)
     $('results').dataset.report = JSON.stringify(outcome.report.rows)
     const e = outcome.report.environment
     $('throughput-note').textContent =
-      `Throughput is in MB/s of raw data, 1 MB being 10^6 bytes, the unit of the paper and of jabara bench; sizes are in KiB and MiB, powers of 1024 bytes. The best time is beside it. Each value is the best of ${e.repeats} repeat(s); the line under it runs from the slowest repeat to the best. Each chart is scaled to the codecs of its role. ` +
+      `Throughput is in MB/s of raw data, 1 MB being 10^6 bytes, the unit jabara bench reports; sizes are in KiB and MiB, powers of 1024 bytes. The best time is beside it. Each value is the best of ${e.repeats} repeat(s); the line under it runs from the slowest repeat to the best. Each chart is scaled to the codecs of its role. ` +
       `The clock of this browser ticks every ${fmtTick(tick)}, so a time read off it can be off by one tick. ` +
       `A cell whose best time is under ${TIMED_TICKS} ticks (${fmtSeconds(TIMED_TICKS * tick, tick)}) says "below timer resolution" instead of a time and a throughput. Sizes and the round-trip column do not depend on the clock.`
     $('env-note').textContent =
@@ -666,7 +682,7 @@ export async function init(): Promise<void> {
   $('about').textContent =
     `The page calls jabara.bench.compare on the tensors you choose, one codec at a time, inside a Web Worker, with Pyodide ${PYODIDE_VERSION}. The sizes and the bit-exact flag are the library's own and do not depend on the device.`
   $('units').textContent =
-    'Sizes are in KiB and MiB, powers of 1024 bytes. The download size beside the button is in MB, and the throughput in the table in MB/s of raw data, 1 MB being 10^6 bytes, the unit of the paper and of jabara bench. ' +
+    'Sizes are in KiB and MiB, powers of 1024 bytes. The download size beside the button is in MB, and the throughput in the table in MB/s of raw data, 1 MB being 10^6 bytes, the unit jabara bench reports. ' +
     `Browsers round their clocks. The table shows the tick of this browser's clock, measured before the run, and a best time under ${TIMED_TICKS} ticks says "below timer resolution" instead of a time.`
   const limits = [
     `A dropped file may be at most ${MAX_FILE_BYTES / MIB} MiB, with at most ${cap} values in any one tensor. The memory a run takes grows with the largest tensor. ` +

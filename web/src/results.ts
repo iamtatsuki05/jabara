@@ -298,7 +298,7 @@ export function renderReport(report: BenchReport, opts: RenderOptions = {}): voi
   $('env').replaceChildren(...fields.flatMap(([k, v]) => [el('dt', '', k), el('dd', '', v)]))
   $('env-note').textContent = environmentNote(e)
   $('throughput-note').textContent =
-    `Throughput is in MB/s of raw data, 1 MB being 10^6 bytes, the unit of the paper and of jabara bench; sizes are in KiB and MiB, powers of 1024 bytes. Each value is the best of ${e.repeats} repeats; the line under it runs from the slowest repeat to the best, and the dot marks the best. Each chart is scaled to the codecs of its role, not to raw/1.`
+    `Throughput is in MB/s of raw data, 1 MB being 10^6 bytes, the unit jabara bench reports; sizes are in KiB and MiB, powers of 1024 bytes. Each value is the best of ${e.repeats} repeats; the line under it runs from the slowest repeat to the best, and the dot marks the best. Each chart is scaled to the codecs of its role, not to raw/1.`
   $('caution').hidden = !overloaded(e)
   $('caution-text').textContent = overloaded(e) ? cautionText(e) : ''
   $('environment').hidden = false
