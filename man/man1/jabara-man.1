@@ -1,0 +1,37 @@
+.TH JABARA-MAN 1 2026-11-30 "jabara 0.1.0" "Jabara Manual"
+.nh
+.SH NAME
+jabara\-man \- Show the manual page of jabara or of a command.
+.SH SYNOPSIS
+.B jabara man
+[\-h] [COMMAND]
+.SH DESCRIPTION
+On a terminal it opens the manual page of COMMAND, or of jabara without
+COMMAND, with the man program. Anywhere else it prints the page's roff source.
+It shows the page that 'man jabara\-COMMAND' shows when the installed pages are
+on the man path, and works where they are not.
+.SH ARGUMENTS
+.TP
+\fICOMMAND\fR
+a command; jabara itself without it. Takes a command name.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-H\fR, \fB\-\-help\fR
+print the short (\-h) or the full help and exit.
+.SH EXIT STATUS
+.TP
+.B 0
+The command succeeded, or help was printed.
+.TP
+.B 1
+The command failed. It prints one line, 'jabara: MESSAGE', on standard error.
+.TP
+.B 2
+Usage error. It prints the usage and an error line on standard error, and runs
+nothing.
+.SH SEE ALSO
+\fBjabara\fR(1),
+\fBjabara\-help\fR(1)
+.PP
+The documentation:
+\fIhttps://iamtatsuki05.github.io/jabara/docs/reference/cli.html#jabara\-man\fR
