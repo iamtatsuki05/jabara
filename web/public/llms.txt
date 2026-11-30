@@ -2,12 +2,14 @@
 
 > Jabara is a Python library that compresses the checkpoints of a training run: the model weights and the optimizer state. Lossless coders, differences against an earlier checkpoint, and quantizers all implement one codec interface. By default every tensor is restored bit for bit and every read checks a CRC-32 per chunk. Writing an archive with a lossy codec requires `allow_lossy=True`.
 
+Jabara is for checkpoints that are kept and read back to resume or analyse a run, such as the checkpoints of seed and hyperparameter sweeps. It is not a format to serve a model from. A framework cannot memory-map an archive, and saves and loads take longer than without Jabara.
+
 Jabara needs Python 3.10 or newer. It is not on PyPI yet, so install it from a clone of https://github.com/iamtatsuki05/jabara. Use it from the `jabara` command, from Python, or through the adapters for the Hugging Face `Trainer` and PyTorch Lightning. The documentation is in English and in Japanese (https://iamtatsuki05.github.io/jabara/docs/ja/).
 
 ## Site
 
 - [Project page](https://iamtatsuki05.github.io/jabara/): install steps, the built-in codecs, and the three extension points
-- [About](https://iamtatsuki05.github.io/jabara/about/): what Jabara is, why it exists, how a checkpoint becomes an archive, its limits, its license, and how to cite it
+- [About](https://iamtatsuki05.github.io/jabara/about/): what Jabara is, who it is for, how a checkpoint becomes an archive, its limits, its license, and how to cite it
 - [Live demo](https://iamtatsuki05.github.io/jabara/demo/): runs the library in the browser through Pyodide; needs JavaScript and WebAssembly
 - [Results viewer](https://iamtatsuki05.github.io/jabara/results/): reports of `jabara.bench` as tables; needs JavaScript
 - [Updates](https://iamtatsuki05.github.io/jabara/updates/): what changed, newest first, also as an RSS feed at https://iamtatsuki05.github.io/jabara/rss.xml
@@ -19,12 +21,15 @@ Jabara needs Python 3.10 or newer. It is not on PyPI yet, so install it from a c
 - [Hugging Face Trainer](https://iamtatsuki05.github.io/jabara/docs/how-to/hugging-face-trainer.html): compress every checkpoint a `Trainer` saves and resume from one
 - [PyTorch Lightning](https://iamtatsuki05.github.io/jabara/docs/how-to/pytorch-lightning.html): store Lightning checkpoints as archives with `JabaraCheckpointIO`
 - [Plain PyTorch loop](https://iamtatsuki05.github.io/jabara/docs/how-to/pytorch-loop.html): `save_state` and `load_state` in your own loop
+- [Many runs](https://iamtatsuki05.github.io/jabara/docs/how-to/compress-many-runs.html): compress and verify the checkpoints of every run of a sweep, and measure a delta against another run
 - [Choose codecs per role](https://iamtatsuki05.github.io/jabara/docs/how-to/choose-codecs.html): give the weights and each kind of optimizer state their own codec
 - [Delta checkpoints](https://iamtatsuki05.github.io/jabara/docs/how-to/delta-checkpoints.html): store a checkpoint as the difference against an earlier one
 - [Lossy codecs](https://iamtatsuki05.github.io/jabara/docs/how-to/lossy.html): opt in to a lossy codec and read the recorded error
 - [Export weights](https://iamtatsuki05.github.io/jabara/docs/how-to/export-weights.html): write the weights of an archive as a safetensors file
 - [Compare codecs](https://iamtatsuki05.github.io/jabara/docs/how-to/compare-codecs.html): run codecs on your own checkpoint with `jabara bench` and read the report
 - [Extend Jabara](https://iamtatsuki05.github.io/jabara/docs/how-to/extend.html): add a codec, an assigner, or a state schema
+- [Who Jabara is for](https://iamtatsuki05.github.io/jabara/docs/explanation/use-cases.html): the use cases, the measured sizes and costs, and what Jabara is not for
+- [Jabara and general-purpose archivers](https://iamtatsuki05.github.io/jabara/docs/explanation/archivers.html): how Jabara differs from `tar`, `zip`, `gzip`, and `zstd`, and where those tools are the better choice
 - [Tensor roles](https://iamtatsuki05.github.io/jabara/docs/explanation/tensor-roles.html): what a role is and where it comes from
 - [Lossless by default](https://iamtatsuki05.github.io/jabara/docs/explanation/lossless-by-default.html): what is verified, and when
 - [Inside a Trainer save](https://iamtatsuki05.github.io/jabara/docs/explanation/synchronous-save.html): what the Trainer adapter does inside a save

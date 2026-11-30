@@ -1,4 +1,4 @@
-<!-- translated-from: blob 0cab40c44cfc -->
+<!-- translated-from: blob 3af80ebd0495 -->
 # Jabara
 
 [English](README.md) / 日本語
@@ -11,6 +11,10 @@ Jabara は、学習チェックポイント（モデルの重みとオプティ�
 - **プロジェクトページ:** https://iamtatsuki05.github.io/jabara/
 - **結果ビューア:** https://iamtatsuki05.github.io/jabara/results/
 - **ドキュメント:** [English](https://iamtatsuki05.github.io/jabara/docs/) / [日本語](https://iamtatsuki05.github.io/jabara/docs/ja/)
+
+## 対象とする用途
+
+Jabara は、残しておいて後で読み込むチェックポイントを対象にする。シードやハイパーパラメータのスイープのチェックポイント、分析のために残す途中のチェックポイント、中断のあとに再開する学習やほかの人が再開する学習のチェックポイントがこれに当たる。保存と読み込みは Jabara を使わないときより時間がかかり、フレームワークはアーカイブをメモリマップできないので、モデルを配信するための形式ではない。測定したサイズと時間は [Jabara の用途](https://iamtatsuki05.github.io/jabara/docs/ja/explanation/use-cases.html)に、終わったスイープを圧縮するコマンドは[多数の学習のチェックポイントを圧縮する](https://iamtatsuki05.github.io/jabara/docs/ja/how-to/compress-many-runs.html)にある。`tar`、`zip`、`gzip`、`zstd` との違いは [Jabara と汎用のアーカイバ](https://iamtatsuki05.github.io/jabara/docs/ja/explanation/archivers.html)にまとめている。
 
 ## インストール
 
