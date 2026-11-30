@@ -7,11 +7,19 @@ export interface BrowserInfo {
   hardwareConcurrency?: number
   platform?: string
   deviceMemory?: number
-  userAgentData?: { platform: string }
+  userAgentData?: { platform: string; brands?: { brand: string; version: string }[] }
 }
 
-/** The browser and its version, named by the first token of the user agent that identifies it. */
-export function browserName(userAgent: string): string {
+/**
+ * The browser and its version. Chromium-based browsers name themselves in User-Agent Client Hints, with the major
+ * version only; their user agent says Chrome whatever the brand, with a reduced version. Other browsers are named by
+ * the first token of the user agent that identifies them.
+ */
+export function browserName(b: BrowserInfo): string {
+  const brands = (b.userAgentData?.brands ?? []).filter(({ brand }) => !/not.?a.?brand/i.test(brand))
+  const brand = brands.find(({ brand }) => brand !== 'Chromium') ?? brands[0]
+  if (brand) return `${brand.brand} ${brand.version}`
+  const userAgent = b.userAgent
   const patterns: [string, RegExp][] = [
     ['Edge', /\bEdg(?:e|A|iOS)?\/([\d.]+)/],
     ['Opera', /\bOPR\/([\d.]+)/],
@@ -23,18 +31,22 @@ export function browserName(userAgent: string): string {
     const m = userAgent.match(pattern)
     if (m) return `${name} ${m[1]}`
   }
-  return 'not recognised; see the user agent in the table'
+  return 'not recognised from the user agent'
 }
 
-/** The operating system as the browser names it: User-Agent Client Hints where the browser has them, else `navigator.platform`. */
+/**
+ * The operating system as the browser names it in User-Agent Client Hints, else `navigator.platform`, which browsers
+ * keep at a few legacy values: every Mac reports MacIntel, whatever its processor.
+ */
 export function operatingSystem(b: BrowserInfo): string {
-  return b.userAgentData?.platform || b.platform || 'not reported'
+  if (b.userAgentData?.platform) return b.userAgentData.platform
+  return b.platform ? `${b.platform} (navigator.platform, a legacy value)` : 'not reported'
 }
 
 /** What the browser reports about the device. It exposes no processor model, so none is guessed from the user agent. */
 export function browserRows(b: BrowserInfo): [string, string][] {
   return [
-    ['Browser', browserName(b.userAgent)],
+    ['Browser', browserName(b)],
     ['Operating system, as the browser reports it', operatingSystem(b)],
     ['Logical processors, as the browser reports them', b.hardwareConcurrency ? String(b.hardwareConcurrency) : 'not reported'],
     ['Memory, as the browser reports it', b.deviceMemory ? `${b.deviceMemory} GB, rounded by the browser` : 'not reported by this browser'],

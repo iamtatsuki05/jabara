@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, inject, it } from 'vitest'
 import { VERSION } from '../src/package-version'
@@ -163,9 +163,19 @@ describe('the text of every page', () => {
   it.each(['index', 'demo', 'results', 'about', 'updates', 'notFound'] as const)('%s: never says "paper"', (name) => {
     const doc = new DOMParser().parseFromString(inject('pages')[name], 'text/html')
     doc.querySelectorAll('style, script').forEach((n) => n.remove())
-    const meta = [...doc.querySelectorAll('meta[content]')].map((m) => m.getAttribute('content'))
-    const text = [doc.title, ...meta, doc.body.textContent].join('\n')
+    const shown = [...doc.querySelectorAll('meta[content], [alt], [title], [aria-label], [placeholder]')].flatMap((n) =>
+      ['content', 'alt', 'title', 'aria-label', 'placeholder'].map((a) => n.getAttribute(a) ?? ''),
+    )
+    const text = [doc.title, ...shown, doc.body.textContent].join('\n')
     expect(doc.body.textContent).toMatch(/\S/)
     expect(text).not.toMatch(/\bpapers?\b/i)
+  })
+
+  it('the update entries never say "paper"', () => {
+    // A test renders the updates page without Astro's content store, so it shows no entry: read the entries themselves.
+    const dir = resolve(import.meta.dirname, '..', 'src/content/updates')
+    const entries = readdirSync(dir).filter((f) => f.endsWith('.md'))
+    expect(entries.length).toBeGreaterThan(0)
+    for (const f of entries) expect(readFileSync(resolve(dir, f), 'utf8'), f).not.toMatch(/\bpapers?\b/i)
   })
 })

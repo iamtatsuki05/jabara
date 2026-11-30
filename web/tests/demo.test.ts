@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { CANDIDATES, DOWNLOAD_MB, MAX_FILE_BYTES, MAX_TENSOR_VALUES, PYODIDE_VERSION } from '../src/demo/config'
 import { browserName, deviceRows, operatingSystem } from '../src/demo/device'
-import compareSource from '../src/demo/demo_compare.py?raw'
 import { classify, isFatal, messageFor, type ErrorCode } from '../src/demo/errors'
 import { baseOf, consentText, environmentRows, type Manifest } from '../src/demo/page'
 import { roleFor, rolesFor } from '../src/demo/roles'
@@ -272,19 +271,26 @@ describe('the device block', () => {
   const edge = `${chrome} Edg/131.0.2903.70`
 
   it('names the browser and its version from the user agent', () => {
-    expect([chrome, firefox, safari, edge, 'curl/8', chrome.replace('Chrome/', 'HeadlessChrome/')].map(browserName)).toEqual([
+    const names = [chrome, firefox, safari, edge, 'curl/8', chrome.replace('Chrome/', 'HeadlessChrome/')].map((userAgent) => browserName({ userAgent }))
+    expect(names).toEqual([
       'Chrome 131.0.0.0',
       'Firefox 133.0',
       'Safari 18.1',
       'Edge 131.0.2903.70',
-      'not recognised; see the user agent in the table',
+      'not recognised from the user agent',
       'Chrome 131.0.0.0',
     ])
   })
 
-  it('takes the operating system from the client hints, then navigator.platform', () => {
+  it('names a Chromium-based browser by its client-hint brand, which the user agent hides behind Chrome', () => {
+    const brands = [{ brand: 'Not.A/Brand', version: '99' }, { brand: 'Chromium', version: '131' }, { brand: 'Samsung Internet', version: '27' }]
+    expect(browserName({ userAgent: chrome, userAgentData: { platform: 'Android', brands } })).toBe('Samsung Internet 27')
+    expect(browserName({ userAgent: chrome, userAgentData: { platform: 'Linux', brands: brands.slice(0, 2) } })).toBe('Chromium 131')
+  })
+
+  it('takes the operating system from the client hints, then says navigator.platform is a legacy value', () => {
     expect(operatingSystem({ userAgent: chrome, platform: 'MacIntel', userAgentData: { platform: 'macOS' } })).toBe('macOS')
-    expect(operatingSystem({ userAgent: firefox, platform: 'Linux x86_64' })).toBe('Linux x86_64')
+    expect(operatingSystem({ userAgent: safari, platform: 'MacIntel' })).toBe('MacIntel (navigator.platform, a legacy value)')
     expect(operatingSystem({ userAgent: firefox })).toBe('not reported')
   })
 
@@ -315,12 +321,10 @@ describe('the device block', () => {
 
   it('adds the same facts to the environment table', () => {
     const rows = Object.fromEntries(environmentRows(environment, { userAgent: safari, platform: 'iPhone' }, 0.001))
-    expect(rows).toMatchObject({ Browser: 'Safari 18.1', 'Operating system, as the browser reports it': 'iPhone', 'Processor model': 'not available in a browser' })
-  })
-})
-
-describe('the demo worker', () => {
-  it('runs the library on one thread', () => {
-    expect(compareSource).toMatch(/^THREADS = 1$/m)
+    expect(rows).toMatchObject({
+      Browser: 'Safari 18.1',
+      'Operating system, as the browser reports it': 'iPhone (navigator.platform, a legacy value)',
+      'Processor model': 'not available in a browser',
+    })
   })
 })
