@@ -8,7 +8,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-const SITE = 'https://iamtatsuki05.github.io/jabara/'
+const SITE = 'https://jabara.iamtatsuki05.com/'
 const PAGES = { 'index.html': '', 'demo/index.html': 'demo/', 'results/index.html': 'results/', 'about/index.html': 'about/', 'updates/index.html': 'updates/', '404.html': null }
 
 const [dir, base] = process.argv.slice(2)

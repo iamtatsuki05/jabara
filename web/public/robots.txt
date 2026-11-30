@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://iamtatsuki05.github.io/jabara/sitemap.xml
+Sitemap: https://jabara.iamtatsuki05.com/sitemap.xml

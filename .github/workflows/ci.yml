@@ -112,7 +112,7 @@ jobs:
           include-hidden-files: false
           if-no-files-found: error
 
-  # The documentation as it sits in the deployed site: under docs/ of the web build, served under /jabara/.
+  # The documentation as it sits in the deployed site: under docs/ of the web build, served at the root of the custom domain.
   site:
     needs: docs
     runs-on: ubuntu-latest
@@ -142,8 +142,8 @@ jobs:
           name: docs-html
           path: docs/_build/html
 
-      - name: Build, assemble and check the site under a sub-path
-        run: npm run build:base && npm run assemble:site && npm run check:site
+      - name: Build, assemble and check the site
+        run: npm run build && npm run assemble:site && npm run check:site
 
       # The Repository and Design links resolve because the repository is public. Offline the check is skipped; here
       # (CI=true) an unreachable network fails it.

@@ -1,6 +1,6 @@
 # Jabara reference for agents
 
-The full command reference is https://iamtatsuki05.github.io/jabara/docs/reference/cli.html. This file keeps what an
+The full command reference is https://jabara.iamtatsuki05.com/docs/reference/cli.html. This file keeps what an
 agent needs to run the command without a terminal and to read its results.
 
 ## The command contract
@@ -25,7 +25,7 @@ No command prompts or reads standard input, and every command writes to standard
   runs nothing. A bad file is a usage error: one `jabara: <file>: ...` line and exit status 2. YAML needs PyYAML
   (`pip install 'jabara[yaml]'`).
 - `PATH` for `compress` is a `*.safetensors`, `*.pt`, `*.pth`, `*.bin`, or `*.ckpt` file, or a directory (its files
-  named as in https://iamtatsuki05.github.io/jabara/docs/reference/formats.html). For `decompress`, `verify`, and `ls` it is a `.jbr` file or a directory (its `*.jbr` files).
+  named as in https://jabara.iamtatsuki05.com/docs/reference/formats.html). For `decompress`, `verify`, and `ls` it is a `.jbr` file or a directory (its `*.jbr` files).
 - On a directory, `compress` and `decompress` are all or nothing: when one file fails, the outputs of this call are
   removed and every input stays.
 - `compress` and `decompress` refuse a directory where a file sits next to its own archive, and `decompress` and
@@ -76,7 +76,7 @@ cleanup: they can leave `*.tmp` files and originals beside their archives; see t
 ```
 
 `jabara bench --json PATH` prints one `BenchReport` on one line, `{"bench": 1, "environment": {...}, "rows": [...]}`.
-Its schema is https://iamtatsuki05.github.io/jabara/docs/reference/schemas.html. Each row has `candidate`, `role`,
+Its schema is https://jabara.iamtatsuki05.com/docs/reference/schemas.html. Each row has `candidate`, `role`,
 `raw_bytes`, `stored_bytes`, `lossless`, `bit_exact`, `max_abs_err`, `encode_seconds`, and `decode_seconds`. Without
 `--candidates`, the rows cover the lossless codecs that need no base, plus the delta codecs when `--base` is given.
 
@@ -92,7 +92,7 @@ Its schema is https://iamtatsuki05.github.io/jabara/docs/reference/schemas.html.
 | `quant8-linear/1`, `quant8-log/1` | lossy | no | only with the user's consent and `allow_lossy=True` |
 
 `jabara codecs` lists every registered id, including `zipnn/1` when its package is missing. Parameters and dtypes:
-https://iamtatsuki05.github.io/jabara/docs/reference/codecs.html.
+https://jabara.iamtatsuki05.com/docs/reference/codecs.html.
 
 ## What "restored" means
 
@@ -168,4 +168,4 @@ Signatures: `compress_dir(path, *, keep=False, threads=None, assign=None, allow_
 - Roles that the built-in schemas produce: `weight`, `adam_m`, `adam_v`, `adam_vmax`, `momentum`, `muon_momentum`,
   `step`, `other`. A role that `RoleAssigner` does not list keeps the default codec.
 
-API reference: https://iamtatsuki05.github.io/jabara/docs/reference/api.html.
+API reference: https://jabara.iamtatsuki05.com/docs/reference/api.html.

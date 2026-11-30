@@ -1,4 +1,4 @@
-// Serve the assembled site under its base path, as GitHub Pages does, and fetch what the link check cannot see:
+// Serve the assembled site at its base path, as GitHub Pages does, and fetch what the link check cannot see:
 // the documentation entry page and a deep page load, their stylesheets and scripts return 200, the font files those
 // stylesheets name are served under the base and set both sites in the site's fonts, the search index is
 // reachable, and the directory redirects behave. Run check-links.mjs on the same directory for the links.
@@ -30,7 +30,7 @@ const freePort = () =>
   })
 const port = await freePort()
 const origin = `http://127.0.0.1:${port}`
-const server = spawn(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'serve-subpath.mjs'), dir, base, String(port)], { stdio: 'inherit' })
+const server = spawn(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'serve-site.mjs'), dir, base, String(port)], { stdio: 'inherit' })
 
 const get = (path) => fetch(`${origin}${path}`, { redirect: 'manual' })
 try {
@@ -116,7 +116,7 @@ try {
 
   // The top-level READMEs link the documentation at its published address; each such link must name a page of this
   // build, because the published copy is the previous deployment (docs/README.md, "Links from the top-level README").
-  const SITE = 'https://iamtatsuki05.github.io/jabara/'
+  const SITE = 'https://jabara.iamtatsuki05.com/'
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
   let readmeLinks = 0
   for (const name of ['README.md', 'README_JA.md']) {
@@ -137,7 +137,6 @@ try {
 
   const redirected = await get(docs.slice(0, -1))
   expect(redirected.status === 301 && redirected.headers.get('location') === docs, `${docs.slice(0, -1)} does not redirect to ${docs}`)
-  expect((await get('/docs/')).status === 404, '/docs/ outside the base is served')
   expect((await get(`${base}docs/_sources/index.md.txt`)).status === 200, 'docs/_sources is not served')
   expect((await get(`${docs}.doctrees/`)).status === 404, 'docs/.doctrees is in the artifact')
   expect((await get(`${docs}.buildinfo`)).status === 404, 'docs/.buildinfo is in the artifact')

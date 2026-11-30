@@ -167,14 +167,14 @@ describe('the page opened from a file', () => {
     expect(doc.querySelector('main')!.hidden).toBe(true)
     const hrefs = Object.fromEntries([...doc.querySelectorAll<HTMLAnchorElement>('header a')].map((a) => [a.textContent, a.href]))
     expect(hrefs).toMatchObject({
-      Jabara: 'https://iamtatsuki05.github.io/jabara/',
-      Docs: 'https://iamtatsuki05.github.io/jabara/docs/',
-      Results: 'https://iamtatsuki05.github.io/jabara/results/',
+      Jabara: 'https://jabara.iamtatsuki05.com/',
+      Docs: 'https://jabara.iamtatsuki05.com/docs/',
+      Results: 'https://jabara.iamtatsuki05.com/results/',
     })
   })
 
   it('stays out of the way when the page is served', () => {
-    const doc = open('https://iamtatsuki05.github.io/jabara/demo/')
+    const doc = open('https://jabara.iamtatsuki05.com/demo/')
     expect(doc.getElementById('from-file')!.hidden).toBe(true)
     expect(doc.querySelector('main')!.hidden).toBe(false)
     expect(doc.querySelector<HTMLAnchorElement>('nav a[href="../docs/"]')).not.toBeNull()

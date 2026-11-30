@@ -35,7 +35,7 @@ PAGES = sorted(
 )
 READMES = [ROOT / "README.md", ROOT / "README_JA.md"]
 # Where the documentation is deployed. GitHub does not render the MyST sources, so the READMEs link the pages there.
-SITE_DOCS = "https://iamtatsuki05.github.io/jabara/docs/"
+SITE_DOCS = "https://jabara.iamtatsuki05.com/docs/"
 USER_PAGES = [*READMES, *(p for p in PAGES if p != DOCS / "README.md")]
 FENCE = re.compile(r"^(`{3,})[ \t]*(\{[\w-]+\}|[\w-]*)[^\n]*\n(.*?)^\1[ \t]*$", re.MULTILINE | re.DOTALL)
 NOT_RUN = ("git clone ", "cd jabara", "pip install ", "uv pip install ", "uv sync ", "python -m venv ", "source ")

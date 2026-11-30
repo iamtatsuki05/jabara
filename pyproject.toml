@@ -46,6 +46,9 @@ yaml = ["pyyaml>=6.0"]
 hdf5 = ["h5py>=3.10"]
 
 [project.urls]
+Homepage = "https://jabara.iamtatsuki05.com/"
+Documentation = "https://jabara.iamtatsuki05.com/docs/"
+Repository = "https://github.com/iamtatsuki05/jabara"
 Issues = "https://github.com/iamtatsuki05/jabara/issues"
 
 [dependency-groups]

@@ -6,7 +6,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { JSDOM } from 'jsdom'
 
-const SITE = 'https://iamtatsuki05.github.io/jabara/'
+const SITE = 'https://jabara.iamtatsuki05.com/'
 const PAGES = ['', 'demo/', 'results/', 'about/', 'updates/', 'docs/', 'docs/ja/']
 
 const dir = process.argv[2]

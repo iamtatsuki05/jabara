@@ -1,6 +1,6 @@
 /** The schema.org description of a page, embedded in its head as JSON-LD for search engines and agents. */
 
-export const SITE = 'https://iamtatsuki05.github.io/jabara/'
+export const SITE = 'https://jabara.iamtatsuki05.com/'
 const REPO = 'https://github.com/iamtatsuki05/jabara'
 
 /** Every page with an address other than the project page, with its name in the breadcrumb and its schema.org type. */

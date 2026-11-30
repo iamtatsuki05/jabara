@@ -21,7 +21,7 @@ from dataclasses import dataclass
 
 from jabara.formats import directory_patterns, formats
 
-DOCS_URL = "https://iamtatsuki05.github.io/jabara/docs/"
+DOCS_URL = "https://jabara.iamtatsuki05.com/docs/"
 CLI_URL = f"{DOCS_URL}reference/cli.html"
 
 

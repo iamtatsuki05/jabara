@@ -98,8 +98,8 @@ Only two commands delete files, and only after every output is written and verif
 
 ## Documentation for agents
 
-- [llms.txt](https://iamtatsuki05.github.io/jabara/llms.txt) lists every page of the site and of this documentation with one line each.
-- [llms-full.txt](https://iamtatsuki05.github.io/jabara/llms-full.txt) is the English documentation in one Markdown file, generated from the sources, so an agent can read all of it in one request.
+- [llms.txt](https://jabara.iamtatsuki05.com/llms.txt) lists every page of the site and of this documentation with one line each.
+- [llms-full.txt](https://jabara.iamtatsuki05.com/llms-full.txt) is the English documentation in one Markdown file, generated from the sources, so an agent can read all of it in one request.
 - `jabara help COMMAND` (or `jabara COMMAND -H`) prints the full help of a command: what it reads, writes, and prints, every option, and examples. Start there. `jabara -h` and `jabara COMMAND -h` print a short form.
 
 ## An agent session

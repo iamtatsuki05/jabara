@@ -1,7 +1,7 @@
 name: Pages
 
 # Builds the site under web/ and deploys it to GitHub Pages. Pull requests never run this workflow; ci.yml builds the
-# same site under the same base path and runs it in a browser before a change merges. A push to main runs, in this
+# same site and runs it in a browser before a change merges. A push to main runs, in this
 # workflow, ci.yml without the Python jobs (the web app's tests, the docs build and the site checks) and tests.yml
 # without the web jobs (the Python tests and linters). The deployment starts when ci.yml passes and does not wait for
 # the Python jobs; a failure there still marks the commit as failed, after its site may have gone live.
@@ -35,9 +35,6 @@ jobs:
     defaults:
       run:
         working-directory: web
-    env:
-      # The one place the deployment path is set: https://<owner>.github.io/<repository>/
-      JABARA_BASE: /${{ github.event.repository.name }}/
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -70,8 +67,8 @@ jobs:
       - name: Assemble the site
         run: node scripts/assemble-site.mjs dist ../docs/_build/html ../_site
 
-      - name: Check the links and serve the site under its base path
-        run: node scripts/check-links.mjs ../_site "$JABARA_BASE" && node scripts/check-head.mjs ../_site "$JABARA_BASE" && node scripts/check-site.mjs ../_site "$JABARA_BASE" && node scripts/check-surfaces.mjs ../_site
+      - name: Check the links and serve the site at its root
+        run: node scripts/check-links.mjs ../_site / && node scripts/check-head.mjs ../_site / && node scripts/check-site.mjs ../_site / && node scripts/check-surfaces.mjs ../_site
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

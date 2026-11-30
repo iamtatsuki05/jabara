@@ -1,4 +1,4 @@
-% translated-from: blob d07ddc9e0721
+% translated-from: blob a05fb92fba43
 # AI エージェントから Jabara を使う
 
 コーディングエージェントは、`jabara` をスクリプトと同じように実行する。端末を使わず、出力と終了ステータスを読む。このページでは、Claude Code、Codex、GitHub Copilot、Gemini CLI、Cursor、そのほか Agent Skills の形式を読むエージェントに Jabara のスキルを渡す方法、コマンドを実行するプログラムに対してコマンドが保証すること、エージェントによる作業の例を示す。
@@ -99,8 +99,8 @@ Amp とそのほかのエージェントは確認していない。`SKILL.md` �
 
 ## エージェント向けの文書
 
-- [llms.txt](https://iamtatsuki05.github.io/jabara/llms.txt) は、サイトとこのドキュメントのすべてのページを一行ずつ説明付きで挙げる。
-- [llms-full.txt](https://iamtatsuki05.github.io/jabara/llms-full.txt) は、英語版のドキュメントをソースから生成した一つの Markdown ファイルで、エージェントは一回のリクエストで全体を読める。
+- [llms.txt](https://jabara.iamtatsuki05.com/llms.txt) は、サイトとこのドキュメントのすべてのページを一行ずつ説明付きで挙げる。
+- [llms-full.txt](https://jabara.iamtatsuki05.com/llms-full.txt) は、英語版のドキュメントをソースから生成した一つの Markdown ファイルで、エージェントは一回のリクエストで全体を読める。
 - `jabara help COMMAND`(または `jabara COMMAND -H`)は、コマンドの完全なヘルプとして、読むもの、書くもの、出力、すべてのオプション、例を示す。まずここから始める。`jabara -h` と `jabara COMMAND -h` は短い形式を出力する。
 
 ## エージェントによる作業の例
