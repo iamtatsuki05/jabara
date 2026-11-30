@@ -30,6 +30,8 @@ dependencies = [
     "zstandard>=0.23",
     "pydantic>=2.8",
     "typed-argument-parser>=1.12.0",
+    # tomllib joined the standard library in Python 3.11; --config reads TOML with it.
+    "tomli>=2.0; python_version < '3.11'",
 ]
 
 [project.scripts]
@@ -40,6 +42,7 @@ torch = ["torch>=2.4"]
 hf = ["torch>=2.4", "transformers>=5.0", "accelerate>=1.0"]
 lightning = ["torch>=2.4", "lightning>=2.4"]
 zipnn = ["zipnn>=0.5,<0.6"]
+yaml = ["pyyaml>=6.0"]
 
 [project.urls]
 Issues = "https://github.com/iamtatsuki05/jabara/issues"
@@ -58,6 +61,10 @@ dev = [
     "lightning>=2.4",
     "zipnn>=0.5,<0.6",
     "filelock>=3.12",
+    "pyyaml>=6.0",
+    "types-pyyaml",
+    # mypy checks for Python 3.10, where jabara imports tomli instead of tomllib.
+    "tomli>=2.0",
 ]
 docs = ["sphinx>=8.1", "furo>=2024.8", "myst-parser>=4.0"]
 # scripts/integrations/transformers/run_clm.py imports datasets and evaluate at the top; scikit-learn, sentencepiece and

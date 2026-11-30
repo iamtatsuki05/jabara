@@ -2,6 +2,7 @@
   "version": "314.0.8",
   "packages": ["micropip", "numpy", "pydantic", "pydantic-core", "zstandard"],
   "notInstalled": {
-    "typed-argument-parser": "Used only by the command-line interface. The wheel is installed without dependencies, so micropip does not fetch it from PyPI."
+    "typed-argument-parser": "Used only by the command-line interface. The wheel is installed without dependencies, so micropip does not fetch it from PyPI.",
+    "tomli": "Used only by the command-line interface, and only below Python 3.11; Pyodide runs a newer Python."
   }
 }

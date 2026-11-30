@@ -5,7 +5,8 @@ jabara\-decompress \- Restore the original file from an archive, or every
 archive in a directory.
 .SH SYNOPSIS
 .B jabara decompress
-[\-h] [\-\-threads N] [\-\-base BASE] [\-\-recursive] [\-\-keep] PATH
+[\-h] [\-\-threads N] [\-\-base BASE] [\-\-recursive] [\-\-keep] [\-\-config FILE]
+[\-\-show\-config] PATH
 .SH DESCRIPTION
 An archive written with \-\-base needs the same \-\-base BASE here. With
 \-\-recursive, PATH holds several checkpoint directories: each is restored in
@@ -42,6 +43,12 @@ or \-\-recursive=false).
 .TP
 \fB\-\-keep\fR
 keep the input files (also \-\-keep=true or \-\-keep=false).
+.TP
+\fB\-\-config\fR \fIFILE\fR
+read options from a .json, .yaml, .yml, or .toml file. Takes a path.
+.TP
+\fB\-\-show\-config\fR
+print the settings to be used, as JSON, and exit.
 .SH EXIT STATUS
 .TP
 .B 0

@@ -6,7 +6,7 @@ checkpoint directory.
 .SH SYNOPSIS
 .B jabara compress
 [\-h] [\-\-threads N] [\-\-base BASE] [\-\-recursive] [\-\-keep] [\-\-dry\-run] [\-\-delta
-first] PATH
+first] [\-\-config FILE] [\-\-show\-config] PATH
 .SH DESCRIPTION
 With \-\-base BASE (an archive of an earlier checkpoint, or the directory of
 one), float tensors are stored as differences from the tensors of the same
@@ -64,6 +64,12 @@ print what would be compressed, with its size on disk, and change nothing
 \fB\-\-delta\fR \fIfirst\fR
 with \-\-recursive: code each checkpoint but the first against the first
 checkpoint.
+.TP
+\fB\-\-config\fR \fIFILE\fR
+read options from a .json, .yaml, .yml, or .toml file. Takes a path.
+.TP
+\fB\-\-show\-config\fR
+print the settings to be used, as JSON, and exit.
 .SH EXIT STATUS
 .TP
 .B 0

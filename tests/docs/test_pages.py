@@ -170,9 +170,10 @@ def _run(command: str, cwd: Path) -> str:
 
 
 def page_scripts(page: Path) -> list[Path]:
-    """The snippet scripts that a page shows or links, which a reader saves next to the checkpoint."""
+    """The snippet scripts and config files that a page shows or links, which a reader saves next to the checkpoint."""
     text = page.read_text(encoding="utf-8")
-    return [SNIPPETS / n for n in sorted(set(re.findall(r"_snippets/(\w+\.py)", text))) if (SNIPPETS / n).is_file()]
+    names = set(re.findall(r"_snippets/([\w-]+\.(?:py|toml|json|ya?ml))", text))
+    return [SNIPPETS / n for n in sorted(names) if (SNIPPETS / n).is_file()]
 
 
 @pytest.mark.parametrize("page", [p for p in USER_PAGES if commands(p)], ids=name)

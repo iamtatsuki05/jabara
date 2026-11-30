@@ -1,4 +1,4 @@
-<!-- translated-from: blob 9230cad8feae -->
+<!-- translated-from: blob 07284012bf3b -->
 # Jabara
 
 [English](README.md) / 日本語
@@ -36,6 +36,7 @@ extra は次のとおり。詳しくは[インストール](https://iamtatsuki05
 - `hf`: Hugging Face の `Trainer` のアダプタ
 - `lightning`: PyTorch Lightning のプラグイン
 - `zipnn`: `zipnn/1` コーデック
+- `yaml`: YAML の設定ファイル
 
 ## クイックスタート
 
@@ -68,7 +69,7 @@ save_state(optimizer.state_dict(), "optimizer.jbr")
 optimizer.load_state_dict(load_state("optimizer.jbr"))
 ```
 
-二つの例は[チュートリアル](https://iamtatsuki05.github.io/jabara/docs/ja/getting-started/tutorial.html)で詳しく説明している。
+二つの例は[チュートリアル](https://iamtatsuki05.github.io/jabara/docs/ja/getting-started/tutorial.html)で詳しく説明している。オプションを持つコマンドはすべて、`--config FILE` で JSON、YAML、TOML のファイルからもオプションを読める。[設定ファイルから実行する](https://iamtatsuki05.github.io/jabara/docs/ja/how-to/run-from-a-config-file.html)を参照。
 
 ## コーデック
 

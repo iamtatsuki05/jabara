@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import json
 import os
 import sys
 import warnings
@@ -15,7 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypedDict
 from pydantic import BaseModel, TypeAdapter
 from tap import Positional, Tap
 
-from jabara import _codec_list, _help, _man
+from jabara import _codec_list, _config, _help, _man
 from jabara.assign import Assigner
 from jabara.bench import BenchReport, BenchRow, candidates_for, compare
 from jabara.codecs import codec_ids
@@ -269,7 +270,41 @@ class _Command(_Parser):
         raise NotImplementedError
 
 
-class _Archives(_Command):
+#: The destinations of `_Configured` that are not keys of a configuration file.
+_NOT_KEYS = frozenset({"config", "show_config"})
+
+
+class _Configured(_Command):
+    """A command whose options can also come from a file (see `_config`)."""
+
+    # Declared for the type checker only. Tap orders the attributes of a class by reading its source, which a .pyc-only
+    # install lacks, and then lists those of a base class first; `configure` adds both after the others instead.
+    if TYPE_CHECKING:
+        config: PathArg | None
+        show_config: bool
+
+    def configure(self) -> None:
+        super().configure()
+        self.add_argument(
+            "--config",
+            type=PathArg,
+            metavar="FILE",
+            default=None,
+            help="read options from a .json, .yaml, .yml, or .toml file",
+        )
+        self.add_argument(
+            "--show-config",
+            action="store_true",
+            default=False,
+            help="print the settings to be used, as JSON, and exit",
+        )
+        ArgumentParser.add_argument(self, "--show-config=true", dest="show_config", action="store_true", help=SUPPRESS)
+        ArgumentParser.add_argument(
+            self, "--show-config=false", dest="show_config", action="store_false", default=False, help=SUPPRESS
+        )
+
+
+class _Archives(_Configured):
     """What the commands that work on the archives of a PATH share. Each declares its own attributes, in the order of
     its `arguments`: Tap lists inherited ones in another order when it cannot read the source."""
 
@@ -470,7 +505,7 @@ class Decompress(_Archives):
         _walk(scan.restore_order(), work, "already decompressed")
 
 
-class Ls(_Command):
+class Ls(_Configured):
     """List the tensors of an archive, or of every archive in a directory. A directory without one is an error.
 
     With --recursive, PATH holds several checkpoint directories, and the archives of each are listed.
@@ -570,7 +605,7 @@ class Verify(_Archives):
             raise ValueError(f"{failed} of {checked} archives failed")
 
 
-class ExportWeights(_Command):
+class ExportWeights(_Configured):
     """Write the weight tensors of ARCHIVE as a safetensors file."""
 
     archive: Positional[PathArg]
@@ -602,7 +637,7 @@ def _candidates(names: list[str] | None, *, with_base: bool) -> dict[str, Assign
     return found
 
 
-class Bench(_Command):
+class Bench(_Configured):
     """Compare codecs in memory on the tensors of PATH: an archive, a safetensors or torch file, or a directory.
 
     Default candidates are the lossless codecs that need no base; with --base (a path of the same kinds) the
@@ -673,7 +708,7 @@ def _print_bench(report: BenchReport) -> None:
         print(_row_line(r))
 
 
-class Codecs(_Command):
+class Codecs(_Configured):
     """List the registered codecs: their ids, or with --long, --json or an ID what each is and builds on."""
 
     codec: Positional[str | None] = None
@@ -794,4 +829,19 @@ def main(argv: list[str] | None = None) -> None:
     if not isinstance(parser, _Command):
         parser.parse_args(argv)  # exits with status 2: the first argument is no command
         raise SystemExit(2)
-    parser.parse_args(argv[1:]).run()
+    args = argv[1:]
+    if isinstance(parser, _Configured):
+        try:
+            args = _config.merge(parser, args, option="config", skip=_NOT_KEYS)
+        except _config.ConfigError as e:
+            print(f"jabara: {_one_line(e)}", file=sys.stderr)
+            raise SystemExit(2) from None
+        except (JabaraError, OSError) as e:
+            print(f"jabara: {_one_line(e)}", file=sys.stderr)
+            raise SystemExit(1) from None
+    parsed = parser.parse_args(args)
+    if isinstance(parsed, _Configured) and parsed.show_config:
+        settings = {d: getattr(parsed, d) for d in _config.keys(parsed, _NOT_KEYS)}
+        print(json.dumps({"command": argv[0], "config": parsed.config, "settings": settings}, indent=2))
+        return
+    parsed.run()

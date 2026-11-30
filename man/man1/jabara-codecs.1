@@ -5,7 +5,7 @@ jabara\-codecs \- List the registered codecs: their ids, or with \-\-long, \-\-j
 or an ID what each is and builds on.
 .SH SYNOPSIS
 .B jabara codecs
-[\-h] [\-\-long] [\-\-json] [ID]
+[\-h] [\-\-long] [\-\-json] [\-\-config FILE] [\-\-show\-config] [ID]
 .SH DESCRIPTION
 Without an argument it prints the id of every registered codec, one per line,
 in name order.
@@ -36,6 +36,12 @@ show each codec's properties and references (also \-\-long=true or
 \fB\-\-json\fR
 print JSON: a list of codecs, or one codec for an ID (also \-\-json=true or
 \-\-json=false).
+.TP
+\fB\-\-config\fR \fIFILE\fR
+read options from a .json, .yaml, .yml, or .toml file. Takes a path.
+.TP
+\fB\-\-show\-config\fR
+print the settings to be used, as JSON, and exit.
 .SH EXIT STATUS
 .TP
 .B 0

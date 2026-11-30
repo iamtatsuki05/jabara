@@ -26,6 +26,7 @@ Jabara needs Python 3.10 or newer. It is not on PyPI yet, so install it from a c
 - [Delta checkpoints](https://iamtatsuki05.github.io/jabara/docs/how-to/delta-checkpoints.html): store a checkpoint as the difference against an earlier one
 - [Lossy codecs](https://iamtatsuki05.github.io/jabara/docs/how-to/lossy.html): opt in to a lossy codec and read the recorded error
 - [Export weights](https://iamtatsuki05.github.io/jabara/docs/how-to/export-weights.html): write the weights of an archive as a safetensors file
+- [Run from a config file](https://iamtatsuki05.github.io/jabara/docs/how-to/run-from-a-config-file.html): read the options of a command from a JSON, YAML, or TOML file
 - [Compare codecs](https://iamtatsuki05.github.io/jabara/docs/how-to/compare-codecs.html): run codecs on your own checkpoint with `jabara bench` and read the report
 - [Use Jabara from an AI agent](https://iamtatsuki05.github.io/jabara/docs/how-to/use-from-an-agent.html): install the agent skill, and what the command guarantees to an agent: no prompts, exit statuses, `-h`/`-H`/`jabara help COMMAND`, JSON output, which commands delete files
 - [Extend Jabara](https://iamtatsuki05.github.io/jabara/docs/how-to/extend.html): add a codec, an assigner, or a state schema
@@ -37,6 +38,7 @@ Jabara needs Python 3.10 or newer. It is not on PyPI yet, so install it from a c
 - [Scope](https://iamtatsuki05.github.io/jabara/docs/explanation/scope.html): what Jabara does not do
 - [Command line](https://iamtatsuki05.github.io/jabara/docs/reference/cli.html): every `jabara` command and its arguments
 - [Built-in codecs](https://iamtatsuki05.github.io/jabara/docs/reference/codecs.html): every codec, its dtypes, parameters, and error bounds
+- [Checkpoint file formats](https://iamtatsuki05.github.io/jabara/docs/reference/formats.html): the file formats and framework file names that `jabara compress` takes, restored byte for byte
 - [Archive format](https://iamtatsuki05.github.io/jabara/docs/reference/archive-format.html): the `.jbr` file layout and its JSON index
 - [JSON schemas](https://iamtatsuki05.github.io/jabara/docs/reference/schemas.html): the schemas of the archive index and the comparison report
 - [Python API](https://iamtatsuki05.github.io/jabara/docs/reference/api.html): the modules, generated from the docstrings
