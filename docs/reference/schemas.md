@@ -1,6 +1,6 @@
 # JSON schemas
 
-Two JSON files have published schemas. Both schemas are generated from the pydantic models with `model_json_schema()`.
+Two JSON formats have published schemas, generated from the pydantic models with `model_json_schema()`.
 
 ## Archive index
 
@@ -12,7 +12,7 @@ The index at the end of every archive is an `ArchiveIndex` (see {doc}`archive-fo
 
 ## Comparison report
 
-`jabara bench --json` prints a `BenchReport`, and `jabara.bench.compare` returns one. `report.model_dump_json()` returns the JSON text that the results viewer reads. A report has an `environment` that records the machine, the versions, and the settings of the run, and one row per candidate and role.
+`jabara bench --json` prints a `BenchReport`, and `jabara.bench.compare` returns one. `report.model_dump_json()` returns the JSON text that the results viewer reads. A report has an `environment`, which records the machine, the versions, and the settings of the run, and one row per candidate and role.
 
 ```{literalinclude} ../_generated/bench-report.schema.json
 :language: json

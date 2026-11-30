@@ -1,6 +1,6 @@
 # Command line
 
-The `jabara` command compresses, restores, lists, verifies, and compares checkpoints. `PATH` is a checkpoint file or a checkpoint directory. The sections for each command below are generated from the command's own argument parser.
+The `jabara` command compresses, restores, lists, verifies, and compares checkpoints. `PATH` is a checkpoint file or directory. The command sections below are generated from the argument parser.
 
 ## Commands
 
@@ -11,17 +11,17 @@ The `jabara` command compresses, restores, lists, verifies, and compares checkpo
 
 - `compress` on a file takes `*.safetensors`, `*.pt`, and `*.pth`, and writes `<name>.jbr` next to it. On a directory it takes the regular files named `*.safetensors` or `optimizer.pt`, not recursively, and leaves every other file alone. A directory with none of them is an error.
 - `decompress` on a file takes `*.jbr` and writes the name without the suffix. It refuses to write over a file that exists. On a directory it restores every `*.jbr` file.
-- `compress` and `decompress` refuse, before they change anything, a file that sits next to its own archive (`model.safetensors` beside `model.safetensors.jbr`). Remove one of the two first.
-- On a directory, `compress` and `decompress` are all or nothing. They write and verify every output first, then delete the inputs unless you pass `--keep`. If one file fails, they delete the outputs they wrote, and every input is still in place.
+- Before they change anything, `compress` and `decompress` refuse a file that sits next to its own archive (`model.safetensors` beside `model.safetensors.jbr`). Remove one of the two first.
+- On a directory, `compress` and `decompress` are all or nothing. They write and verify every output first, then delete the inputs unless you pass `--keep`. If one file fails, they delete the outputs that they wrote, and every input stays in place.
 - `ls` and `verify` take an archive or a directory. On a directory they read its `*.jbr` files, and a directory with no archive is an error.
-- For `compress`, `decompress`, and `verify`, `--base` names the archive of an earlier checkpoint. It works on a single file only. With a directory it is an error. An archive written with `compress --base` needs the same `--base` for `decompress` and `verify`. For `bench`, `--base` is a path of any kind that `bench` reads.
-- `export-weights` writes a safetensors file and takes tensors with the role `weight`.
+- For `compress`, `decompress`, and `verify`, `--base` names the archive of an earlier checkpoint. It works on a single file only, and with a directory it is an error. An archive written with `compress --base` needs the same `--base` for `decompress` and `verify`. For `bench`, `--base` is a path of any kind that `bench` reads.
+- `export-weights` writes the tensors with the role `weight` to a safetensors file.
   - For an archive of a safetensors file, every tensor has that role, and the output is the original file, byte for byte.
   - For any other archive, the output holds the tensors with the role `weight` and leaves the rest out. An archive made with `save_state` and `WeightsSchema` has only such tensors.
-  - `compress` stores a `.pt` or `.pth` file through `save_state` with the optimizer roles, so the tensors of a model `state_dict` get the role `other`. `export-weights` refuses that archive. It prints `jabara: model.pt.jbr: no tensors with role 'weight'` and exits with status 1. The same holds for an archive of `optimizer.pt`.
+  - `compress` stores a `.pt` or `.pth` file through `save_state` with the optimizer roles, so the tensors of a model `state_dict` get the role `other`. `export-weights` refuses that archive, prints `jabara: model.pt.jbr: no tensors with role 'weight'` and exits with status 1. The same holds for an archive of `optimizer.pt`.
   - `OUT` must not exist.
   - `export-weights` takes no base, so it cannot read a delta archive.
-- `bench` reads an archive, a safetensors file, a torch file, or a directory. In a directory it reads the files that `compress` takes and the `*.jbr` files, and prefixes each tensor name with the file name and `/`. An archive counts under the name of the file it restores, so a compressed and an uncompressed directory give the same tensor names. A directory that holds a file and its archive is an error. `bench` cannot read a delta archive.
+- `bench` reads an archive, a safetensors file, a torch file, or a directory. In a directory it reads the files that `compress` takes and the `*.jbr` files, and prefixes each tensor name with the file name and `/`. An archive counts under the name of the file that it restores, so a compressed and an uncompressed directory give the same tensor names. A directory that holds a file and its archive is an error. `bench` cannot read a delta archive.
 
 ## Output
 
@@ -33,11 +33,11 @@ Sizes are tensor bytes, not file sizes: `<raw>` counts the bytes of the tensors,
 - `verify` prints `ok <path>` for each archive.
 - `export-weights` prints nothing.
 - `codecs` prints one codec id per line.
-- `bench` prints a header line, `<n> threads, best of <repeats>, <w> warm-up, chunk <size> bytes`, then one line per candidate and role: sizes, encode and decode throughput in MB/s (10^6 bytes per second), and `exact` or `NOT EXACT`. Throughput is the raw bytes divided by the smallest of the timed runs. A run times only the codec's encode or decode of the chunks, in memory, and leaves out reading and writing files. `<w>` untimed rounds run first. In every round, each candidate in turn encodes and decodes once, and the order of the candidates reverses on every other timed round. Right before each timed encode and decode, the pool's threads and the calling thread run a busy loop for 0.1 s, untimed. A lossy row that decoded adds `max_abs_err=<value>`. When a decode failed, the line says `decode failed (<message>)` in place of the decode throughput. When a delta candidate fell back for some tensors, the line ends with `, 1 tensor used the fallback` for one tensor and `, <n> tensors used the fallback` for more. A row that is `NOT EXACT` still exits 0. `bench --json` prints the report described in {doc}`schemas`.
+- `bench` prints a header line, `<n> threads, best of <repeats>, <w> warm-up, chunk <size> bytes`, then one line per candidate and role: sizes, encode and decode throughput in MB/s (10^6 bytes per second), and `exact` or `NOT EXACT`. Throughput is the raw bytes divided by the smallest of the timed runs. A run times only the codec's encode or decode of the chunks in memory, not file access. `<w>` untimed rounds run first. In every round, each candidate in turn encodes and decodes once, and the candidate order reverses on every other timed round. Right before each timed encode and decode, the pool's threads and the calling thread run a busy loop for 0.1 s, untimed. A lossy row that decoded adds `max_abs_err=<value>`. When a decode failed, the line says `decode failed (<message>)` in place of the decode throughput. When a delta candidate fell back for some tensors, the line ends with `, 1 tensor used the fallback` for one tensor and `, <n> tensors used the fallback` for more. The command exits 0 even with a `NOT EXACT` row. `bench --json` prints the report described in {doc}`schemas`.
 
 ## Parsing rules
 
-`jabara` parses and checks the whole argument list before it runs a command. An argument list that it refuses, or that asks for help, changes no file. These rules apply in order, and the first rule that matches decides:
+`jabara` parses and checks the whole argument list before it runs a command, so an argument list that it refuses, or that asks for help, changes no file. The first of these rules that matches decides:
 
 1. `-h` or `--help`, spelled exactly that way and placed anywhere, prints the help of the command named first, or the overview if the first argument is not a command. It exits 0 and runs nothing. Another spelling, such as `-hx`, `-hh`, or `--help=x`, is a usage error. No other short flag exists.
 2. `--` is a usage error wherever it stands.

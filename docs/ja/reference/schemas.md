@@ -1,7 +1,7 @@
-% translated-from: blob f69a0ea6a999
+% translated-from: blob c3e168806d7f
 # JSON スキーマ
 
-スキーマを公開している JSON ファイルは二つある。どちらのスキーマも、pydantic のモデルから `model_json_schema()` で生成している。
+二つの JSON 形式について、pydantic のモデルから `model_json_schema()` で生成したスキーマを公開している。
 
 ## アーカイブのインデックス
 

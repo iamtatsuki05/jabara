@@ -1,8 +1,8 @@
 # Jabara
 
-Jabara compresses the checkpoints of a training run: the model weights and the optimizer state. Lossless coders, differences against an earlier checkpoint, and quantization all implement one codec interface, so you can use them, compare them, and add your own in the same way.
+Jabara compresses the checkpoints of a training run: the model weights and the optimizer state. Lossless compression, deltas against an earlier checkpoint, and quantization all implement one codec interface, so you can use, compare, and add codecs in the same way.
 
-By default every tensor is restored bit for bit, and every read checks a CRC-32 per chunk. Writing an archive with a lossy codec requires `allow_lossy=True`, and the archive records the largest error the codec introduced.
+By default, every tensor is restored bit for bit, and every read checks a CRC-32 per chunk. Writing an archive with a lossy codec requires `allow_lossy=True`, and the archive records the largest error that the codec introduced.
 
 You can use Jabara from the `jabara` command, from Python, or through the adapters for the Hugging Face `Trainer` and PyTorch Lightning.
 
