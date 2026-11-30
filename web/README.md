@@ -38,9 +38,11 @@ npm run icons        # renders the PNG icons and og.png from public/favicon.svg 
 
 ## Deployment
 
-`.github/workflows/pages.yml` runs on every push to `main` and on manual dispatch. It first calls `ci.yml` (the
-test suite and the documentation build), so a failing `main` does not deploy, and `ci.yml` itself no longer runs on
-a push to `main`. The `build` job then builds the wheel and the site with `JABARA_BASE=/<repository>/`, assembles
+`.github/workflows/pages.yml` runs on every push to `main` and on manual dispatch. It calls `ci.yml` without the
+Python jobs (the web app's tests, the documentation build and the site checks) and `tests.yml` without the web jobs
+(the Python tests and linters), and `ci.yml` itself no longer runs on a push to `main`. The deployment waits only for
+`ci.yml`: a failing web test or documentation build stops it, a failing Python test does not, though it still marks
+the commit as failed. The `build` job builds the wheel and the site with `JABARA_BASE=/<repository>/`, assembles
 `_site/` (the web build at the root, the Sphinx html under `docs/` with the Japanese site in `docs/ja/`, an
 empty `.nojekyll`, and `sitemap.xml`), checks the links, serves `_site/` under the base path and fetches both documentation sites, and
 uploads `_site/` as the Pages artifact. Pull requests never deploy. The site is served at

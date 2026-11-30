@@ -1,8 +1,10 @@
 name: Pages
 
 # Builds the site under web/ and deploys it to GitHub Pages. Pull requests never run this workflow; ci.yml builds the
-# same site under the same base path and runs it in a browser before a change merges. A push to main runs ci.yml
-# (the tests and the docs build) through this workflow, and the deployment starts only when all of it passes.
+# same site under the same base path and runs it in a browser before a change merges. A push to main runs, in this
+# workflow, ci.yml without the Python jobs (the web app's tests, the docs build and the site checks) and tests.yml
+# without the web jobs (the Python tests and linters). The deployment starts when ci.yml passes and does not wait for
+# the Python jobs; a failure there still marks the commit as failed, after its site may have gone live.
 on:
   push:
     branches: [main]
@@ -19,6 +21,13 @@ permissions:
 jobs:
   ci:
     uses: ./.github/workflows/ci.yml
+    with:
+      python: false
+
+  tests:
+    uses: ./.github/workflows/tests.yml
+    with:
+      web: false
 
   build:
     needs: ci
