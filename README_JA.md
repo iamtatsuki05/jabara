@@ -1,4 +1,4 @@
-<!-- translated-from: blob bd0c7780a4fe -->
+<!-- translated-from: blob 17a07ca872cb -->
 # Jabara
 
 [English](README.md) / 日本語
@@ -100,7 +100,7 @@ Jabara を拡張するには、次の抽象基底クラスのどれかのサブ�
 ドキュメントは[公開サイト](https://iamtatsuki05.github.io/jabara/docs/ja/)で読む。GitHub は MyST のソースを生のテキストとして表示する。
 
 - [インストール](https://iamtatsuki05.github.io/jabara/docs/ja/getting-started/installation.html)と[チュートリアル](https://iamtatsuki05.github.io/jabara/docs/ja/getting-started/tutorial.html)
-- [コマンドラインのリファレンス](https://iamtatsuki05.github.io/jabara/docs/ja/reference/cli.html)、[AI エージェントから Jabara を使う](https://iamtatsuki05.github.io/jabara/docs/ja/how-to/use-from-an-agent.html)（エージェント用のスキルは [skills/jabara/](skills/jabara/SKILL.md)）
+- [コマンドラインのリファレンス](https://iamtatsuki05.github.io/jabara/docs/ja/reference/cli.html)、[AI エージェントから Jabara を使う](https://iamtatsuki05.github.io/jabara/docs/ja/how-to/use-from-an-agent.html)（エージェント用のスキルは [skills/jabara/](skills/jabara/SKILL.md)。Claude Code、Codex、GitHub Copilot、Gemini CLI、Cursor などで使える）
 - [組み込みコーデック](https://iamtatsuki05.github.io/jabara/docs/ja/reference/codecs.html)
 - [アーカイブ形式](https://iamtatsuki05.github.io/jabara/docs/ja/reference/archive-format.html)と [JSON スキーマ](https://iamtatsuki05.github.io/jabara/docs/ja/reference/schemas.html)
 - [Python API](https://iamtatsuki05.github.io/jabara/docs/ja/reference/api.html)
