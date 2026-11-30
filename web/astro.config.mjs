@@ -1,14 +1,12 @@
 import { defineConfig } from 'astro/config'
 
-// JABARA_BASE is the path the build serves its pages and assets under: the Pages workflow passes /<repository>/, so
-// that the shared 404.html loads its assets from any depth. The default '/' serves the site at the root for local use.
-// The canonical and social URLs name the published site, https://iamtatsuki05.github.io/jabara/, whatever the base.
-// JABARA_OUT names the output folder, so that the build under /jabara/ (dist-base) does not overwrite dist.
+// JABARA_BASE is the path the build serves its pages and assets under. The site is published at the root of
+// https://jabara.iamtatsuki05.com/, so the default '/' is the base every build and test uses.
+// The canonical and social URLs name the published site, whatever the base.
 const base = process.env.JABARA_BASE || '/'
 
 export default defineConfig({
   base,
-  outDir: process.env.JABARA_OUT || 'dist',
   trailingSlash: 'ignore',
   build: {
     // The folder the bundles go to keeps the name the site has always used (the end-to-end tests name it too).

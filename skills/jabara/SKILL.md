@@ -107,5 +107,5 @@ out `zipnn/1` unless the user asked for it (rule 4). The command cannot set a co
 ## More
 
 - [reference.md](reference.md): command contract, JSON shapes, delta archives, the Python API.
-- https://iamtatsuki05.github.io/jabara/llms.txt (index), https://iamtatsuki05.github.io/jabara/llms-full.txt (all
-  English documentation in one file), https://iamtatsuki05.github.io/jabara/docs/reference/cli.html (the command).
+- https://jabara.iamtatsuki05.com/llms.txt (index), https://jabara.iamtatsuki05.com/llms-full.txt (all
+  English documentation in one file), https://jabara.iamtatsuki05.com/docs/reference/cli.html (the command).

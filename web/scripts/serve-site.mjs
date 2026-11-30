@@ -1,12 +1,13 @@
-// Serve a built site under a sub-path and answer 404 for everything else, as a GitHub Pages project site does.
-// Usage: node scripts/serve-subpath.mjs <dir> <base> <port>
+// Serve a built site under <base> (/ for the deployed site) and answer 404 for everything else, with 404.html, as GitHub
+// Pages does.
+// Usage: node scripts/serve-site.mjs <dir> <base> <port>
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { extname, join, normalize, resolve } from 'node:path'
 
 const [dir, base, port] = process.argv.slice(2)
 if (!dir || !base?.startsWith('/') || !base.endsWith('/') || !port) {
-  console.error('usage: serve-subpath.mjs <dir> </base/> <port>')
+  console.error('usage: serve-site.mjs <dir> </base/> <port>')
   process.exit(2)
 }
 const root = resolve(dir)

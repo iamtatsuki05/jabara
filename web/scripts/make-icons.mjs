@@ -55,7 +55,7 @@ const card = `
   <h1>Compress training checkpoints behind one codec interface</h1>
   <div class="foot">
     <div class="parts">${ROLES.map((c) => `<span style="background:${c}"></span>`).join('')}</div>
-    <div class="url">iamtatsuki05.github.io/jabara</div>
+    <div class="url">jabara.iamtatsuki05.com</div>
   </div>`
 
 const tmp = mkdtempSync(join(tmpdir(), 'jabara-icons-'))

@@ -16,7 +16,7 @@ const root = resolve(dir)
 const origin = 'http://site.invalid'
 // An address of the published site (a canonical URL, a link meant for a page opened from a file) is checked against
 // this build like a relative link: the published copy is the previous deployment.
-const SITE = 'https://iamtatsuki05.github.io/jabara/'
+const SITE = 'https://jabara.iamtatsuki05.com/'
 const pages = []
 const walk = (d) => {
   for (const name of readdirSync(d)) {

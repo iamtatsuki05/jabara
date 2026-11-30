@@ -6,8 +6,8 @@ The project page, the results viewer (`results/`), and the live demo (`demo/`), 
 npm ci
 npm run dev          # development server at /
 npm test             # unit tests
-npm run e2e          # builds, then runs the browser tests in Chromium at / and again under /jabara/
-npm run e2e:all      # the same, then under /jabara/ in Firefox and WebKit too, as CI does
+npm run e2e          # builds, checks the links, then runs the browser tests in Chromium
+npm run e2e:all      # the same in Chromium, Firefox, and WebKit, as CI does
 npm run icons        # renders the PNG icons and og.png from public/favicon.svg and the fonts (outputs are committed)
 ```
 
@@ -20,9 +20,8 @@ design tokens. The demo and the results viewer are plain TypeScript modules that
 The tests in `e2e/` run in Chromium, Firefox, and WebKit, one Playwright project each. Install the browsers with
 `npx playwright install chromium firefox webkit`. `npm run e2e` runs Chromium alone, because the tests run one at a
 time and three browsers take three times as long. `npm run e2e:all` runs the set CI runs. To run one browser, pass its
-project, for example `npm run build:base && E2E_BASE=/jabara/ npx playwright test --project=webkit`. CI runs each
-browser in a job of its own against the build under `/jabara/`, the one Pages deploys. Only Chromium also runs at `/`,
-because the base path, not the browser, decides which URLs resolve.
+project, for example `npm run build && npx playwright test --project=webkit`. CI runs each browser in a job of its
+own against the build at `/`, the one Pages deploys.
 
 A few tests differ by browser:
 
@@ -70,8 +69,7 @@ Files for crawlers and agents:
 - `rss.xml`, built from the `updates` collection by `src/pages/rss.xml.ts`.
 - `sitemap.xml`, written by `scripts/assemble-site.mjs`, because only the assembled site holds the documentation pages.
   Every page links it with `<link rel="sitemap">`.
-- `robots.txt`, in `public/`. It names the sitemap, but crawlers read `robots.txt` only at the root of a host, and
-  this site is served under `/jabara/`.
+- `robots.txt`, in `public/`. It names the sitemap. The site is served at the root of its host, where crawlers read it.
 - `llms.txt`, in `public/`, written by hand: a summary and a link to every page of the site and of the English
   documentation. `check-surfaces.mjs` fails when it does not link an English documentation page.
 - `llms-full.txt`, built by `src/pages/llms-full.txt.ts` from the Markdown sources in `../docs/`, in toctree order,
@@ -108,19 +106,23 @@ still marks the commit as failed.
 
 The `build` job:
 
-1. builds the wheel and the site with `JABARA_BASE=/<repository>/`
+1. builds the wheel and the site with the default base `/`
 2. assembles `_site/`: the web build at the root, the Sphinx HTML under `docs/` with the Japanese site in `docs/ja/`,
    an empty `.nojekyll`, and `sitemap.xml`
-3. checks the links, serves `_site/` under the base path, and fetches both documentation sites
+3. checks the links, serves `_site/` at `/`, and fetches both documentation sites
 4. uploads `_site/` as the Pages artifact
 
-Pull requests never deploy. The site is served at `https://iamtatsuki05.github.io/jabara/`, with the documentation
+Pull requests never deploy. The site is served at `https://jabara.iamtatsuki05.com/`, with the documentation
 under `docs/` and its Japanese version under `docs/ja/`.
 
-`astro.config.mjs` reads `JABARA_BASE`. Unset, it is `/`, as in local development and the default tests. When it is
-set, Astro writes the asset URLs of every page as `/<repository>/assets/...`. `404.html` takes its links from the same
-base, because Pages serves it for missing paths at any depth. The links between the other pages stay relative, so that
+The site is served at the root of its domain, so the build uses the base `/` (`astro.config.mjs` reads `JABARA_BASE`
+and defaults to it). Astro writes the asset URLs of every page as `/assets/...`. `404.html` uses the same root-relative
+URLs, because Pages serves it for missing paths at any depth. The links between the other pages stay relative, so that
 a page opened from a file can point them at the published site.
+
+The domain is set in the repository's Pages settings. A deployment from a workflow needs no `CNAME` file in the
+artifact. The site was served at `https://iamtatsuki05.github.io/jabara/` before it moved; GitHub redirects that
+address, and each path under it, to the same path on the domain.
 
 ### One-time repository setting
 
@@ -132,18 +134,18 @@ gh api -X POST repos/iamtatsuki05/jabara/pages -f build_type=workflow
 
 The site is public even when the repository is private. Pages for a private repository needs a paid GitHub plan.
 
-## Preview the base-path build
+## Preview the build
 
 ```bash
-npm run build:base   # builds dist-base with base /jabara/
-npm run check:links  # fails on a link that leaves /jabara/ or has no file, and on a head tag or icon that is missing
-node scripts/serve-subpath.mjs dist-base /jabara/ 4173   # open http://127.0.0.1:4173/jabara/
-npm run e2e:base     # builds, checks links, and runs the browser tests in Chromium against that server
+npm run build        # builds dist
+npm run check:links  # fails on a link that has no file, and on a head tag or icon that is missing
+node scripts/serve-site.mjs dist / 4173   # open http://127.0.0.1:4173/
+npm run e2e          # builds, checks links, and runs the browser tests in Chromium against that server
 
 # With the documentation built (uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html):
 # (and, for the Japanese site: uv run --group docs sphinx-build -W --keep-going -b html docs/ja docs/_build/html/ja)
 npm run assemble:site && npm run check:site   # adds docs/, .nojekyll and sitemap.xml, then checks both
-                                              # documentation sites and the README links over HTTP under /jabara/,
+                                              # documentation sites and the README links over HTTP,
                                               # and the sitemap, the feed, llms.txt and llms-full.txt
 npm run check:external   # fetches the Repository and Design links; skipped offline, a failure when CI=true
 ```

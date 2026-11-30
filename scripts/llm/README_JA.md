@@ -168,7 +168,7 @@ uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/
 ### 一つのプロセスに一つの候補
 
 一つの `compare` の呼び出しに入った候補どうしは、メモリアロケータを通じて互いの時間を変え、プロセスはアロケータを元に戻せない
-（[自分のチェックポイントでコーデックを比較する](https://iamtatsuki05.github.io/jabara/docs/ja/how-to/compare-codecs.html)を参照）。
+（[自分のチェックポイントでコーデックを比較する](https://jabara.iamtatsuki05.com/docs/ja/how-to/compare-codecs.html)を参照）。
 そこでこの段階はチェックポイントのテンソルを（差分のセクションではベースのものも）`out_dir` の下の一時ディレクトリのファイルに書き、
 `python -m jabara_experiments.llm.isolation` のプロセスを `repeats` ラウンド実行する。各プロセスは候補を一つ、`repeats=1` として
 実行する。一つのラウンドでは各候補を一回ずつ、偶数番目のラウンドではセクションの順に、奇数番目では逆順に実行する。プロセスの
@@ -217,7 +217,7 @@ SHA-256 から求める。そうでなければ、先に `compare.json` と `com
 各セクションの `report.rows` は候補と役割の組ごとに一行を持つ。役割は、`weight`（`model.safetensors` のテンソル）、
 `adam_m` と `adam_v`（AdamW の `exp_avg` と `exp_avg_sq`。Muon の実行では埋め込みと 1 次元のパラメータの分だけ）、
 `muon_momentum`（Muon の `momentum_buffer`）、`step`（AdamW のステップカウンタ。パラメータごとに 4 バイトのテンソルが一つ）である。
-行のフィールドは[自分のチェックポイントでコーデックを比較する](https://iamtatsuki05.github.io/jabara/docs/ja/how-to/compare-codecs.html)が
+行のフィールドは[自分のチェックポイントでコーデックを比較する](https://jabara.iamtatsuki05.com/docs/ja/how-to/compare-codecs.html)が
 説明している。この段階での意味は次のとおり。
 
 - `raw_bytes`、`stored_bytes`: 単位はバイト。stored/raw は `stored_bytes / raw_bytes` で、元のサイズに対して残る割合を表す。

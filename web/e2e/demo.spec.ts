@@ -260,12 +260,12 @@ test('an offline device is told so before anything is downloaded', async ({ page
 })
 
 test('opened from a file, the page says how to open it and its links lead to the published site', async ({ page }) => {
-  const dist = resolve(import.meta.dirname, '..', process.env.E2E_BASE ? 'dist-base' : 'dist')
+  const dist = resolve(import.meta.dirname, '..', 'dist')
   await page.goto(pathToFileURL(join(dist, 'demo', 'index.html')).href)
   await expect(page.locator('#from-file')).toBeVisible()
   await expect(page.locator('#from-file')).toContainText('opened from a file, so the demo cannot run')
   await expect(page.locator('main')).toBeHidden()
-  await expect(page.getByRole('link', { name: 'Docs', exact: true })).toHaveAttribute('href', 'https://iamtatsuki05.github.io/jabara/docs/')
+  await expect(page.getByRole('link', { name: 'Docs', exact: true })).toHaveAttribute('href', 'https://jabara.iamtatsuki05.com/docs/')
 })
 
 /** A small float32 safetensors file whose tensors take the given names. */

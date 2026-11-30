@@ -24,7 +24,7 @@ interface Props {
 
 const { title, description, path, root, current = null, bodyClass } = Astro.props
 /** Where the site is published. Canonical and social URLs name it whatever base this build uses. */
-const SITE = 'https://iamtatsuki05.github.io/jabara/'
+const SITE = 'https://jabara.iamtatsuki05.com/'
 const REPO = 'https://github.com/iamtatsuki05/jabara'
 const base = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`
 const asset = (file: string) => `${base}${file}`

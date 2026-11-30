@@ -1,6 +1,5 @@
 node_modules/
 dist/
-dist-base/
 *.whl
 wheel.json
 test-results/

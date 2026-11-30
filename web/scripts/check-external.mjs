@@ -17,7 +17,7 @@ const root = resolve(dir)
 const pages = ['index.html', '404.html', 'demo/index.html', 'results/index.html', 'about/index.html', 'updates/index.html']
 // The site's own published addresses (canonical URLs) are left out: the published copy is the previous deployment, so a
 // new page answers 404 there until this build deploys. check-links.mjs checks them against the build.
-const SITE = 'https://iamtatsuki05.github.io/jabara/'
+const SITE = 'https://jabara.iamtatsuki05.com/'
 const links = new Set()
 for (const page of pages) {
   for (const [, url] of readFileSync(join(root, page), 'utf8').matchAll(/\bhref="(https:\/\/[^"]+)"/g)) if (!url.startsWith(SITE)) links.add(url)

@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, write
 import { basename, join, resolve, sep } from 'node:path'
 
 /** Where the site is published. The sitemap names its pages there, whatever base the build used. */
-const SITE = 'https://iamtatsuki05.github.io/jabara/'
+const SITE = 'https://jabara.iamtatsuki05.com/'
 
 const [webDir, docsDir, out] = process.argv.slice(2).map((p) => p && resolve(p))
 if (!webDir || !docsDir || !out) {

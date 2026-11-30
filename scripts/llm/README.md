@@ -172,7 +172,7 @@ The first checkpoint has no delta section; the second has only `delta_prev`.
 ### One candidate per process
 
 Candidates that share a `compare` call change each other's times through the memory allocator, which no process can
-reset ([Compare codecs](https://iamtatsuki05.github.io/jabara/docs/how-to/compare-codecs.html)). So the stage writes
+reset ([Compare codecs](https://jabara.iamtatsuki05.com/docs/how-to/compare-codecs.html)). So the stage writes
 the checkpoint's tensors (and, in a delta section, the base's) to a file in a temporary directory under `out_dir` and
 runs `repeats` rounds of processes, `python -m jabara_experiments.llm.isolation`, each with one candidate and
 `repeats=1`. A round runs each candidate once, in the section's order in even rounds and reversed in odd rounds. The
@@ -225,7 +225,7 @@ identical from its archive. `read_result` refuses a `compare.json` whose covered
 Each section's `report.rows` has one row per candidate and role. Roles: `weight` (the tensors of
 `model.safetensors`), `adam_m` and `adam_v` (AdamW's `exp_avg` and `exp_avg_sq`; in the Muon run only for the
 embedding and the 1-D parameters), `muon_momentum` (Muon's `momentum_buffer`), and `step` (AdamW's step counter, one
-4-byte tensor per parameter). [Compare codecs](https://iamtatsuki05.github.io/jabara/docs/how-to/compare-codecs.html)
+4-byte tensor per parameter). [Compare codecs](https://jabara.iamtatsuki05.com/docs/how-to/compare-codecs.html)
 explains the row fields; here they mean:
 
 - `raw_bytes`, `stored_bytes`: bytes. stored/raw is `stored_bytes / raw_bytes`, the stored size as a share of the raw

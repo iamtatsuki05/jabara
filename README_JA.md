@@ -1,4 +1,4 @@
-<!-- translated-from: blob 07284012bf3b -->
+<!-- translated-from: blob ee7637b80ee1 -->
 # Jabara
 
 [English](README.md) / 日本語
@@ -7,14 +7,14 @@ Jabara は、学習チェックポイント（モデルの重みとオプティ�
 
 ![ライブデモの結果。小さなチェックポイントについて、各コーデックの保存サイズを重み・一次モーメント・二次モーメントに分けた棒で示す。可逆な 5 コーデックにはビット単位で一致した印が、非可逆な 2 コーデックには最大誤差が付く。](docs/assets/readme-demo.png)
 
-- **ライブデモ:** https://iamtatsuki05.github.io/jabara/demo/ （ブラウザ内で動き、何もアップロードしない）
-- **プロジェクトページ:** https://iamtatsuki05.github.io/jabara/
-- **結果ビューア:** https://iamtatsuki05.github.io/jabara/results/
-- **ドキュメント:** [English](https://iamtatsuki05.github.io/jabara/docs/) / [日本語](https://iamtatsuki05.github.io/jabara/docs/ja/)
+- **ライブデモ:** https://jabara.iamtatsuki05.com/demo/ （ブラウザ内で動き、何もアップロードしない）
+- **プロジェクトページ:** https://jabara.iamtatsuki05.com/
+- **結果ビューア:** https://jabara.iamtatsuki05.com/results/
+- **ドキュメント:** [English](https://jabara.iamtatsuki05.com/docs/) / [日本語](https://jabara.iamtatsuki05.com/docs/ja/)
 
 ## 対象とする用途
 
-Jabara は、残しておいて後で読み込むチェックポイントを対象にする。シードやハイパーパラメータのスイープのチェックポイント、分析のために残す途中のチェックポイント、中断のあとに再開する学習やほかの人が再開する学習のチェックポイントがこれに当たる。保存と読み込みは Jabara を使わないときより時間がかかり、フレームワークはアーカイブをメモリマップできないので、モデルを配信するための形式ではない。測定したサイズと時間は [Jabara の用途](https://iamtatsuki05.github.io/jabara/docs/ja/explanation/use-cases.html)に、終わったスイープを圧縮するコマンドは[多数の学習のチェックポイントを圧縮する](https://iamtatsuki05.github.io/jabara/docs/ja/how-to/compress-many-runs.html)にある。`tar`、`zip`、`gzip`、`zstd` との違いは [Jabara と汎用のアーカイバ](https://iamtatsuki05.github.io/jabara/docs/ja/explanation/archivers.html)にまとめている。
+Jabara は、残しておいて後で読み込むチェックポイントを対象にする。シードやハイパーパラメータのスイープのチェックポイント、分析のために残す途中のチェックポイント、中断のあとに再開する学習やほかの人が再開する学習のチェックポイントがこれに当たる。保存と読み込みは Jabara を使わないときより時間がかかり、フレームワークはアーカイブをメモリマップできないので、モデルを配信するための形式ではない。測定したサイズと時間は [Jabara の用途](https://jabara.iamtatsuki05.com/docs/ja/explanation/use-cases.html)に、終わったスイープを圧縮するコマンドは[多数の学習のチェックポイントを圧縮する](https://jabara.iamtatsuki05.com/docs/ja/how-to/compress-many-runs.html)にある。`tar`、`zip`、`gzip`、`zstd` との違いは [Jabara と汎用のアーカイバ](https://jabara.iamtatsuki05.com/docs/ja/explanation/archivers.html)にまとめている。
 
 ## インストール
 
@@ -30,7 +30,7 @@ $ pip install ".[torch]"
 
 uv を使う場合は、最後の三行を `uv sync --no-dev --extra torch` と `source .venv/bin/activate` に置き換える。
 
-extra は次のとおり。詳しくは[インストール](https://iamtatsuki05.github.io/jabara/docs/ja/getting-started/installation.html)を参照。
+extra は次のとおり。詳しくは[インストール](https://jabara.iamtatsuki05.com/docs/ja/getting-started/installation.html)を参照。
 
 - `torch`: PyTorch の状態と、`.pt` ファイルのテンソルの名前と役割
 - `hf`: Hugging Face の `Trainer` のアダプタ
@@ -40,7 +40,7 @@ extra は次のとおり。詳しくは[インストール](https://iamtatsuki05
 
 ## クイックスタート
 
-チェックポイントのディレクトリを圧縮し、検証し、復元する。`compress` は、各 `*.safetensors` ファイルと `optimizer.pt` を検証済みの `.jbr` アーカイブに置き換え、ほかのファイルは変更しない。Accelerate、PyTorch Lightning、DeepSpeed、Megatron-LM が `torch.save` で書いたファイルも、unpickle せずに受け取る（[チェックポイントのファイル形式](https://iamtatsuki05.github.io/jabara/docs/ja/reference/formats.html)を参照）。
+チェックポイントのディレクトリを圧縮し、検証し、復元する。`compress` は、各 `*.safetensors` ファイルと `optimizer.pt` を検証済みの `.jbr` アーカイブに置き換え、ほかのファイルは変更しない。Accelerate、PyTorch Lightning、DeepSpeed、Megatron-LM が `torch.save` で書いたファイルも、unpickle せずに受け取る（[チェックポイントのファイル形式](https://jabara.iamtatsuki05.com/docs/ja/reference/formats.html)を参照）。
 
 ```console
 $ jabara compress checkpoint-1000
@@ -69,7 +69,7 @@ save_state(optimizer.state_dict(), "optimizer.jbr")
 optimizer.load_state_dict(load_state("optimizer.jbr"))
 ```
 
-二つの例は[チュートリアル](https://iamtatsuki05.github.io/jabara/docs/ja/getting-started/tutorial.html)で詳しく説明している。オプションを持つコマンドはすべて、`--config FILE` で JSON、YAML、TOML のファイルからもオプションを読める。[設定ファイルから実行する](https://iamtatsuki05.github.io/jabara/docs/ja/how-to/run-from-a-config-file.html)を参照。
+二つの例は[チュートリアル](https://jabara.iamtatsuki05.com/docs/ja/getting-started/tutorial.html)で詳しく説明している。オプションを持つコマンドはすべて、`--config FILE` で JSON、YAML、TOML のファイルからもオプションを読める。[設定ファイルから実行する](https://jabara.iamtatsuki05.com/docs/ja/how-to/run-from-a-config-file.html)を参照。
 
 ## コーデック
 
@@ -84,7 +84,7 @@ optimizer.load_state_dict(load_state("optimizer.jbr"))
 | `zipnn/1` | 可逆 | いいえ |
 | `zstd/1` | 可逆 | いいえ |
 
-ベースが必要なコーデックは、各テンソルを、以前のアーカイブにある同じテンソルとの差分として保存する。dtype、パラメータ、非可逆なコーデックの誤差の上限は[コーデックのリファレンス](https://iamtatsuki05.github.io/jabara/docs/ja/reference/codecs.html)にある。
+ベースが必要なコーデックは、各テンソルを、以前のアーカイブにある同じテンソルとの差分として保存する。dtype、パラメータ、非可逆なコーデックの誤差の上限は[コーデックのリファレンス](https://jabara.iamtatsuki05.com/docs/ja/reference/codecs.html)にある。
 
 ## Jabara を拡張する
 
@@ -96,13 +96,13 @@ Jabara を拡張するには、次の抽象基底クラスのどれかのサブ�
 
 ## ドキュメント
 
-ドキュメントは[公開サイト](https://iamtatsuki05.github.io/jabara/docs/ja/)で読む。GitHub は MyST のソースを生のテキストとして表示する。
+ドキュメントは[公開サイト](https://jabara.iamtatsuki05.com/docs/ja/)で読む。GitHub は MyST のソースを生のテキストとして表示する。
 
-- [インストール](https://iamtatsuki05.github.io/jabara/docs/ja/getting-started/installation.html)と[チュートリアル](https://iamtatsuki05.github.io/jabara/docs/ja/getting-started/tutorial.html)
-- [コマンドラインのリファレンス](https://iamtatsuki05.github.io/jabara/docs/ja/reference/cli.html)、[AI エージェントから Jabara を使う](https://iamtatsuki05.github.io/jabara/docs/ja/how-to/use-from-an-agent.html)（エージェント用のスキルは [skills/jabara/](skills/jabara/SKILL.md)）
-- [組み込みコーデック](https://iamtatsuki05.github.io/jabara/docs/ja/reference/codecs.html)
-- [アーカイブ形式](https://iamtatsuki05.github.io/jabara/docs/ja/reference/archive-format.html)と [JSON スキーマ](https://iamtatsuki05.github.io/jabara/docs/ja/reference/schemas.html)
-- [Python API](https://iamtatsuki05.github.io/jabara/docs/ja/reference/api.html)
+- [インストール](https://jabara.iamtatsuki05.com/docs/ja/getting-started/installation.html)と[チュートリアル](https://jabara.iamtatsuki05.com/docs/ja/getting-started/tutorial.html)
+- [コマンドラインのリファレンス](https://jabara.iamtatsuki05.com/docs/ja/reference/cli.html)、[AI エージェントから Jabara を使う](https://jabara.iamtatsuki05.com/docs/ja/how-to/use-from-an-agent.html)（エージェント用のスキルは [skills/jabara/](skills/jabara/SKILL.md)）
+- [組み込みコーデック](https://jabara.iamtatsuki05.com/docs/ja/reference/codecs.html)
+- [アーカイブ形式](https://jabara.iamtatsuki05.com/docs/ja/reference/archive-format.html)と [JSON スキーマ](https://jabara.iamtatsuki05.com/docs/ja/reference/schemas.html)
+- [Python API](https://jabara.iamtatsuki05.com/docs/ja/reference/api.html)
 - [DESIGN.md](DESIGN.md)（英語）は、データの形とモジュールの境界を定めている。
 
 サイトをクローンからビルドするには、`uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html` を実行し、`docs/_build/html/index.html` を開く。日本語サイトのビルド方法とソースのテスト方法は [docs/README.md](docs/README.md)（英語）にある。

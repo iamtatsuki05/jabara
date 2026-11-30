@@ -89,7 +89,7 @@ describe('the head and the header of every page', () => {
 })
 
 describe('links that open in a new tab', () => {
-  const SITE = 'https://iamtatsuki05.github.io/jabara/'
+  const SITE = 'https://jabara.iamtatsuki05.com/'
   const PAGES: Record<'index' | 'demo' | 'results' | 'about', string> = { index: '', demo: 'demo/', results: 'results/', about: 'about/' }
   /** The Astro pages: the rendered ones, and the Updates page, which the tests cannot render (it reads a collection). */
   const OWN = [...Object.values(PAGES), 'updates/']
