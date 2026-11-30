@@ -333,9 +333,12 @@ def fmt_int(x: float) -> str:
 
 
 def fmt_sci(x: float) -> str:
+    """Two significant digits: scientific below 1, positional from 1 up."""
     if x == 0:
         return "0"
     mantissa, exponent = f"{x:.1e}".split("e")
+    if int(exponent) >= 0:
+        return f"{float(mantissa) * 10 ** int(exponent):,.{max(0, 1 - int(exponent))}f}"
     return f"${mantissa}{{\\times}}10^{{{int(exponent)}}}$"
 
 
@@ -431,6 +434,16 @@ def expected_run_keys(
                 out[f"quant-resume-err-{role}-{slug}"] = (archive["max_abs_err"], fmt_sci(archive["max_abs_err"]))
     gb = measured["raw_tensor_bytes"] / 1e9
     out["save-checkpoint-gb"] = (gb, fmt1(gb))
+    sizes = {
+        arm: {
+            sum(s["files"][f"{n}{suffix}"] for n in ("model.safetensors", "optimizer.pt"))
+            for s in measured["saves"]
+            if s["arm"] == arm
+        }
+        for arm, suffix in (("plain", ""), ("jabara", ".jbr"))
+    }
+    ((plain,), (archives,)) = sizes["plain"], sizes["jabara"]
+    out["save-stored-percent"] = (100 * archives / plain, fmt1(100 * archives / plain))
     for arm in ("plain", "jabara"):
         for field, suffix in (("blocking_seconds", ""), ("durable_seconds", "-durable")):
             mean = statistics.fmean(s[field] for s in measured["saves"] if s["arm"] == arm)
@@ -463,7 +476,7 @@ def expected_keys(
             {k + suffix: v for k, v in expected_run_keys(resumed, measured, smoke.config.quant_resume_codec).items()}
         )
     out.update(expected_pooled(compares))
-    out.update(expected_setup_keys(compares, dirs))
+    out.update(expected_setup_keys(compares, dirs, vision or smoke.vision["compare"]))
     return out
 
 
@@ -486,6 +499,9 @@ def expected_pooled(compares: list[Any]) -> dict[str, tuple[Any, str]]:
     delta = section_rows(compares, "delta_prev", "xor-delta/1", "weight")
     size = 100 * sum(r["stored_bytes"] for r in delta) / sum(r["raw_bytes"] for r in delta)
     out["ratio-weight-delta"] = (size, fmt1(size))
+    tar = [t for c in compares for ckpt in c["checkpoints"] for t in ckpt["tar_zstd"] if t["level"] == 3]
+    size = 100 * sum(t["stored_bytes"] for t in tar) / sum(t["files_bytes"] for t in tar)
+    out["ratio-whole-tarzstd"] = (size, fmt1(size))
     return out
 
 
@@ -526,7 +542,48 @@ def allocator_text(isolation: dict[str, Any]) -> str:
     )
 
 
-def expected_setup_keys(compares: list[Any], dirs: dict[str, dict[str, Path]]) -> dict[str, tuple[Any, str]]:
+def os_name(platform: str, machine: str) -> str:
+    system, release = platform.split("-")[:2]
+    libc = re.search(r"-with-([a-z]+)([\d.]+)$", platform)
+    return report_format.latex_text(
+        f"{system} {release} ({machine}" + (f", {libc[1]} {libc[2]}" if libc else "") + ")"
+    )
+
+
+def expected_machine_keys(
+    compares: list[Any], dirs: dict[str, dict[str, Path]], vision: Path
+) -> dict[str, tuple[Any, str]]:
+    """The keys of the machines and the software every result shares, from the raw JSON, the vision run's included."""
+    vision_compare = _json(vision / "compare.json")
+    vision_train = _json(Path(vision_compare["config"]["train_result"]))
+    results = [*(_json(dirs[v][s] / f"{s}.json") for v in VARIANTS for s in STAGES), vision_train, vision_compare]
+    envs = [r["environment"] for r in results]
+    benches = [
+        s["report"]["environment"]
+        for c in [*compares, vision_compare]
+        for ckpt in c["checkpoints"]
+        for s in ckpt["sections"]
+    ]
+    out: dict[str, tuple[Any, str]] = {}
+    (python,) = {e["python"] for e in [*envs, *benches]}
+    (system,) = {os_name(e["platform"], e["machine"]) for e in [*envs, *benches]}
+    (torch,) = {e["packages"]["torch"].split("+")[0] for e in envs} | {
+        b["optional_packages"]["torch"].split("+")[0] for b in benches if "torch" in b["optional_packages"]
+    }
+    out["setup-python"], out["setup-os"], out["setup-torch"] = (None, python), (None, system), (None, torch)
+    training = [_json(dirs[v][s] / f"{s}.json")["environment"] for v in VARIANTS for s in ("train", "resume")]
+    training.append(vision_train["environment"])
+    measured = [_json(dirs[v]["overhead"] / "overhead.json")["environment"] for v in VARIANTS]
+    for prefix, machine in (("train", training), ("overhead", measured)):
+        (cpu,) = {(e["cpu_model"], e["cpu_count"]) for e in machine}
+        (gpu,) = {e["device_name"] or "none" for e in machine}
+        out[f"{prefix}-cpu"], out[f"{prefix}-gpu"] = (None, f"{cpu[0]} ({cpu[1]} logical CPUs)"), (None, gpu)
+    return out
+
+
+def expected_setup_keys(
+    compares: list[Any], dirs: dict[str, dict[str, Path]], vision: Path
+) -> dict[str, tuple[Any, str]]:
     """The text and count keys that describe the runs and the measurement, from the raw JSON."""
     trains = [_json(dirs[v]["train"] / "train.json") for v in VARIANTS]
     measured = [_json(dirs[v]["overhead"] / "overhead.json") for v in VARIANTS]
@@ -556,8 +613,11 @@ def expected_setup_keys(compares: list[Any], dirs: dict[str, dict[str, Path]]) -
     out["setup-allocator"] = (None, allocator_text(json.loads(isolation)))
     (cpu,) = {(c["environment"]["cpu_model"], c["environment"]["cpu_count"]) for c in compares}
     out["setup-cpu"] = (None, f"{cpu[0]} ({cpu[1]} logical CPUs)")
-    (overhead_cpu,) = {(m["environment"]["cpu_model"], m["environment"]["cpu_count"]) for m in measured}
-    out["overhead-cpu"] = (None, f"{overhead_cpu[0]} ({overhead_cpu[1]} logical CPUs)")
+    out.update(expected_machine_keys(compares, dirs, vision))
+    (steps,) = {t["config"]["steps"] for t in trains}
+    out["setup-train-steps"] = (steps, f"{steps:,}")
+    (dataset,) = {Path(t["config"]["dataset_path"]).parent.name for t in trains}
+    out["setup-dataset"] = (None, dataset)
     (device,) = {m["environment"]["device"] for m in measured}
     (filesystem,) = {m["storage"]["filesystem"] for m in measured}
     out["overhead-device"], out["overhead-filesystem"] = (None, device), (None, filesystem)
@@ -678,12 +738,16 @@ def test_the_japanese_fragment_puts_the_text_keys_into_japanese(smoke: Smoke) ->
     train = _json(smoke.dirs["smoke_cpu"]["train"] / "train.json")
     compared = _json(smoke.dirs["smoke_cpu"]["compare"] / "compare.json")
     cpu, allocator = compared["environment"], compared["isolation"]["allocator"]
+    trained = train["environment"]
+    measured = _json(smoke.dirs["smoke_cpu"]["overhead"] / "overhead.json")["environment"]
     name = Path(train["config"]["model"]).name
     assert ja == {
         "setup-models": f"{name}（パラメータ数 {fmt1(train['parameters'] / 1e6)}M、ランダム初期化）",
         "setup-optimizers": "AdamW と Muon",
         "setup-dtypes": "FP32 の重み、FP32 の Adam モーメント、FP32 の Muon のモーメンタムバッファと FP32 のステップカウンタ",
         "setup-cpu": f"{cpu['cpu_model']}（論理 CPU {cpu['cpu_count']} 個）",
+        "train-cpu": f"{trained['cpu_model']}（論理 CPU {trained['cpu_count']} 個）",
+        "overhead-cpu": f"{measured['cpu_model']}（論理 CPU {measured['cpu_count']} 個）",
         "setup-allocator": {
             "glibc": f"glibc {allocator['version']} の malloc、既定の設定",
             "macOS": f"macOS {allocator['version']} のシステムアロケータ、既定の設定",
@@ -1536,13 +1600,26 @@ def test_the_overhead_machine_has_keys_of_its_own(
     assert keys["setup-cpu"]["value"] == f"{compared['cpu_model']} ({compared['cpu_count']} logical CPUs)"
     assert keys["overhead-cpu"]["value"] == "Other CPU (128 logical CPUs)"
     assert keys["overhead-device"]["value"] == "cpu"
+    assert keys["overhead-gpu"]["value"] == "none"
     assert keys["overhead-filesystem"]["value"] == "ext4"
-    machines = {
-        k: keys[k]["machine"] for k in ("setup-cpu", "overhead-cpu", "save-seconds-jabara", "ratio-whole-zstd")
-    }
-    assert machines == {
+    trained = _json(smoke.dirs["smoke_cpu"]["train"] / "train.json")["environment"]
+    assert keys["train-cpu"]["value"] == f"{trained['cpu_model']} ({trained['cpu_count']} logical CPUs)"
+    assert keys["train-gpu"]["value"] == "none"
+    names = (
+        "setup-cpu",
+        "overhead-cpu",
+        "overhead-gpu",
+        "train-cpu",
+        "train-gpu",
+        "save-seconds-jabara",
+        "ratio-whole-zstd",
+    )
+    assert {k: keys[k]["machine"] for k in names} == {
         "setup-cpu": "comparison",
         "overhead-cpu": "overhead",
+        "overhead-gpu": "overhead",
+        "train-cpu": "training",
+        "train-gpu": "training",
         "save-seconds-jabara": "overhead",
         "ratio-whole-zstd": None,
     }
@@ -1556,8 +1633,9 @@ def test_the_overhead_machine_has_keys_of_its_own(
     [
         (lambda d: d["environment"].update(cpu_model="Other CPU", cpu_count=128), r"CPU models and counts"),
         (lambda d: d["storage"].update(filesystem="otherfs"), r"file systems"),
+        (lambda d: d["environment"].update(device="cuda", device_name="Other GPU"), r"devices"),
     ],
-    ids=["cpu", "filesystem"],
+    ids=["cpu", "filesystem", "gpu"],
 )
 def test_overhead_results_of_different_machines_are_refused(
     smoke: Smoke,
@@ -1571,6 +1649,96 @@ def test_overhead_results_of_different_machines_are_refused(
     refused(
         config_for(smoke, copied, tmp_path), rf"{pattern} of the overhead measurements differ", re.escape(str(path))
     )
+
+
+def test_the_gpu_keys_name_the_gpu_alone(smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path) -> None:
+    """overhead-device reads 'cuda (<GPU>)'; overhead-gpu is the GPU name a sentence can cite."""
+    for variant in VARIANTS:
+        edit(
+            copied[variant]["overhead"] / "overhead.json",
+            lambda d: d["environment"].update(device="cuda", device_name="NVIDIA Test GPU"),
+        )
+    keys = {
+        k["key"]: k["value"] for k in json.loads(produced(config_for(smoke, copied, tmp_path))["numbers.json"])["keys"]
+    }
+    assert keys["overhead-device"] == "cuda (NVIDIA Test GPU)"
+    assert keys["overhead-gpu"] == "NVIDIA Test GPU"
+
+
+def test_the_gpu_of_an_mps_run_is_none(smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path) -> None:
+    """mps is the GPU of the CPU that overhead-cpu names, not a GPU of its own."""
+    for variant in VARIANTS:
+        edit(copied[variant]["overhead"] / "overhead.json", lambda d: d["environment"].update(device="mps"))
+    keys = {
+        k["key"]: k["value"] for k in json.loads(produced(config_for(smoke, copied, tmp_path))["numbers.json"])["keys"]
+    }
+    assert (keys["overhead-device"], keys["overhead-gpu"]) == ("mps", "none")
+
+
+def test_a_checkpoint_without_the_timed_tar_zstd_level_is_refused(
+    smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path
+) -> None:
+    path = copied["smoke_cpu"]["compare"] / "compare.json"
+
+    def drop_level_3(d: dict[str, Any]) -> None:
+        ckpt = d["checkpoints"][0]
+        ckpt["tar_zstd"] = [t for t in ckpt["tar_zstd"] if t["level"] != 3]
+
+    edit(path, drop_level_3)
+    refused(config_for(smoke, copied, tmp_path), rf"{re.escape(str(path))} step \d+: 0 tar_zstd entries of level 3")
+
+
+def test_the_torch_release_drops_the_build_label(
+    smoke: Smoke, copied: dict[str, dict[str, Path]], tmp_path: Path
+) -> None:
+    """The GPU machine runs a CUDA build (+cu132) and the comparison machine a CPU build (+cpu) of one release."""
+    release = _json(smoke.dirs["smoke_cpu"]["train"] / "train.json")["environment"]["packages"]["torch"].split("+")[0]
+    for variant in VARIANTS:
+        edit(
+            copied[variant]["overhead"] / "overhead.json",
+            lambda d: d["environment"]["packages"].update(torch=f"{release}+cu999"),
+        )
+    keys = {
+        k["key"]: k["value"] for k in json.loads(produced(config_for(smoke, copied, tmp_path))["numbers.json"])["keys"]
+    }
+    assert keys["setup-torch"] == release
+
+
+@pytest.mark.parametrize(
+    ("change", "pattern"),
+    [
+        (lambda e: e.update(cpu_model="Other CPU"), r"CPU models and counts of the train and resume stages differ"),
+        (lambda e: e.update(device="cuda", device_name="Other GPU"), r"devices of the train and resume stages differ"),
+        (lambda e: e.update(python="3.0.0"), r"Python versions differ"),
+        (lambda e: e.update(platform="Other-1.0-x"), r"operating systems differ"),
+        (lambda e: e["packages"].update(torch="0.0.1+cpu"), r"torch versions differ"),
+    ],
+    ids=["train-cpu", "train-gpu", "python", "os", "torch"],
+)
+def test_a_result_of_another_machine_or_software_is_refused(
+    smoke: Smoke,
+    copied: dict[str, dict[str, Path]],
+    tmp_path: Path,
+    change: Callable[[dict[str, Any]], None],
+    pattern: str,
+) -> None:
+    """setup-os, setup-python, setup-torch and the training machine's keys state one value for every result they read,
+    so a resume.json of another machine or another software stack has no value to give."""
+    path = copied["smoke_cpu_muon"]["resume"] / "resume.json"
+    edit(path, lambda d: change(d["environment"]))
+    refused(config_for(smoke, copied, tmp_path), pattern, re.escape(str(path)))
+
+
+def test_os_names_keep_the_release_before_the_build() -> None:
+    assert report_keys._os_name("Linux-6.8.0-151-generic-x86_64-with-glibc2.39", "x86_64", "") == (
+        "Linux 6.8.0 (x86_64, glibc 2.39)"
+    )
+    assert report_keys._os_name("Linux-6.8.0-147-generic-x86_64-with-glibc2.39", "x86_64", "") == (
+        "Linux 6.8.0 (x86_64, glibc 2.39)"
+    )
+    assert report_keys._os_name("macOS-15.1-arm64-arm-64bit", "arm64", "") == "macOS 15.1 (arm64)"
+    with pytest.raises(ReportRefused, match="is not <system>-<release>"):
+        report_keys._os_name("Linux", "x86_64", "where")
 
 
 def test_a_lossless_resume_that_diverged_is_refused(
@@ -2077,7 +2245,11 @@ def test_the_text_keys_of_the_paper_are_in_japanese_unless_they_are_codec_ids(sm
     text_keys = {k.key for k in spec.keys if k.in_paper and k.format == "text"}
     ja = parse_numbers(written(smoke.config.out_dir)["generated/numbers-ja.tex"])
     assert text_keys - set(ja) == {"ratio-whole-best-codec", "vision-ratio-whole-best-codec"}
-    assert {k for k, d in report_keys.KEYS.items() if d.japanese} - text_keys == {"setup-allocator"}
+    assert {k for k, d in report_keys.KEYS.items() if d.japanese} - text_keys == {
+        "setup-allocator",
+        "train-cpu",
+        "overhead-cpu",
+    }
 
 
 # --- the checks have teeth: each mutation of the code is caught, and the unmutated code passes again ------------
@@ -2338,7 +2510,11 @@ def test_a_run_key_reads_the_stage_its_name_starts_with() -> None:
         (9.94e-5, "sci2", "$9.9{\\times}10^{-5}$"),
         (5e-324, "sci2", "$4.9{\\times}10^{-324}$"),  # the smallest positive float, exactly 4.94...e-324
         (Fraction(15, 1000), "sci2", "$1.5{\\times}10^{-2}$"),
-        (Fraction(125, 100) - Fraction(1, 10**40), "sci2", "$1.2{\\times}10^{0}$"),  # no rounding before the last
+        (Fraction(125, 100) - Fraction(1, 10**40), "sci2", "1.2"),  # no rounding before the last
+        (2.236328125, "sci2", "2.2"),  # the measured quant8-log/1 weight error: positional from 1 up
+        (Fraction(999, 1000), "sci2", "1.0"),  # rounds to 1.0, which is positional
+        (Fraction(99, 100), "sci2", "$9.9{\\times}10^{-1}$"),
+        (12345.6, "sci2", "12,000"),
         (1234567, "count", "1,234,567"),
         (0, "count", "0"),
         (True, "yesno", "yes"),
@@ -2368,7 +2544,7 @@ def test_a_run_key_reads_the_stage_its_name_starts_with() -> None:
         (Fraction(-1, 10**40), "loss", "$-1.0{\\times}10^{-40}$"),
         (Fraction(1, 10) ** 300 * 3, "loss", "$3.0{\\times}10^{-300}$"),
         (Diverged(5, Fraction(590388, 10000)), "loss", "diverged at step 5, after differing by at most 59"),
-        (Fraction(59, 1), "sci2", "$5.9{\\times}10^{1}$"),  # the tensor errors keep scientific notation
+        (Fraction(59, 1), "sci2", "59"),  # a tensor error of 1 or more prints as a loss difference does
     ],
 )
 def test_format_value_rounds_once_as_the_spec_says(value: Exact, fmt: Format, text: str) -> None:

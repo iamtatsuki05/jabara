@@ -61,6 +61,24 @@
       "definition": "Raw size of every tensor of every checkpoint: the sum of raw_bytes of the zstd/1 rows of the lossless sections, / 1e9. The report refuses when the candidates of a section disagree on a role's raw_bytes."
     },
     {
+      "key": "setup-train-steps",
+      "scope": "pooled",
+      "per_model": false,
+      "in_paper": false,
+      "unit": "steps",
+      "format": "count",
+      "definition": "Added: optimizer steps of every language-model training run (TrainConfig.steps of every train.json). The report refuses when the runs differ."
+    },
+    {
+      "key": "setup-dataset",
+      "scope": "pooled",
+      "per_model": false,
+      "in_paper": false,
+      "unit": "text",
+      "format": "text",
+      "definition": "Added: the training text of every language-model run, named by the directory that holds TrainConfig.dataset_path (data/raw/<name>/...), the name as the config records it; the result files record no other name. The report refuses when the runs differ in that name, dataset_url or dataset_sha256."
+    },
+    {
       "key": "setup-threads",
       "scope": "global",
       "in_paper": true,
@@ -118,13 +136,64 @@
       "definition": "Git commit of the code that produced every result the report reads (RunEnvironment.git_commit of every stage that every run lists, each from a clean tree: train.json, compare.json, resume.json and overhead.json, and a run that lists train and compare only contributes those two; the vision run, when the config names one, contributes its train.json and compare.json). The report refuses when they disagree or the repository lacks the commit."
     },
     {
+      "key": "setup-os",
+      "scope": "global",
+      "in_paper": false,
+      "unit": "text",
+      "format": "text",
+      "definition": "Added: the operating system of every machine that produced a result (RunEnvironment.platform and machine of every result file the report reads, and BenchEnvironment.platform and machine of every section), as 'Linux 6.8.0 (x86_64, glibc 2.39)': the system, its release up to the first '-', the machine, and the C library when the platform names one. The release stops at the first '-' because a Linux distribution's kernel build number after it differs between machines of one cluster. The report refuses when they differ."
+    },
+    {
+      "key": "setup-python",
+      "scope": "global",
+      "in_paper": false,
+      "unit": "text",
+      "format": "text",
+      "definition": "Added: the Python version of every result file the report reads (RunEnvironment.python) and of every section (BenchEnvironment.python). The report refuses when they differ."
+    },
+    {
+      "key": "setup-torch",
+      "scope": "global",
+      "in_paper": false,
+      "unit": "text",
+      "format": "text",
+      "definition": "Added: the PyTorch release of every result file the report reads (RunEnvironment.packages.torch) and of every section that records one (BenchEnvironment.optional_packages.torch), without the local label after '+', which names the build (+cu132, +cpu) and differs between the GPU and CPU machines. The report refuses when the releases differ."
+    },
+    {
+      "key": "train-cpu",
+      "scope": "global",
+      "in_paper": false,
+      "unit": "text",
+      "format": "text",
+      "machine": "training",
+      "definition": "Added: CPU model and logical CPU count of the machine that ran the train and resume stages (RunEnvironment.cpu_model and cpu_count of every train.json and resume.json, the vision run's train.json included). numbers-ja.tex holds the same in Japanese. The report refuses when they differ or the model is unknown. It need not equal setup-cpu or overhead-cpu."
+    },
+    {
+      "key": "train-gpu",
+      "scope": "global",
+      "in_paper": false,
+      "unit": "text",
+      "format": "text",
+      "machine": "training",
+      "definition": "Added: the GPU model the train and resume stages ran on (RunEnvironment.device_name of every train.json and resume.json, the vision run's train.json included), or 'none' for the cpu and mps devices (mps is the GPU of the CPU train-cpu names). The report refuses when the devices or GPU names differ."
+    },
+    {
       "key": "overhead-cpu",
       "scope": "global",
       "in_paper": false,
       "unit": "text",
       "format": "text",
       "machine": "overhead",
-      "definition": "CPU model and logical CPU count of the machine that ran the save and load measurement (RunEnvironment.cpu_model and cpu_count of every overhead.json). The report refuses when the overhead results differ or the model is unknown. It need not equal setup-cpu: the overhead stage runs on the machine of the training device."
+      "definition": "CPU model and logical CPU count of the machine that ran the save and load measurement (RunEnvironment.cpu_model and cpu_count of every overhead.json). numbers-ja.tex holds the same in Japanese. The report refuses when the overhead results differ or the model is unknown. It need not equal setup-cpu: the overhead stage runs on a machine with the training device, which need not be the machine of train-cpu."
+    },
+    {
+      "key": "overhead-gpu",
+      "scope": "global",
+      "in_paper": false,
+      "unit": "text",
+      "format": "text",
+      "machine": "overhead",
+      "definition": "Added: the GPU model alone of overhead-device (RunEnvironment.device_name of every overhead.json), or 'none' for the cpu and mps devices, to be cited in a sentence. The report refuses when the overhead results differ."
     },
     {
       "key": "overhead-device",
@@ -167,6 +236,14 @@
       "unit": "% of raw",
       "format": "decimal1",
       "definition": "Size of zstd/1 (level 3) over every role of every lossless section."
+    },
+    {
+      "key": "ratio-whole-tarzstd",
+      "scope": "pooled",
+      "in_paper": false,
+      "unit": "% of files",
+      "format": "decimal1",
+      "definition": "Added: size of the tar | zstd baseline at level 3, the level of zstd/1 and the level the compare stage times: 100 * sum(stored_bytes) / sum(files_bytes) of the level-3 entry of CheckpointComparison.tar_zstd of every checkpoint. Its denominator is the bytes of the two checkpoint files as saved (model.safetensors and optimizer.pt, headers and pickling included), not the raw tensor bytes of ratio-whole-zstd. The report refuses when a checkpoint has no level-3 entry."
     },
     {
       "key": "delta-interval",
@@ -449,6 +526,14 @@
       "unit": "GB",
       "format": "decimal1",
       "definition": "Raw size of the tensors of one checkpoint in the save and load measurement: OverheadResult.raw_tensor_bytes / 1e9."
+    },
+    {
+      "key": "save-stored-percent",
+      "scope": "run",
+      "in_paper": false,
+      "unit": "% of original",
+      "format": "decimal1",
+      "definition": "Added: bytes of the archives a save with attach wrote over the bytes of the files they replace: 100 * (model.safetensors.jbr + optimizer.pt.jbr of a jabara save) / (model.safetensors + optimizer.pt of a plain save), from SaveSample.files of overhead.json. Whole files, archive index included; the other files of the checkpoint are left out because both arms write them alike. The report refuses when the saves of one arm differ in these sizes."
     },
     {
       "key": "save-seconds-plain",
