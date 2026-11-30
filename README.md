@@ -92,7 +92,7 @@ To extend Jabara, subclass one of these abstract base classes. You change no oth
 Read the documentation on the [published site](https://iamtatsuki05.github.io/jabara/docs/). GitHub shows its MyST sources as raw text.
 
 - [Installation](https://iamtatsuki05.github.io/jabara/docs/getting-started/installation.html) and the [tutorial](https://iamtatsuki05.github.io/jabara/docs/getting-started/tutorial.html)
-- [Command-line reference](https://iamtatsuki05.github.io/jabara/docs/reference/cli.html)
+- [Command-line reference](https://iamtatsuki05.github.io/jabara/docs/reference/cli.html), and [Use Jabara from an AI agent](https://iamtatsuki05.github.io/jabara/docs/how-to/use-from-an-agent.html) with the agent skill in [skills/jabara/](skills/jabara/SKILL.md)
 - [Built-in codecs](https://iamtatsuki05.github.io/jabara/docs/reference/codecs.html)
 - [Archive format](https://iamtatsuki05.github.io/jabara/docs/reference/archive-format.html) and [JSON schemas](https://iamtatsuki05.github.io/jabara/docs/reference/schemas.html)
 - [Python API](https://iamtatsuki05.github.io/jabara/docs/reference/api.html)
