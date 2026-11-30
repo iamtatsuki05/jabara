@@ -60,6 +60,7 @@ def test_full_help_has_every_section(capsys: Capture, name: str) -> None:
     assert set(headings) <= set(out.splitlines())
     assert all(s in out for s in option_strings(name))
     assert f"{SITE_DOCS}reference/cli.html#jabara-{name}" in out
+    assert f"man jabara-{name}" in out
 
 
 def test_overview(capsys: Capture) -> None:
@@ -87,8 +88,10 @@ def test_no_argument_prints_the_short_help_on_stderr_with_status_2(capsys: Captu
     assert err == _help.short_text(_page(None))
 
 
-@pytest.mark.parametrize("argv", [["help", "nope"], ["help", "compress", "ls"], ["compress", "x", "-Hx"]])
-def test_help_refuses_what_is_not_one_command(capsys: Capture, argv: list[str]) -> None:
+@pytest.mark.parametrize(
+    "argv", [["help", "nope"], ["help", "compress", "ls"], ["man", "nope"], ["compress", "x", "-Hx"]]
+)
+def test_help_and_man_refuse_what_is_not_one_command(capsys: Capture, argv: list[str]) -> None:
     capsys.readouterr()
     with pytest.raises(SystemExit) as exc:
         main(argv)
@@ -136,7 +139,7 @@ def test_a_closed_pipe_ends_the_help_quietly() -> None:
     assert (proc.returncode, err) == (0, b"")
 
 
-@pytest.mark.parametrize("argv", [["--help"], ["compress", "-h"], ["help", "bench"]])
+@pytest.mark.parametrize("argv", [["--help"], ["compress", "-h"], ["help", "bench"], ["man", "ls"]])
 def test_help_imports_no_framework(argv: list[str]) -> None:
     # DESIGN.md, "Layers": the core never imports torch; help must stay as fast as the rest of the command line.
     code = (

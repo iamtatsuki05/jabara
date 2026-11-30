@@ -1,7 +1,7 @@
-% translated-from: blob 0c2360cdb448
+% translated-from: blob d52b23f37f0a
 # テンソルの役割
 
-役割とは、テンソルに付けるラベルである。`weight`、`adam_m`、`adam_v`、`adam_vmax`、`momentum`、`muon_momentum`、`step`、`other` のいずれかになる。役割はテンソルのバイト列には含まれない。役割はスキーマが割り当てる。役割は保存する状態の中でテンソルがどのパスにあるかで決まり、Assigner はそれを読んでコーデックを選べる。
+役割とは、テンソルに付けるラベルである。`weight`、`adam_m`、`adam_v`、`adam_vmax`、`momentum`、`muon_momentum`、`step`、`other` のいずれかになる。役割はテンソルのバイト列には含まれない。役割は、保存する状態の中でのテンソルのパスから状態スキーマが決め、Assigner はそれを読んでコーデックを選べる。
 
 ## テンソルに役割がある理由
 
@@ -15,4 +15,4 @@
 
 `OptimizerSchema` は、パスの最後の要素から、テンソルの役割を決める。`exp_avg` は `adam_m`、`exp_avg_sq` は `adam_v`、`max_exp_avg_sq` は `adam_vmax`、`momentum_buffer` は `momentum`、`step` は `step`、それ以外は `other` である。`MuonSchema` は、`momentum_buffer` に役割 `muon_momentum` を与える。`WeightsSchema` はすべてのテンソルに `weight` を与え、safetensors ファイルのテンソルもすべて `weight` である。
 
-`save_state` の既定のスキーマは `OptimizerSchema` なので、`WeightsSchema` を渡さない限り、モデルの `state_dict` は `other` になる（{doc}`../how-to/pytorch-loop` を参照）。
+`save_state` の既定のスキーマは `OptimizerSchema` なので、`WeightsSchema` を渡さない限り、モデルの `state_dict` のテンソルの役割は `other` になる（{doc}`../how-to/pytorch-loop` を参照）。

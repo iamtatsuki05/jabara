@@ -9,14 +9,15 @@ No command prompts, pages, or reads standard input. Start with `jabara help COMM
 
 | Command | Writes | Deletes | Standard output |
 | --- | --- | --- | --- |
-| `compress PATH [--keep] [--threads N] [--base BASE]` | `<file>.jbr` next to each input | the inputs, after every archive is verified, unless `--keep` | `<archive>: <raw> -> <stored> bytes (<p>% of original)` per archive |
-| `decompress PATH [--keep] [--threads N] [--base BASE]` | the original file names | the archives, after every file is restored, unless `--keep` | the restored path, one per line |
-| `verify PATH [--threads N] [--base BASE]` | nothing | nothing | `ok <archive>` per archive |
-| `ls PATH [--json]` | nothing | nothing | one summary line per archive, then one line per tensor; `--json`: see below |
+| `compress PATH [--keep] [--threads N] [--base BASE] [--recursive] [--dry-run] [--delta first]` | `<file>.jbr` next to each input (nothing with `--dry-run`) | the inputs, after every archive is verified, unless `--keep` | `<archive>: <raw> -> <stored> bytes (<p>% of original)` per archive; `--dry-run`: `<path>: would compress, <n> bytes on disk` per file |
+| `decompress PATH [--keep] [--threads N] [--base BASE] [--recursive]` | the original file names | the archives, after every file is restored, unless `--keep` | the restored path, one per line |
+| `verify PATH [--threads N] [--base BASE] [--recursive]` | nothing | nothing | `ok <archive>` per archive |
+| `ls PATH [--json] [--recursive]` | nothing | nothing | one summary line per archive, then one line per tensor; `--json`: see below |
 | `export-weights ARCHIVE OUT` | `OUT`, which must not exist | nothing | nothing |
 | `bench PATH [--json] [--base BASE] [--repeats N] [--threads N] [--candidates a,b,c]` | nothing (in memory) | nothing | a header line and one line per codec and role; `--json`: one line |
 | `codecs` | nothing | nothing | one codec id per line |
 | `help [COMMAND]` | nothing | nothing | the full help of `jabara` or of `COMMAND` |
+| `man [COMMAND]` | nothing | nothing | the manual page as roff source; on a terminal it opens `man` instead, so an agent should use `help` |
 
 - `PATH` for `compress` is a `*.safetensors`, `*.pt`, or `*.pth` file, or a directory (its `*.safetensors` files and
   `optimizer.pt`). For `decompress`, `verify`, and `ls` it is a `.jbr` file or a directory (its `*.jbr` files).
@@ -24,6 +25,17 @@ No command prompts, pages, or reads standard input. Start with `jabara help COMM
   removed and every input stays.
 - `compress` and `decompress` refuse a directory where a file sits next to its own archive, and `decompress` and
   `export-weights` refuse to overwrite a file. A refusal changes nothing.
+- `--recursive` (`compress`, `decompress`, `verify`, `ls`; not `bench`) takes `PATH` as a parent whose immediate
+  subdirectories are checkpoint directories, such as a Trainer's `output_dir`; it goes one level down only. Run
+  `jabara compress --dry-run --recursive PATH` first: it lists the checkpoints in order and the files that would be
+  compressed, and changes nothing. Then run the same command without `--dry-run`. `compress` and `decompress` take one
+  checkpoint at a time, each all or nothing, and stop at the first failure; the checkpoints before it stay done, so
+  rerun the command (it prints `skipped, already compressed` for them). `verify --recursive` checks every archive and
+  prints `FAILED <path>: <reason>` for each one that fails.
+- `compress --recursive --delta first` stores the first checkpoint in full and codes the others against it. Do not
+  delete or move that first checkpoint afterwards. `--delta` needs `--recursive` and cannot go with `--base`.
+- `decompress` without `--keep` is refused, before it changes anything, when a sibling checkpoint holds a delta archive
+  that needs an archive it would delete. Decompress the dependants first, or pass `--keep`.
 - `--base` names an archive of an earlier checkpoint or that checkpoint's directory, for a file and for a directory
   alike. An archive written with `compress --base` needs a `--base` that holds the archives it was written against for
   `decompress` and `verify`.
@@ -34,7 +46,7 @@ Exit status:
 | Status | Meaning | Output |
 | --- | --- | --- |
 | 0 | success, or help printed (`-h` short, `-H` or `--help` full, `jabara help [COMMAND]` full) | results or help on stdout |
-| 1 | the command failed or refused: not found, checksum mismatch, missing or wrong base, output exists, file beside its archive, permission denied | one line `jabara: <message>` on stderr, which names the path; stdout is empty, except that `verify` on a directory has printed `ok` for the archives before the one that failed |
+| 1 | the command failed or refused: not found, checksum mismatch, missing or wrong base, output exists, file beside its archive, permission denied | one line `jabara: <message>` on stderr, which names the path; stdout is empty, except that `verify` on a directory has printed `ok` for the archives before the one that failed, and `--recursive` has printed the lines of the checkpoints it finished; `compress` and `decompress` with `--recursive` leave the checkpoints before the failed one done |
 | 2 | usage error; no command ran | stderr: the usage line and one `jabara: error: ...` line; bare `jabara` prints the short overview and no error line |
 
 Any other exception ends with a Python traceback (for example `ModuleNotFoundError` when torch is missing). An

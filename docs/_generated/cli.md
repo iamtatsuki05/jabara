@@ -3,70 +3,86 @@
 ### `jabara compress`
 
 ```text
-jabara compress [-h] [--keep] [--threads N] [--base BASE] PATH
+jabara compress [-h] [--threads N] [--base BASE] [--recursive] [--keep] [--dry-run] [--delta first] PATH
 ```
 
 Compress a checkpoint file, or the files it recognises in a checkpoint directory.
 
 With --base BASE (an archive of an earlier checkpoint, or the directory of one), float tensors are stored as
-differences from the tensors of the same name in it.
+differences from the tensors of the same name in it. With --recursive, PATH holds several checkpoint directories
+(checkpoint-100, checkpoint-200, ...): each is compressed in turn as a directory is, the first failure stops the
+run, and --delta first codes every checkpoint but the first against the first. --dry-run lists what would be
+compressed and changes nothing.
 
 | Argument | Description |
 | --- | --- |
 | `-h, -H, --help` | print the short (-h) or the full help and exit |
-| `PATH` | a file or a checkpoint directory [path] |
-| `--keep` | keep the input files (also --keep=true or --keep=false) |
+| `PATH` | a file, a checkpoint directory, or with --recursive their parent [path] |
 | `--threads N` | worker threads (default: up to 8) [positive integer] |
 | `--base BASE` | an archive of an earlier checkpoint, or its directory [path] |
+| `--recursive` | take every checkpoint directory in PATH, one level down (also --recursive=true or --recursive=false) |
+| `--keep` | keep the input files (also --keep=true or --keep=false) |
+| `--dry-run` | print what would be compressed, with its size on disk, and change nothing (also --dry-run=true or --dry-run=false) |
+| `--delta first` | with --recursive: code each checkpoint but the first against the first checkpoint |
 
 ### `jabara decompress`
 
 ```text
-jabara decompress [-h] [--keep] [--threads N] [--base BASE] PATH
+jabara decompress [-h] [--threads N] [--base BASE] [--recursive] [--keep] PATH
 ```
 
 Restore the original file from an archive, or every archive in a directory.
 
-An archive written with --base needs the same --base BASE here.
+An archive written with --base needs the same --base BASE here. With --recursive, PATH holds several checkpoint
+directories: each is restored in turn as a directory is, dependants of another checkpoint's archives first, and
+the first failure stops the run. Without --keep, a checkpoint whose archives a sibling checkpoint still needs as
+its base is not restored before that sibling.
 
 | Argument | Description |
 | --- | --- |
 | `-h, -H, --help` | print the short (-h) or the full help and exit |
-| `PATH` | a file or a checkpoint directory [path] |
-| `--keep` | keep the input files (also --keep=true or --keep=false) |
+| `PATH` | an archive, a checkpoint directory, or with --recursive their parent [path] |
 | `--threads N` | worker threads (default: up to 8) [positive integer] |
 | `--base BASE` | an archive of an earlier checkpoint, or its directory [path] |
+| `--recursive` | take every checkpoint directory in PATH, one level down (also --recursive=true or --recursive=false) |
+| `--keep` | keep the input files (also --keep=true or --keep=false) |
 
 ### `jabara ls`
 
 ```text
-jabara ls [-h] [--json] PATH
+jabara ls [-h] [--json] [--recursive] PATH
 ```
 
 List the tensors of an archive, or of every archive in a directory. A directory without one is an error.
 
+With --recursive, PATH holds several checkpoint directories, and the archives of each are listed.
+
 | Argument | Description |
 | --- | --- |
 | `-h, -H, --help` | print the short (-h) or the full help and exit |
-| `PATH` | an archive or a directory [path] |
+| `PATH` | an archive or a directory, or with --recursive their parent [path] |
 | `--json` | print JSON (also --json=true or --json=false) |
+| `--recursive` | take every checkpoint directory in PATH, one level down (also --recursive=true or --recursive=false) |
 
 ### `jabara verify`
 
 ```text
-jabara verify [-h] [--threads N] [--base BASE] PATH
+jabara verify [-h] [--threads N] [--base BASE] [--recursive] PATH
 ```
 
 Decode every chunk of an archive, or of every archive in a directory, and check its checksum.
 
-A directory without an archive is an error. A delta archive needs --base BASE, as for decompress.
+A directory without an archive is an error. A delta archive needs --base BASE, as for decompress. With
+--recursive, PATH holds several checkpoint directories: every archive of each is checked, a delta archive against
+the archives of the other checkpoints that it names, and a failure does not stop the others.
 
 | Argument | Description |
 | --- | --- |
 | `-h, -H, --help` | print the short (-h) or the full help and exit |
-| `PATH` | an archive or a directory [path] |
+| `PATH` | an archive or a directory, or with --recursive their parent [path] |
 | `--threads N` | worker threads (default: up to 8) [positive integer] |
 | `--base BASE` | the base archive of a delta archive, or its directory [path] |
+| `--recursive` | take every checkpoint directory in PATH, one level down (also --recursive=true or --recursive=false) |
 
 ### `jabara export-weights`
 
@@ -91,7 +107,8 @@ jabara bench [-h] [--json] [--base BASE] [--repeats N] [--threads N] [--candidat
 Compare codecs in memory on the tensors of PATH: an archive, a safetensors or torch file, or a directory.
 
 Default candidates are the lossless codecs that need no base; with --base (a path of the same kinds) the
-delta codecs join them. --candidates a,b,c names codecs instead, lossy ones included.
+delta codecs join them. --candidates a,b,c names codecs instead, lossy ones included. It takes no --recursive:
+it holds every tensor in memory, and a parent of several checkpoints would multiply that.
 
 | Argument | Description |
 | --- | --- |
@@ -122,6 +139,19 @@ jabara help [-h] [COMMAND]
 ```
 
 Print the full help of jabara or of a command.
+
+| Argument | Description |
+| --- | --- |
+| `-h, -H, --help` | print the short (-h) or the full help and exit |
+| `COMMAND` | a command; jabara itself without it [command name] |
+
+### `jabara man`
+
+```text
+jabara man [-h] [COMMAND]
+```
+
+Show the manual page of jabara or of a command.
 
 | Argument | Description |
 | --- | --- |

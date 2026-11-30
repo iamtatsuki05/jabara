@@ -18,7 +18,7 @@ A delta against another run is a different matter. Runs that start from the same
 
 ## Long runs that resume often
 
-On preemptible or time-limited machines, a run saves often so that it loses little work. The `Trainer` adapter and the Lightning plugin compress each checkpoint inside the save, and a resume from the archives gets back every tensor bit for bit (see {doc}`../how-to/hugging-face-trainer` and {doc}`../how-to/pytorch-lightning`). In a resume test of SmolLM2-135M over 100 steps with deterministic kernels, the training loss was the same at every step as after a resume from the original checkpoint. A save with the `Trainer` adapter returns only after the archives are written and verified, so training waits longer at each save (see {doc}`synchronous-save`). The `Trainer` adapter supports single-process training only.
+On preemptible or time-limited machines, a run saves often so that it loses little work. The `Trainer` adapter and the PyTorch Lightning plugin compress each checkpoint inside the save, and a resume from the archives gets back every tensor bit for bit (see {doc}`../how-to/hugging-face-trainer` and {doc}`../how-to/pytorch-lightning`). In a resume test of SmolLM2-135M over 100 steps with deterministic kernels, the training loss was the same at every step as after a resume from the original checkpoint. A save with the `Trainer` adapter returns only after the archives are written and verified, so training waits longer at each save (see {doc}`synchronous-save`). The `Trainer` adapter supports single-process training only.
 
 ## Intermediate checkpoints kept for analysis
 

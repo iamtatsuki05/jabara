@@ -1,0 +1,78 @@
+.TH JABARA-LS 1 2026-11-30 "jabara 0.1.0" "Jabara Manual"
+.nh
+.SH NAME
+jabara\-ls \- List the tensors of an archive, or of every archive in a
+directory. A directory without one is an error.
+.SH SYNOPSIS
+.B jabara ls
+[\-h] [\-\-json] [\-\-recursive] PATH
+.SH DESCRIPTION
+With \-\-recursive, PATH holds several checkpoint directories, and the archives
+of each are listed.
+.PP
+It reads the archive, or the *.jbr files of the directory, and changes no
+file.
+.PP
+It prints one line per archive, 'PATH: N tensors, RAW \-> STORED bytes (P% of
+original)', then one indented line per tensor with its name, dtype, shape,
+role, codec and sizes. With \-\-json it prints a JSON list of objects with the
+keys 'path' and 'tensors'. Sizes count tensor bytes, not file bytes: RAW is
+the bytes of the tensors and STORED the bytes of their encoded chunks, and P
+is 100 * STORED / RAW with one decimal ('empty' when RAW is 0).
+.SH ARGUMENTS
+.TP
+\fIPATH\fR
+an archive or a directory, or with \-\-recursive their parent. Takes a path.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-H\fR, \fB\-\-help\fR
+print the short (\-h) or the full help and exit.
+.TP
+\fB\-\-json\fR
+print JSON (also \-\-json=true or \-\-json=false).
+.TP
+\fB\-\-recursive\fR
+take every checkpoint directory in PATH, one level down (also \-\-recursive=true
+or \-\-recursive=false).
+.SH EXIT STATUS
+.TP
+.B 0
+The command succeeded, or help was printed.
+.TP
+.B 1
+The command failed. It prints one line, 'jabara: MESSAGE', on standard error.
+.TP
+.B 2
+Usage error. It prints the usage and an error line on standard error, and runs
+nothing.
+.SH EXAMPLES
+.RS 4
+.nf
+$ jabara ls checkpoint\-1000
+checkpoint\-1000/model.safetensors.jbr: 4 tensors, ... \-> ... bytes (...% of original)
+  0.bias float32 [256] weight bytegroup\-zstd/1 ... \-> ... bytes (...% of original)
+  0.weight float32 [256, 256] weight bytegroup\-zstd/1 ... \-> ... bytes (...% of original)
+  2.bias float32 [256] weight bytegroup\-zstd/1 ... \-> ... bytes (...% of original)
+  2.weight float32 [256, 256] weight bytegroup\-zstd/1 ... \-> ... bytes (...% of original)
+checkpoint\-1000/optimizer.pt.jbr: 12 tensors, ... \-> ... bytes (...% of original)
+  state/0/step float32 [] step bytegroup\-zstd/1 ... \-> ... bytes (...% of original)
+  state/0/exp_avg float32 [256, 256] adam_m bytegroup\-zstd/1 ... \-> ... bytes (...% of original)
+  state/0/exp_avg_sq float32 [256, 256] adam_v bytegroup\-zstd/1 ... \-> ... bytes (...% of original)
+  state/1/step float32 [] step bytegroup\-zstd/1 ... \-> ... bytes (...% of original)
+  state/1/exp_avg float32 [256] adam_m bytegroup\-zstd/1 ... \-> ... bytes (...% of original)
+  state/1/exp_avg_sq float32 [256] adam_v bytegroup\-zstd/1 ... \-> ... bytes (...% of original)
+  state/2/step float32 [] step bytegroup\-zstd/1 ... \-> ... bytes (...% of original)
+  state/2/exp_avg float32 [256, 256] adam_m bytegroup\-zstd/1 ... \-> ... bytes (...% of original)
+  state/2/exp_avg_sq float32 [256, 256] adam_v bytegroup\-zstd/1 ... \-> ... bytes (...% of original)
+  state/3/step float32 [] step bytegroup\-zstd/1 ... \-> ... bytes (...% of original)
+  state/3/exp_avg float32 [256] adam_m bytegroup\-zstd/1 ... \-> ... bytes (...% of original)
+  state/3/exp_avg_sq float32 [256] adam_v bytegroup\-zstd/1 ... \-> ... bytes (...% of original)
+.fi
+.RE
+.SH SEE ALSO
+\fBjabara\fR(1),
+\fBjabara\-verify\fR(1),
+\fBjabara\-codecs\fR(1)
+.PP
+The documentation:
+\fIhttps://iamtatsuki05.github.io/jabara/docs/reference/cli.html#jabara\-ls\fR

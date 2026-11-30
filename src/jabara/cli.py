@@ -10,12 +10,12 @@ import warnings
 from argparse import SUPPRESS, Action, ArgumentParser, ArgumentTypeError
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypedDict
 
 from pydantic import BaseModel, TypeAdapter
 from tap import Positional, Tap
 
-from jabara import _help
+from jabara import _help, _man
 from jabara.assign import Assigner
 from jabara.bench import BenchReport, BenchRow, candidates_for, compare
 from jabara.codecs import codec_ids
@@ -23,13 +23,18 @@ from jabara.container import Archive, ArchiveInfo, TensorStats
 from jabara.errors import JabaraError
 from jabara.files import (
     SUFFIX,
+    ParentScan,
+    check_source,
+    checkpoint_dirs,
     compress_dir,
     compress_file,
     decompress_dir,
     decompress_file,
     export_weights,
     load_records,
+    missing_base,
     open_bases,
+    refuse_to_orphan,
 )
 
 if TYPE_CHECKING:
@@ -66,16 +71,47 @@ def _guard(fn: Callable[..., None]) -> Callable[..., None]:
     return run
 
 
+def _count(n: int, noun: str) -> str:
+    return f"{n} {noun}{'' if n == 1 else 's'}"
+
+
+def _archives_in(directory: Path) -> list[Path]:
+    return sorted(f for f in directory.glob(f"*{SUFFIX}") if f.is_file())
+
+
+def _recursive_hint(directory: Path) -> str:
+    """For a directory that holds nothing of its own to work on: the checkpoint directories it holds, if any."""
+    try:
+        found = [d for d in checkpoint_dirs(directory) if d != directory]
+    except OSError:
+        return ""
+    if not found:
+        return ""
+    names = ", ".join(d.name for d in found[:3]) + (", ..." if len(found) > 3 else "")  # noqa: PLR2004 - how many to name
+    what = "1 checkpoint directory" if len(found) == 1 else f"{len(found)} checkpoint directories"
+    return f"; it holds {what} ({names}), pass --recursive to take them all"
+
+
 def _archives(path: str | os.PathLike[str]) -> list[Path]:
     p = Path(path)
     if p.is_dir():
-        found = sorted(f for f in p.glob(f"*{SUFFIX}") if f.is_file())
+        found = _archives_in(p)
         if not found:
-            raise FileNotFoundError(f"{p}: no *{SUFFIX} archives in this directory")
+            raise FileNotFoundError(f"{p}: no *{SUFFIX} archives in this directory{_recursive_hint(p)}")
         return found
     if not p.exists():
         raise FileNotFoundError(f"{p}: no such file or directory")
     return [p]
+
+
+def _parent_dirs(path: str | os.PathLike[str]) -> list[Path]:
+    """The checkpoint directories of the parent `path` (see `checkpoint_dirs`); at least one."""
+    dirs = checkpoint_dirs(path)
+    if not dirs:
+        raise ValueError(
+            f"{path}: no checkpoint directories (holding *.safetensors, optimizer.pt, or *{SUFFIX}) in it"
+        )
+    return dirs
 
 
 def _sizes(raw: int, stored: int) -> str:
@@ -98,8 +134,32 @@ def _refuse_pairs(pairs: list[tuple[Path, Path]]) -> None:
 
 def _compress_targets(path: Path) -> list[Path]:
     if path.is_dir():
-        return [p for p in path.iterdir() if p.is_file() and (p.suffix == ".safetensors" or p.name == "optimizer.pt")]
+        return sorted(
+            p for p in path.iterdir() if p.is_file() and (p.suffix == ".safetensors" or p.name == "optimizer.pt")
+        )
     return [path]
+
+
+def _walk(dirs: list[Path], work: Callable[[Path], tuple[int, int, int] | None], skip: str) -> None:
+    """Run `work` on each checkpoint directory in turn and stop at the first failure. `work` prints its own lines and
+    returns the number of archives with their raw and stored bytes, or None for a directory with nothing to do."""
+    raw = stored = skipped = 0
+    for i, d in enumerate(dirs):
+        try:
+            done = work(d)
+        except (JabaraError, OSError, ValueError) as e:
+            raise ValueError(
+                f"{d}: {_one_line(e)}; stopped there: {_count(i, 'checkpoint')} done or skipped before it, "
+                f"this one and {len(dirs) - i - 1} after it left as they were"
+            ) from e
+        if done is None:
+            print(f"{d}: skipped, {skip}", flush=True)
+            skipped += 1
+            continue
+        n, r, s = done
+        print(f"{d}: {_count(n, 'archive')}, {_sizes(r, s)}", flush=True)
+        raw, stored = raw + r, stored + s
+    print(f"total: {_count(len(dirs), 'checkpoint')}, {skipped} skipped, {_sizes(raw, stored)}")
 
 
 class PathArg(str):
@@ -169,6 +229,7 @@ class _Parser(Tap):
 
     # Tap builds its subparsers from this class with Tap.__init__'s own keyword arguments, so every one passes through.
     def __init__(self, **kwargs: Any) -> None:  # noqa: ANN401 - forwarded to Tap.__init__, which types them
+        kwargs.setdefault("underscores_to_dashes", True)  # Tap hands it on to the subparsers it builds
         super().__init__(allow_abbrev=False, add_help=False, **kwargs)
 
     def configure(self) -> None:
@@ -181,13 +242,14 @@ class _Parser(Tap):
         """Describe the arguments declared as attributes: their help text and metavar."""
 
     def switch(self, name: str, text: str) -> None:
-        """`--name`, `--name=true` and `--name=false` for the bool attribute `name`."""
+        """`--name`, `--name=true` and `--name=false` for the bool attribute `name` (`dry-run` for `dry_run`)."""
+        dest = name.replace("-", "_")
         self.add_argument(f"--{name}", help=f"{text} (also --{name}=true or --{name}=false)")
         # argparse matches a whole token against the option strings before it splits at "=", so these two spellings
         # are the only values the switch takes; any other --name=VALUE is "ignored explicit argument", exit 2.
-        ArgumentParser.add_argument(self, f"--{name}=true", dest=name, action="store_true", help=SUPPRESS)
+        ArgumentParser.add_argument(self, f"--{name}=true", dest=dest, action="store_true", help=SUPPRESS)
         ArgumentParser.add_argument(
-            self, f"--{name}=false", dest=name, action="store_false", default=False, help=SUPPRESS
+            self, f"--{name}=false", dest=dest, action="store_false", default=False, help=SUPPRESS
         )
 
 
@@ -196,31 +258,81 @@ class _Command(_Parser):
         raise NotImplementedError
 
 
-class Compress(_Command):
+class _Archives(_Command):
+    """What the commands that work on the archives of a PATH share. Each declares its own attributes, in the order of
+    its `arguments`: Tap lists inherited ones in another order when it cannot read the source."""
+
+    if TYPE_CHECKING:
+        recursive: bool
+        base: PathArg | None
+
+    def process_args(self) -> None:
+        if self.recursive and self.base is not None:
+            self.error(
+                "--recursive finds the base archives among the checkpoints itself; do not combine it with --base"
+            )
+
+
+class Compress(_Archives):
     """Compress a checkpoint file, or the files it recognises in a checkpoint directory.
 
     With --base BASE (an archive of an earlier checkpoint, or the directory of one), float tensors are stored as
-    differences from the tensors of the same name in it.
+    differences from the tensors of the same name in it. With --recursive, PATH holds several checkpoint directories
+    (checkpoint-100, checkpoint-200, ...): each is compressed in turn as a directory is, the first failure stops the
+    run, and --delta first codes every checkpoint but the first against the first. --dry-run lists what would be
+    compressed and changes nothing.
     """
 
     path: Positional[PathArg]
-    keep: bool = False
     threads: PositiveInt | None = None
     base: PathArg | None = None
+    recursive: bool = False
+    keep: bool = False
+    dry_run: bool = False
+    delta: Literal["first"] | None = None
 
     def arguments(self) -> None:
-        self.add_argument("path", metavar="PATH", help="a file or a checkpoint directory")
-        self.switch("keep", "keep the input files")
+        self.add_argument(
+            "path", metavar="PATH", help="a file, a checkpoint directory, or with --recursive their parent"
+        )
         self.add_argument("--threads", metavar="N", help="worker threads (default: up to 8)")
         self.add_argument("--base", metavar="BASE", help="an archive of an earlier checkpoint, or its directory")
+        self.switch("recursive", "take every checkpoint directory in PATH, one level down")
+        self.switch("keep", "keep the input files")
+        self.switch("dry-run", "print what would be compressed, with its size on disk, and change nothing")
+        self.add_argument(
+            "--delta",
+            metavar="first",
+            help="with --recursive: code each checkpoint but the first against the first checkpoint",
+        )
+
+    def process_args(self) -> None:
+        if self.delta is not None and not self.recursive:
+            self.error("--delta needs --recursive: it codes the checkpoints of a parent directory against the first")
+        if self.delta is not None and self.base is not None:
+            self.error("--delta first chooses the base itself; do not combine it with --base")
+        super().process_args()
 
     @_guard
     def run(self) -> None:
         p = Path(self.path)
+        if self.recursive:
+            self._compress_parent(p)
+            return
         targets = _compress_targets(p)
         if p.is_dir() and not targets:
-            raise ValueError(f"{p}: no *.safetensors files or optimizer.pt to compress")
+            raise ValueError(f"{p}: no *.safetensors files or optimizer.pt to compress{_recursive_hint(p)}")
         _refuse_pairs([(t, t.with_name(t.name + SUFFIX)) for t in targets])
+        if self.dry_run:
+            if not p.is_dir():
+                check_source(p)
+            with open_bases(self.base, to_write=True):  # as a real run opens it: refuses an unusable base
+                pass
+            sizes = [t.stat().st_size for t in targets]
+            for t, n in zip(targets, sizes, strict=True):
+                print(f"{t}: would compress, {n} bytes on disk")
+            print(f"total: {_count(len(targets), 'file')}, {sum(sizes)} bytes on disk")
+            return
         infos = (
             compress_dir(p, keep=self.keep, threads=self.threads, base=self.base)
             if p.is_dir()
@@ -229,40 +341,141 @@ class Compress(_Command):
         for info in infos:
             _report(info)
 
+    def _compress_parent(self, root: Path) -> None:
+        dirs = _parent_dirs(root)
+        targets = {d: _compress_targets(d) for d in dirs}
+        _refuse_pairs([(t, t.with_name(t.name + SUFFIX)) for found in targets.values() for t in found])
+        first = dirs[0] if self.delta is not None else None
+        if first is not None:
+            for a in _archives_in(first):
+                with Archive.open(a) as archive:
+                    if archive.index.base_refs():
+                        raise ValueError(
+                            f"{a}: is a delta archive; the first checkpoint is the base of the others, so it must hold full archives"
+                        )
 
-class Decompress(Compress):
+        def base_of(d: Path) -> Path | None:
+            return first if d != first else None
+
+        if self.dry_run:
+            self._plan_parent(dirs, targets, first)
+            return
+
+        def work(d: Path) -> tuple[int, int, int] | None:
+            if not targets[d]:
+                return None
+            infos = compress_dir(d, keep=self.keep, threads=self.threads, base=base_of(d))
+            for info in infos:
+                _report(info)
+            return len(infos), sum(i.raw_bytes for i in infos), sum(i.stored_bytes for i in infos)
+
+        _walk(dirs, work, "already compressed")
+
+    @staticmethod
+    def _plan_parent(dirs: list[Path], targets: dict[Path, list[Path]], first: Path | None) -> None:
+        skipped = files = size = 0
+        for d in dirs:
+            if not targets[d]:
+                print(f"{d}: skipped, already compressed")
+                skipped += 1
+                continue
+            sizes = [t.stat().st_size for t in targets[d]]
+            for t, n in zip(targets[d], sizes, strict=True):
+                print(f"{t}: would compress, {n} bytes on disk")
+            against = f", delta against {first}" if first is not None and d != first else ""
+            print(f"{d}: {_count(len(sizes), 'file')}, {sum(sizes)} bytes on disk{against}")
+            files, size = files + len(sizes), size + sum(sizes)
+        print(
+            f"total: {_count(len(dirs), 'checkpoint')}, {skipped} skipped, {_count(files, 'file')}, {size} bytes on disk"
+        )
+
+
+class Decompress(_Archives):
     """Restore the original file from an archive, or every archive in a directory.
 
-    An archive written with --base needs the same --base BASE here.
+    An archive written with --base needs the same --base BASE here. With --recursive, PATH holds several checkpoint
+    directories: each is restored in turn as a directory is, dependants of another checkpoint's archives first, and
+    the first failure stops the run. Without --keep, a checkpoint whose archives a sibling checkpoint still needs as
+    its base is not restored before that sibling.
     """
+
+    path: Positional[PathArg]
+    threads: PositiveInt | None = None
+    base: PathArg | None = None
+    recursive: bool = False
+    keep: bool = False
+
+    def arguments(self) -> None:
+        self.add_argument(
+            "path", metavar="PATH", help="an archive, a checkpoint directory, or with --recursive their parent"
+        )
+        self.add_argument("--threads", metavar="N", help="worker threads (default: up to 8)")
+        self.add_argument("--base", metavar="BASE", help="an archive of an earlier checkpoint, or its directory")
+        self.switch("recursive", "take every checkpoint directory in PATH, one level down")
+        self.switch("keep", "keep the input files")
 
     @_guard
     def run(self) -> None:
         p = Path(self.path)
+        if self.recursive:
+            self._decompress_parent(p)
+            return
         if p.is_dir():
             archives = _archives(p)
             _refuse_pairs([(a.with_suffix(""), a) for a in archives])
+            if not self.keep:
+                refuse_to_orphan(p, archives)
             outs = decompress_dir(p, keep=self.keep, threads=self.threads, base=self.base)
         else:
+            if not self.keep and p.suffix == SUFFIX:
+                refuse_to_orphan(p.parent, [p])
             outs = [decompress_file(p, keep=self.keep, threads=self.threads, base=self.base)]
         for out in outs:
             print(out)
 
+    def _decompress_parent(self, root: Path) -> None:
+        dirs = _parent_dirs(root)
+        scan = ParentScan(dirs)
+        _refuse_pairs([(a.with_suffix(""), a) for d in dirs for a in scan.archives(d)])
+        if not self.keep and root in dirs:  # the order protects the checkpoints inside PATH, not what sits beside it
+            refuse_to_orphan(root, scan.archives(root))
+        try:
+            bases = {d: scan.bases(d) for d in dirs}
+        except ValueError as e:
+            raise ValueError(f"{e}; nothing was restored") from e
+
+        def work(d: Path) -> tuple[int, int, int] | None:
+            archives = scan.archives(d)
+            if not archives:
+                return None
+            raw, stored = scan.sizes(d)
+            for out in decompress_dir(d, keep=self.keep, threads=self.threads, base=bases[d]):
+                print(out)
+            return len(archives), raw, stored
+
+        # Restoring deletes archives, so a directory goes before any directory that holds the bases it needs.
+        _walk(scan.restore_order(), work, "already decompressed")
+
 
 class Ls(_Command):
-    """List the tensors of an archive, or of every archive in a directory. A directory without one is an error."""
+    """List the tensors of an archive, or of every archive in a directory. A directory without one is an error.
+
+    With --recursive, PATH holds several checkpoint directories, and the archives of each are listed.
+    """
 
     path: Positional[PathArg]
     json: bool = False
+    recursive: bool = False
 
     def arguments(self) -> None:
-        self.add_argument("path", metavar="PATH", help="an archive or a directory")
+        self.add_argument("path", metavar="PATH", help="an archive or a directory, or with --recursive their parent")
         self.switch("json", "print JSON")
+        self.switch("recursive", "take every checkpoint directory in PATH, one level down")
 
     @_guard
     def run(self) -> None:
         listings = []
-        for p in _archives(self.path):
+        for p in _all_archives(self.path, recursive=self.recursive):
             with Archive.open(p) as archive:
                 listings.append(Listing(path=str(p), tensors=archive.stats()))
         if self.json:
@@ -279,29 +492,69 @@ class Ls(_Command):
                 )
 
 
-class Verify(_Command):
+def _all_archives(path: str | os.PathLike[str], *, recursive: bool) -> list[Path]:
+    if not recursive:
+        return _archives(path)
+    found = [a for d in _parent_dirs(path) for a in _archives_in(d)]
+    if not found:
+        raise FileNotFoundError(f"{path}: no *{SUFFIX} archives in its checkpoint directories")
+    return found
+
+
+class Verify(_Archives):
     """Decode every chunk of an archive, or of every archive in a directory, and check its checksum.
 
-    A directory without an archive is an error. A delta archive needs --base BASE, as for decompress.
+    A directory without an archive is an error. A delta archive needs --base BASE, as for decompress. With
+    --recursive, PATH holds several checkpoint directories: every archive of each is checked, a delta archive against
+    the archives of the other checkpoints that it names, and a failure does not stop the others.
     """
 
     path: Positional[PathArg]
     threads: PositiveInt | None = None
     base: PathArg | None = None
+    recursive: bool = False
 
     def arguments(self) -> None:
-        self.add_argument("path", metavar="PATH", help="an archive or a directory")
+        self.add_argument("path", metavar="PATH", help="an archive or a directory, or with --recursive their parent")
         self.add_argument("--threads", metavar="N", help="worker threads (default: up to 8)")
         self.add_argument("--base", metavar="BASE", help="the base archive of a delta archive, or its directory")
+        self.switch("recursive", "take every checkpoint directory in PATH, one level down")
 
     @_guard
     def run(self) -> None:
+        if self.recursive:
+            self._verify_parent(Path(self.path))
+            return
         archives = _archives(self.path)
         with open_bases(self.base) as bases:
             for p in archives:
                 with Archive.open(p, base=bases) as archive:
                     archive.verify(threads=self.threads)
                 print(f"ok {p}")
+
+    def _verify_in(self, scan: ParentScan, archive: Path) -> None:
+        found, missing = scan.resolve(archive)
+        if missing:
+            raise ValueError(missing_base(missing[0]))
+        with open_bases(found) as bases, Archive.open(archive, base=bases) as opened:
+            opened.verify(threads=self.threads)
+
+    def _verify_parent(self, root: Path) -> None:
+        scan = ParentScan(_parent_dirs(root))
+        checked = failed = 0
+        for a in (a for d in scan.dirs for a in scan.archives(d)):
+            checked += 1
+            try:
+                self._verify_in(scan, a)
+            except (JabaraError, OSError, ValueError) as e:
+                print(f"FAILED {a}: {_one_line(e).removeprefix(f'{a}: ')}")
+                failed += 1
+            else:
+                print(f"ok {a}")
+        if not checked:
+            raise FileNotFoundError(f"{root}: no *{SUFFIX} archives in its checkpoint directories")
+        if failed:
+            raise ValueError(f"{failed} of {checked} archives failed")
 
 
 class ExportWeights(_Command):
@@ -340,7 +593,8 @@ class Bench(_Command):
     """Compare codecs in memory on the tensors of PATH: an archive, a safetensors or torch file, or a directory.
 
     Default candidates are the lossless codecs that need no base; with --base (a path of the same kinds) the
-    delta codecs join them. --candidates a,b,c names codecs instead, lossy ones included.
+    delta codecs join them. --candidates a,b,c names codecs instead, lossy ones included. It takes no --recursive:
+    it holds every tensor in memory, and a parent of several checkpoints would multiply that.
     """
 
     path: Positional[PathArg]
@@ -415,7 +669,7 @@ class Codecs(_Command):
 
 
 class _CommandName(str):
-    """A command of `jabara`, the argument of `help`."""
+    """A command of `jabara`, the argument of `help` and `man`."""
 
     label = "command name"
 
@@ -437,6 +691,14 @@ class Help(_Command):
         _help.emit(_help.full_text(_page(self.command)))
 
 
+class Man(Help):
+    """Show the manual page of jabara or of a command."""
+
+    @_guard
+    def run(self) -> None:
+        _man.show(_page(self.command))
+
+
 COMMANDS: dict[str, type[_Command]] = {
     "compress": Compress,
     "decompress": Decompress,
@@ -446,6 +708,7 @@ COMMANDS: dict[str, type[_Command]] = {
     "bench": Bench,
     "codecs": Codecs,
     "help": Help,
+    "man": Man,
 }
 
 

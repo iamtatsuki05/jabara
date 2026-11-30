@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Iterator
+import re
+from collections.abc import Iterator, Sequence
 from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
+from typing import NamedTuple
 
 from pydantic import JsonValue
 
 from jabara import _durable
 from jabara.assign import Assigner, CodecChoice, UniformAssigner
-from jabara.container import Archive, ArchiveInfo, write_archive
-from jabara.errors import ArchiveFormatError, UnsupportedDtypeError
+from jabara.container import Archive, ArchiveInfo, BaseRef, write_archive
+from jabara.errors import ArchiveFormatError, JabaraError, UnsupportedDtypeError
 from jabara.formats.safetensors import _DTYPES, read_safetensors, write_safetensors
 from jabara.torch import load_state, save_state, tensor_records
 from jabara.types import TensorMeta, TensorRecord
@@ -31,12 +33,19 @@ def _archive_files(directory: Path) -> list[Path]:
 
 
 @contextmanager
-def open_bases(base: str | os.PathLike[str] | None, *, to_write: bool = False) -> Iterator[list[Archive]]:
+def open_bases(
+    base: str | os.PathLike[str] | Sequence[str | os.PathLike[str]] | None, *, to_write: bool = False
+) -> Iterator[list[Archive]]:
     """The base archives `base` names, open: none for None, the archive itself for a file, and every `*.jbr` file of a
-    directory, in name order. To write against a directory, it must hold an archive, and every checkpoint file in it
-    must have its archive beside it, so that no tensor silently loses its reference."""
+    directory, in name order. A sequence of paths stands for each of them in turn. To write against a directory, it
+    must hold an archive, and every checkpoint file in it must have its archive beside it, so that no tensor silently
+    loses its reference."""
     if base is None:
         yield []
+        return
+    if not isinstance(base, (str, os.PathLike)):
+        with ExitStack() as stack:
+            yield [a for item in base for a in stack.enter_context(open_bases(item, to_write=to_write))]
         return
     b = Path(base)
     if not b.is_dir():
@@ -76,6 +85,14 @@ def _kind(archive: Archive) -> object:
     return source.get("kind") if isinstance(source, dict) else None
 
 
+def check_source(src: Path) -> None:
+    """Raise unless `src` is a file `compress_file` takes."""
+    if not src.is_file():
+        raise FileNotFoundError(f"{src}: no such file")
+    if src.suffix != ".safetensors" and src.suffix not in _TORCH_SUFFIXES:
+        raise ValueError(f"{src}: not a checkpoint file Jabara recognises (*.safetensors, *.pt, *.pth)")
+
+
 def compress_file(
     path: str | os.PathLike[str],
     *,
@@ -92,11 +109,10 @@ def compress_file(
     The archive is written and verified under a temporary name and only then renamed to its own, so an archive
     under the final name has always been verified."""
     src = Path(path)
-    if not src.is_file():
-        raise FileNotFoundError(f"{src}: no such file")
-    if src.suffix != ".safetensors" and src.suffix not in _TORCH_SUFFIXES:
-        raise ValueError(f"{src}: not a checkpoint file Jabara recognises (*.safetensors, *.pt, *.pth)")
+    check_source(src)
     out = src.with_name(src.name + SUFFIX)
+    if out.exists() and (needing := dependants(src.parent, [out])):
+        raise ValueError(f"{out}: is the base of {_names(needing)}; replacing it would make them unreadable")
     with open_bases(base, to_write=True) as bases:
         if bases and assign is None:
             assign = UniformAssigner(DELTA_CODEC)
@@ -148,7 +164,7 @@ def decompress_file(
     *,
     keep: bool = False,
     threads: int | None = None,
-    base: str | os.PathLike[str] | None = None,
+    base: str | os.PathLike[str] | Sequence[str | os.PathLike[str]] | None = None,
 ) -> Path:
     """Restore the file an archive was made from. A delta archive needs `base`, the archive it was written against or
     a directory that holds the archives it was written against."""
@@ -178,6 +194,193 @@ def _checkpoint_files(path: str | os.PathLike[str]) -> Iterator[Path]:
     for p in sorted(Path(path).iterdir()):
         if p.is_file() and (p.suffix == ".safetensors" or p.name == "optimizer.pt"):
             yield p
+
+
+def _natural_key(name: str) -> tuple[list[int | str], str]:
+    """Digit runs compare as numbers, so `checkpoint-200` comes before `checkpoint-1000`. The name itself breaks ties
+    (`a1` and `a01`)."""
+    return [int(t) if i % 2 else t for i, t in enumerate(re.split(r"([0-9]+)", name))], name
+
+
+def _is_checkpoint_dir(directory: Path) -> bool:
+    return any(_checkpoint_files(directory)) or bool(_archive_files(directory))
+
+
+def checkpoint_dirs(path: str | os.PathLike[str]) -> list[Path]:
+    """The checkpoint directories of the parent `path`: its immediate subdirectories that hold a file `compress_dir`
+    takes or a `*.jbr` archive, in natural order of name, then `path` itself last if it holds such a file. A Hugging
+    Face `output_dir` keeps the final model beside its `checkpoint-*` directories, hence the last place.
+
+    One level only: a PEFT checkpoint keeps adapter subdirectories that its loader reads by name, so nothing deeper
+    is a checkpoint. A hidden directory (name starts with `.`) and a symbolic link to a directory are skipped, so the
+    walk never leaves the tree. Raises `FileNotFoundError` or `NotADirectoryError` for a `path` that is no directory.
+    """
+    root = Path(path)
+    if not root.exists():
+        raise FileNotFoundError(f"{root}: no such file or directory")
+    if not root.is_dir():
+        raise NotADirectoryError(f"{root}: not a directory")
+    kids = [d for d in root.iterdir() if not d.name.startswith(".") and not d.is_symlink() and d.is_dir()]
+    found = [d for d in sorted(kids, key=lambda d: _natural_key(d.name)) if _is_checkpoint_dir(d)]
+    return [*found, root] if _is_checkpoint_dir(root) else found
+
+
+class _Index(NamedTuple):
+    crc: int
+    refs: list[BaseRef]
+    raw: int
+    stored: int
+
+
+def _index_of(archive: Path) -> _Index:
+    with Archive.open(archive) as a:
+        chunks = [c for t in a.index.tensors for c in t.chunks]
+        return _Index(
+            a.index_crc, a.index.base_refs(), sum(c.raw_length for c in chunks), sum(c.length for c in chunks)
+        )
+
+
+def _names(paths: Sequence[Path]) -> str:
+    shown = ", ".join(str(p) for p in paths[:3])
+    return shown if len(paths) <= 3 else f"{shown} and {len(paths) - 3} more"  # noqa: PLR2004 - how many to name
+
+
+def _scanned_archives(directory: Path) -> list[Path]:
+    """The archives of `directory`, of the other subdirectories of its parent, and of the parent itself. Skips hidden
+    and linked subdirectories, and what it may not read: the parent can be any directory. A `directory` reached
+    through a link has two parents, the one its path names and the one it is in, and both are read."""
+    seen = {_file_id(directory)}
+    dirs = [directory]
+    # abspath normalises `..` without resolving links; resolve() finds where the directory really is.
+    for parent in [Path(os.path.abspath(directory)).parent, directory.resolve().parent]:
+        try:
+            beside = sorted(
+                d for d in parent.iterdir() if not d.name.startswith(".") and not d.is_symlink() and d.is_dir()
+            )
+        except OSError:
+            beside = []
+        for d in [*beside, parent]:
+            if (key := _file_id(d)) not in seen:
+                seen.add(key)
+                dirs.append(d)
+    found = []
+    for d in dirs:
+        try:
+            found += _archive_files(d)
+        except OSError:
+            continue
+    return found
+
+
+def dependants(directory: Path, archives: Sequence[Path]) -> list[Path]:
+    """The delta archives that cannot be read once `archives`, which are in `directory`, are gone: those written
+    against one of them, among the archives of `directory`, of the other subdirectories of its parent, and of the
+    parent. Bases match by index CRC-32 alone, as `Archive.open` matches (a renamed base still decodes), so an
+    archive with the same index CRC-32 that stays among them is a copy that serves, and no archive depends on that
+    CRC. An archive that cannot be read names no base and is nobody's."""
+    doomed = set()
+    for a in archives:
+        try:
+            doomed.add(_index_of(a).crc)
+        except (JabaraError, OSError):
+            continue
+    if not doomed:
+        return []
+    gone = {_file_id(a) for a in archives}
+    staying: list[tuple[Path, _Index]] = []
+    for a in _scanned_archives(directory):
+        if _file_id(a) in gone:
+            continue
+        try:
+            staying.append((a, _index_of(a)))
+        except (JabaraError, OSError):
+            continue
+    lost = doomed - {index.crc for _, index in staying}
+    return [a for a, index in staying if any(r.index_crc in lost for r in index.refs)]
+
+
+def refuse_to_orphan(directory: Path, archives: Sequence[Path]) -> None:
+    """Raise `ValueError` when deleting `archives`, which `decompress` does unless told to keep them, would leave a
+    delta archive of a sibling checkpoint directory without its base. Decompress those first, or keep the archives."""
+    if found := dependants(directory, archives):
+        raise ValueError(
+            f"{directory}: {_names(found)} are delta archives written against archives that this would delete; "
+            "decompress those first, or pass --keep"
+        )
+
+
+class ParentScan:
+    """The indexes of the archives in the checkpoint directories `dirs` of one parent, read once and closed: which
+    archive each delta archive is written against, and so in which order the directories can be restored.
+
+    A base is found by the file name and index CRC-32 that the delta archive records, among the archives of the
+    other directories. An archive whose index cannot be read names no base and is nobody's; reading it fails where
+    it is used.
+    """
+
+    def __init__(self, dirs: Sequence[Path]) -> None:
+        self.dirs = list(dirs)
+        self._archives = {d: _archive_files(d) for d in self.dirs}
+        self._index: dict[Path, _Index] = {}
+        self._by_key: dict[tuple[str, int], list[Path]] = {}
+        for a in (a for found in self._archives.values() for a in found):
+            try:
+                index = _index_of(a)
+            except (JabaraError, OSError):
+                continue
+            self._index[a] = index
+            self._by_key.setdefault((a.name, index.crc), []).append(a)
+
+    def archives(self, directory: Path) -> list[Path]:
+        return self._archives[directory]
+
+    def sizes(self, directory: Path) -> tuple[int, int]:
+        """The raw and the stored tensor bytes of the readable archives in `directory`."""
+        found = [self._index[a] for a in self._archives[directory] if a in self._index]
+        return sum(i.raw for i in found), sum(i.stored for i in found)
+
+    def resolve(self, archive: Path) -> tuple[list[Path], list[BaseRef]]:
+        """The archives of the other directories that `archive` is written against, and the recorded bases that none
+        holds."""
+        found, missing = [], []
+        index = self._index.get(archive)
+        for ref in index.refs if index else []:
+            hit = next(
+                (b for b in self._by_key.get((ref.name, ref.index_crc), []) if b.parent != archive.parent), None
+            )
+            if hit is None:
+                missing.append(ref)
+            else:
+                found.append(hit)
+        return found, missing
+
+    def bases(self, directory: Path) -> list[Path]:
+        """The base archives that the archives of `directory` need. `ValueError` for a base that no other directory
+        holds."""
+        out: list[Path] = []
+        for a in self._archives[directory]:
+            found, missing = self.resolve(a)
+            if missing:
+                raise ValueError(f"{a}: {missing_base(missing[0])}")
+            out += [b for b in found if b not in out]
+        return out
+
+    def restore_order(self) -> list[Path]:
+        """The directories, dependants first: a directory is restored before any directory that holds an archive it
+        needs, because restoring deletes its archives. Natural order otherwise. `ValueError` for a cycle."""
+        needs = {d: {b.parent for a in self._archives[d] for b in self.resolve(a)[0]} for d in self.dirs}
+        left, order = list(self.dirs), []
+        while left:
+            free = next((d for d in left if not any(d in needs[o] for o in left)), None)
+            if free is None:
+                raise ValueError(f"{_names(left)}: their archives are each other's bases; cannot order the restore")
+            left.remove(free)
+            order.append(free)
+        return order
+
+
+def missing_base(ref: BaseRef) -> str:
+    return f"base {ref.name} (index crc {ref.index_crc}) is missing or changed"
 
 
 def _file_id(path: Path) -> tuple[int, int] | None:
@@ -244,7 +447,7 @@ def decompress_dir(
     *,
     keep: bool = False,
     threads: int | None = None,
-    base: str | os.PathLike[str] | None = None,
+    base: str | os.PathLike[str] | Sequence[str | os.PathLike[str]] | None = None,
 ) -> list[Path]:
     """Restore every `*.jbr` file in the directory, in name order, and return the restored paths. Delta archives need
     `base`, as `decompress_file` does.

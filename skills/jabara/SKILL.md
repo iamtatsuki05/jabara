@@ -32,23 +32,18 @@ $ jabara verify DIR                # one "ok <path>" line per archive, exit 0
   file alone (`trainer_state.json`, `scheduler.pt`, `rng_state.pth`, configs).
 - To keep the originals until you have checked, use `jabara compress --keep DIR`, then `jabara verify DIR`, then
   delete only the originals whose archive printed `ok`. Delete them by name, never with a wildcard.
-- A run directory of several checkpoints: `jabara compress` takes one checkpoint directory and exits 1 with
-  `no *.safetensors files or optimizer.pt to compress` on one that is already done. Treat only that message as done,
-  so a rerun after an interruption is safe:
-
-  ```sh
-  for d in run/checkpoint-*/; do
-    if ! msg=$(jabara compress "$d" 2>&1); then
-      case $msg in *"or optimizer.pt to compress") ;; *) echo "$msg"; break ;; esac
-    fi
-    jabara verify "$d" || break
-  done
-  ```
+- A run directory of several checkpoints (`run/checkpoint-100`, `run/checkpoint-200`, ...): `jabara compress DIR`
+  takes one checkpoint directory and exits 1 with `no *.safetensors files or optimizer.pt to compress` on one that
+  has none. For the parent, look first with `jabara compress --dry-run --recursive RUN`, which changes nothing and
+  lists the checkpoints and files in order. Then run `jabara compress --recursive RUN` and
+  `jabara verify --recursive RUN`. A checkpoint that is already done prints `skipped, already compressed`, so a rerun
+  after a stop or an interruption is safe. The command stops at the first failure and the earlier checkpoints stay
+  done. `--delta first` stores later checkpoints as differences from the first: never delete that first checkpoint.
 
 ## Resume or restore
 
 - `jabara decompress DIR` restores every archive of `DIR`, all or nothing, and then deletes the archives unless you
-  pass `--keep`. Pass `--keep` when other archives may use these as a base (rule 1).
+  pass `--keep`. Pass `--keep` when other archives may use these as a base (rule 1); without `--keep`, the command refuses when a sibling checkpoint's delta archive needs them. For a parent, use `decompress --recursive`.
 - Without restoring by hand: a Hugging Face `Trainer` with `jabara.hf.attach(trainer)` before `trainer.train(...)`;
   PyTorch Lightning with `plugins=[jabara.lightning.JabaraCheckpointIO()]`; a plain loop with
   `jabara.torch.load_state(path)`, which reads the archive of a `.pt` file (such as `optimizer.pt.jbr`) or one that

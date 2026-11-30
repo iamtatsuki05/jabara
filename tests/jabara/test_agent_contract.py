@@ -212,6 +212,16 @@ def test_the_command_list_in_the_reference_is_the_cli(workspace: Path) -> None:
     assert {cell.split()[0].strip("`") for cell in first_column(table)} == set(COMMANDS)
 
 
+def test_the_options_in_the_reference_are_the_ones_of_each_command(workspace: Path) -> None:
+    page = (ROOT / "skills/jabara/reference.md").read_text(encoding="utf-8")
+    table = page.split("## The command contract", 1)[1].split("Exit status:", 1)[0]
+    for cell in first_column(table):
+        name = cell.split()[0].strip("`")
+        documented = set(re.findall(r"--[a-z][a-z-]*", cell))
+        usage = jabara(name, "-h", cwd=workspace).stdout.split("\n\n", 1)[0]
+        assert documented == set(re.findall(r"--[a-z][a-z-]*", usage)) - {"--help"}, name
+
+
 def test_the_codec_ids_in_the_reference_are_the_registered_ones(workspace: Path) -> None:
     page = (ROOT / "skills/jabara/reference.md").read_text(encoding="utf-8")
     table = page.split("## Codecs", 1)[1].split("`jabara codecs` lists", 1)[0]

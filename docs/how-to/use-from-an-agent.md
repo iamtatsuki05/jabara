@@ -21,12 +21,14 @@ These hold for every command, and `tests/jabara/test_agent_contract.py` checks t
 
 - No command prompts, opens a pager, or reads standard input. Every input is an argument.
 - Results go to standard output, and errors and warnings to standard error. The output is the same with or without a terminal, except that on Python 3.14 and later the usage errors are coloured on a terminal; `NO_COLOR=1` turns that off.
-- The exit status is 0 on success, 1 when the command failed or refused, and 2 for a usage error. With status 1, standard error ends with one line, `jabara: <message>`, which names the file, and standard output is empty, except that `verify` on a directory has already printed `ok` for the archives before the one that failed. With status 2, no command ran, and standard error holds the usage line and an error line; bare `jabara` prints the short overview instead, with no error line.
-- A command that fails or refuses leaves every file as it was. `compress` and `decompress` on a directory are all or nothing.
+- The exit status is 0 on success, 1 when the command failed or refused, and 2 for a usage error. With status 1, standard error ends with one line, `jabara: <message>`, which names the file, and standard output is empty, except that `verify` on a directory has already printed `ok` for the archives before the one that failed, and a `--recursive` run has printed the lines of the checkpoints it finished. With status 2, no command ran, and standard error holds the usage line and an error line; bare `jabara` prints the short overview instead, with no error line.
+- A command that fails or refuses leaves every file as it was. `compress` and `decompress` on a directory are all or nothing. With `--recursive` each checkpoint is all or nothing, and the run stops at the first failure: the checkpoints before it stay done.
 - `ls --json` prints a list of objects with the keys `path` and `tensors`, and `bench --json` prints one line, a report with the schema in {doc}`../reference/schemas`. The other commands print text lines that start with a path, as {doc}`../reference/cli` describes.
 - `--help`, `codecs`, and a usage error do not import torch, so they answer in a fraction of a second.
 
 Status 1 has many causes: a file that does not exist, a checksum mismatch, a missing base, an output that already exists. Read the message to tell them apart.
+
+`compress`, `decompress`, `verify`, and `ls` take `--recursive` for a parent of checkpoint directories, such as a Trainer's `output_dir`. Before a recursive compress, run `jabara compress --dry-run --recursive PATH`: it lists the checkpoints in order and the files, and changes nothing. See {doc}`compress-many-runs` and {doc}`delta-checkpoints`.
 
 Only two commands delete files, and only after every output is written and verified:
 

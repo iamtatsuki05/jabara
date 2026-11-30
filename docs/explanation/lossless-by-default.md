@@ -16,4 +16,4 @@ A safetensors file is restored byte for byte. A torch file is restored with the 
 
 ## The opt-in
 
-A codec declares whether it is lossless. A write whose assigner picks a lossy codec raises `LossyNotAllowedError` unless the caller passes `allow_lossy=True`. The Lightning plugin and `jabara compress` offer no such opt-in, so they never write a lossy tensor. `jabara bench` runs lossy candidates freely, because it writes nothing.
+A codec declares whether it is lossless. A write whose assigner picks a lossy codec raises `LossyNotAllowedError` unless the caller passes `allow_lossy=True`. The PyTorch Lightning plugin and `jabara compress` offer no such opt-in, so they never write a lossy tensor. `jabara bench` runs lossy candidates freely, because it writes nothing.
