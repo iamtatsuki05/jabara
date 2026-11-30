@@ -1,7 +1,7 @@
 % translated-from: blob d52b23f37f0a
 # テンソルの役割
 
-役割とは、テンソルに付けるラベルである。`weight`、`adam_m`、`adam_v`、`adam_vmax`、`momentum`、`muon_momentum`、`step`、`other` のいずれかになる。役割はテンソルのバイト列には含まれない。役割は、保存する状態の中でのテンソルのパスから状態スキーマが割り当て、Assigner はそれを読んでコーデックを選べる。
+役割とは、テンソルに付けるラベルである。`weight`、`adam_m`、`adam_v`、`adam_vmax`、`momentum`、`muon_momentum`、`step`、`other` のいずれかになる。役割はテンソルのバイト列には含まれない。役割は、保存する状態の中でのテンソルのパスから状態スキーマが決め、Assigner はそれを読んでコーデックを選べる。
 
 ## テンソルに役割がある理由
 

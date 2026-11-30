@@ -1,6 +1,6 @@
 # Jabara
 
-> Jabara is a Python library that compresses the checkpoints of a training run: the model weights and the optimizer state. Lossless compressors, deltas against an earlier checkpoint, and quantizers all implement one codec interface. By default every tensor is restored bit for bit and every read checks a CRC-32 per chunk. Writing an archive with a lossy codec requires `allow_lossy=True`.
+> Jabara is a Python library that compresses the checkpoints of a training run: the model weights and the optimizer state. Lossless compression, deltas against an earlier checkpoint, and quantization all sit behind one codec interface. By default every tensor is restored bit for bit and every read checks a CRC-32 per chunk. Writing an archive with a lossy codec requires `allow_lossy=True`.
 
 Jabara is for checkpoints that are kept and read back to resume or analyse a run, such as the checkpoints of seed and hyperparameter sweeps. It is not a format to serve a model from. A framework cannot memory-map an archive, and saves and loads take longer than without Jabara.
 

@@ -2,7 +2,7 @@
 
 English / [日本語](README_JA.md)
 
-Jabara compresses training checkpoints: model weights and optimizer state. Lossless compressors, deltas against an earlier checkpoint, and quantizers all implement one codec interface. By default Jabara restores every tensor bit for bit, every read checks a CRC-32, and an archive gets a lossy codec only when you opt in.
+Jabara compresses training checkpoints: model weights and optimizer state. Lossless compression, deltas against an earlier checkpoint, and quantization all sit behind one codec interface. By default Jabara restores every tensor bit for bit, every read checks a CRC-32, and an archive gets a lossy codec only when you opt in.
 
 ![The result of the live demo: for a small checkpoint, the stored size of each codec as a bar split into weights, first moment, and second moment, with five lossless codecs marked bit-exact and two lossy codecs marked with their largest error.](docs/assets/readme-demo.png)
 

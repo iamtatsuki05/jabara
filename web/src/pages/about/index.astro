@@ -26,7 +26,7 @@ const bibtex = `@misc{okada2026jabara,
       <h1 id="h-about">About Jabara</h1>
       <p class="lead">
         Jabara is a Python library that compresses the checkpoints of a training run: the model weights and the optimizer
-        state. Lossless compressors, deltas against an earlier checkpoint, and quantizers all implement one codec
+        state. Lossless compression, deltas against an earlier checkpoint, and quantization all sit behind one codec
         interface.
       </p>
       <p class="page-note">
@@ -86,7 +86,7 @@ const bibtex = `@misc{okada2026jabara,
         </p>
         <p>
           Lossless is the default because a run should resume as if nothing had happened. A checkpoint that restores
-          approximately cannot promise that, so you opt in to a lossy codec in code, per tensor.
+          approximately cannot promise that, so you choose a lossy codec in code, per tensor, and opt in with allow_lossy=True.
         </p>
       </div>
     </section>
@@ -171,7 +171,7 @@ const bibtex = `@misc{okada2026jabara,
             <text class="flow-note" x="16" y="598">A reader starts from the end</text>
           </svg>
           <figcaption>
-            Each checkpoint file becomes its own archive. <code>jabara compress</code> picks <code>bytegroup-zstd/1</code> or <code>zstd/1</code>, or <code>xor-delta/1</code> for a single file when you pass <code>--base</code>. You choose a lossy codec from Python. The four codecs shown are half of the built-in ones.
+            Each checkpoint file becomes its own archive. <code>jabara compress</code> picks <code>bytegroup-zstd/1</code> or <code>zstd/1</code>, or <code>xor-delta/1</code> when you pass <code>--base</code>. You choose a lossy codec from Python. The four codecs shown are half of the built-in ones.
           </figcaption>
         </figure>
 
@@ -182,7 +182,7 @@ const bibtex = `@misc{okada2026jabara,
           </li>
           <li>
             <strong>Codecs.</strong> An assigner chooses a codec for each tensor. By default, float tensors go to <code>bytegroup-zstd/1</code> and all other tensors to <code>zstd/1</code>. <code>RoleAssigner</code> chooses
-            by role, so the weights and each kind of optimizer state can use different codecs. A delta codec such as <code>xor-delta/1</code> stores a tensor as its difference from the same tensor of its base, the archive of an earlier checkpoint.
+            by role, so the weights and each kind of optimizer state can use different codecs. A delta codec such as <code>xor-delta/1</code> stores a tensor as its difference from the same tensor of its base, a full archive of an earlier checkpoint.
           </li>
           <li>
             <strong>Chunks.</strong> The writer splits each tensor into chunks of 16 MiB by default and codes them on a
@@ -257,7 +257,7 @@ const bibtex = `@misc{okada2026jabara,
       <h2 id="h-limits">What Jabara does not do</h2>
       <div class="about-text">
         <ul>
-          <li>It does not introduce a compression method, and it does not aim to store checkpoints in fewer bytes than other tools.</li>
+          <li>It does not introduce a compression method, and it does not aim to beat other codecs on stored size.</li>
           <li>It does not compress on a GPU. It runs on the CPU inside the training loop, and a save returns once the archive is written.</li>
           <li>The <code>Trainer</code> adapter refuses multi-process training, DeepSpeed, and FSDP.</li>
           <li>The Lightning plugin reads and writes local paths only.</li>

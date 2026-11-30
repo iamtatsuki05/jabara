@@ -1,7 +1,7 @@
 """Reader-facing text uses one word for one concept.
 
-The codec tables of the READMEs, the generated reference, and the project page name their first columns alike, and a short list of
-variants that a terminology pass removed stays out of the files in READER_FILES.
+The codec tables of the READMEs, the generated reference, and the project page name their first columns alike, and
+a short list of variants that a terminology pass removed stays out of the files in READER_FILES.
 """
 
 from __future__ import annotations
@@ -25,13 +25,14 @@ READER_FILES = sorted(
         *ROOT.glob("examples/**/README*.md"),
         ROOT / "web" / "README.md",
         *ROOT.glob("web/src/content/updates/*.md"),
+        *ROOT.glob("web/src/pages/**/*.astro"),
         ROOT / "web" / "public" / "llms.txt",
     }
 )
 # Each pattern is a variant; the value says what to write instead.
 VARIANTS = {
     r"\b(bit|byte)-identical\b": "bit for bit, byte for byte, or bit-exact",
-    r"\bcoders?\b": "codec, or compressor for a general-purpose library",
+    r"(?i)(?<!entropy )\bcoders?\b": "codec, or compression for the general method",
     r"HuggingFace(?![A-Z0-9]+/| Inc\.)": "Hugging Face (organization ids and the company name stay)",
     "(?<![ァ-ヴー])ロール(?![ァ-ヴー])": "役割",
     "デコード": "復号",
@@ -56,9 +57,9 @@ def test_codec_tables_name_the_same_columns() -> None:
 
 @pytest.mark.parametrize("name", sorted(README_COLUMNS))
 def test_readme_codec_table_names_the_same_columns(name: str) -> None:
-    columns = README_COLUMNS[name]
-    header = f"| {' | '.join(columns)} |"
-    assert header in (ROOT / name).read_text(encoding="utf-8").splitlines()
+    lines = (ROOT / name).read_text(encoding="utf-8").splitlines()
+    header = next(line for line in lines if line.startswith(f"| {README_COLUMNS[name][0]} |"))
+    assert [c.strip() for c in header.strip("|").split("|")][:3] == README_COLUMNS[name]
 
 
 @pytest.mark.parametrize("path", READER_FILES, ids=lambda p: str(p.relative_to(ROOT)))
