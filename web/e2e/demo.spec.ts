@@ -81,6 +81,12 @@ test('one press runs the bundled checkpoint, and the browser matches the host li
   await expect(page.locator('#roles')).toContainText('bit-exact')
   await expect(page.locator('#roles')).toContainText('max abs error')
   // Emscripten's constants (a load average of 0.1, one CPU) are not shown as facts about the device.
+  // The block beside the result names this device as the browser reports it, and the runtime that ran.
+  const device = page.locator('#device-list')
+  await expect(device).toContainText('Processor modelnot available in a browser')
+  await expect(device).toContainText('Threads1: Pyodide runs Python on one thread')
+  await expect(device).not.toContainText(/known after the run|…/)
+  await expect(page.getByRole('link', { name: /results page/ })).toHaveAttribute('href', '../results/')
   await expect(page.locator('#env')).toContainText('Browser (user agent)')
   await expect(page.locator('#env')).not.toContainText(/load average|CPU count/i)
   // A time is shown only when it spans enough ticks of the browser's clock to mean something.

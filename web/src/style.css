@@ -2827,3 +2827,12 @@ main:has(> .band:last-child) {
     width: 100%;
   }
 }
+
+.device {
+  margin: var(--space-lg) var(--offset) var(--offset) 0;
+  padding: var(--space-lg);
+}
+
+.device h3 {
+  margin: 0 0 var(--space-xs);
+}

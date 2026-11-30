@@ -9,6 +9,7 @@ import { initial, progress, step, STEPS, type Effect, type Event, type Outcome, 
 import { bars, chartedRoles, summarize, type Summary } from './summary'
 import { icon, type IconName } from '../icons'
 import { apply, chart, code, partsFigure, type RowSpec } from './view'
+import { browserRows, deviceRows, type BrowserInfo } from './device'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const busy = (s: State) => s.kind === 'loading' || s.kind === 'running'
@@ -56,12 +57,12 @@ const GROUPS: Group[] = ['lossless', 'delta', 'lossy', 'unavailable']
  */
 export function environmentRows(
   e: BenchReport['environment'],
-  browser: { userAgent: string; hardwareConcurrency?: number },
+  browser: BrowserInfo,
   timerResolution: number,
 ): [string, string][] {
   return [
     ['Browser (user agent)', browser.userAgent],
-    ['Logical processors, as the browser reports them', browser.hardwareConcurrency ? String(browser.hardwareConcurrency) : 'not reported'],
+    ...browserRows(browser),
     ['Pyodide', PYODIDE_VERSION],
     ['Python', e.python],
     ['jabara', e.jabara],
@@ -96,9 +97,23 @@ export function consentText(loaded: boolean, selection: Selection, base: Preset 
   return `${runtime} Your file, ${fmtBytes(selection.picked.size)}, is read on this device and is not uploaded.`
 }
 
+/** The device block beside the result: what the browser reports, and the runtime once a run has finished. */
+function renderDevice(e: BenchReport['environment'] | null): void {
+  $('device-list').replaceChildren(
+    ...deviceRows(e, navigator).flatMap(([label, value]) => {
+      const dt = document.createElement('dt')
+      const dd = document.createElement('dd')
+      dt.textContent = label
+      dd.textContent = value
+      return [dt, dd]
+    }),
+  )
+}
+
 export async function init(): Promise<void> {
   // Opened from a file, the inline script of the page explains what to do instead; nothing here can work.
   if (location.protocol === 'file:') return
+  renderDevice(null)
   const here = new URL('./', location.href).href
   let state: State = initial
   let manifest: Manifest = { run: { model: '', optimizer: '', data: '', seed: 0, script: '', torch: '' }, presets: [] }
@@ -453,6 +468,7 @@ export async function init(): Promise<void> {
     $('outcome-summary').textContent = `${outcome.label}: ${mib(kb.rawBytes)} of tensors. The WebAssembly heap grew to ${mib(kb.heapBytes)}.`
     const tick = kb.timerResolution
     renderReport(outcome.report, { timing: { resolution: tick, shortest: TIMED_TICKS * tick }, environment: environmentRows(outcome.report.environment, navigator, tick) })
+    renderDevice(outcome.report.environment)
     $('results').dataset.report = JSON.stringify(outcome.report.rows)
     const e = outcome.report.environment
     $('throughput-note').textContent =
