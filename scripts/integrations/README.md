@@ -2,7 +2,7 @@
 
 English / [日本語](README_JA.md)
 
-Each script here is a framework's official example, copied unchanged, with the lines that Jabara needs added in fenced blocks. The blocks are everything a training script must change to compress its checkpoints. Each script adds a `--jabara` option. Without it, the script behaves as upstream.
+Each script here is a framework's official example, copied unchanged, with the lines that Jabara needs added in fenced blocks. The blocks are everything a training script must change to compress its checkpoints. Each script adds a `--jabara` option. Without it, the script trains and saves checkpoints as upstream does. Each script's README lists the remaining differences.
 
 ## Scripts
 
