@@ -325,8 +325,9 @@ class Compress(_Archives):
     With --base BASE (an archive of an earlier checkpoint, or the directory of one), float tensors are stored as
     differences from the tensors of the same name in it. With --recursive, PATH holds several checkpoint directories
     (checkpoint-100, checkpoint-200, ...): each is compressed in turn as a directory is, the first failure stops the
-    run, and --delta first codes every checkpoint but the first against the first. --dry-run lists what would be
-    compressed and changes nothing.
+    run, --delta first codes every checkpoint but the first against the first, and --delta previous codes each
+    against the one before it, a chain that restores in order. --dry-run lists what would be compressed and changes
+    nothing.
     """
 
     path: Positional[PathArg]
@@ -335,7 +336,7 @@ class Compress(_Archives):
     recursive: bool = False
     keep: bool = False
     dry_run: bool = False
-    delta: Literal["first"] | None = None
+    delta: Literal["first", "previous"] | None = None
 
     def arguments(self) -> None:
         self.add_argument(
@@ -348,15 +349,17 @@ class Compress(_Archives):
         self.switch("dry-run", "print what would be compressed, with its size on disk, and change nothing")
         self.add_argument(
             "--delta",
-            metavar="first",
-            help="with --recursive: code each checkpoint but the first against the first checkpoint",
+            metavar="MODE",
+            help="with --recursive: first or previous, the checkpoint each one is coded against",
         )
 
     def process_args(self) -> None:
         if self.delta is not None and not self.recursive:
-            self.error("--delta needs --recursive: it codes the checkpoints of a parent directory against the first")
+            self.error(
+                "--delta needs --recursive: it codes the checkpoints of a parent directory against the first or the previous one"
+            )
         if self.delta is not None and self.base is not None:
-            self.error("--delta first chooses the base itself; do not combine it with --base")
+            self.error(f"--delta {self.delta} chooses the base itself; do not combine it with --base")
         super().process_args()
 
     @_guard
@@ -403,10 +406,12 @@ class Compress(_Archives):
                         )
 
         def base_of(d: Path) -> Path | None:
-            return first if d != first else None
+            if self.delta is None or d == first:
+                return None
+            return first if self.delta == "first" else dirs[dirs.index(d) - 1]
 
         if self.dry_run:
-            self._plan_parent(dirs, targets, first)
+            self._plan_parent(dirs, targets, base_of)
             return
 
         def work(d: Path) -> tuple[int, int, int] | None:
@@ -420,7 +425,9 @@ class Compress(_Archives):
         _walk(dirs, work, "already compressed")
 
     @staticmethod
-    def _plan_parent(dirs: list[Path], targets: dict[Path, list[Path]], first: Path | None) -> None:
+    def _plan_parent(
+        dirs: list[Path], targets: dict[Path, list[Path]], base_of: Callable[[Path], Path | None]
+    ) -> None:
         skipped = files = size = 0
         for d in dirs:
             if not targets[d]:
@@ -430,7 +437,7 @@ class Compress(_Archives):
             sizes = [t.stat().st_size for t in targets[d]]
             for t, n in zip(targets[d], sizes, strict=True):
                 print(f"{t}: would compress, {n} bytes on disk")
-            against = f", delta against {first}" if first is not None and d != first else ""
+            against = f", delta against {base}" if (base := base_of(d)) is not None else ""
             print(f"{d}: {_count(len(sizes), 'file')}, {sum(sizes)} bytes on disk{against}")
             files, size = files + len(sizes), size + sum(sizes)
         print(
@@ -581,10 +588,11 @@ class Verify(_Archives):
                 print(f"ok {p}")
 
     def _verify_in(self, scan: ParentScan, archive: Path) -> None:
-        found, missing = scan.resolve(archive)
+        _, missing = scan.chain(archive)
         if missing:
-            raise ValueError(missing_base(missing[0]))
-        with open_bases(found) as bases, Archive.open(archive, base=bases) as opened:
+            owner, ref = missing
+            raise ValueError(missing_base(ref) if owner == archive else f"{owner}: {missing_base(ref)}")
+        with open_bases(scan.resolve(archive)[0]) as bases, Archive.open(archive, base=bases) as opened:
             opened.verify(threads=self.threads)
 
     def _verify_parent(self, root: Path) -> None:

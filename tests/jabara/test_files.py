@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
@@ -494,7 +495,7 @@ def test_delta_archive_is_kept_when_its_base_is_missing_or_wrong(tmp_path: Path)
     assert [p.name for p in src.parent.iterdir()] == ["model.safetensors.jbr"]
 
 
-def test_source_is_kept_when_the_base_is_missing_or_a_delta_archive(tmp_path: Path) -> None:
+def test_source_is_kept_when_the_base_is_missing_or_a_delta_archive_without_its_own_base(tmp_path: Path) -> None:
     base, src = two_checkpoints(tmp_path)
     compress_file(src, base=base)
     delta = src.parent / "model.safetensors.jbr"
@@ -504,8 +505,11 @@ def test_source_is_kept_when_the_base_is_missing_or_a_delta_archive(tmp_path: Pa
     before = sha(nxt)
     with pytest.raises(FileNotFoundError):
         compress_file(nxt, base=tmp_path / "absent.jbr")
-    with pytest.raises(BaseMismatchError):
-        compress_file(nxt, base=delta)  # a delta always refers to a full archive, never to another delta
+    lonely = tmp_path / "x" / "y" / delta.name  # no archive of its own base lies beside it
+    lonely.parent.mkdir(parents=True)
+    shutil.copy(delta, lonely)
+    with pytest.raises(BaseMismatchError, match="not among the archives beside it"):
+        compress_file(nxt, base=lonely)
     assert sha(nxt) == before
     assert [p.name for p in nxt.parent.iterdir()] == ["model.safetensors"]
 

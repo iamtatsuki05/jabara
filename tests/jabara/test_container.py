@@ -732,13 +732,13 @@ def test_reading_delta_without_base_or_with_wrong_base(tmp_path: Path) -> None:
         Archive.open(tmp_path / "d.jbr", base=other)
 
 
-def test_delta_archive_cannot_be_a_base(tmp_path: Path) -> None:
+def test_delta_archive_opened_without_its_base_cannot_be_a_base(tmp_path: Path) -> None:
     a = make_record("a", "float32", (8,))
     write_archive(tmp_path / "full.jbr", [a])
     with Archive.open(tmp_path / "full.jbr") as base:
         write_archive(tmp_path / "d.jbr", [a], assign=delta_assign, base=base)
-        with Archive.open(tmp_path / "d.jbr", base=base) as d, pytest.raises(BaseMismatchError):
-            write_archive(tmp_path / "e.jbr", [a], assign=delta_assign, base=d)
+    with Archive.open(tmp_path / "d.jbr") as d, pytest.raises(BaseMismatchError):
+        write_archive(tmp_path / "e.jbr", [a], assign=delta_assign, base=d)
     assert not (tmp_path / "e.jbr").exists()
 
 

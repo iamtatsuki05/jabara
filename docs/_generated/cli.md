@@ -3,7 +3,7 @@
 ### `jabara compress`
 
 ```text
-jabara compress [-h] [--threads N] [--base BASE] [--recursive] [--keep] [--dry-run] [--delta first] [--config FILE] [--show-config] PATH
+jabara compress [-h] [--threads N] [--base BASE] [--recursive] [--keep] [--dry-run] [--delta MODE] [--config FILE] [--show-config] PATH
 ```
 
 Compress a checkpoint file, or the files it recognises in a checkpoint directory.
@@ -11,8 +11,9 @@ Compress a checkpoint file, or the files it recognises in a checkpoint directory
 With --base BASE (an archive of an earlier checkpoint, or the directory of one), float tensors are stored as
 differences from the tensors of the same name in it. With --recursive, PATH holds several checkpoint directories
 (checkpoint-100, checkpoint-200, ...): each is compressed in turn as a directory is, the first failure stops the
-run, and --delta first codes every checkpoint but the first against the first. --dry-run lists what would be
-compressed and changes nothing.
+run, --delta first codes every checkpoint but the first against the first, and --delta previous codes each
+against the one before it, a chain that restores in order. --dry-run lists what would be compressed and changes
+nothing.
 
 | Argument | Description |
 | --- | --- |
@@ -23,7 +24,7 @@ compressed and changes nothing.
 | `--recursive` | take every checkpoint directory in PATH, one level down (also --recursive=true or --recursive=false) |
 | `--keep` | keep the input files (also --keep=true or --keep=false) |
 | `--dry-run` | print what would be compressed, with its size on disk, and change nothing (also --dry-run=true or --dry-run=false) |
-| `--delta first` | with --recursive: code each checkpoint but the first against the first checkpoint |
+| `--delta MODE` | with --recursive: first or previous, the checkpoint each one is coded against |
 | `--config FILE` | read options from a .json, .yaml, .yml, or .toml file [path] |
 | `--show-config` | print the settings to be used, as JSON, and exit |
 
