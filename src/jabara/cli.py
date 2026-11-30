@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypedDict
 from pydantic import BaseModel, TypeAdapter
 from tap import Positional, Tap
 
-from jabara import _help, _man
+from jabara import _codec_list, _help, _man
 from jabara.assign import Assigner
 from jabara.bench import BenchReport, BenchRow, candidates_for, compare
 from jabara.codecs import codec_ids
@@ -661,11 +661,29 @@ def _print_bench(report: BenchReport) -> None:
 
 
 class Codecs(_Command):
-    """List the registered codec ids."""
+    """List the registered codecs: their ids, or with --long, --json or an ID what each is and builds on."""
+
+    codec: Positional[str | None] = None
+    long: bool = False
+    json: bool = False
+
+    def arguments(self) -> None:
+        self.add_argument("codec", metavar="ID", nargs="?", help="show everything about this codec")
+        self.switch("long", "show each codec's properties and references")
+        self.switch("json", "print JSON: a list of codecs, or one codec for an ID")
 
     @_guard
     def run(self) -> None:
-        print("\n".join(codec_ids()))
+        if self.codec is not None:
+            one = _codec_list.entry(self.codec)
+            _help.emit(one.model_dump_json(indent=2) + "\n" if self.json else _codec_list.show_text(one))
+        elif self.json:
+            listing = TypeAdapter(list[_codec_list.CodecEntry]).dump_json(_codec_list.entries(), indent=2)
+            _help.emit(listing.decode() + "\n")
+        elif self.long:
+            _help.emit(_codec_list.long_text(_codec_list.entries()))
+        else:
+            print("\n".join(codec_ids()))
 
 
 class _CommandName(str):
