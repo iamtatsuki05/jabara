@@ -86,8 +86,8 @@ describe('summary of a report', () => {
     expect(s.codecs[2].verdict).toEqual({ kind: 'changed', maxAbsErr: 0.5, role: 'adam_v' })
     const broken = summarize(report([row({ role: 'weight' }), row({ role: 'adam_m', bit_exact: false })]))
     expect(broken.codecs[0].verdict).toEqual({ kind: 'mismatch', roles: ['adam_m'] })
-    const failed = summarize(report([row({ decode_error: 'boom', decode_seconds: null, decode_seconds_all: null, bit_exact: false })]))
-    expect(failed.codecs[0].verdict).toEqual({ kind: 'failed', error: 'boom' })
+    const failed = summarize(report([row({ role: 'weight' }), row({ role: 'adam_m', decode_error: "m chunk 0: checksum mismatch", decode_seconds: null, decode_seconds_all: null, bit_exact: false })]))
+    expect(failed.codecs[0].verdict).toEqual({ kind: 'failed', error: 'm chunk 0: checksum mismatch', role: 'adam_m' })
   })
 
   it('scales a role view to the raw bytes of the role, or further when a codec stored more than that', () => {

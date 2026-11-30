@@ -40,6 +40,13 @@ export const TIMED_TICKS = 20
  */
 export const STALL_SECONDS = 120
 
+/**
+ * The longest the visitor's code may run at a stretch: while it registers its codecs, and while one of them is compared.
+ * The example codec took about 7 s on a bundled checkpoint in Chromium on a desktop; a loop that never ends is stopped
+ * after this.
+ */
+export const CODE_SECONDS = 60
+
 /** Codecs the browser build cannot run. `zipnn/1` needs the `zipnn` package, which has no WebAssembly build. */
 export const UNAVAILABLE: Readonly<Record<string, string>> = {
   'zipnn/1': 'needs the zipnn package, which has no WebAssembly build',

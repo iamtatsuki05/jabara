@@ -1554,6 +1554,159 @@ main:has(> .band:last-child) {
   font-size: var(--text-sm);
 }
 
+/* The visitor's own codec: across both columns of the options, under a rule. */
+.code-part {
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding-top: var(--space-lg);
+  border-top: var(--rule-hair) solid var(--color-rule);
+}
+
+.code-part h2 {
+  font-size: var(--text-title);
+  letter-spacing: -0.015em;
+}
+
+.code-part > * + * {
+  margin-top: var(--space-sm);
+}
+
+.code-part .code-on {
+  margin-top: var(--space-md);
+}
+
+.code-on small {
+  display: block;
+}
+
+/* The editor is a code box whose body is a column of line numbers beside a textarea of the same type. */
+.code-editor {
+  background: var(--code-bg);
+  color: var(--code-ink);
+  border: var(--rule-hair) solid var(--code-frame);
+}
+
+.code-editor:focus-within {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.code-head label {
+  cursor: text;
+}
+
+.code-lines {
+  padding-right: var(--space-md);
+  font-family: var(--font-code);
+}
+
+.code-frame {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.code-gutter,
+.code-frame textarea {
+  font-family: var(--font-code);
+  font-size: var(--text-sm);
+  font-variant-ligatures: none;
+  line-height: 1.6;
+  padding-block: var(--space-md);
+}
+
+.code-gutter {
+  overflow: hidden;
+  /* Room for the textarea's horizontal scrollbar, so that the numbers can scroll as far as the lines. */
+  padding-bottom: calc(var(--space-md) + 24px);
+  padding-inline: var(--space-sm) var(--space-xs);
+  border-right: var(--rule-hair) solid var(--code-rule);
+  color: var(--code-muted);
+  text-align: right;
+  user-select: none;
+}
+
+.code-gutter span {
+  display: block;
+  min-width: 2ch;
+}
+
+/* The line an error points at, in the colour of the error and with a mark beside it, not by colour alone. */
+.code-gutter .bad {
+  color: var(--code-bad);
+  font-weight: 700;
+}
+
+.code-gutter .bad::before {
+  content: '▸';
+  margin-right: var(--space-3xs);
+}
+
+.code-frame textarea {
+  display: block;
+  width: 100%;
+  min-height: 12lh;
+  margin: 0;
+  padding-inline: var(--space-md);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--code-ink);
+  caret-color: var(--code-ink);
+  white-space: pre;
+  overflow: auto;
+  resize: vertical;
+  tab-size: 4;
+}
+
+.code-frame textarea:focus-visible {
+  outline: 0;
+}
+
+.code-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+.code-actions .btn .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.code-error {
+  max-width: none;
+  margin-block: var(--space-md) 0;
+}
+
+.code-error pre {
+  margin-top: var(--space-sm);
+  max-height: 16lh;
+  padding: var(--space-sm) var(--space-md);
+  border-top: 0;
+  font-size: var(--text-sm);
+}
+
+.code-use {
+  margin-top: var(--space-lg);
+  font-size: var(--text-md);
+}
+
+.code-part .code-box {
+  margin-top: var(--space-sm);
+}
+
+/* A codec of the visitor's in the chart: named by its id, which may be long, and marked as theirs. */
+.bar-row.visitor .bar-name {
+  overflow-wrap: anywhere;
+}
+
+.bar-name .yours {
+  display: block;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  font-weight: 400;
+}
+
 .drop input[type='file']::file-selector-button {
   min-height: 36px;
   margin-right: var(--space-sm);
@@ -2709,6 +2862,12 @@ main:has(> .band:last-child) {
 
   #inputs {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* 16px or more, so that a phone does not zoom in when the editor takes focus. */
+  .code-gutter,
+  .code-frame textarea {
+    font-size: var(--text-md);
   }
 
   .destinations a {

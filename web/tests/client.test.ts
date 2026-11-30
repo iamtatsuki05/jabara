@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Runtime, type Handlers } from '../src/demo/client'
-import { STALL_SECONDS } from '../src/demo/config'
+import { CODE_SECONDS, STALL_SECONDS } from '../src/demo/config'
 import type { DemoError } from '../src/demo/errors'
 import { countingFetch } from '../src/demo/heartbeat'
 import type { Request, Response as WorkerResponse } from '../src/demo/protocol'
@@ -28,7 +28,7 @@ class FakeWorker {
 
 function runtime(): { rt: Runtime; errors: DemoError[] } {
   const errors: DemoError[] = []
-  const handlers: Handlers = { stage: () => {}, ready: () => {}, progress: () => {}, result: () => {}, error: (e) => errors.push(e) }
+  const handlers: Handlers = { stage: () => {}, ready: () => {}, progress: () => {}, defining: () => {}, defined: () => {}, result: () => {}, error: (e) => errors.push(e) }
   return { rt: new Runtime(handlers), errors }
 }
 
@@ -65,6 +65,64 @@ describe('stall detection', () => {
   })
 })
 
+describe("the time limit on the visitor's code", () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.stubGlobal('Worker', FakeWorker)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+  const started = () => {
+    const { rt, errors } = runtime()
+    rt.load('http://example.test/')
+    FakeWorker.last.answer({ type: 'ready', seconds: 1 })
+    rt.run({ kind: 'preset', url: 'p' }, null, ['zstd/1'], 'code')
+    return { rt, errors, worker: FakeWorker.last }
+  }
+
+  it('sends the code with the run', () => {
+    const { worker } = started()
+    expect(worker.sent.at(-1)).toMatchObject({ type: 'run', codecs: ['zstd/1'], code: 'code' })
+  })
+  it('stops the worker when the code runs past the limit while it registers its codecs', () => {
+    const { errors, worker } = started()
+    worker.answer({ type: 'defining' })
+    vi.advanceTimersByTime(CODE_SECONDS * 1000 - 1)
+    expect(errors).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(errors.map((e) => e.code)).toEqual(['codec-timeout'])
+    expect(worker.terminated).toBe(true)
+  })
+  it("counts only the visitor's code: a built-in codec may take longer, and each of the visitor's codecs gets the full limit", () => {
+    const { errors, worker } = started()
+    worker.answer({ type: 'defining' })
+    vi.advanceTimersByTime(CODE_SECONDS * 500)
+    worker.answer({ type: 'defined', codecs: [{ id: 'mine/1', lossless: true, needsBase: false }] })
+    worker.answer({ type: 'progress', done: 0, total: 2, codec: 'zstd/1' })
+    for (let t = 0; t < 3; t++) {
+      vi.advanceTimersByTime(CODE_SECONDS * 1000)
+      worker.answer({ type: 'alive' })
+    }
+    worker.answer({ type: 'progress', done: 1, total: 2, codec: 'mine/1' })
+    vi.advanceTimersByTime(CODE_SECONDS * 1000 - 1)
+    worker.answer({ type: 'result', report: {}, stats: { heapBytes: 0, rawBytes: 0, seconds: 0, timerResolution: 0 } })
+    vi.advanceTimersByTime(CODE_SECONDS * 1000)
+    expect(errors).toEqual([])
+    expect(worker.terminated).toBe(false)
+  })
+  it("stops the worker when one of the visitor's codecs runs past the limit", () => {
+    const { errors, worker } = started()
+    worker.answer({ type: 'defining' })
+    worker.answer({ type: 'defined', codecs: [{ id: 'mine/1', lossless: true, needsBase: false }] })
+    worker.answer({ type: 'progress', done: 1, total: 2, codec: 'mine/1' })
+    vi.advanceTimersByTime(CODE_SECONDS * 1000)
+    expect(errors.map((e) => e.code)).toEqual(['codec-timeout'])
+    expect(worker.terminated).toBe(true)
+  })
+})
+
 describe('errors', () => {
   beforeEach(() => vi.stubGlobal('Worker', FakeWorker))
   afterEach(() => vi.unstubAllGlobals())
@@ -75,10 +133,10 @@ describe('errors', () => {
     const worker = FakeWorker.last
     worker.answer({ type: 'ready', seconds: 1 })
     for (const code of ['file-too-large', 'unreadable-file', 'not-safetensors', 'unsupported-dtype', 'run-failed'] as const) {
-      rt.run({ kind: 'preset', url: 'p' }, null, ['raw/1'])
+      rt.run({ kind: 'preset', url: 'p' }, null, ['raw/1'], null)
       worker.answer({ type: 'error', error: { code, detail: '' } })
     }
-    rt.run({ kind: 'preset', url: 'p' }, null, ['raw/1'])
+    rt.run({ kind: 'preset', url: 'p' }, null, ['raw/1'], null)
     expect(worker.terminated).toBe(false)
     expect(worker.sent.filter((m) => m.type === 'run')).toHaveLength(6)
   })

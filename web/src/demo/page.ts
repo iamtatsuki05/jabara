@@ -1,11 +1,15 @@
 import { parseBench, type BenchReport } from '../bench'
 import { fmtBytes, fmtSeconds, fmtSpin, renderReport } from '../results'
 import { codecInfo, codecOrder, groupTitle, roleInfo } from './codecs'
-import { CANDIDATES, DOWNLOAD_MB, MAX_FILE_BYTES, MAX_TENSOR_VALUES, MIB, PYODIDE_HOST, PYODIDE_PACKAGES, PYODIDE_VERSION, TIMED_TICKS, UNAVAILABLE, type Group } from './config'
-import { messageFor, type DemoError } from './errors'
+import { CANDIDATES, DOWNLOAD_MB, groupOf, MAX_FILE_BYTES, MAX_TENSOR_VALUES, MIB, PYODIDE_HOST, PYODIDE_PACKAGES, PYODIDE_VERSION, TIMED_TICKS, UNAVAILABLE, type Group } from './config'
+import { codeSummary, isCodeError, messageFor, type DemoError } from './errors'
 import { Runtime } from './client'
+import { download, editor, loadExample, markVisitorRows, renderCodeError } from './custom-codec'
+import { EXAMPLE_CODEC } from './example-codec.generated'
+import type { CustomCodec } from './protocol'
+import { enhanceCode } from '../site'
 import { inspect, isError, type Picked } from './safetensors'
-import { initial, progress, step, STEPS, type Effect, type Event, type Outcome, type State, type Step } from './state'
+import { initial, progress, step, STEPS, type Effect, type Event, type Failure, type Outcome, type State, type Step } from './state'
 import { bars, chartedRoles, summarize, type Summary } from './summary'
 import { icon, type IconName } from '../icons'
 import { apply, chart, code, partsFigure, type RowSpec } from './view'
@@ -85,16 +89,24 @@ export function baseOf(manifest: Manifest, preset: Preset): Preset | null {
 }
 
 /** The line under the button: what pressing it downloads and reads, before anything is downloaded. */
-export function consentText(loaded: boolean, selection: Selection, base: Preset | null, usesBase: boolean): string {
+export function consentText(loaded: boolean, selection: Selection, base: Preset | null, usesBase: boolean, withCode = false): string {
   const runtime = loaded
     ? 'The library is loaded.'
     : `Downloads about ${DOWNLOAD_MB} MB the first time: the Python runtime and its packages from ${PYODIDE_HOST}, then Jabara from this site.`
+  const code = withCode ? ' Your code runs on this device too.' : ''
   if (selection.kind === 'preset') {
-    const earlier = usesBase && base ? ` and the earlier one it is compared against, ${mib(base.bytes)}` : ''
-    return `${runtime} Then the checkpoint, ${mib(selection.preset.bytes)}${earlier}. Nothing is uploaded.`
+    const earlier = !base ? '' : usesBase ? ` and the earlier one it is compared against, ${mib(base.bytes)}` : withCode ? `, and the earlier one, ${mib(base.bytes)}, if your codec reads it` : ''
+    return `${runtime} Then the checkpoint, ${mib(selection.preset.bytes)}${earlier}.${code} Nothing is uploaded.`
   }
   if (!selection.picked) return `${runtime} Choose a .safetensors file first, under "Your own file". Nothing is uploaded.`
-  return `${runtime} Your file, ${fmtBytes(selection.picked.size)}, is read on this device and is not uploaded.`
+  return `${runtime} Your file, ${fmtBytes(selection.picked.size)}, is read on this device and is not uploaded.${code}`
+}
+
+/** The error the last run ended in, also while the runtime starts again after the time limit, or null. */
+function lastError(s: State): Failure | null {
+  if (s.kind === 'ready' && s.last.kind === 'error') return s.last
+  if (s.kind === 'loading' && s.after) return s.after
+  return null
 }
 
 /** The device block beside the result: what the browser reports, and the runtime once a run has finished. */
@@ -130,8 +142,11 @@ export async function init(): Promise<void> {
    * live state, so that it changes on a press and never mid-run or when the result arrives, which would move the page.
    */
   let loadedAtPress = false
-  /** The codecs and the base step of the run under way, for its progress rows and its chart headings. */
-  let running: { codecs: string[]; base: number | null } = { codecs: [], base: null }
+  /**
+   * The codecs and the base step of the run under way, for its progress rows and its chart headings, and the codecs
+   * the visitor's code registered in it, which join `codecs` when the worker reports them.
+   */
+  let running: { codecs: string[]; base: number | null; mine: Map<string, CustomCodec> } = { codecs: [], base: null, mine: new Map() }
   /** The codecs the visitor wants, kept while an input makes some of them unusable, such as the delta codecs for a file. */
   const wanted = new Set(CANDIDATES.filter((c) => c.group !== 'unavailable').map((c) => c.id))
   let shown: { outcome: Outcome; summary: Summary } | null = null
@@ -142,6 +157,13 @@ export async function init(): Promise<void> {
     stage: (stage) => dispatch({ type: 'stage', stage }),
     ready: () => dispatch({ type: 'ready' }),
     progress: (done, total, codec) => dispatch({ type: 'progress', done, total, codec }),
+    defining: () => dispatch({ type: 'defining' }),
+    defined: (codecs) => {
+      running.mine = new Map(codecs.map((c) => [c.id, c]))
+      running.codecs = [...running.codecs, ...running.mine.keys()]
+      if (codecs.some((c) => c.needsBase)) running.base = baseFor(selection)?.step ?? null
+      dispatch({ type: 'defined' })
+    },
     result: (report, stats) => {
       try {
         dispatch({ type: 'result', outcome: { report: parseBench(report), stats, label } })
@@ -169,7 +191,9 @@ export async function init(): Promise<void> {
     else if (effect === 'busy')
       aside =
         state.kind === 'loading'
-          ? 'The library is still loading. The run starts by itself when it is ready.'
+          ? state.after
+            ? 'The runtime is starting again after the time limit. Press the button again when it is ready.'
+            : 'The library is still loading. The run starts by itself when it is ready.'
           : 'A run is already under way. The button works again when it ends.'
   }
 
@@ -180,7 +204,16 @@ export async function init(): Promise<void> {
     else if (before.kind === 'running' && after.kind === 'ready' && after.last.kind === 'outcome') $('h-results').focus()
   }
 
-  const groupOfId = (id: string): Group => CANDIDATES.find((c) => c.id === id)?.group ?? 'lossless'
+  const groupOfId = (id: string): Group => {
+    const mine = running.mine.get(id)
+    if (mine) return groupOf({ ...mine, id })
+    return CANDIDATES.find((c) => c.id === id)?.group ?? 'lossless'
+  }
+  const codeArea = $<HTMLTextAreaElement>('code')
+  const codeOn = $<HTMLInputElement>('code-on')
+  // A browser that restores a form after a reload would tick it again; the box starts unticked on every visit.
+  codeOn.checked = false
+  const gutter = editor(codeArea, $('code-gutter'), $('code-lines'), EXAMPLE_CODEC)
   /** The ticked codecs in the order the chart lists them, which is also the order they run in. */
   const chosenCodecs = () =>
     // Locked boxes, not disabled ones: during a load every box is disabled, and the run after it still needs the choice.
@@ -194,7 +227,7 @@ export async function init(): Promise<void> {
   /** Why the current choice cannot run, or null when it can. */
   function problemWithChoice(): DemoError | null {
     if (selection.kind === 'file' && !selection.picked) return { code: manifest.presets.length ? 'no-file' : 'no-presets', detail: '' }
-    if (chosenCodecs().length === 0) return { code: 'no-codec', detail: '' }
+    if (chosenCodecs().length === 0 && !codeOn.checked) return { code: 'no-codec', detail: '' }
     return null
   }
 
@@ -202,12 +235,15 @@ export async function init(): Promise<void> {
     const codecs = chosenCodecs()
     const problem = problemWithChoice()
     if (problem) return dispatch({ type: 'error', error: problem })
+    const code = codeOn.checked ? codeArea.value : null
     const base = usesBase(codecs) ? baseFor(selection) : null
-    running = { codecs, base: base?.step ?? null }
+    running = { codecs, base: base?.step ?? null, mine: new Map() }
+    // The visitor's codec may read the earlier checkpoint; the worker downloads it only if one does.
+    const offered = code !== null ? baseFor(selection) : base
     if (selection.kind === 'preset') {
       label = selection.preset.title
       render()
-      runtime.run({ kind: 'preset', url: new URL(`presets/${selection.preset.file}`, here).href }, base ? new URL(`presets/${base.file}`, here).href : null, codecs)
+      runtime.run({ kind: 'preset', url: new URL(`presets/${selection.preset.file}`, here).href }, offered ? new URL(`presets/${offered.file}`, here).href : null, codecs, code)
       return
     }
     const { picked, file } = selection
@@ -220,7 +256,7 @@ export async function init(): Promise<void> {
       // The read failed in this page before anything reached the worker, so the runtime stays loaded and ready.
       return dispatch({ type: 'error', error: { code: 'unreadable-file', detail: e instanceof Error ? `${e.name}: ${e.message}` : String(e) } })
     }
-    runtime.run({ kind: 'file', buffer, roles: picked!.roles }, null, codecs)
+    runtime.run({ kind: 'file', buffer, roles: picked!.roles }, null, codecs, code)
   }
 
   function press(): void {
@@ -344,6 +380,7 @@ export async function init(): Promise<void> {
       li.dataset.status = status[s]
       let text = STEP_TEXT[s]
       if (s === 'read' && selection.kind === 'file') text = 'Read your file'
+      if (s === 'compare' && state.kind === 'running' && state.defining) text += ': running your code'
       if (s === 'compare' && state.kind === 'running' && state.total > 0) {
         text += `: ${Math.min(state.done + 1, state.total)} of ${state.total}, ${codecInfo(state.codec).label}`
       }
@@ -358,8 +395,9 @@ export async function init(): Promise<void> {
       case 'idle':
         return ''
       case 'loading':
-        return `${STEP_TEXT[s.stage]}…`
+        return s.after ? `Your code was stopped. Starting the runtime again: ${STEP_TEXT[s.stage].toLowerCase()}…` : `${STEP_TEXT[s.stage]}…`
       case 'running':
+        if (s.defining) return 'Running your code to register its codecs…'
         return s.total === 0
           ? `${selection.kind === 'file' ? 'Reading your file' : 'Downloading and reading the checkpoint'}…`
           : `Comparing codecs: ${Math.min(s.done + 1, s.total)} of ${s.total}, ${codecInfo(s.codec).label}.`
@@ -371,13 +409,17 @@ export async function init(): Promise<void> {
   }
 
   function renderProblem(): void {
-    const error = notice ?? (state.kind === 'broken' ? state.error : state.kind === 'ready' && state.last.kind === 'error' ? state.last.error : null)
+    const code = lastError(state)?.error ?? null
+    const error = notice ?? (state.kind === 'broken' ? state.error : code)
+    renderCodeError($('code-error'), code && isCodeError(code) ? code : null)
+    gutter.mark(code && isCodeError(code) ? (code.line ?? null) : null)
     $('problem').hidden = error === null
     if (error === null) return
     const m = messageFor(error)
     setText('problem-title', m.title)
-    setText('problem-hint', m.hint)
-    setText('problem-detail', error.detail)
+    // The traceback of the visitor's code is under the editor, beside the code; here, the line it ends on.
+    setText('problem-hint', isCodeError(error) && error.detail ? `${m.hint} The details are under the editor, in "Your own codec".` : m.hint)
+    setText('problem-detail', isCodeError(error) ? codeSummary(error) : error.detail)
   }
 
   /** The rows the chart shows before a result: the codecs that will run, or are running, with their progress. */
@@ -389,6 +431,7 @@ export async function init(): Promise<void> {
       skeletonKey = key
       const specs: RowSpec[] = codecs.map((id) => ({ candidate: id, group: groupOfId(id), result: null }))
       $('chart').replaceChildren(chart(specs, [], base))
+      markVisitorRows($('chart'), new Set(running.mine.keys()))
       $('chart').classList.remove('animate')
       $('parts').replaceChildren(partsFigure(null))
       view = null
@@ -439,10 +482,11 @@ export async function init(): Promise<void> {
       }
       return
     }
-    if (busy(state)) {
-      set('checking', 'Checking…', 'Each codec encodes the tensors and decodes them again, and the library compares the result with the original bytes.')
-    } else if (state.kind === 'broken' || (state.kind === 'ready' && state.last.kind === 'error')) {
+    // Before busy: after the time limit the runtime loads again, and the run it stopped has no result.
+    if (state.kind === 'broken' || lastError(state)) {
       set('error', 'No result', 'The run did not finish; the message above says why and what to do.')
+    } else if (busy(state)) {
+      set('checking', 'Checking…', 'Each codec encodes the tensors and decodes them again, and the library compares the result with the original bytes.')
     } else {
       set('waiting', 'Not run yet', 'When the run ends, this says whether each lossless codec gave back exactly the original bytes.')
     }
@@ -455,6 +499,7 @@ export async function init(): Promise<void> {
     const roles = summary.roles.map((r) => r.role)
     const specs: RowSpec[] = summary.codecs.map((c) => ({ candidate: c.candidate, group: c.group, result: c }))
     const root = chart(specs, roles, running.base)
+    markVisitorRows(root, new Set(running.mine.keys()))
     const box = $('chart')
     box.replaceChildren(root)
     box.classList.add('animate')
@@ -525,7 +570,9 @@ export async function init(): Promise<void> {
     // The button stays focusable while its work runs, marked aria-disabled, so that focus stays on it.
     run.setAttribute('aria-disabled', String(busy(s)))
     run.textContent =
-      busy(s)
+      s.kind === 'loading' && s.after
+        ? 'Starting again…'
+        : busy(s)
         ? 'Running…'
         : s.kind === 'broken'
           ? 'Try again'
@@ -535,11 +582,14 @@ export async function init(): Promise<void> {
     const codecs = s.kind === 'running' ? running.codecs : chosenCodecs()
     // A fatal error stops the runtime, so the next press downloads it again.
     if (s.kind === 'broken') loadedAtPress = false
-    $('consent').textContent = consentText(loadedAtPress, selection, baseFor(selection), usesBase(codecs))
+    $('consent').textContent = consentText(loadedAtPress, selection, baseFor(selection), usesBase(codecs), codeOn.checked)
+    const codeRun = $<HTMLButtonElement>('code-run')
+    codeRun.disabled = false
+    codeRun.setAttribute('aria-disabled', String(busy(s)))
     setText('status', statusText(s))
     renderProblem()
     // The choice is read when the load ends, so it stays fixed from the press to the end of the run.
-    document.querySelectorAll<HTMLInputElement>('input[name=input], #file').forEach((i) => (i.disabled = busy(s)))
+    document.querySelectorAll<HTMLInputElement>('input[name=input], #file, #code-on').forEach((i) => (i.disabled = busy(s)))
     document.querySelectorAll<HTMLInputElement>('#candidates input').forEach((i) => (i.disabled = busy(s) || isLocked(i)))
     if (s.kind === 'ready' && s.last.kind === 'outcome') {
       if (shown?.outcome !== s.last.outcome) renderOutcome(s.last.outcome)
@@ -608,6 +658,19 @@ export async function init(): Promise<void> {
   if (!Runtime.supported()) notice = { code: 'unsupported-browser', detail: '' }
 
   $('run').onclick = press
+  // The visitor's code runs only on a press of Run or of this button, never when the page opens.
+  $('code-run').onclick = () => {
+    // During a run the box is locked with the rest of the choice; the press is then only answered.
+    if (!busy(state)) codeOn.checked = true
+    press()
+  }
+  codeOn.onchange = () => {
+    notice = null
+    render()
+  }
+  $('code-example').onclick = () => loadExample(codeArea, EXAMPLE_CODEC)
+  $('code-download').onclick = () => download(codeArea.value)
+  enhanceCode($('code-part'))
   const fileInput = $<HTMLInputElement>('file')
   // A file input fires no `change` for the file it already holds; emptied as its dialog opens, it takes a file fixed on disk again.
   fileInput.onclick = () => (fileInput.value = '')
