@@ -91,39 +91,34 @@ def compress_file(
 
     The archive is written and verified under a temporary name and only then renamed to its own, so an archive
     under the final name has always been verified."""
-    with open_bases(base, to_write=True) as bases:
-        return _compress_file(Path(path), bases, keep=keep, threads=threads, assign=assign, allow_lossy=allow_lossy)
-
-
-def _compress_file(
-    src: Path, bases: list[Archive], *, keep: bool, threads: int | None, assign: Assigner | None, allow_lossy: bool
-) -> ArchiveInfo:
+    src = Path(path)
     if not src.is_file():
         raise FileNotFoundError(f"{src}: no such file")
     if src.suffix != ".safetensors" and src.suffix not in _TORCH_SUFFIXES:
         raise ValueError(f"{src}: not a checkpoint file Jabara recognises (*.safetensors, *.pt, *.pth)")
     out = src.with_name(src.name + SUFFIX)
-    if bases and assign is None:
-        assign = UniformAssigner(DELTA_CODEC)
-    _refuse_base_as_output(out, bases)
-    with _durable.writing(out) as tmp:
-        if src.suffix == ".safetensors":
-            header, records = read_safetensors(src)
-            source: JsonValue = {"kind": "safetensors", "header": header.decode("utf-8")}
-            info = write_archive(
-                tmp,
-                records,
-                source=source,
-                assign=assign,
-                threads=threads,
-                allow_lossy=allow_lossy,
-                base=bases,
-            )
-        else:
-            state = _load_torch_file(src)
-            info = save_state(state, tmp, assign=assign, threads=threads, allow_lossy=allow_lossy, base=bases)
-        with Archive.open(tmp, base=bases) as archive:
-            archive.verify(threads=threads)
+    with open_bases(base, to_write=True) as bases:
+        if bases and assign is None:
+            assign = UniformAssigner(DELTA_CODEC)
+        _refuse_base_as_output(out, bases)
+        with _durable.writing(out) as tmp:
+            if src.suffix == ".safetensors":
+                header, records = read_safetensors(src)
+                source: JsonValue = {"kind": "safetensors", "header": header.decode("utf-8")}
+                info = write_archive(
+                    tmp,
+                    records,
+                    source=source,
+                    assign=assign,
+                    threads=threads,
+                    allow_lossy=allow_lossy,
+                    base=bases,
+                )
+            else:
+                state = _load_torch_file(src)
+                info = save_state(state, tmp, assign=assign, threads=threads, allow_lossy=allow_lossy, base=bases)
+            with Archive.open(tmp, base=bases) as archive:
+                archive.verify(threads=threads)
     if not keep:
         src.unlink()
     return info.model_copy(update={"path": os.fspath(out)})
@@ -157,17 +152,13 @@ def decompress_file(
 ) -> Path:
     """Restore the file an archive was made from. A delta archive needs `base`, the archive it was written against or
     a directory that holds the archives it was written against."""
-    with open_bases(base) as bases:
-        return _decompress_file(Path(path), bases, keep=keep, threads=threads)
-
-
-def _decompress_file(src: Path, bases: list[Archive], *, keep: bool, threads: int | None) -> Path:
+    src = Path(path)
     if src.suffix != SUFFIX:
         raise ValueError(f"{src}: not a {SUFFIX} archive")
     out = src.with_suffix("")
     if out.exists():
         raise FileExistsError(f"{out}: already exists")
-    with Archive.open(src, base=bases) as archive:
+    with open_bases(base) as bases, Archive.open(src, base=bases) as archive:
         kind = _kind(archive)
         if kind == "safetensors":
             _restore_safetensors(archive, out, threads)
@@ -231,7 +222,7 @@ def compress_dir(
                 before = _file_id(out)
                 try:
                     infos.append(
-                        _compress_file(p, bases, keep=True, threads=threads, assign=assign, allow_lossy=allow_lossy)
+                        compress_file(p, keep=True, threads=threads, assign=assign, allow_lossy=allow_lossy, base=base)
                     )
                 finally:
                     # Not from `infos`: compress_file can raise after the rename. A new inode means this call put the
@@ -264,12 +255,11 @@ def decompress_dir(
     archives = _archive_files(Path(path))
     restored: list[Path] = []
     try:
-        with open_bases(base) as bases:
-            for p in archives:
-                out = p.with_suffix("")
-                if not out.exists():  # _decompress_file refuses an existing file, which is then not ours to delete
-                    restored.append(out)
-                _decompress_file(p, bases, keep=True, threads=threads)
+        for p in archives:
+            out = p.with_suffix("")
+            if not out.exists():  # decompress_file refuses an existing file, which is then not this call's to delete
+                restored.append(out)
+            decompress_file(p, keep=True, threads=threads, base=base)
     except BaseException:
         for out in restored:
             out.unlink(missing_ok=True)
