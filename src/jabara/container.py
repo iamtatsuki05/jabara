@@ -641,7 +641,7 @@ def write_archive(
     record writes an archive with wrong contents, and no error is raised. The file is written to a new temporary file next to
     `path`, synced to stable storage, and renamed at the end. Raises `LossyNotAllowedError` for a lossy codec
     unless `allow_lossy`, `MissingBaseError` for a delta tensor with no base match and no fallback,
-    `BaseMismatchError` if a base is a delta archive, and `ValueError` for a `path` that is a base archive itself,
+    `BaseMismatchError` if a base is a delta archive opened without its own base, and `ValueError` for a `path` that is a base archive itself,
     a duplicate tensor name, a wrong data length, a lossy decode of the wrong length, a `max_abs_err` that is not
     finite, a `skeleton` or `source` that would not read back, `threads` below 1, or `chunk_size` above
     `MAX_CHUNK_SIZE`.
@@ -655,8 +655,10 @@ def write_archive(
     n_threads = _thread_count(threads)
     bases = _bases(base)
     for b in bases:
-        if b.index.base is not None:
-            raise BaseMismatchError(f"{b.path}: a delta archive cannot be used as a base")
+        if b.index.base is not None and not b._bases:  # noqa: SLF001 - Archive and write_archive share this module
+            raise BaseMismatchError(
+                f"{b.path}: a delta archive is a base only when it was opened with its own base, which decoding it needs"
+            )
         # Compared by inode, not by name, so neither a symlink nor another spelling of the path gets past it.
         if os.path.exists(final) and os.path.samestat(Path(final).stat(), os.fstat(b._f.fileno())):  # noqa: SLF001 - Archive and write_archive share this module
             raise ValueError(f"{final}: is the base archive {b.path}; the new archive would replace the base it needs")
