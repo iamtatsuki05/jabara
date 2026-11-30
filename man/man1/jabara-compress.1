@@ -17,18 +17,18 @@ checkpoint but the first against the first, and \-\-delta previous codes each
 against the one before it, a chain that restores in order. \-\-dry\-run lists
 what would be compressed and changes nothing.
 .PP
-On a file (*.safetensors, *.pt, *.pth, *.bin, *.ckpt) it writes FILE.jbr next
-to it. On a directory it takes the regular files named *.safetensors,
-optimizer.pt, optimizer.bin, pytorch_model*.bin, *.ckpt,
-mp_rank_*_model_states.pt, *_optim_states.pt, model_optim_rng.pt, not
-recursively, and leaves every other file alone. It writes and verifies every
-archive first, then deletes the inputs unless \-\-keep is given. On a directory,
-if one file fails, it deletes the archives it wrote and every input stays.
-Before it changes anything, it refuses a file that sits next to its own
-archive. A torch file is taken apart without unpickling it; when
-torch.load(weights_only=True) does not read it, it prints one 'jabara:' line
-on standard error and stores its tensors with the role 'other', and the file
-still comes back byte for byte.
+On a file (*.gguf, *.npy, *.npz, *.h5, *.hdf5, *.keras, *.safetensors, *.pt,
+*.pth, *.bin, *.ckpt) it writes FILE.jbr next to it. On a directory it takes
+the regular files named *.safetensors, optimizer.pt, optimizer.bin,
+pytorch_model*.bin, *.ckpt, mp_rank_*_model_states.pt, *_optim_states.pt,
+model_optim_rng.pt, not recursively, and leaves every other file alone. It
+writes and verifies every archive first, then deletes the inputs unless \-\-keep
+is given. On a directory, if one file fails, it deletes the archives it wrote
+and every input stays. Before it changes anything, it refuses a file that sits
+next to its own archive. A torch file is taken apart without unpickling it;
+when torch.load(weights_only=True) does not read it, it prints one 'jabara:'
+line on standard error and stores its tensors with the role 'other', and the
+file still comes back byte for byte.
 .PP
 It prints one line per archive: 'PATH: RAW \-> STORED bytes (P% of original)'.
 Sizes count tensor bytes, not file bytes: RAW is the bytes of the tensors and

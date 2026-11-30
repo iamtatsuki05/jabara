@@ -57,6 +57,10 @@ This page is generated from the docstrings and signatures in `src/jabara`. The m
 .. automodule:: jabara.formats.registry
 .. automodule:: jabara.formats.safetensors
 .. automodule:: jabara.formats.torch_zip
+.. automodule:: jabara.formats.splice
+.. automodule:: jabara.formats.npy
+.. automodule:: jabara.formats.gguf
+.. automodule:: jabara.formats.hdf5
 ```
 
 ## Comparison

@@ -29,11 +29,11 @@ $ pip install ".[torch]"
 
 With uv, replace the last three lines with `uv sync --no-dev --extra torch` and `source .venv/bin/activate`.
 
-The extras are `torch` (PyTorch state, and the tensor names and roles of `.pt` files), `hf` (the Hugging Face `Trainer` adapter), `lightning` (the PyTorch Lightning plugin), `zipnn` (the `zipnn/1` codec), and `yaml` (YAML config files). See [Installation](https://iamtatsuki05.github.io/jabara/docs/getting-started/installation.html).
+The extras are `torch` (PyTorch state, and the tensor names and roles of `.pt` files), `hf` (the Hugging Face `Trainer` adapter), `lightning` (the PyTorch Lightning plugin), `zipnn` (the `zipnn/1` codec), `yaml` (YAML config files), and `hdf5` (HDF5 and Keras files). See [Installation](https://iamtatsuki05.github.io/jabara/docs/getting-started/installation.html).
 
 ## Quickstart
 
-Compress a checkpoint directory, check it, and restore it. `compress` replaces each `*.safetensors` file and `optimizer.pt` with a verified `.jbr` archive and leaves the other files alone. It also takes the files that Accelerate, PyTorch Lightning, DeepSpeed, and Megatron-LM write with `torch.save`, without unpickling them (see [Checkpoint file formats](https://iamtatsuki05.github.io/jabara/docs/reference/formats.html)).
+Compress a checkpoint directory, check it, and restore it. `compress` replaces each `*.safetensors` file and `optimizer.pt` with a verified `.jbr` archive and leaves the other files alone. It also takes the files that Accelerate, PyTorch Lightning, DeepSpeed, and Megatron-LM write with `torch.save`, without unpickling them, and, when you name the file, NumPy `.npy` and `.npz`, GGUF, and Keras `.keras` and HDF5 files. Each format is one class in a registry, and a lossless archive restores the file byte for byte (see [Checkpoint file formats](https://iamtatsuki05.github.io/jabara/docs/reference/formats.html)).
 
 ```console
 $ jabara compress checkpoint-1000
