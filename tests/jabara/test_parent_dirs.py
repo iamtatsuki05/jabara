@@ -1,0 +1,424 @@
+"""A parent directory of several checkpoints: `--recursive`, `--dry-run`, and `--delta first`."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from pathlib import Path
+
+import pytest
+import torch
+
+from jabara.cli import main
+from jabara.container import Archive
+from jabara.files import SUFFIX, ParentScan, checkpoint_dirs, compress_dir, compress_file, open_bases
+from tests.jabara.test_directory_base import checkpoint, raw_state
+
+Capture = pytest.CaptureFixture[str]
+STEP = ["checkpoint-200", "checkpoint-1000", "checkpoint-30"]
+NATURAL = ["checkpoint-30", "checkpoint-200", "checkpoint-1000"]
+
+
+def make(parent: Path, names: list[str]) -> list[Path]:
+    dirs = [parent / n for n in names]
+    for i, d in enumerate(dirs, start=1):
+        checkpoint(d, step=i, shard="40KB")
+    return dirs
+
+
+def digests(directory: Path) -> dict[str, object]:
+    """The files directly in `directory`: bytes, and for `optimizer.pt` its state (pickling is redone on restore)."""
+    return {
+        p.name: raw_state(torch.load(p, weights_only=True))
+        if p.name == "optimizer.pt"
+        else hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted(directory.iterdir())
+        if p.is_file()
+    }
+
+
+def snapshot(root: Path) -> dict[str, str]:
+    """The bytes of every regular file under `root`, symbolic links not followed."""
+    return {
+        str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted(root.rglob("*"))
+        if p.is_file() and not p.is_symlink()
+    }
+
+
+def run(capsys: Capture, *argv: str) -> list[str]:
+    capsys.readouterr()
+    main(list(argv))
+    return capsys.readouterr().out.splitlines()
+
+
+def fails(capsys: Capture, *argv: str, code: int = 1) -> tuple[list[str], str]:
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as exc:
+        main(list(argv))
+    assert exc.value.code == code
+    captured = capsys.readouterr()
+    return captured.out.splitlines(), captured.err
+
+
+@pytest.fixture
+def mixed(tmp_path: Path) -> Path:
+    """A Hugging Face `output_dir`: checkpoints in no name order, the final model beside them, and what is not ours."""
+    parent = tmp_path / "run"
+    make(parent, STEP)
+    checkpoint(parent, step=9, shard="40KB")  # the final model
+    checkpoint(parent / ".trash", step=5, shard="40KB")
+    (parent / "logs").mkdir()
+    (parent / "logs" / "events.txt").write_text("loss\n")
+    outside = tmp_path / "elsewhere" / "checkpoint-5"
+    checkpoint(outside, step=6, shard="40KB")
+    (parent / "link-5").symlink_to(outside, target_is_directory=True)
+    return parent
+
+
+def test_checkpoint_dirs_are_the_checkpoints_in_natural_order_then_the_parent(mixed: Path) -> None:
+    assert checkpoint_dirs(mixed) == [mixed / n for n in NATURAL] + [mixed]
+
+
+def test_a_directory_without_checkpoint_files_has_no_checkpoint_dirs(tmp_path: Path) -> None:
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "x.txt").write_text("x")
+    assert checkpoint_dirs(tmp_path) == []
+    with pytest.raises(FileNotFoundError):
+        checkpoint_dirs(tmp_path / "nope")
+    with pytest.raises(NotADirectoryError):
+        checkpoint_dirs(tmp_path / "a" / "x.txt")
+
+
+def test_compress_and_decompress_a_parent(mixed: Path, tmp_path: Path, capsys: Capture) -> None:
+    untouched = {p: snapshot(p) for p in [mixed / ".trash", mixed / "logs", tmp_path / "elsewhere"]}
+    before = {d: digests(d) for d in checkpoint_dirs(mixed)}
+    lines = run(capsys, "compress", str(mixed), "--recursive")
+    dirs = [mixed / n for n in NATURAL] + [mixed]
+    summaries = [ln for ln in lines if re.fullmatch(r".+: \d+ archives, \d+ -> \d+ bytes \(.+\)", ln)]
+    assert [ln.split(": ")[0] for ln in summaries] == [str(d) for d in dirs]
+    per_file = [ln for ln in lines if ln not in summaries and not ln.startswith("total: ")]
+    assert len(per_file) == 5 * 4
+    assert all(ln.split(": ")[0].endswith(SUFFIX) for ln in per_file)
+    assert re.fullmatch(r"total: 4 checkpoints, 0 skipped, \d+ -> \d+ bytes \(.+\)", lines[-1])
+    for d in dirs:
+        assert not list(d.glob("*.safetensors"))
+        assert not (d / "optimizer.pt").exists()
+    assert {p: snapshot(p) for p in untouched} == untouched  # hidden, non-checkpoint, and linked-out directories
+    assert (mixed / "link-5").is_symlink()
+    assert (mixed / "link-5" / "optimizer.pt").exists()
+
+    restored = run(capsys, "decompress", str(mixed), "--recursive")
+    assert re.fullmatch(r"total: 4 checkpoints, 0 skipped, \d+ -> \d+ bytes \(.+\)", restored[-1])
+    assert {d: digests(d) for d in dirs} == before
+    assert not list(mixed.glob(f"*/*{SUFFIX}"))
+    assert not list(mixed.glob(f"*{SUFFIX}"))
+
+
+def test_a_second_run_skips_everything_and_changes_nothing(mixed: Path, capsys: Capture) -> None:
+    compress_dir(mixed / NATURAL[0])  # compressed earlier, by hand
+    run(capsys, "compress", str(mixed), "--recursive")
+    done = snapshot(mixed)
+    lines = run(capsys, "compress", str(mixed), "--recursive")
+    assert lines == [
+        *(f"{mixed / n}: skipped, already compressed" for n in NATURAL),
+        f"{mixed}: skipped, already compressed",
+        "total: 4 checkpoints, 4 skipped, 0 -> 0 bytes (empty)",
+    ]
+    assert snapshot(mixed) == done
+    run(capsys, "decompress", str(mixed), "--recursive")
+    done = snapshot(mixed)
+    lines = run(capsys, "decompress", str(mixed), "--recursive")
+    assert lines[0] == f"{mixed / NATURAL[0]}: skipped, already decompressed"
+    assert lines[-1] == "total: 4 checkpoints, 4 skipped, 0 -> 0 bytes (empty)"
+    assert snapshot(mixed) == done
+
+
+def test_the_first_failure_stops_there_and_leaves_the_rest_as_it_was(tmp_path: Path, capsys: Capture) -> None:
+    dirs = make(tmp_path / "run", [f"checkpoint-{i}" for i in (1, 2, 3, 4)])
+    (dirs[2] / "model-00004-of-00004.safetensors").write_bytes(b"\x08" + bytes(7))  # truncated: fails to parse
+    before = [snapshot(d) for d in dirs]
+    out, err = fails(capsys, "compress", str(tmp_path / "run"), "--recursive")
+    assert [ln.split(": ")[0] for ln in out if "archives" in ln] == [str(d) for d in dirs[:2]]
+    assert len(err.splitlines()) == 1
+    assert err.startswith(f"jabara: {dirs[2]}: ")
+    assert err.endswith(
+        "; stopped there: 2 checkpoints done or skipped before it, this one and 1 after it left as they were\n"
+    )
+    assert not list(dirs[2].glob(f"*{SUFFIX}"))
+    assert not list(dirs[3].glob(f"*{SUFFIX}"))
+    assert snapshot(dirs[2]) == before[2]
+    assert snapshot(dirs[3]) == before[3]
+    assert all(list(d.glob(f"*{SUFFIX}")) and not list(d.glob("*.safetensors")) for d in dirs[:2])
+
+
+def test_a_single_directory_prints_what_it_printed_before(tmp_path: Path, capsys: Capture) -> None:
+    (d,) = make(tmp_path / "run", ["checkpoint-200"])
+    sources = sorted([*d.glob("*.safetensors"), d / "optimizer.pt"])
+    lines = run(capsys, "compress", str(d))
+    assert [ln.split(": ")[0] for ln in lines] == [f"{p}{SUFFIX}" for p in sources]
+    assert all(re.fullmatch(r".+: \d+ -> \d+ bytes \(\d+\.\d% of original\)", ln) for ln in lines)
+    assert run(capsys, "decompress", str(d)) == [str(p) for p in sources]
+
+
+def test_a_parent_without_recursive_is_still_an_error_that_names_the_way(mixed: Path, capsys: Capture) -> None:
+    empty = mixed.parent / "empty-parent"
+    (empty / "checkpoint-1").mkdir(parents=True)
+    (empty / "checkpoint-1" / "optimizer.pt").write_bytes(b"")
+    before = snapshot(empty)
+    for command in ("compress", "decompress", "ls", "verify"):
+        _, err = fails(capsys, command, str(empty))
+        assert len(err.splitlines()) == 1
+        assert "checkpoint-1" in err
+        assert "--recursive" in err
+    assert snapshot(empty) == before
+
+
+def test_dry_run_lists_the_files_and_changes_nothing(mixed: Path, capsys: Capture) -> None:
+    before = snapshot(mixed)
+    lines = run(capsys, "compress", str(mixed), "--recursive", "--dry-run", "--delta", "first")
+    size = sum(
+        f.stat().st_size
+        for d in checkpoint_dirs(mixed)
+        for f in d.iterdir()
+        if f.is_file() and (f.suffix == ".safetensors" or f.name == "optimizer.pt")
+    )
+    assert lines[-1] == f"total: 4 checkpoints, 0 skipped, 20 files, {size} bytes on disk"
+    assert sum(ln.startswith(f"{mixed / NATURAL[1]}/") and "would compress, " in ln for ln in lines) == 5
+    assert f"{mixed / NATURAL[0]}: 5 files," in lines[5]
+    assert "delta" not in lines[5]
+    assert lines[11].endswith(f", delta against {mixed / NATURAL[0]}")
+    assert snapshot(mixed) == before
+    single = run(capsys, "compress", str(mixed / NATURAL[0]), "--dry-run")
+    assert len(single) == 6
+    assert single[-1].startswith("total: 5 files, ")
+    assert snapshot(mixed) == before
+
+
+def test_dry_run_refuses_what_a_real_run_refuses(mixed: Path, capsys: Capture) -> None:
+    compress_file(mixed / NATURAL[1] / "optimizer.pt", keep=True)  # a file beside its archive
+    before = snapshot(mixed)
+    for extra in ([], ["--dry-run"]):
+        _, err = fails(capsys, "compress", str(mixed), "--recursive", *extra)
+        assert "holds both optimizer.pt and optimizer.pt.jbr" in err
+    assert snapshot(mixed) == before
+
+
+@pytest.fixture
+def delta(mixed: Path, capsys: Capture) -> Path:
+    run(capsys, "compress", str(mixed), "--recursive", "--delta", "first")
+    return mixed
+
+
+def test_delta_first_codes_every_other_checkpoint_against_the_first(delta: Path, capsys: Capture) -> None:
+    crcs = {}
+    for p in (delta / NATURAL[0]).glob(f"*{SUFFIX}"):
+        with Archive.open(p) as archive:
+            assert not archive.index.base_refs()
+            crcs[p.name] = archive.index_crc
+    for d in [delta / NATURAL[1], delta / NATURAL[2], delta]:
+        for p in d.glob(f"*{SUFFIX}"):
+            with Archive.open(p) as archive:
+                refs = archive.index.base_refs()
+            assert refs
+            assert all(r.index_crc == crcs[r.name] for r in refs)
+    out = run(capsys, "verify", str(delta), "--recursive")
+    assert len(out) == 20
+    assert all(ln.startswith("ok ") for ln in out)
+
+
+def test_delta_first_round_trips_byte_identical_and_restores_in_dependency_order(
+    tmp_path: Path, capsys: Capture
+) -> None:
+    dirs = make(tmp_path / "run", ["checkpoint-1", "checkpoint-2", "checkpoint-10"])
+    before = [digests(d) for d in dirs]
+    run(capsys, "compress", str(tmp_path / "run"), "--recursive", "--delta", "first")
+    lines = run(capsys, "decompress", str(tmp_path / "run"), "--recursive")
+    summaries = [ln.split(": ")[0] for ln in lines if " archives, " in ln]
+    assert summaries == [str(dirs[1]), str(dirs[2]), str(dirs[0])]  # the first checkpoint is the base: last
+    assert [digests(d) for d in dirs] == before
+    assert not list((tmp_path / "run").glob(f"*/*{SUFFIX}"))
+
+
+def test_a_missing_base_fails_every_dependant_and_decompress_touches_nothing(delta: Path, capsys: Capture) -> None:
+    first = delta / NATURAL[0]
+    gone = first / f"model-00001-of-00004.safetensors{SUFFIX}"
+    gone.unlink()
+    before = snapshot(delta)
+    out, err = fails(capsys, "verify", str(delta), "--recursive")
+    failed = [ln for ln in out if ln.startswith("FAILED ")]
+    pattern = r"FAILED (.+): base model-00001-of-00004\.safetensors\.jbr \(index crc \d+\) is missing or changed"
+    assert len(failed) == 3
+    assert {re.fullmatch(pattern, ln).group(1) for ln in failed if re.fullmatch(pattern, ln)} == {  # type: ignore[union-attr]
+        str(d / f"model-00001-of-00004.safetensors{SUFFIX}") for d in [delta / NATURAL[1], delta / NATURAL[2], delta]
+    }
+    assert sum(ln.startswith("ok ") for ln in out) == len(out) - 3
+    assert err == "jabara: 3 of 19 archives failed\n"
+    _, err = fails(capsys, "decompress", str(delta), "--recursive")
+    assert "is missing or changed" in err
+    assert len(err.splitlines()) == 1
+    assert snapshot(delta) == before
+
+
+def test_decompressing_a_base_is_refused_while_dependants_exist(delta: Path, capsys: Capture) -> None:
+    first = delta / NATURAL[0]
+    before = snapshot(delta)
+    _, err = fails(capsys, "decompress", str(first))
+    assert "decompress those first, or pass --keep" in err
+    assert "checkpoint-" in err
+    _, err = fails(capsys, "decompress", str(first / f"optimizer.pt{SUFFIX}"))
+    assert "decompress those first, or pass --keep" in err
+    assert snapshot(delta) == before
+    run(capsys, "decompress", str(first), "--keep")  # the archives stay, so nothing is orphaned
+    assert (first / f"optimizer.pt{SUFFIX}").exists()
+    assert (first / "optimizer.pt").exists()
+    for d in [delta / NATURAL[1], delta / NATURAL[2], delta]:
+        run(capsys, "decompress", str(d), "--base", str(first))
+    (first / "optimizer.pt").unlink()
+    run(capsys, "decompress", str(first / f"optimizer.pt{SUFFIX}"))  # now no dependant is left
+
+
+def test_decompressing_a_base_is_allowed_while_a_copy_of_it_remains_in_a_sibling(delta: Path, capsys: Capture) -> None:
+    first = delta / NATURAL[0]
+    copy = delta / "backup"
+    copy.mkdir()
+    for p in first.glob(f"*{SUFFIX}"):
+        (copy / p.name).write_bytes(p.read_bytes())
+    restored = run(capsys, "decompress", str(first))
+    assert restored
+    assert not list(first.glob(f"*{SUFFIX}"))
+    out = run(capsys, "verify", str(delta), "--recursive")  # the dependants now read the copy
+    assert out
+    assert all(ln.startswith("ok ") for ln in out)
+
+
+def test_decompressing_a_base_through_a_link_from_elsewhere_is_refused(
+    delta: Path, tmp_path: Path, capsys: Capture
+) -> None:
+    link = tmp_path / "home" / "current"
+    link.parent.mkdir()
+    link.symlink_to(delta / NATURAL[0], target_is_directory=True)
+    before = snapshot(delta)
+    _, err = fails(capsys, "decompress", str(link))
+    assert "decompress those first, or pass --keep" in err
+    _, err = fails(capsys, "decompress", str(link / f"optimizer.pt{SUFFIX}"))
+    assert "decompress those first, or pass --keep" in err
+    assert snapshot(delta) == before
+
+
+def test_decompress_recursive_restores_a_parent_whose_own_files_are_deltas(mixed: Path, capsys: Capture) -> None:
+    dirs = [mixed / n for n in NATURAL] + [mixed]
+    before = [digests(d) for d in dirs]
+    run(capsys, "compress", str(mixed), "--recursive", "--delta", "first")
+    lines = run(capsys, "decompress", str(mixed), "--recursive")
+    summaries = [ln.split(": ")[0] for ln in lines if " archives, " in ln]
+    assert summaries[-1] == str(dirs[0])  # the base of every other one goes last
+    assert [digests(d) for d in dirs] == before
+    assert not [p for d in dirs for p in d.glob(f"*{SUFFIX}")]
+
+
+def test_python_does_not_replace_an_archive_that_is_a_base(delta: Path) -> None:
+    first = delta / NATURAL[0]
+    shard = first / "model-00001-of-00004.safetensors"
+    shard.write_bytes(b"not a checkpoint")
+    before = (first / f"{shard.name}{SUFFIX}").read_bytes()
+    with pytest.raises(ValueError, match="is the base of"):
+        compress_file(shard, keep=True)
+    assert (first / f"{shard.name}{SUFFIX}").read_bytes() == before
+
+
+def test_a_first_checkpoint_that_holds_a_delta_archive_is_refused(tmp_path: Path, capsys: Capture) -> None:
+    parent = tmp_path / "run"
+    a, b, c = make(parent, ["checkpoint-1", "checkpoint-2", "checkpoint-3"])
+    compress_dir(b)
+    compress_dir(a, base=b)  # a holds delta archives against b
+    before = snapshot(parent)
+    _, err = fails(capsys, "compress", str(parent), "--recursive", "--delta", "first")
+    assert "is a delta archive" in err
+    assert "must hold full archives" in err
+    assert snapshot(parent) == before
+    assert c.joinpath("optimizer.pt").exists()
+
+
+def test_delta_first_on_a_parent_with_the_first_already_compressed(tmp_path: Path, capsys: Capture) -> None:
+    parent = tmp_path / "run"
+    dirs = make(parent, ["checkpoint-1", "checkpoint-2"])
+    before = [digests(d) for d in dirs]
+    compress_dir(dirs[0])
+    lines = run(capsys, "compress", str(parent), "--recursive", "--delta", "first")
+    assert lines[0] == f"{dirs[0]}: skipped, already compressed"
+    with Archive.open(dirs[1] / f"optimizer.pt{SUFFIX}") as archive:
+        assert archive.index.base_refs()
+    run(capsys, "decompress", str(parent), "--recursive")
+    assert [digests(d) for d in dirs] == before
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["compress", "x", "--delta", "first"], "--delta needs --recursive"),
+        (["compress", "x", "--recursive", "--delta", "first", "--base", "y"], "do not combine it with --base"),
+        (["compress", "x", "--recursive", "--delta", "previous"], "must be one of"),
+        (["compress", "x", "--recursive", "--base", "y"], "do not combine it with --base"),
+        (["decompress", "x", "--recursive", "--base", "y"], "do not combine it with --base"),
+        (["verify", "x", "--recursive", "--base", "y"], "do not combine it with --base"),
+        (["decompress", "x", "--dry-run"], "unrecognized arguments: --dry-run"),
+        (["bench", "x", "--recursive"], "unrecognized arguments: --recursive"),
+    ],
+)
+def test_misused_flags_are_usage_errors(argv: list[str], message: str, capsys: Capture) -> None:
+    _, err = fails(capsys, *argv, code=2)
+    assert message in err
+
+
+def test_ls_recursive_keeps_the_json_shape(delta: Path, capsys: Capture) -> None:
+    listing = json.loads("\n".join(run(capsys, "ls", str(delta), "--recursive", "--json")))
+    assert len(listing) == 20
+    assert all(set(item) == {"path", "tensors"} for item in listing)
+    assert [item["path"] for item in listing[:5]] == [str(p) for p in sorted((delta / NATURAL[0]).glob(f"*{SUFFIX}"))]
+    text = run(capsys, "ls", str(delta), "--recursive")
+    assert sum(ln.startswith(str(delta)) for ln in text) == 20
+
+
+def test_recursive_needs_a_directory(tmp_path: Path, capsys: Capture) -> None:
+    f = tmp_path / "x.safetensors"
+    f.write_bytes(b"")
+    for command in ("compress", "decompress", "ls", "verify"):
+        _, err = fails(capsys, command, str(f), "--recursive")
+        assert "not a directory" in err
+
+
+def test_open_bases_takes_several_paths(delta: Path) -> None:
+    first = delta / NATURAL[0]
+    with open_bases([first / f"optimizer.pt{SUFFIX}", first / f"model-00001-of-00004.safetensors{SUFFIX}"]) as bases:
+        assert [Path(b.path).name for b in bases] == [
+            f"optimizer.pt{SUFFIX}",
+            f"model-00001-of-00004.safetensors{SUFFIX}",
+        ]
+    with open_bases([]) as bases:
+        assert bases == []
+
+
+def test_the_restore_order_puts_dependants_first_whatever_their_names(tmp_path: Path) -> None:
+    parent = tmp_path / "run"
+    a, b, c = make(parent, ["a", "b", "c"])
+    compress_dir(b)
+    compress_dir(a, base=b)
+    compress_dir(c, base=b)
+    scan = ParentScan([a, b, c])
+    assert scan.restore_order() == [a, c, b]
+    assert scan.bases(a) == scan.bases(c)
+    assert {p.parent for p in scan.bases(a)} == {b}
+
+
+def test_recursive_decompress_protects_what_sits_beside_its_own_directory(tmp_path: Path, capsys: Capture) -> None:
+    base, other = make(tmp_path, ["base", "other"])
+    compress_dir(base)
+    compress_dir(other, base=base)
+    before = snapshot(tmp_path)
+    _, err = fails(capsys, "decompress", str(base), "--recursive")
+    assert "decompress those first, or pass --keep" in err
+    assert snapshot(tmp_path) == before
+    run(capsys, "decompress", str(base), "--recursive", "--keep")
+    assert (base / "optimizer.pt").exists()

@@ -1,7 +1,7 @@
-% translated-from: blob 0159c6c14130
+% translated-from: blob 81cb4a08970a
 # 多数の学習のチェックポイントを圧縮する
 
-シードのスイープやハイパーパラメータの探索を行うと、学習ごとに一つのフォルダができ、その中にチェックポイントのディレクトリがいくつも残る。このガイドでは、それらをすべて圧縮し、アーカイブを検証し、別の学習に対する差分が役に立つかを測る。`jabara compress` と `jabara verify` を知っていることを前提にする（{doc}`../getting-started/tutorial` を参照）。
+シードのスイープやハイパーパラメータの探索を行うと、学習ごとに一つのフォルダができ、その中にチェックポイントのディレクトリがいくつも残る。このガイドでは、`--recursive` でそれらをすべて圧縮し、アーカイブを検証し、別の学習に対する差分が役に立つかを測る。`jabara compress` と `jabara verify` を知っていることを前提にする（{doc}`../getting-started/tutorial` を参照）。
 
 学習の実行中にチェックポイントを圧縮するなら、代わりに各学習に Jabara をアタッチする（{doc}`hugging-face-trainer` と {doc}`pytorch-lightning` を参照）。
 
@@ -27,69 +27,47 @@ runs/seed-0/checkpoint-2/model.safetensors.jbr: ... -> ... bytes (...% of origin
 runs/seed-0/checkpoint-2/optimizer.pt.jbr: ... -> ... bytes (...% of original)
 ```
 
-`jabara compress` が受け取るのは、チェックポイントのディレクトリ一つである。サブディレクトリの中は見ないので、`jabara compress runs` は `jabara: runs: no *.safetensors files or optimizer.pt to compress` と表示して、終了ステータス 1 で終わる。圧縮済みのディレクトリを渡したときも同じである。
+`jabara compress` が受け取るのは、チェックポイントのディレクトリ一つである。`runs/seed-0` を渡すと、`jabara: runs/seed-0: no *.safetensors files or optimizer.pt to compress; it holds 2 checkpoint directories (checkpoint-2, checkpoint-4), pass --recursive to take them all` を出力し、終了ステータス 1 で終了する。
 
-## すべてのチェックポイントのディレクトリを圧縮する
+## 学習一つのすべてのチェックポイントを圧縮する
 
-Python でチェックポイントのディレクトリを順に回し、それぞれに `compress_dir` を呼ぶ。
+`--recursive` は、`PATH` の一階層下にあるチェックポイントのディレクトリを対象にする。ここでの構成は二階層なので、学習ごとにコマンドを一度ずつ実行する。`runs` 自身にはチェックポイントのディレクトリがないので、`jabara compress runs --recursive` は何も見つけない。
 
-```{testsetup}
-import runpy
-
-from jabara.files import compress_dir
-
-runpy.run_path(f"{SNIPPETS}/make_runs.py")
-compress_dir("runs/seed-0/checkpoint-2")
+```console
+$ jabara compress runs/seed-0 --recursive
+runs/seed-0/checkpoint-2: skipped, already compressed
+runs/seed-0/checkpoint-4/model.safetensors.jbr: ... -> ... bytes (...% of original)
+runs/seed-0/checkpoint-4/optimizer.pt.jbr: ... -> ... bytes (...% of original)
+runs/seed-0/checkpoint-4: 2 archives, ... -> ... bytes (...% of original)
+total: 2 checkpoints, 1 skipped, ... -> ... bytes (...% of original)
+$ jabara compress runs/seed-1 --recursive
+runs/seed-1/checkpoint-2/model.safetensors.jbr: ... -> ... bytes (...% of original)
+runs/seed-1/checkpoint-2/optimizer.pt.jbr: ... -> ... bytes (...% of original)
+runs/seed-1/checkpoint-2: 2 archives, ... -> ... bytes (...% of original)
+runs/seed-1/checkpoint-4/model.safetensors.jbr: ... -> ... bytes (...% of original)
+runs/seed-1/checkpoint-4/optimizer.pt.jbr: ... -> ... bytes (...% of original)
+runs/seed-1/checkpoint-4: 2 archives, ... -> ... bytes (...% of original)
+total: 2 checkpoints, 0 skipped, ... -> ... bytes (...% of original)
 ```
 
-```{testcode}
-from pathlib import Path
-
-from jabara.files import compress_dir
-
-for checkpoint in sorted(Path("runs").glob("*/checkpoint-*")):
-    for info in compress_dir(checkpoint):
-        print(info.path)
-```
-
-```{testoutput}
-runs/seed-0/checkpoint-4/model.safetensors.jbr
-runs/seed-0/checkpoint-4/optimizer.pt.jbr
-runs/seed-1/checkpoint-2/model.safetensors.jbr
-runs/seed-1/checkpoint-2/optimizer.pt.jbr
-runs/seed-1/checkpoint-4/model.safetensors.jbr
-runs/seed-1/checkpoint-4/optimizer.pt.jbr
-```
-
-出力に `runs/seed-0/checkpoint-2` はない。このディレクトリにはもう圧縮するものがないので、`compress_dir` は空のリストを返す。ループが途中で止まったら、もう一度実行すればよい。済んだディレクトリは飛ばし、残りを圧縮する。
-
-各呼び出しは、そのディレクトリのアーカイブをすべて書き出して検証してから、元のファイルを削除する。一つのファイルで失敗すると、元のファイルはすべて残り、その呼び出しが書き出したアーカイブは削除される。元のファイルを残したいとき、たとえばアーカイブを別のストレージにコピーしてコピーを検証するまで残したいときは、`keep=True` を渡し、あとで元のファイルを自分で削除する。
+`runs/seed-0/checkpoint-2` は前の節で圧縮したので、飛ばされる。コマンドが止まったら、もう一度実行すればよい。完了したチェックポイントは飛ばす。失敗すると、実行はそのチェックポイントで止まる。それより前のチェックポイントは完了しており、残りは元のままである。各チェックポイントは、その中のすべてのアーカイブを書き出して検証してから、元のファイルを削除する。元のファイルを残したいとき、たとえばアーカイブを別のストレージにコピーするまで残したいときは、`--keep` を渡す。`--dry-run` は圧縮するものを一覧し、何も変更しない。
 
 ## アーカイブを検証する
 
-一つのディレクトリはコマンドラインから検証する。
-
 ```console
-$ jabara verify runs/seed-0/checkpoint-2
+$ jabara verify runs/seed-0 --recursive
 ok runs/seed-0/checkpoint-2/model.safetensors.jbr
 ok runs/seed-0/checkpoint-2/optimizer.pt.jbr
+ok runs/seed-0/checkpoint-4/model.safetensors.jbr
+ok runs/seed-0/checkpoint-4/optimizer.pt.jbr
+$ jabara verify runs/seed-1 --recursive
+ok runs/seed-1/checkpoint-2/model.safetensors.jbr
+ok runs/seed-1/checkpoint-2/optimizer.pt.jbr
+ok runs/seed-1/checkpoint-4/model.safetensors.jbr
+ok runs/seed-1/checkpoint-4/optimizer.pt.jbr
 ```
 
-すべての学習のすべてのアーカイブは Python から検証する。`verify` は、チェックサムが一致しない最初のチャンクでエラーを送出する。
-
-```{testcode}
-from jabara.container import Archive
-
-archives = sorted(Path("runs").glob("*/checkpoint-*/*.jbr"))
-for path in archives:
-    with Archive.open(path) as archive:
-        archive.verify()
-print(len(archives), "archives verified")
-```
-
-```{testoutput}
-8 archives verified
-```
+`verify --recursive` はすべてのアーカイブを検査し、最初の失敗では止まらない。失敗したアーカイブには `FAILED <path>: <reason>` を出力し、終了ステータス 1 で終了する。
 
 ## 別の学習に対する差分を測る
 
@@ -112,4 +90,4 @@ xor-delta/1 adam_v: ... bytes (...% of original), encode ... MB/s, decode ... MB
 
 ## 学習の一つを再開する
 
-チェックポイントのディレクトリに `jabara decompress` を実行して元のファイルを書き戻し、いつものようにフレームワークで再開する。`Trainer` アダプタをアタッチしていれば、`Trainer` はアーカイブから直接再開する（{doc}`hugging-face-trainer` を参照）。アダプタは差分アーカイブを読めないので、差分アーカイブは先に `jabara decompress FILE --base ARCHIVE` で復元する。
+チェックポイントのディレクトリに `jabara decompress` を、学習全体なら `jabara decompress runs/seed-0 --recursive` を実行して元のファイルを書き戻し、いつものようにフレームワークで再開する。`Trainer` アダプタをアタッチしていれば、`Trainer` はアーカイブから直接再開する（{doc}`hugging-face-trainer` を参照）。アダプタは差分アーカイブを読めないので、差分アーカイブは先に `jabara decompress FILE --base ARCHIVE` で復元する。

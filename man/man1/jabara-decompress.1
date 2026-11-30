@@ -5,9 +5,14 @@ jabara\-decompress \- Restore the original file from an archive, or every
 archive in a directory.
 .SH SYNOPSIS
 .B jabara decompress
-[\-h] [\-\-keep] [\-\-threads N] [\-\-base BASE] PATH
+[\-h] [\-\-threads N] [\-\-base BASE] [\-\-recursive] [\-\-keep] PATH
 .SH DESCRIPTION
-An archive written with \-\-base needs the same \-\-base BASE here.
+An archive written with \-\-base needs the same \-\-base BASE here. With
+\-\-recursive, PATH holds several checkpoint directories: each is restored in
+turn as a directory is, dependants of another checkpoint's archives first, and
+the first failure stops the run. Without \-\-keep, a checkpoint whose archives a
+sibling checkpoint still needs as its base is not restored before that
+sibling.
 .PP
 On a file it reads ARCHIVE.jbr and writes the file without the .jbr suffix; it
 refuses to write over a file that exists. On a directory it restores every
@@ -18,20 +23,25 @@ It prints the path of each restored file.
 .SH ARGUMENTS
 .TP
 \fIPATH\fR
-a file or a checkpoint directory. Takes a path.
+an archive, a checkpoint directory, or with \-\-recursive their parent. Takes a
+path.
 .SH OPTIONS
 .TP
 \fB\-h\fR, \fB\-H\fR, \fB\-\-help\fR
 print the short (\-h) or the full help and exit.
-.TP
-\fB\-\-keep\fR
-keep the input files (also \-\-keep=true or \-\-keep=false).
 .TP
 \fB\-\-threads\fR \fIN\fR
 worker threads (default: up to 8). Takes a positive integer.
 .TP
 \fB\-\-base\fR \fIBASE\fR
 an archive of an earlier checkpoint, or its directory. Takes a path.
+.TP
+\fB\-\-recursive\fR
+take every checkpoint directory in PATH, one level down (also \-\-recursive=true
+or \-\-recursive=false).
+.TP
+\fB\-\-keep\fR
+keep the input files (also \-\-keep=true or \-\-keep=false).
 .SH EXIT STATUS
 .TP
 .B 0

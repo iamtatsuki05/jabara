@@ -5,8 +5,11 @@ jabara\-ls \- List the tensors of an archive, or of every archive in a
 directory. A directory without one is an error.
 .SH SYNOPSIS
 .B jabara ls
-[\-h] [\-\-json] PATH
+[\-h] [\-\-json] [\-\-recursive] PATH
 .SH DESCRIPTION
+With \-\-recursive, PATH holds several checkpoint directories, and the archives
+of each are listed.
+.PP
 It reads the archive, or the *.jbr files of the directory, and changes no
 file.
 .PP
@@ -19,7 +22,7 @@ is 100 * STORED / RAW with one decimal ('empty' when RAW is 0).
 .SH ARGUMENTS
 .TP
 \fIPATH\fR
-an archive or a directory. Takes a path.
+an archive or a directory, or with \-\-recursive their parent. Takes a path.
 .SH OPTIONS
 .TP
 \fB\-h\fR, \fB\-H\fR, \fB\-\-help\fR
@@ -27,6 +30,10 @@ print the short (\-h) or the full help and exit.
 .TP
 \fB\-\-json\fR
 print JSON (also \-\-json=true or \-\-json=false).
+.TP
+\fB\-\-recursive\fR
+take every checkpoint directory in PATH, one level down (also \-\-recursive=true
+or \-\-recursive=false).
 .SH EXIT STATUS
 .TP
 .B 0
