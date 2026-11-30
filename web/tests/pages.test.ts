@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, inject, it } from 'vitest'
+import { VERSION } from '../src/package-version'
 import { declarations, hex, token } from './contrast'
 
 const parse = (html: string) => new DOMParser().parseFromString(html, 'text/html')
@@ -21,9 +22,13 @@ describe('the project page as it is served, before any script runs', () => {
     expect(panels.every((p) => !p.hasAttribute('hidden'))).toBe(true)
     expect(doc.querySelector('[role="tablist"]')!.hasAttribute('hidden')).toBe(true)
     // Nothing on the page is filled in after load: the one classic script sets the theme in the head before the first
-    // paint, and every other script is a module that enhances the page.
+    // paint, and every other script is a module that enhances the page. The JSON-LD block is data, which the browser
+    // does not run (its type is no JavaScript type).
     const scripts = [...doc.querySelectorAll('script')]
-    const classic = scripts.filter((s) => s.type !== 'module')
+    const data = scripts.filter((s) => s.type === 'application/ld+json')
+    expect(data).toHaveLength(1)
+    expect(JSON.parse(data[0].textContent!)['@context']).toBe('https://schema.org')
+    const classic = scripts.filter((s) => s.type !== 'module' && !data.includes(s))
     expect(classic).toHaveLength(1)
     expect(classic[0].parentElement).toBe(doc.head)
     expect(classic[0].textContent).toContain('jabara-theme')
@@ -85,13 +90,15 @@ describe('the head and the header of every page', () => {
 
 describe('links that open in a new tab', () => {
   const SITE = 'https://iamtatsuki05.github.io/jabara/'
-  const PAGES: Record<'index' | 'demo' | 'results', string> = { index: '', demo: 'demo/', results: 'results/' }
+  const PAGES: Record<'index' | 'demo' | 'results' | 'about', string> = { index: '', demo: 'demo/', results: 'results/', about: 'about/' }
+  /** The Astro pages: the rendered ones, and the Updates page, which the tests cannot render (it reads a collection). */
+  const OWN = [...Object.values(PAGES), 'updates/']
   /** Whether a link leads away from the site's Astro pages: to the documentation, GitHub, or another host. */
   const leaves = (a: HTMLAnchorElement, page: string) => {
     const href = a.getAttribute('href')!
     if (href.startsWith('#')) return false
     const url = new URL(href, SITE + page)
-    return !(url.href.startsWith(SITE) && Object.values(PAGES).includes(url.href.slice(SITE.length)))
+    return !(url.href.startsWith(SITE) && OWN.includes(url.href.slice(SITE.length)))
   }
   const opensNewTab = (a: HTMLAnchorElement) =>
     a.target === '_blank' &&
@@ -107,16 +114,45 @@ describe('links that open in a new tab', () => {
     expect(doc.getElementById('new-tab-hint')!.textContent).toBe('Opens in a new tab')
     // Moving between the Astro pages, from the header, the brand or the skip link, stays in the tab.
     const stay = [...doc.querySelectorAll<HTMLAnchorElement>('.site-head a, .skip')].filter((a) => !leaves(a, PAGES[name]))
-    expect(stay.map((a) => a.textContent)).toEqual(['Skip to the content', 'Jabara', 'Demo', 'Results'])
+    expect(stay.map((a) => a.textContent)).toEqual(['Skip to the content', 'Jabara', 'Demo', 'Results', 'About'])
     expect(stay.every((a) => !a.hasAttribute('target'))).toBe(true)
   })
 
-  it('the project page and the demo open every link of their body in a new tab, their own pages included', () => {
+  it('the project page, the demo and the About page open every link of their body in a new tab, their own pages included', () => {
     const body = [
       ...parse(inject('pages').index).querySelectorAll<HTMLAnchorElement>('main a'),
       ...parse(inject('pages').demo).querySelectorAll<HTMLAnchorElement>('main a, #from-file a'),
+      ...parse(inject('pages').about).querySelectorAll<HTMLAnchorElement>('main a'),
     ]
-    expect(body.length).toBeGreaterThanOrEqual(8)
+    expect(body.length).toBeGreaterThanOrEqual(30)
     expect(body.filter((a) => !opensNewTab(a)).map((a) => a.getAttribute('href'))).toEqual([])
+  })
+})
+
+describe('the About page as it is served, before any script runs', () => {
+  const doc = parse(inject('pages').about)
+
+  it('reads in order: one h1, then a section per h2, with the archive diagram described for screen readers', () => {
+    expect(doc.querySelectorAll('h1')).toHaveLength(1)
+    expect([...doc.querySelectorAll('main h2')].map((h) => h.textContent)).toEqual([
+      'What Jabara does',
+      'Why it exists',
+      'How a checkpoint becomes an archive',
+      'What the repository contains',
+      'What Jabara does not do',
+      'License',
+      'How to cite Jabara',
+      'Author and links',
+    ])
+    const svg = doc.querySelector('figure svg[role="img"]')!
+    const label = svg.getAttribute('aria-labelledby')!.split(' ').map((id) => doc.getElementById(id)?.textContent ?? '')
+    expect(label.join(' ')).toContain('.jbr archive')
+  })
+
+  it('gives the BibTeX entry in a code box, naming the repository and the version of the package', () => {
+    const box = doc.querySelector<HTMLElement>('.code-box')!
+    expect([box.querySelector('.code-lang')!.textContent, box.dataset.copy]).toEqual(['BibTeX', 'the BibTeX entry'])
+    expect(box.querySelector('pre')!.textContent).toContain(`note         = {Version ${VERSION}, commit COMMIT}`)
+    expect(box.querySelector('pre')!.textContent).toMatch(/^@misc\{okada2026jabara,[\s\S]*howpublished = \{\\url\{https:\/\/github\.com\/iamtatsuki05\/jabara\}\}/)
   })
 })

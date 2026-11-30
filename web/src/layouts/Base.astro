@@ -8,6 +8,7 @@ import Icon from '../components/Icon.astro'
 import Mark from '../components/Mark.astro'
 import NewTabLink from '../components/NewTabLink.astro'
 import type { IconName } from '../icons'
+import { structuredData } from '../structured-data'
 import themeInit from '../theme-init.js?raw'
 
 interface Props {
@@ -17,7 +18,7 @@ interface Props {
   path: string | null
   /** The prefix of the links to the other pages: relative on a page with an address, base-absolute on the 404 page. */
   root: string
-  current?: 'demo' | 'results' | null
+  current?: 'demo' | 'results' | 'about' | null
   bodyClass?: string
 }
 
@@ -32,11 +33,12 @@ const links: [string, string, Props['current']][] = [
   ['Demo', `${root}demo/`, 'demo'],
   ['Results', `${root}results/`, 'results'],
   ['Docs', `${root}docs/`, null],
+  ['About', `${root}about/`, 'about'],
   ['Design', `${REPO}/blob/main/DESIGN.md`, null],
   ['Repository', REPO, null],
 ]
 /** The icon before each navigation link; a link added above needs one here, or the build fails. */
-const NAV_ICONS: Record<string, IconName> = { Demo: 'play', Results: 'chart', Docs: 'book', Design: 'design', Repository: 'repository' }
+const NAV_ICONS: Record<string, IconName> = { Demo: 'play', Results: 'chart', Docs: 'book', About: 'about', Design: 'design', Repository: 'repository' }
 const navIcon = (text: string): IconName => {
   if (!(text in NAV_ICONS)) throw new Error(`the navigation link ${text} has no icon in NAV_ICONS`)
   return NAV_ICONS[text]
@@ -79,6 +81,9 @@ const THEMES: [IconName, string][] = [
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={`${SITE}og.png`} />
+    <link rel="alternate" type="application/rss+xml" title="Jabara updates" href={asset('rss.xml')} />
+    <link rel="sitemap" type="application/xml" href={asset('sitemap.xml')} />
+    {path !== null && <script type="application/ld+json" set:html={structuredData(path, title, description)} />}
     <slot name="head" />
   </head>
   <body class={bodyClass}>
@@ -125,6 +130,9 @@ const THEMES: [IconName, string][] = [
           <p>A Python library that compresses the weights and optimizer state of training checkpoints. MIT License.</p>
         </div>
         <ul>
+          <li><a href={`${root}about/`}>About</a></li>
+          <li><a href={`${root}updates/`}>Updates</a></li>
+          <li><NewTabLink href={`${root}rss.xml`}>RSS feed</NewTabLink></li>
           <li><NewTabLink href={`${root}docs/`}>Documentation</NewTabLink></li>
           <li><NewTabLink href={`${root}docs/ja/`} lang="ja">日本語のドキュメント</NewTabLink></li>
           <li><NewTabLink href={REPO}>Source on GitHub</NewTabLink></li>

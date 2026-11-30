@@ -1,0 +1,38 @@
+---
+import NewTabLink from '../../components/NewTabLink.astro'
+import Base from '../../layouts/Base.astro'
+import { markNewTab } from '../../new-tab'
+import { shownDate, updates } from '../../updates'
+
+const entries = await updates()
+---
+
+<Base
+  title="Jabara updates"
+  description="What changed in Jabara, newest first: the archive format and codecs, the command, the adapters, the documentation, the demo and the site, each with the pull requests that made the change."
+  path="updates/"
+  root="../"
+>
+  <main id="main">
+    <div class="container page-head">
+      <h1>Updates</h1>
+      <p class="lead">What changed in Jabara, newest first. Each entry links the pull requests that made the change and is dated by the day the last of them merged, in UTC.</p>
+      <p class="page-note">Follow the <NewTabLink href="../rss.xml">RSS feed</NewTabLink> to get new entries in a feed reader.</p>
+    </div>
+    <ol class="container updates">
+      {
+        entries.map((entry) => (
+          <li>
+            <article id={entry.id} aria-labelledby={`${entry.id}-title`}>
+              <time datetime={entry.data.date.toISOString()}>{shownDate(entry.data.date)}</time>
+              <h2 id={`${entry.id}-title`}>
+                <a href={`#${entry.id}`}>{entry.data.title}</a>
+              </h2>
+              <div class="update-body" set:html={markNewTab(entry.rendered!.html)} />
+            </article>
+          </li>
+        ))
+      }
+    </ol>
+  </main>
+</Base>

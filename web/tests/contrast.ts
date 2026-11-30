@@ -113,6 +113,8 @@ export const PAIRS: [string, string, number][] = [
   ['color-good-soft', 'color-good', UI],
   ['color-bad-soft', 'color-bad', UI],
   ['color-warn-soft', 'color-warn', UI],
+  // The end segments of the archive in the About page's diagram.
+  ['color-ink', 'color-paper-3', TEXT],
   // The labels inside the parts of a checkpoint.
   ...[1, 2, 3, 4, 5, 6].map((n): [string, string, number] => [`on-role-${n}`, `role-${n}`, TEXT]),
   // Code: the text of every token kind, the label in the head of the box, and the copy button and its states.

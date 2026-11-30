@@ -24,5 +24,5 @@ export const codeTheme = {
 }
 
 /** The languages of the site's code blocks, with the name the head of a block shows. */
-export const LANGUAGES = { python: 'Python', shell: 'Shell' } as const
+export const LANGUAGES = { bibtex: 'BibTeX', python: 'Python', shell: 'Shell' } as const
 export type Language = keyof typeof LANGUAGES

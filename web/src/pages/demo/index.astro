@@ -83,7 +83,15 @@ npm run preview</code></pre>
             your device, and see how many bytes each codec stores and whether it decodes to the same bytes.
           </p>
 
-          <noscript><p class="error">The demo needs JavaScript.</p></noscript>
+          <noscript>
+            <div class="banner caution">
+              <p><strong>The demo needs JavaScript and WebAssembly.</strong> It runs the Jabara library in your browser through Pyodide.</p>
+              <p>
+                Without them, install Jabara and run <code>jabara bench</code> on a checkpoint to compare the codecs: see the <NewTabLink href="../docs/how-to/compare-codecs.html">guide to comparing codecs</NewTabLink>. The <NewTabLink href="../docs/getting-started/tutorial.html">tutorial</NewTabLink> compresses, verifies, and restores a checkpoint
+                with the <code>jabara</code> command.
+              </p>
+            </div>
+          </noscript>
 
           <div class="cta">
             <button type="button" id="run" class="primary big" aria-describedby="consent" disabled>Run the demo</button>
