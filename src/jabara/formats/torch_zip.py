@@ -22,6 +22,7 @@ import warnings
 import zipfile
 import zlib
 from collections.abc import Callable, Iterable
+from itertools import pairwise
 from math import prod
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -133,12 +134,13 @@ def _storage_ids(pkl: bytes, bad: Callable[[str], ArchiveFormatError]) -> list[t
     """(key, storage class, numel) of each persistent id in `data.pkl`, in the order the pickle names them first.
     Only the opcodes are parsed: a value that is not a string or an integer becomes `None`."""
     stack: list[object] = []
+    marks: list[int] = []  # where each open mark sits in `stack`, so finding one costs nothing whatever the depth
     memo: dict[int, object] = {}
-    mark = object()
     found: list[tuple[str, str, int]] = []
+    seen: set[str] = set()
 
     def to_mark() -> list[object]:
-        i = len(stack) - 1 - stack[::-1].index(mark)
+        i = marks.pop()  # IndexError on a mark that is not there, which the caller reports
         items = stack[i + 1 :]
         del stack[i:]
         return items
@@ -159,7 +161,8 @@ def _storage_ids(pkl: bytes, bad: Callable[[str], ArchiveFormatError]) -> list[t
         elif name in {"GET", "BINGET", "LONG_BINGET"}:
             stack.append(memo[int(arg)])  # type: ignore[call-overload]
         elif name == "MARK":
-            stack.append(mark)
+            marks.append(len(stack))
+            stack.append(None)
         elif name == "TUPLE":
             stack.append(tuple(to_mark()))
         elif name in {"TUPLE1", "TUPLE2", "TUPLE3"}:
@@ -174,7 +177,8 @@ def _storage_ids(pkl: bytes, bad: Callable[[str], ArchiveFormatError]) -> list[t
             _, cls, key, _, numel = pid
             if not (isinstance(cls, str) and isinstance(key, str) and isinstance(numel, int)):
                 raise bad(f"data.pkl has a storage id of an unexpected shape ({pid!r})")
-            if key not in {k for k, _, _ in found}:
+            if key not in seen:
+                seen.add(key)
                 found.append((key, cls.rsplit(".", 1)[-1], numel))
             stack.append(None)
         elif name == "PERSID":
@@ -188,6 +192,8 @@ def _storage_ids(pkl: bytes, bad: Callable[[str], ArchiveFormatError]) -> list[t
                 pops = len(before)
             if pops:
                 del stack[-pops:]
+            while marks and marks[-1] >= len(stack):  # a malformed pickle popped past a mark
+                marks.pop()
             stack.extend([None] * len(op.stack_after))
 
     try:
@@ -214,8 +220,11 @@ def _layout(path: Path, raw: Any) -> tuple[list[_Storage], list[str]]:  # noqa: 
                 "load it and save it again with a current PyTorch"
             )
         raise bad("not a zip file")
-    with zipfile.ZipFile(path) as z:
-        infos = z.infolist()
+    try:
+        with zipfile.ZipFile(path) as z:
+            infos = z.infolist()
+    except (zipfile.BadZipFile, ValueError) as e:
+        raise bad(str(e)) from e
     prefixes = {i.filename.split("/", 1)[0] for i in infos}
     if len(prefixes) != 1 or any("/" not in i.filename for i in infos):
         raise bad("its members are not all in one top-level directory")
@@ -244,7 +253,9 @@ def _layout(path: Path, raw: Any) -> tuple[list[_Storage], list[str]]:  # noqa: 
             raise bad(f"data.pkl names storage {key!r}, which the zip does not hold")
         start, end = data_span(info)
         raw_name = info.filename.encode("utf-8" if info.flag_bits & _UTF8_NAME else "cp437")
-        crc_at = [central[raw_name]] if raw_name in central else []
+        if raw_name not in central:
+            raise bad(f"{info.filename} is not in the central directory")
+        crc_at = [central[raw_name]]
         if _u32(raw, info.header_offset + 14) == info.CRC:
             crc_at.append(info.header_offset + 14)
         if info.flag_bits & _USES_DESCRIPTOR:
@@ -258,6 +269,9 @@ def _layout(path: Path, raw: Any) -> tuple[list[_Storage], list[str]]:  # noqa: 
     if extra := held - {s.key for s in storages}:
         raise bad(f"the zip holds storages that data.pkl does not name ({', '.join(sorted(extra)[:3])})")
     storages.sort(key=lambda s: s.start)
+    spans = sorted([(s.start, s.end) for s in storages] + [data_span(pkl_info)])
+    if any(b < a_end for (_, a_end), (b, _) in pairwise(spans)) or spans[-1][1] > len(raw):
+        raise bad("its members overlap or run past the end of the file")
     return storages, [key for key, _, _ in ids]
 
 

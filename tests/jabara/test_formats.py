@@ -344,3 +344,30 @@ def test_load_state_reads_the_archive_of_a_torch_file(tmp_path: Path) -> None:
         compress_file(tmp_path / name)
     with pytest.raises(ArchiveFormatError, match="does not load with weights_only=True"):
         load_state(tmp_path / (name + SUFFIX))
+
+
+def test_load_records_leaves_out_a_ckpt_that_already_is_an_archive(tmp_path: Path) -> None:
+    save_state({"w": torch.ones(4)}, tmp_path / "epoch=1.ckpt")
+    torch.save({"w": torch.ones(4)}, tmp_path / "optimizer.pt")
+    assert [r.meta.name for r in load_records(tmp_path)] == ["optimizer.pt/w"]
+
+
+def test_a_zip_whose_members_overlap_is_refused_before_anything_is_written(tmp_path: Path) -> None:
+    path = tmp_path / "optimizer.pt"
+    torch.save({"a": torch.ones(16), "b": torch.zeros(16)}, path)
+    raw = bytearray(path.read_bytes())
+    with zipfile.ZipFile(path) as z:
+        offsets = {i.filename.rsplit("/", 1)[1]: i.header_offset for i in z.infolist()}
+    # Point the central directory entry of storage 1 at the local header of storage 0.
+    end = raw.rfind(b"PK\x05\x06")
+    at = int.from_bytes(raw[end + 16 : end + 20], "little")
+    while raw[at : at + 4] == b"PK\x01\x02":
+        n, e, c = (int.from_bytes(raw[at + k : at + k + 2], "little") for k in (28, 30, 32))
+        if raw[at + 46 : at + 46 + n].endswith(b"/data/1"):
+            raw[at + 42 : at + 46] = offsets["0"].to_bytes(4, "little")
+        at += 46 + n + e + c
+    path.write_bytes(bytes(raw))
+    with pytest.raises(ArchiveFormatError):
+        compress_file(path)
+    assert path.read_bytes() == bytes(raw)
+    assert not path.with_name(path.name + SUFFIX).exists()

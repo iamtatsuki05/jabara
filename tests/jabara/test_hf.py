@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 import torch
+from safetensors.torch import load_file
 from transformers import GPT2Config, GPT2LMHeadModel, Trainer, TrainingArguments
 from transformers.trainer_utils import HubStrategy
 
@@ -19,7 +20,7 @@ import jabara.hf
 from jabara.assign import CodecChoice, UniformAssigner
 from jabara.container import ArchiveInfo
 from jabara.errors import ChecksumError, LossyNotAllowedError
-from jabara.files import SUFFIX, compress_file, decompress_dir, decompress_file
+from jabara.files import SUFFIX, compress_dir, compress_file, decompress_dir, decompress_file
 from jabara.hf import attach, check_arguments, detach
 from tests.jabara.statecmp import assert_same_state
 
@@ -170,6 +171,20 @@ def test_load_best_model_at_end(tmp_path: Path) -> None:
     assert run.trainer.model is not None
     assert expected.trainer.model is not None
     assert_same_state(run.trainer.model.state_dict(), expected.trainer.model.state_dict())
+
+
+def test_resume_from_pytorch_model_bin_restores_it(plain: Run, compressed: Run, tmp_path: Path) -> None:
+    # A checkpoint with its weights in pytorch_model.bin, which the Trainer still loads on resume.
+    checkpoint = tmp_path / "copy" / "checkpoint-4"
+    shutil.copytree(compressed.out / "checkpoint-4", checkpoint)
+    weights = decompress_file(checkpoint / "model.safetensors.jbr")
+    torch.save(load_file(weights), checkpoint / "pytorch_model.bin")
+    weights.unlink()
+    compress_dir(checkpoint)
+    assert {"pytorch_model.bin.jbr", "optimizer.pt.jbr"} <= {p.name for p in checkpoint.iterdir()}
+    resumed = train(tmp_path / "copy", jabara=True, resume=checkpoint)
+    assert_same_training(resumed, plain)
+    assert not (checkpoint / "pytorch_model.bin").exists()
 
 
 def test_sharded_checkpoints_are_compressed_shard_by_shard_and_resume(tmp_path: Path) -> None:

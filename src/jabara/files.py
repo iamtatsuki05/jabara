@@ -114,6 +114,8 @@ def compress_file(
             assign = UniformAssigner(DELTA_CODEC)
         _refuse_base_as_output(out, bases)
         split = fmt.split(src)
+        if reserved := {"kind", "remainder"} & set(split.source):
+            raise ValueError(f"format {fmt.kind!r}: its source uses the reserved key {min(reserved)!r}")
         records, source = split.records, {"kind": fmt.kind, **split.source}
         if split.remainder:
             if any(r.meta.name == REMAINDER for r in records):
@@ -538,16 +540,15 @@ def load_records(path: str | os.PathLike[str], *, threads: int | None = None) ->
         return _file_records(p, threads)
     records = []
     seen: set[str] = set()
-    for f in sorted(p.iterdir()):
+    for f in sorted([*checkpoint_files(p), *_archive_files(p)]):
         name = f.name.removesuffix(SUFFIX)
-        if f.is_file() and (f.suffix == SUFFIX or format_in_directory(f) is not None):
-            if name in seen:
-                raise ValueError(f"{p}: holds both {name} and {name}{SUFFIX}; remove one")
-            seen.add(name)
-            records += [
-                TensorRecord(TensorMeta(**{**r.meta.model_dump(), "name": f"{name}/{r.meta.name}"}), r.data)
-                for r in _file_records(f, threads)
-            ]
+        if name in seen:
+            raise ValueError(f"{p}: holds both {name} and {name}{SUFFIX}; remove one")
+        seen.add(name)
+        records += [
+            TensorRecord(TensorMeta(**{**r.meta.model_dump(), "name": f"{name}/{r.meta.name}"}), r.data)
+            for r in _file_records(f, threads)
+        ]
     if not records:
         raise ValueError(f"{p}: no checkpoint files Jabara recognises")
     return records
