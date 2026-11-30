@@ -1,20 +1,79 @@
-% translated-from: blob 24bd05313b5a
+% translated-from: blob 2f300a9079fd
 # AI エージェントから Jabara を使う
 
-Claude Code や Codex のようなコーディングエージェントは、`jabara` をスクリプトと同じように実行する。端末を使わず、出力と終了ステータスを読む。このページでは、エージェントに Jabara のスキルを渡す方法、コマンドを実行するプログラムに対してコマンドが保証すること、エージェントによる作業の例を示す。
+コーディングエージェントは、`jabara` をスクリプトと同じように実行する。端末を使わず、出力と終了ステータスを読む。このページでは、Claude Code、Codex、GitHub Copilot、Gemini CLI、Cursor、そのほか Agent Skills の形式を読むエージェントに Jabara のスキルを渡す方法、コマンドを実行するプログラムに対してコマンドが保証すること、エージェントによる作業の例を示す。
 
 ## スキルをインストールする
 
-リポジトリには、エージェント用のスキルが [skills/jabara/](https://github.com/iamtatsuki05/jabara/tree/main/skills/jabara) に入っている。`SKILL.md` と、そこからリンクされた `reference.md` である。Jabara を使うべき場面と使うべきでない場面、安全なコマンドの順序、結果の読み方、チェックポイントを失わないための規則をエージェントに伝える。どちらも普通の Markdown である。
+リポジトリには、エージェント用のスキルが一つ、[skills/jabara/](https://github.com/iamtatsuki05/jabara/tree/main/skills/jabara) に入っている。`SKILL.md` と、そこからリンクされた `reference.md` である。Jabara を使うべき場面と使うべきでない場面、安全なコマンドの順序、結果の読み方、チェックポイントを失わないための規則をエージェントに伝える。どちらも普通の Markdown で、以下のどのエージェントもこの一つのフォルダを読む。リポジトリ内のほかの場所にコピーは置かない。
 
-このリポジトリは Claude Code のプラグインのマーケットプレイスでもある。Claude Code で、マーケットプレイスを追加してプラグインをインストールする。
+リポジトリをプラグインとしてインストールできるように、二つのマニフェストがある。Claude Code、Codex、GitHub Copilot 用の `.claude-plugin/` と、Cursor 用の `.cursor-plugin/` で、どちらも `skills/` を指す。プラグインの仕組みがないエージェントは、フォルダからスキルを読む。多くのエージェントが共通に読むフォルダは `.agents/skills/` である。使うには、`skills/jabara/` をそこにコピーする。すべてのプロジェクトで使うなら `~/.agents/skills/jabara/` に、一つのプロジェクトで使うなら `.agents/skills/jabara/` にコピーする。
+
+| エージェント | スキルを渡す方法 | 確認したこと |
+| --- | --- | --- |
+| Claude Code | プラグインのマーケットプレイス | この変更では実行していない。マニフェストは最初にこの経路のために書いた |
+| Codex | プラグインのマーケットプレイス、または `.agents/skills/` | codex-cli 0.172.0、2026-12-01。ローカルのチェックアウトに対して `codex plugin marketplace add`、`codex plugin add`、`codex plugin list` を、一時的な `CODEX_HOME` で実行した。スキルはプラグインのキャッシュに入った |
+| GitHub Copilot CLI | プラグインのマーケットプレイス、または `.agents/skills/` | Copilot CLI 1.0.117、2026-12-01。一時的なホームで `copilot plugin marketplace add` と `copilot plugin install` を実行し、「Installed 1 skill」と出た |
+| Gemini CLI | `gemini skills install` | Gemini CLI 0.38.2、2026-12-01。一時的なホームで `gemini skills link` と `gemini skills list` を実行し、スキルが一覧に出た。GitHub から clone する `install` 自体は実行していない |
+| Cursor | プラグインのマーケットプレイス、または `.agents/skills/` | 実行していない。マニフェストは、2026-12-01 に読んだ公開のプラグインリファレンスの項目一覧に従った |
+| opencode、Windsurf、Cline、Goose | `.agents/skills/`、または下の節のフォルダ | 実行していない。フォルダは、2026-12-01 に読んだ各ツールの公開ドキュメントによる |
+
+「確認したこと」には、何を、どのバージョンで、いつ実行したかを書いた。Codex、Copilot CLI、Gemini CLI は、このリポジトリのスキルで動作を確かめた。「実行していない」のエージェントは起動していないので、その行はドキュメントだけを根拠にしている。GitHub Copilot の VS Code とクラウドエージェントも試していない。
+
+### Claude Code
 
 ```text
 /plugin marketplace add iamtatsuki05/jabara
 /plugin install jabara@jabara
 ```
 
-以後 Claude Code は、チェックポイントのディレクトリの圧縮や検証のように、作業がスキルの説明に合うときにスキルを読み込む。プラグインを使わずにスキルだけをインストールするには、`skills/jabara/` を、すべてのプロジェクトで使うなら `~/.claude/skills/jabara/` に、一つのプロジェクトで使うならそのプロジェクトの `.claude/skills/jabara/` にコピーする。ほかのエージェントでは、同じフォルダをそのエージェントがスキルを読む場所にコピーするか、`SKILL.md` を読むように指示する。
+Claude Code は、チェックポイントのディレクトリの圧縮や検証のように、作業がスキルの説明に合うときにスキルを読み込む。プラグインを使わない場合は、`skills/jabara/` を `~/.claude/skills/jabara/` か、一つのプロジェクトの `.claude/skills/jabara/` にコピーする。
+
+### Codex
+
+```text
+codex plugin marketplace add iamtatsuki05/jabara
+codex plugin add jabara@jabara
+codex plugin list
+```
+
+`codex plugin list` に、`jabara@jabara` がインストール済みかつ有効として出る。セッションをすでに開いていたら、Codex を再起動する。プラグインを使わない場合は、`skills/jabara/` を `~/.agents/skills/jabara/` か、リポジトリの `.agents/skills/jabara/` にコピーする。Codex はこのフォルダを、作業ディレクトリからリポジトリのルートまでたどって読む。
+
+### GitHub Copilot
+
+Copilot CLI で次のようにする。
+
+```text
+copilot plugin marketplace add iamtatsuki05/jabara
+copilot plugin install jabara@jabara
+copilot plugin list
+```
+
+Copilot は、リポジトリの `.github/skills/`、`.claude/skills/`、`.agents/skills/` と、すべてのプロジェクト向けの `~/.copilot/skills/`、`~/.agents/skills/` からもスキルを読む。どれが使えるかは使う画面によって違うので、自分が使う画面で確かめる。
+
+### Gemini CLI
+
+```text
+gemini skills install https://github.com/iamtatsuki05/jabara.git --path skills/jabara
+gemini skills list
+```
+
+`install` はスキルを `~/.gemini/skills/` に置く。プロジェクトの `.gemini/skills/` に置くには `--scope workspace` を付ける。Gemini CLI は、ワークスペースの `.agents/skills/` と `~/.agents/skills/` も読む。
+
+### Cursor
+
+Cursor で Customize を開き、GitHub のリポジトリからプラグインを追加する項目を選んで、`iamtatsuki05/jabara` を入力する。これに必要な `.cursor-plugin/marketplace.json` がリポジトリにある。プラグインを使わない場合は、`skills/jabara/` を、プロジェクトの `.cursor/skills/jabara/` か `.agents/skills/jabara/` に、すべてのプロジェクトで使うなら `~/.cursor/skills/jabara/` にコピーする。
+
+### opencode、Windsurf、Cline、Goose
+
+これらはフォルダからスキルを読む。リポジトリが用意すべきマニフェストはない。
+
+- opencode: プロジェクトの `.agents/skills/`、`.claude/skills/`、`.opencode/skills/`。すべてのプロジェクト向けには `~/.agents/skills/` か `~/.config/opencode/skills/`。
+- Windsurf: プロジェクトの `.agents/skills/` か `.windsurf/skills/`。すべてのプロジェクト向けには `~/.agents/skills/`。
+- Cline: プロジェクトの `.cline/skills/` か `.claude/skills/`。すべてのプロジェクト向けには `~/.cline/skills/`。Cline のドキュメントに `.agents/skills/` は挙がっていない。
+- Goose: プロジェクトの `.agents/skills/`。すべてのプロジェクト向けには `~/.agents/skills/`。
+
+Amp とそのほかのエージェントは確認していない。`SKILL.md` を読むエージェントなら、そのドキュメントが示す場所にフォルダを置く。読まないなら、`skills/jabara/SKILL.md` を読むように指示する。
 
 ## コマンドの約束事
 

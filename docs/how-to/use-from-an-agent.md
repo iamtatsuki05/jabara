@@ -1,19 +1,78 @@
 # Use Jabara from an AI agent
 
-A coding agent such as Claude Code or Codex runs `jabara` the way a script does: without a terminal, reading the output and the exit status. This page shows how to give an agent the Jabara skill, what the command guarantees to a program that runs it, and what an agent session looks like.
+A coding agent runs `jabara` the way a script does: without a terminal, reading the output and the exit status. This page shows how to give an agent the Jabara skill in Claude Code, Codex, GitHub Copilot, Gemini CLI, Cursor, and other agents that read the open Agent Skills format, what the command guarantees to a program that runs it, and what an agent session looks like.
 
 ## Install the skill
 
-The repository ships an agent skill in [skills/jabara/](https://github.com/iamtatsuki05/jabara/tree/main/skills/jabara): `SKILL.md` and the `reference.md` that it links. It tells the agent when to use Jabara and when not to, the safe order of commands, how to read the results, and the rules that keep a checkpoint from being lost. Both files are plain Markdown.
+The repository ships one agent skill in [skills/jabara/](https://github.com/iamtatsuki05/jabara/tree/main/skills/jabara): `SKILL.md` and the `reference.md` that it links. It tells the agent when to use Jabara and when not to, the safe order of commands, how to read the results, and the rules that keep a checkpoint from being lost. Both files are plain Markdown, and every agent below loads this one folder; nothing is copied into other places in the repository.
 
-The repository is also a Claude Code plugin marketplace. In Claude Code, add it and install the plugin:
+Two files make the repository installable as a plugin: `.claude-plugin/` for Claude Code, Codex, and GitHub Copilot, and `.cursor-plugin/` for Cursor. Both point at `skills/`. An agent without a plugin system reads the skill from a folder, and `.agents/skills/` is the folder that most of them share. To use it, copy `skills/jabara/` there, for every project in `~/.agents/skills/jabara/` or for one project in `.agents/skills/jabara/`.
+
+| Agent | How the skill gets there | Checked |
+| --- | --- | --- |
+| Claude Code | plugin marketplace | not run for this change; this is the path that the manifests were first written for |
+| Codex | plugin marketplace, or `.agents/skills/` | codex-cli 0.172.0, 2026-12-01: `codex plugin marketplace add`, `codex plugin add`, `codex plugin list` on a local checkout, with a scratch `CODEX_HOME`; the skill landed in the plugin cache |
+| GitHub Copilot CLI | plugin marketplace, or `.agents/skills/` | Copilot CLI 1.0.117, 2026-12-01: `copilot plugin marketplace add`, `copilot plugin install`, "Installed 1 skill", with a scratch home |
+| Gemini CLI | `gemini skills install` | Gemini CLI 0.38.2, 2026-12-01: `gemini skills link` and `gemini skills list` listed the skill, with a scratch home; `install` itself, which clones from GitHub, was not run |
+| Cursor | plugin marketplace, or `.agents/skills/` | not run; the manifest follows the field list in the published plugin reference, read 2026-12-01 |
+| opencode, Windsurf, Cline, Goose | `.agents/skills/` or the folder in the section below | not run; the folders come from each tool's published documentation, read 2026-12-01 |
+
+"Checked" says what was run, on which version, and when. Codex, Copilot CLI, and Gemini CLI answered for the skill in this repository. The agents marked "not run" were not started, so their rows rest on documentation. The VS Code and cloud-agent surfaces of GitHub Copilot were not tried either.
+
+### Claude Code
 
 ```text
 /plugin marketplace add iamtatsuki05/jabara
 /plugin install jabara@jabara
 ```
 
-Claude Code then loads the skill when a task matches its description, such as compressing or verifying a checkpoint directory. To install the skill without the plugin, copy `skills/jabara/` to `~/.claude/skills/jabara/` for every project or to `.claude/skills/jabara/` in one project. For another agent, copy the same folder to where that agent reads skills, or point it at `SKILL.md`.
+Claude Code loads the skill when a task matches its description, such as compressing or verifying a checkpoint directory. Without the plugin, copy `skills/jabara/` to `~/.claude/skills/jabara/` or to `.claude/skills/jabara/` in one project.
+
+### Codex
+
+```text
+codex plugin marketplace add iamtatsuki05/jabara
+codex plugin add jabara@jabara
+codex plugin list
+```
+
+`codex plugin list` shows `jabara@jabara` as installed and enabled. Restart Codex if a session was already open. Without the plugin, copy `skills/jabara/` to `~/.agents/skills/jabara/` or to `.agents/skills/jabara/` in the repository; Codex reads that folder from the working directory up to the repository root.
+
+### GitHub Copilot
+
+In the Copilot CLI:
+
+```text
+copilot plugin marketplace add iamtatsuki05/jabara
+copilot plugin install jabara@jabara
+copilot plugin list
+```
+
+Copilot also reads skills from `.github/skills/`, `.claude/skills/`, and `.agents/skills/` in a repository, and from `~/.copilot/skills/` and `~/.agents/skills/` for every project. Which of these a surface supports depends on the surface, so check the one you use.
+
+### Gemini CLI
+
+```text
+gemini skills install https://github.com/iamtatsuki05/jabara.git --path skills/jabara
+gemini skills list
+```
+
+`install` puts the skill in `~/.gemini/skills/`; add `--scope workspace` to put it in the project's `.gemini/skills/` instead. Gemini CLI also reads `.agents/skills/` in the workspace and `~/.agents/skills/`.
+
+### Cursor
+
+In Cursor, open Customize, choose the option to add a plugin from a GitHub repository, and enter `iamtatsuki05/jabara`; the repository has the `.cursor-plugin/marketplace.json` that this needs. Without the plugin, copy `skills/jabara/` to `.cursor/skills/jabara/` or `.agents/skills/jabara/` in a project, or to `~/.cursor/skills/jabara/` for every project.
+
+### opencode, Windsurf, Cline, Goose
+
+These read a skill from a folder; none of them has a manifest that the repository needs to carry.
+
+- opencode: `.agents/skills/`, `.claude/skills/`, or `.opencode/skills/` in a project, and `~/.agents/skills/` or `~/.config/opencode/skills/` for every project.
+- Windsurf: `.agents/skills/` or `.windsurf/skills/` in a project, and `~/.agents/skills/` for every project.
+- Cline: `.cline/skills/` or `.claude/skills/` in a project, and `~/.cline/skills/` for every project. Cline does not list `.agents/skills/`.
+- Goose: `.agents/skills/` in a project and `~/.agents/skills/` for every project.
+
+Amp and other agents were not checked. If yours reads `SKILL.md` files, put the folder where its documentation says; if it does not, point it at `skills/jabara/SKILL.md`.
 
 ## The command contract
 

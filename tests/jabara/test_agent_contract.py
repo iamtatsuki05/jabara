@@ -7,6 +7,7 @@ these to agents.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -271,3 +272,33 @@ def test_cheap_commands_import_no_framework(args: tuple[str, ...]) -> None:
         [sys.executable, "-c", code, *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False
     )
     assert done.returncode == 0, done.stderr
+
+
+MANIFESTS = (".claude-plugin/marketplace.json", ".cursor-plugin/marketplace.json")
+
+
+def skill_name() -> str:
+    frontmatter = (ROOT / "skills/jabara/SKILL.md").read_text(encoding="utf-8").split("---", 2)[1]
+    match = re.search(r"^name: (.+)$", frontmatter, flags=re.MULTILINE)
+    assert match
+    return match.group(1).strip()
+
+
+@pytest.mark.parametrize("manifest", MANIFESTS)
+def test_every_plugin_manifest_points_at_the_one_skill(manifest: str) -> None:
+    # Claude Code, Codex, and Copilot read .claude-plugin/; Cursor reads .cursor-plugin/. Both find skills/ by
+    # default, so a manifest that names another source or a skills path would load something else or nothing.
+    data = json.loads((ROOT / manifest).read_text(encoding="utf-8"))
+    assert data["name"] == skill_name()
+    for plugin in data["plugins"]:
+        root = (ROOT / manifest).parent.parent / plugin["source"]
+        assert root.resolve() == ROOT
+        assert plugin["name"] == skill_name()
+        assert (root / "skills" / plugin["name"] / "SKILL.md").is_file()
+        assert "skills" not in plugin
+
+
+def test_the_claude_plugin_manifest_names_files_that_exist() -> None:
+    data = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+    assert data["name"] == skill_name()
+    assert (ROOT / "skills" / data["name"] / "SKILL.md").is_file()
