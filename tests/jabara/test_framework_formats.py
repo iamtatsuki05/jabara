@@ -8,9 +8,11 @@ import hashlib
 import random
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 import torch
 
 from jabara.assign import CodecChoice, UniformAssigner
@@ -57,7 +59,7 @@ def lossy_round_trip(path: Path) -> dict[str, bytes]:
     return {r.meta.name: bytes(r.data) for r in load_records(path)}
 
 
-def assert_close(data: bytes, expected: np.ndarray) -> None:
+def assert_close(data: bytes, expected: NDArray[np.floating[Any]]) -> None:
     back = np.frombuffer(data, expected.dtype).reshape(expected.shape)
     assert 0 < float(np.abs(back - expected).max()) < 0.01
 
