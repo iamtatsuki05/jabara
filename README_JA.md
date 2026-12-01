@@ -1,4 +1,4 @@
-<!-- translated-from: blob d5e79a6ed17c -->
+<!-- translated-from: blob d0380fc5a200 -->
 # Jabara
 
 [English](README.md) / 日本語
@@ -15,6 +15,16 @@ Jabara は、学習チェックポイント（モデルの重みとオプティ�
 ## 対象とする用途
 
 Jabara は、残しておいて後で読み込むチェックポイントを対象にする。シードやハイパーパラメータのスイープのチェックポイント、分析のために残す途中のチェックポイント、中断のあとに再開する学習やほかの人が再開する学習のチェックポイントがこれに当たる。保存と読み込みは Jabara を使わないときより時間がかかり、フレームワークはアーカイブをメモリマップできないので、モデルを配信するための形式ではない。測定したサイズと時間は [Jabara の用途](https://jabara.iamtatsuki05.com/docs/ja/explanation/use-cases.html)に、終わったスイープを圧縮するコマンドは[多数の学習のチェックポイントを圧縮する](https://jabara.iamtatsuki05.com/docs/ja/how-to/compress-many-runs.html)にある。`tar`、`zip`、`gzip`、`zstd` との違いは [Jabara と汎用のアーカイバ](https://jabara.iamtatsuki05.com/docs/ja/explanation/archivers.html)にまとめている。
+
+## できること
+
+- **多くのファイル形式を一つのレジストリで扱う。** `jabara compress` は safetensors、`torch.save` のファイル（unpickle しない）、NumPy、GGUF、Keras と HDF5 のファイルを読み、可逆なアーカイブからは各ファイルがバイト単位で同一に復元される。新しい形式は、`CheckpointFormat` のサブクラスと、ファイルの中でテンソルのバイト列を見つけるコードで足せる。組み込みの形式のモジュールは、それぞれ 118 行から 290 行である（[チェックポイントのファイル形式](https://jabara.iamtatsuki05.com/docs/ja/reference/formats.html)）。
+- **アーカイブをサイズや個数で分割し、結合して戻す。** `--part-size 2GB` か `--parts 4` で各アーカイブを分割でき、`jabara split` と `jabara join` は、すでにあるアーカイブを符号化し直さずに分割し、結合する（[アーカイブを分割し、結合して戻す](https://jabara.iamtatsuki05.com/docs/ja/how-to/split-archives.html)）。
+- **学習全体を一度に扱う。** `--recursive` は学習の下にあるチェックポイントのディレクトリをすべて対象にし、`compress --dry-run` は、何も変更する前に実行内容を一覧にする（[多数の学習のチェックポイントを圧縮する](https://jabara.iamtatsuki05.com/docs/ja/how-to/compress-many-runs.html)）。
+- **差分で保存する。** `--delta first` は後続の各チェックポイントを最初のものとの差分に、`--delta previous` は直前のものとの差分にする。後者は縮む量が数ポイント増える程度で、復元は遅くなる。`--base` にはディレクトリも渡せ、`jabara.hf.attach(trainer, delta="first")` は `Trainer` から差分を保存する（[ベースとの差分としてチェックポイントを保存する](https://jabara.iamtatsuki05.com/docs/ja/how-to/delta-checkpoints.html)）。
+- **オプションをファイルから読む。** `--config FILE` は JSON、YAML、TOML を受け取り、`--show-config` はコマンドを実行せずに設定を表示する（[設定ファイルから実行する](https://jabara.iamtatsuki05.com/docs/ja/how-to/run-from-a-config-file.html)）。
+- **コマンドの使い方をコマンドで調べる。** `-h` と `-H` は短いヘルプと完全なヘルプを表示し、`jabara man COMMAND` はマニュアルページを、`jabara codecs --long` は各コーデックとその土台になった文献を表示する（[コマンドライン](https://jabara.iamtatsuki05.com/docs/ja/reference/cli.html)）。
+- **エージェントに任せる。** リポジトリには、Claude Code、Codex CLI、GitHub Copilot CLI、Cursor、Gemini CLI 向けのエージェントスキルと `AGENTS.md`、コマンドの契約のテストがある（[AI エージェントから Jabara を使う](https://jabara.iamtatsuki05.com/docs/ja/how-to/use-from-an-agent.html)）。
 
 ## インストール
 
@@ -102,7 +112,7 @@ Jabara を拡張するには、次の抽象基底クラスのどれかのサブ�
 ドキュメントは[公開サイト](https://jabara.iamtatsuki05.com/docs/ja/)で読む。GitHub は MyST のソースを生のテキストとして表示する。
 
 - [インストール](https://jabara.iamtatsuki05.com/docs/ja/getting-started/installation.html)と[チュートリアル](https://jabara.iamtatsuki05.com/docs/ja/getting-started/tutorial.html)
-- [コマンドラインのリファレンス](https://jabara.iamtatsuki05.com/docs/ja/reference/cli.html)、[AI エージェントから Jabara を使う](https://jabara.iamtatsuki05.com/docs/ja/how-to/use-from-an-agent.html)（エージェント用のスキルは [skills/jabara/](skills/jabara/SKILL.md)。Claude Code、Codex、GitHub Copilot、Gemini CLI、Cursor などで使える）
+- [コマンドライン](https://jabara.iamtatsuki05.com/docs/ja/reference/cli.html)、[AI エージェントから Jabara を使う](https://jabara.iamtatsuki05.com/docs/ja/how-to/use-from-an-agent.html)（エージェント用のスキルは [skills/jabara/](skills/jabara/SKILL.md)。Claude Code、Codex、GitHub Copilot、Gemini CLI、Cursor などで使える）
 - [組み込みコーデック](https://jabara.iamtatsuki05.com/docs/ja/reference/codecs.html)
 - [アーカイブ形式](https://jabara.iamtatsuki05.com/docs/ja/reference/archive-format.html)と [JSON スキーマ](https://jabara.iamtatsuki05.com/docs/ja/reference/schemas.html)
 - [Python API](https://jabara.iamtatsuki05.com/docs/ja/reference/api.html)

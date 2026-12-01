@@ -983,6 +983,16 @@ input:disabled {
   color: var(--color-ink-2);
 }
 
+.section-head ul {
+  margin: 0;
+  padding-left: 1.25em;
+  color: var(--color-ink-2);
+}
+
+.section-head li + li {
+  margin-top: var(--space-sm);
+}
+
 /* The codec registry as a specification table. */
 .spec {
   border-top: var(--rule-bar) solid var(--color-ink);

@@ -6,6 +6,14 @@ Jabara is for checkpoints that are kept and read back to resume or analyse a run
 
 Jabara needs Python 3.10 or newer. It is not on PyPI yet, so install it from a clone of https://github.com/iamtatsuki05/jabara. Use it from the `jabara` command, from Python, or through the adapters for the Hugging Face `Trainer` and PyTorch Lightning. The documentation is in English and in Japanese (https://jabara.iamtatsuki05.com/docs/ja/).
 
+What you can do, each with a how-to or reference page below:
+
+- Read many checkpoint file formats through a registry: safetensors, `torch.save` files (without unpickling them), NumPy, GGUF, and Keras and HDF5. A lossless archive restores each file byte for byte, and a new format is one `CheckpointFormat` subclass.
+- Split an archive by size or by count and join it back: `compress --part-size`, `compress --parts`, `jabara split`, `jabara join`.
+- Compress a whole run with `--recursive` and `compress --dry-run`, and store deltas with `--delta first` or `--delta previous`, `--base` as a directory, or `jabara.hf.attach(trainer, delta="first")`. `previous` saves only a few points more than `first` and restores slower.
+- Read the options of a command from a JSON, YAML, or TOML file with `--config FILE`, and print them with `--show-config`.
+- Use `-h`, `-H`, `jabara man COMMAND`, and `jabara codecs --long` for help, and the agent skill, `AGENTS.md`, and plugin manifests for Claude Code, Codex CLI, GitHub Copilot CLI, Cursor, and Gemini CLI.
+
 ## Site
 
 - [Project page](https://jabara.iamtatsuki05.com/): install steps, the built-in codecs, and the three extension points

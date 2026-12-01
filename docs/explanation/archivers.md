@@ -24,4 +24,4 @@ On the 12 checkpoints of the four fine-tuning runs described in {doc}`use-cases`
 - Their formats have published specifications: RFC 1952 for `gzip`, RFC 8878 for Zstandard, and the APPNOTE of PKWARE for `zip`. Jabara's archive format is at version 1 (see {doc}`../reference/archive-format`).
 - They run outside the training loop. A save with Jabara inside the loop takes longer than a plain save (see {doc}`use-cases`), and a framework cannot memory-map an archive.
 
-To send a whole checkpoint directory as one file, run `tar` on the directory after Jabara has compressed it.
+To send a whole checkpoint directory as one file, run `tar` on the directory after Jabara has compressed it. To fit a file-size limit, `jabara compress --part-size 2GB` cuts each archive into parts, and `jabara join` gives back the archive byte for byte (see {doc}`../how-to/split-archives`).
