@@ -1,30 +1,34 @@
 [build-system]
-requires = ["hatchling"]
+# hatchling 1.27 writes the license expression (PEP 639); hatch-fancy-pypi-readme writes the long description below.
+requires = ["hatchling>=1.27", "hatch-fancy-pypi-readme>=24.1"]
 build-backend = "hatchling.build"
 
 [project]
 name = "jabara"
-version = "0.1.0"
+version = "0.2.0"
 description = "A unified library for compressing LLM training checkpoints: weights and optimizer state"
 authors = [{ name = "Tatsuki Okada" }]
-license = { file = "LICENSE" }
-readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+# README.md, with its relative links made absolute (tool.hatch.metadata.hooks.fancy-pypi-readme).
+dynamic = ["readme"]
 requires-python = ">=3.10"
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: System :: Archiving :: Compression",
+    "Typing :: Typed",
 ]
-keywords = ["checkpoint", "compression", "optimizer-state", "llm", "training", "lossless"]
+keywords = ["checkpoint", "compression", "optimizer-state", "llm", "training", "lossless", "pytorch", "safetensors"]
 dependencies = [
     "numpy>=1.26",
     "zstandard>=0.23",
@@ -49,6 +53,7 @@ hdf5 = ["h5py>=3.10"]
 Homepage = "https://jabara.iamtatsuki05.com/"
 Documentation = "https://jabara.iamtatsuki05.com/docs/"
 Repository = "https://github.com/iamtatsuki05/jabara"
+Changelog = "https://github.com/iamtatsuki05/jabara/blob/main/CHANGELOG.md"
 Issues = "https://github.com/iamtatsuki05/jabara/issues"
 
 [dependency-groups]
@@ -103,6 +108,27 @@ torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
 explicit = true
+
+# PyPI shows the README, where a relative link or image does not resolve; these point them at GitHub, images at the
+# raw file. README.md keeps its relative links, which GitHub resolves and tests/docs/test_pages.py checks.
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.fragments]]
+path = "README.md"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '(!\[[^\]]*\]\()(?!https?://)([^)]+)\)'
+replacement = '\1https://raw.githubusercontent.com/iamtatsuki05/jabara/main/\2)'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '(\]\()(?!https?://|#)([^)]+)\)'
+replacement = '\1https://github.com/iamtatsuki05/jabara/blob/main/\2)'
+
+# The sdist holds what builds the wheel, and the README and changelog; the rest of the repository (tests, docs, site,
+# experiments, data) needs the clone.
+[tool.hatch.build.targets.sdist]
+only-include = ["src/jabara", "docs/man/man1", "README.md", "CHANGELOG.md"]
 
 # The wheel ships only the library; src/jabara_experiments is the experiment code of this repository.
 [tool.hatch.build.targets.wheel]
