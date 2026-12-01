@@ -103,7 +103,8 @@ class JabaraCheckpointIO(CheckpointIO):
     def remove_checkpoint(self, path: str | os.PathLike[str]) -> None:
         """Delete what is at `path` with `TorchCheckpointIO.remove_checkpoint`: a file or a link (not its target), or a
         directory with its contents. Nothing happens if `path` does not exist or is a link to nothing, and the current
-        directory raises `ValueError`.
+        directory raises `ValueError`. `path` names what `save_checkpoint` would write: a relative path is under the
+        current directory, with no `~` expansion and no `file:` prefix stripped.
 
         A directory warns once it is deleted: strategies that save a checkpoint as a directory (DeepSpeed, sharded FSDP,
         `ModelParallelStrategy`) write it without this plugin, so it is not an archive, and `ModelCheckpoint` hands it
@@ -111,6 +112,6 @@ class JabaraCheckpointIO(CheckpointIO):
         """
         local = Path(_local(path))
         directory = local.is_dir() and not local.is_symlink()
-        TorchCheckpointIO().remove_checkpoint(os.fspath(path))
+        TorchCheckpointIO().remove_checkpoint(os.fspath(local.absolute()))
         if directory:
             warnings.warn(_DIRECTORY_REMOVED, UserWarning, stacklevel=2)
