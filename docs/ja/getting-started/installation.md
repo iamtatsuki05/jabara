@@ -1,4 +1,4 @@
-% translated-from: blob 929d1b919e5d
+% translated-from: blob 90ab586df0d3
 # インストール
 
 Jabara には Python 3.10 以降が必要である。[PyPI](https://pypi.org/project/jabara/) から仮想環境にインストールする。オペレーティングシステムや Homebrew が管理する Python では、仮想環境の外で `pip install` を実行すると `externally-managed-environment` で止まる。
@@ -19,7 +19,14 @@ $ uv add "jabara[torch]"
 
 Windows では、`source` の行の代わりに `.venv\Scripts\activate` を実行する。以降のページは、環境が有効になっているものとして書いている。uv では、有効にする代わりに、各コマンドの先頭に `uv run` を付けてもよい。
 
-テストは、Linux の Python 3.10 から 3.14 と、macOS（Apple シリコン）と Windows の Python 3.13 で実行している。Windows では一部が失敗する。`--keep` なしの `jabara compress` と `jabara split` は、まだ開いているファイルを削除または置き換えようとするため、エラーで止まる。
+テストは、Linux の Python 3.10 から 3.14 と、macOS（Apple シリコン）の Python 3.13 で実行しており、変更はテストが通ったときだけマージされる。Windows の Python 3.13 でも実行しているが、Windows では一部のテストが失敗したままでも変更がマージされうる。Windows では次のものが失敗する。
+
+- `--keep` なしの `jabara compress` は、アーカイブを書いた後、`[WinError 32]` を示して終了ステータス 1 で終了する。まだ開いている入力を削除しようとするためである。`keep=False` の `compress_file` と `compress_dir` も、同じ理由で `PermissionError` を発生させる。`--keep` を付ければ `jabara compress` は動く。
+- `jabara split` と、`--part-size` または `--parts` を付けた `jabara compress` は、パートでアーカイブを置き換えるときに、`[WinError 5]` を示して終了ステータス 1 で終了する。
+- コマンドが出力するパスの区切りは、このドキュメントが示す `/` ではなく `\` になる。
+- 出力を読むプログラムがパイプを閉じていると、`jabara --help` は終了ステータス 120 で終了する。
+
+多くのテストは、ほかのコマンドを確かめる前に `--keep` なしでファイルを圧縮する。そのため Windows では、ほかのコマンドのテストが Linux や macOS より少ない。
 
 コアが依存するのは `numpy`、`zstandard`、`pydantic` である。torch はインポートせず、GPU も要らない。
 
