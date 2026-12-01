@@ -72,10 +72,6 @@ jobs:
   #   :730), `jabara split` replaces an archive it still holds open (WinError 5, parts.py:364), and tests assume zipnn,
   #   signal.pthread_kill, "/" as the separator in output, and a skeleton depth that pydantic accepts on Windows. Back
   #   when those are fixed in the library and the tests and this entry passes.
-  # - macOS: test_bench.py's test_seconds_are_the_codecs_share_and_nothing_else measures 0.25 to 0.29 s on the runner,
-  #   with two pytest workers as with three, against a band that ends at 0.225 s; it passes on an Apple silicon laptop
-  #   and every other test passes here. Back when that test no longer depends on the runner's sleep precision and this
-  #   entry passes twice in a row.
   test-core:
     if: inputs.python
     name: >-
@@ -98,7 +94,7 @@ jobs:
           - { os: ubuntu-latest, python-version: "3.11" }
           - { os: ubuntu-latest, python-version: "3.12" }
           - { os: ubuntu-latest, python-version: "3.14" }
-          - { os: macos-latest, python-version: "3.13", outside-ci-ok: true }
+          - { os: macos-latest, python-version: "3.13" }
           - { os: windows-latest, python-version: "3.13", sync-args: --no-install-package zipnn, outside-ci-ok: true }
     steps:
       - name: Keep LF line ends in the checkout
