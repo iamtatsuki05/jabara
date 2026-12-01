@@ -123,6 +123,7 @@ Each Japanese page starts with the git blob id (first 12 hex digits) of the Engl
 A release is a version bump merged into `main`, in one pull request:
 
 - Set the version in `pyproject.toml` and `src/jabara/__init__.py` (`tests/test_version.py` checks that they agree), and run `uv lock`. Update the other places that quote it: the `writer` string in `DESIGN.md` and in `reference/archive-format.md` with its Japanese page (the doctest build prints it), and `web/package.json` with `web/package-lock.json`.
+- Set `DATE` in `src/jabara/_man.py` to the release date and run `uv run python scripts/gen_man_pages.py`: each manual page names the version and its date (`tests/jabara/test_man.py`).
 - Add a `## [X.Y.Z] - YYYY-MM-DD` section of short notes to `CHANGELOG.md`, and at the bottom a `[X.Y.Z]:` link that compares the new tag with the previous one. `tests/test_release_notes.py` fails while the current version has no section.
 
 On the push to `main`, `.github/workflows/release.yml` reads the version and stops if release `vX.Y.Z` exists. Otherwise it runs the test suite, writes the notes with `scripts/release_notes.py`, and creates the tag and the release `vX.Y.Z` at the merged commit, marked as the latest. The notes are, in order:
@@ -132,4 +133,16 @@ On the push to `main`, `.github/workflows/release.yml` reads the version and sto
 - the contributors outside the maintainers
 - the compare link
 
-Versions are plain `X.Y.Z`. Nothing is published to PyPI.
+Versions are plain `X.Y.Z`.
+
+### Publishing to PyPI
+
+A release does not reach PyPI by itself. `.github/workflows/publish.yml` uploads a released tag when someone starts it from the Actions tab or with `gh workflow run publish.yml -f tag=vX.Y.Z -f index=testpypi`, and never on a push or a pull request. It checks out the tag, builds the sdist and the wheel with `uv build`, fails unless the version in `pyproject.toml` equals the tag, runs `twine check --strict`, and uploads to the chosen index with trusted publishing: no API token is stored in the repository. Publish to `testpypi` first, install from there with `pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ jabara==X.Y.Z` (the dependencies come from PyPI), then run it again with `pypi`. An index refuses a version it already has, so a fix after an upload is a new version.
+
+To set up trusted publishing once, on each of pypi.org and test.pypi.org:
+
+1. Sign in and open "Your account" > "Publishing" (for a project that does not exist yet, this adds a pending publisher).
+2. Add a GitHub publisher with the project name `jabara`, the owner `iamtatsuki05`, the repository `jabara`, the workflow `publish.yml`, and the environment `pypi` (on test.pypi.org, `testpypi`).
+3. In the repository's settings on GitHub, create the environments `pypi` and `testpypi`, and set the deployment branches of each to `main` only. PyPI checks the workflow file's name and the environment, not the branch, so without this a `publish.yml` edited on another branch could upload. Add yourself as a required reviewer of `pypi` if an upload should wait for an approval.
+
+The first upload creates the project on the index and turns the pending publisher into a regular one. The README is the project's page on PyPI, and its links point at the release tag; before the first upload to `pypi`, release a version whose README and installation pages say `pip install jabara` instead of "not on PyPI yet".

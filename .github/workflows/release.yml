@@ -2,7 +2,8 @@ name: Release
 
 # Creates the GitHub release v<version> when a push to main carries a [project].version in pyproject.toml that has no
 # release yet. Its notes are the version's CHANGELOG.md section and the PRs merged since the previous tag
-# (scripts/release_notes.py). For a version that is already released, only the first job runs. Nothing goes to PyPI.
+# (scripts/release_notes.py). For a version that is already released, only the first job runs. Nothing goes to PyPI;
+# publish.yml uploads a released tag when started by hand.
 on:
   push:
     branches: [main]

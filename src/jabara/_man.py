@@ -17,7 +17,7 @@ from jabara import __version__
 from jabara._help import EXIT_STATUS, Option, Page, emit
 
 #: The date of the release `__version__` names in CHANGELOG.md; tests/jabara/test_man.py checks that they agree.
-DATE = "2026-11-30"
+DATE = "2026-12-01"
 # mandoc -T lint asks for source lines of at most 80 bytes.
 _LINE = 80
 
