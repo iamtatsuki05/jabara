@@ -187,7 +187,8 @@ jobs:
   # everything else. A floor that the code has outgrown fails here. The log lists the versions; where one is above its
   # floor, another requirement raised it. uv sync cannot resolve this: uv locks every group at once, and the
   # integrations group names protobuf and scikit-learn without a lower bound, whose lowest releases do not build.
-  # uv pip reads only the groups it is given.
+  # uv pip reads only the groups it is given. tests/docs is left out: it compares pages and generated files with what the
+  # locked versions print (a torch.save file of torch 2.4, a JSON schema of pydantic 2.8 differ), which other jobs check.
   test-lowest:
     if: inputs.python
     runs-on: ubuntu-latest
@@ -220,7 +221,9 @@ jobs:
           uv pip list
 
       - name: Run tests
-        run: uv run --no-sync tox -e py -- --ignore=tests/jabara_experiments --ignore=tests/integrations
+        run: >-
+          uv run --no-sync tox -e py -- --ignore=tests/jabara_experiments --ignore=tests/integrations
+          --ignore=tests/docs
 
   # Known vulnerabilities from OSV, in two questions that fail only on what a change here can fix; an advisory with no
   # such fix is printed as a warning.
