@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import shutil
+import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -17,6 +19,13 @@ from jabara.types import Role
 
 if TYPE_CHECKING:
     import torch
+
+# No path in the text, so Python's default filter shows it once per run rather than at every rotation.
+_DIRECTORY_REMOVED = (
+    "JabaraCheckpointIO removed a checkpoint directory, as Lightning's TorchCheckpointIO does. The training strategy "
+    "saved it with its own code, not through the plugin, so its checkpoints are not compressed. See 'Strategies' in "
+    "Jabara's PyTorch Lightning guide"
+)
 
 
 class _CheckpointSchema(OptimizerSchema):
@@ -93,7 +102,18 @@ class JabaraCheckpointIO(CheckpointIO):
         return cast("dict[str, Any]", state)
 
     def remove_checkpoint(self, path: str | os.PathLike[str]) -> None:
-        """Delete the file at `path` if it exists."""
+        """Delete what is at `path`, as `TorchCheckpointIO` does: a file or a link (not its target), or a directory
+        with its contents. Nothing happens if `path` does not exist or is a link to nothing.
+
+        A directory warns: strategies that save a checkpoint as a directory (DeepSpeed, sharded FSDP,
+        `ModelParallelStrategy`) write it without this plugin, so it is not an archive, and `ModelCheckpoint` hands it
+        here when it rotates it out. This is the first call in which the plugin can see such a checkpoint.
+        """
         local = Path(_local(path))
-        if os.path.exists(local):
+        if not os.path.exists(local):
+            return
+        if local.is_dir() and not local.is_symlink():
+            warnings.warn(_DIRECTORY_REMOVED, UserWarning, stacklevel=2)
+            shutil.rmtree(local)
+        else:
             local.unlink()

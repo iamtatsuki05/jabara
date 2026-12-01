@@ -151,3 +151,19 @@ except ValueError as error:
 ```{testoutput}
 s3://bucket/last.ckpt: JabaraCheckpointIO reads and writes local files only; pass a plain path
 ```
+
+## Strategies
+
+The plugin compresses a checkpoint only when the `Trainer`'s strategy hands the checkpoint to it. In Lightning 2.6 this depends on the strategy:
+
+- **One device, and DDP with any number of processes: covered.** In DDP, only the process of global rank 0 saves and removes checkpoints, so no two processes write or delete the same archive. On resume with `ckpt_path`, every process reads the archive, so it must be on a file system that every process can read, as with `TorchCheckpointIO`. A DDP run with two processes on CPU that resumes from an archive ends with the same parameters as a run that never stopped.
+- **DeepSpeed, `FSDPStrategy(state_dict_type="sharded")`, and `ModelParallelStrategy()`: not compressed.** These strategies save each checkpoint as a directory with their own code and never call the plugin, so the files in it are not archives. `ModelParallelStrategy` does this with its default `save_distributed_checkpoint=True`.
+- **`FSDPStrategy(state_dict_type="full")` and `ModelParallelStrategy(save_distributed_checkpoint=False)`: saved, but resume fails.** These strategies save one file through the plugin, so the file is an archive. They read it back with `torch.load` themselves, not through the plugin, so `fit` with `ckpt_path` on such an archive raises an error. Restore the archive first, as in "What reads an archive", and resume from the restored file.
+
+Lightning does not tell the plugin which strategy runs, so the plugin cannot refuse a strategy before training, and it does not see a checkpoint that a strategy writes itself. It can tell only when `ModelCheckpoint` removes such a directory, for example to keep `save_top_k` checkpoints. Then the plugin deletes the directory, as `TorchCheckpointIO` does, and warns once per process:
+
+```text
+JabaraCheckpointIO removed a checkpoint directory, as Lightning's TorchCheckpointIO does. The training strategy saved it with its own code, not through the plugin, so its checkpoints are not compressed. See 'Strategies' in Jabara's PyTorch Lightning guide
+```
+
+A run that never removes a checkpoint gets no warning. Check the strategy before you rely on the plugin.
