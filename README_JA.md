@@ -1,4 +1,4 @@
-<!-- translated-from: blob 703022c77794 -->
+<!-- translated-from: blob d0380fc5a200 -->
 # Jabara
 
 [English](README.md) / 日本語
@@ -18,7 +18,7 @@ Jabara は、残しておいて後で読み込むチェックポイントを対�
 
 ## できること
 
-- **多くのファイル形式を一つのレジストリで扱う。** `jabara compress` は safetensors、`torch.save` のファイル（unpickle しない）、NumPy、GGUF、Keras と HDF5 のファイルを読み、可逆なアーカイブからは各ファイルがバイト単位で同一に復元される。新しい形式は `CheckpointFormat` のサブクラス一つで足せる。組み込みの形式のクラスは、それぞれ 20 行から 50 行である（[チェックポイントのファイル形式](https://jabara.iamtatsuki05.com/docs/ja/reference/formats.html)）。
+- **多くのファイル形式を一つのレジストリで扱う。** `jabara compress` は safetensors、`torch.save` のファイル（unpickle しない）、NumPy、GGUF、Keras と HDF5 のファイルを読み、可逆なアーカイブからは各ファイルがバイト単位で同一に復元される。新しい形式は、`CheckpointFormat` のサブクラスと、ファイルの中でテンソルのバイト列を見つけるコードで足せる。組み込みの形式のモジュールは、それぞれ 118 行から 290 行である（[チェックポイントのファイル形式](https://jabara.iamtatsuki05.com/docs/ja/reference/formats.html)）。
 - **アーカイブをサイズや個数で分割し、結合して戻す。** `--part-size 2GB` か `--parts 4` で各アーカイブを分割でき、`jabara split` と `jabara join` は、すでにあるアーカイブを符号化し直さずに分割し、結合する（[アーカイブを分割し、結合して戻す](https://jabara.iamtatsuki05.com/docs/ja/how-to/split-archives.html)）。
 - **学習全体を一度に扱う。** `--recursive` は学習の下にあるチェックポイントのディレクトリをすべて対象にし、`compress --dry-run` は、何も変更する前に実行内容を一覧にする（[多数の学習のチェックポイントを圧縮する](https://jabara.iamtatsuki05.com/docs/ja/how-to/compress-many-runs.html)）。
 - **差分で保存する。** `--delta first` は後続の各チェックポイントを最初のものとの差分に、`--delta previous` は直前のものとの差分にする。後者は縮む量が数ポイント増える程度で、復元は遅くなる。`--base` にはディレクトリも渡せ、`jabara.hf.attach(trainer, delta="first")` は `Trainer` から差分を保存する（[ベースとの差分としてチェックポイントを保存する](https://jabara.iamtatsuki05.com/docs/ja/how-to/delta-checkpoints.html)）。

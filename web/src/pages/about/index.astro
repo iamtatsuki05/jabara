@@ -53,7 +53,7 @@ const bibtex = `@misc{okada2026jabara,
           Transformers, Accelerate, PyTorch Lightning, DeepSpeed, and Megatron-LM, NumPy <code>.npy</code> and <code>.npz</code>,
           GGUF, and Keras <code>.keras</code> and HDF5 files. Each format is one class that cuts the tensors out of the
           file and puts them back, so a lossless archive restores the file byte for byte, and a new format is one more
-          class. Each built-in format class is 20 to 50 lines. The <NewTabLink href="../docs/reference/formats.html">formats reference</NewTabLink> lists them, with
+          class plus the code that finds the tensor bytes in the file. The built-in format modules are 118 to 290 lines each. The <NewTabLink href="../docs/reference/formats.html">formats reference</NewTabLink> lists them, with
           the formats that Jabara does not take and why.
         </p>
         <p>
