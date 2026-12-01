@@ -24,7 +24,13 @@ def writing(final: str | os.PathLike[str], *, like: str | os.PathLike[str] | Non
     try:
         yield tmp
         source = Path(like if like is not None else final)
-        replace(tmp, final, mode=bits(source) if like is not None or source.exists() else default)
+        mode = bits(source) if like is not None or source.exists() else default
+        if mode & 0o200:
+            set_bits(tmp, mode)
+            replace(tmp, final)
+        else:  # replace opens the file for writing to sync it; it stays 0o600, owner only, until then
+            replace(tmp, final)
+            set_bits(final, mode)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
@@ -81,17 +87,14 @@ def set_bits(path: str | os.PathLike[str], mode: int) -> None:
             raise
 
 
-def replace(tmp: str | os.PathLike[str], final: str | os.PathLike[str], *, mode: int | None = None) -> None:
+def replace(tmp: str | os.PathLike[str], final: str | os.PathLike[str]) -> None:
     """Rename the finished file `tmp` to `final` so that, once this returns, a crash or power loss leaves `final`
     complete: the file's data reaches stable storage before the rename, and the rename itself after it, where the
     platform can sync a directory (POSIX). Callers delete the source a file was made from right after this.
     On macOS, `fsync` reaches the drive but not past its write cache, which takes `F_FULLFSYNC`; that is not done.
-    With `mode`, `tmp` gets those permission bits after the sync, which may need to write, and before the rename.
     """
     with Path(tmp).open("r+b") as f:
         os.fsync(f.fileno())
-    if mode is not None:
-        set_bits(tmp, mode)
     # Python 3.10's Path.replace calls the os.replace pathlib bound at import, which a patched os.replace never sees.
     os.replace(tmp, final)  # noqa: PTH105 - see above
     if os.name == "posix":

@@ -804,6 +804,16 @@ def test_no_file_is_ever_more_readable_than_the_file_its_bytes_come_from(
 
 
 @posix_only
+def test_a_file_written_over_one_without_write_bits_keeps_them(tmp_path: Path) -> None:
+    final = tmp_path / "new.jbr"
+    record = [TensorRecord(TensorMeta(name="w", dtype="uint8", shape=(3,)), b"abc")]
+    write_archive(final, record)
+    final.chmod(0o444)
+    write_archive(final, record)
+    assert bits(final) == 0o444
+
+
+@posix_only
 @pytest.mark.parametrize("error", [errno.EPERM, errno.ENOTSUP], ids=["EPERM", "ENOTSUP"])
 def test_a_file_system_that_refuses_chmod_compresses_and_restores_as_before(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: int
