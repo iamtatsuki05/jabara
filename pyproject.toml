@@ -109,8 +109,9 @@ name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
-# PyPI shows the README, where a relative link or image does not resolve; these point them at GitHub, images at the
-# raw file. README.md keeps its relative links, which GitHub resolves and tests/docs/test_pages.py checks.
+# PyPI shows the README, where a relative link or image does not resolve; these point them at the release tag on
+# GitHub, images at the raw file. README.md keeps its relative links, which GitHub resolves and
+# tests/docs/test_pages.py checks.
 [tool.hatch.metadata.hooks.fancy-pypi-readme]
 content-type = "text/markdown"
 
@@ -119,11 +120,11 @@ path = "README.md"
 
 [[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
 pattern = '(!\[[^\]]*\]\()(?!https?://)([^)]+)\)'
-replacement = '\1https://raw.githubusercontent.com/iamtatsuki05/jabara/main/\2)'
+replacement = '\1https://raw.githubusercontent.com/iamtatsuki05/jabara/v$HFPR_VERSION/\2)'
 
 [[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
 pattern = '(\]\()(?!https?://|#)([^)]+)\)'
-replacement = '\1https://github.com/iamtatsuki05/jabara/blob/main/\2)'
+replacement = '\1https://github.com/iamtatsuki05/jabara/blob/v$HFPR_VERSION/\2)'
 
 # The sdist holds what builds the wheel, and the README and changelog; the rest of the repository (tests, docs, site,
 # experiments, data) needs the clone.

@@ -7,7 +7,7 @@ Each version is a [GitHub release](https://github.com/iamtatsuki05/jabara/releas
 
 ## [0.2.0] - 2026-12-01
 
-Archives that 0.1.0 wrote still decompress. Some archives that 0.2.0 writes need 0.2.0 to read; "Changed" lists them, with the other changes that a user of 0.1.0 can notice.
+Archives that 0.1.0 wrote still decompress. Some archives that 0.2.0 writes need 0.2.0 to decompress; "Changed" lists them, with the other changes that a user of 0.1.0 can notice.
 
 ### Added
 
@@ -34,8 +34,8 @@ Archives that 0.1.0 wrote still decompress. Some archives that 0.2.0 writes need
 ### Changed
 
 - Torch files come back byte for byte: `optimizer.pt` and other `torch.save` files are restored as the same bytes, where 0.1.0 restored the same state with `torch.save`. A torch file that `weights_only=True` refuses is now compressed instead of refused, and `compress` and `bench` on torch files no longer need torch installed.
-- `compress` on a checkpoint directory replaces more files with archives: besides `*.safetensors` and `optimizer.pt`, every file that a format takes in a directory (`optimizer.bin`, `pytorch_model*.bin`, `*.ckpt`, the DeepSpeed and Megatron-LM files, TensorFlow shards, `flax_model*.msgpack`). Without `--keep` the originals are deleted, as before. `jabara.hf.attach` compresses the same files, so with `save_safetensors=False` the `pytorch_model*.bin` files are compressed too, and resume restores them.
-- Archives that 0.1.0 cannot read: an archive written from a file in a new format, including the `torch-zip` archives of torch files; the parts of a split archive; a delta archive whose tensors refer to more than one base archive (archive format 2, which 0.1.0 refuses with `ArchiveFormatError`; every other archive stays format 1); and a delta archive whose base is itself a delta archive.
+- `compress` on a checkpoint directory replaces more files with archives: besides `*.safetensors` and `optimizer.pt`, every file that a format takes in a directory (`optimizer.bin`, `pytorch_model*.bin`, `*.ckpt`, the DeepSpeed and Megatron-LM files, TensorFlow shards, `flax_model*.msgpack`). Without `--keep` the originals are deleted, as before. `jabara.hf.attach` compresses the same files, so a `pytorch_model*.bin` in a checkpoint is compressed too, and resume restores it.
+- Archives that 0.1.0 cannot decompress: an archive written from a file in a new format, including the `torch-zip` archives of torch files, which 0.1.0 still lists and verifies; the parts of a split archive; a delta archive whose tensors refer to more than one base archive (archive format 2, which 0.1.0 refuses with `ArchiveFormatError`; every other archive stays format 1); and a delta archive whose base is itself a delta archive.
 - On Python 3.10 the package depends on `tomli`, to read TOML config files.
 - `jabara -h` prints the short help instead of argparse's full help; `--help` prints the full one.
 - The site moved from `https://iamtatsuki05.github.io/jabara/` to `https://jabara.iamtatsuki05.com/`. The canonical and social URLs, `robots.txt`, `sitemap.xml`, `rss.xml`, `llms.txt`, the command help, the manual pages, the README files, the documentation, and the plugin metadata name the new address. The old address redirects to it. The site is built and tested at the root `/`, and the end-to-end tests run in Chromium, Firefox, and WebKit against that build.
