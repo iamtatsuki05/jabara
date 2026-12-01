@@ -642,7 +642,7 @@ def write_archive(
     record writes an archive with wrong contents, and no error is raised. The file is written to a new temporary file next to
     `path`, synced to stable storage, and renamed at the end. Raises `LossyNotAllowedError` for a lossy codec
     unless `allow_lossy`, `MissingBaseError` for a delta tensor with no base match and no fallback,
-    `BaseMismatchError` if a base is a delta archive opened without its own base, and `ValueError` for a `path` that is a base archive itself,
+    `BaseMismatchError` if a base is a delta archive opened without its own base, and `ValueError` for a `path` that is a base archive itself or an archive behind one,
     a duplicate tensor name, a wrong data length, a lossy decode of the wrong length, a `max_abs_err` that is not
     finite, a `skeleton` or `source` that would not read back, `threads` below 1, or `chunk_size` above
     `MAX_CHUNK_SIZE`.
@@ -660,9 +660,7 @@ def write_archive(
             raise BaseMismatchError(
                 f"{b.path}: a delta archive is a base only when it was opened with its own base, which decoding it needs"
             )
-        # Compared by inode, not by name, so neither a symlink nor another spelling of the path gets past it.
-        if os.path.exists(final) and os.path.samestat(Path(final).stat(), os.fstat(b._f.fileno())):  # noqa: SLF001 - Archive and write_archive share this module
-            raise ValueError(f"{final}: is the base archive {b.path}; the new archive would replace the base it needs")
+    _refuse_replacing_a_base(final, bases)
     entries: list[TensorEntry] = []
     with _Workers(n_threads) as workers, _durable.writing(final) as tmp, tmp.open("wb") as f:
         f.write(MAGIC)
@@ -685,6 +683,20 @@ def write_archive(
         stored_bytes=sum(c.length for e in entries for c in e.chunks),
         elapsed_seconds=time.perf_counter() - start,
     )
+
+
+def _refuse_replacing_a_base(final: str, bases: Sequence[Archive]) -> None:
+    """Raise `ValueError` when `final` is one of `bases` or an archive behind them, which decoding them needs."""
+    if not os.path.exists(final):
+        return
+    target = Path(final).stat()
+    stack = list(bases)
+    while stack:
+        b = stack.pop()
+        # Compared by inode, not by name, so neither a symlink nor another spelling of the path gets past it.
+        if os.path.samestat(target, os.fstat(b._f.fileno())):  # noqa: SLF001 - Archive and write_archive share this module
+            raise ValueError(f"{final}: is the base archive {b.path}; the new archive would replace the base it needs")
+        stack.extend(b._bases)  # noqa: SLF001 - Archive and write_archive share this module
 
 
 def _index(entries: list[TensorEntry], skeleton: JsonValue, source: JsonValue, used: list[Archive]) -> ArchiveIndex:
