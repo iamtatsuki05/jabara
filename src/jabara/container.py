@@ -846,8 +846,8 @@ class Archive:
         names of `ArchiveIndex`), a chunk outside the data area or overlapping another, codec params that the codec
         refuses, or a `lossless` or `max_abs_err` that contradicts the codec, and `BaseMismatchError`
         when `base` is given and lacks an archive this one was written against, matched by index CRC-32. All of this
-        is checked before any chunk is read. A codec that is not registered is not an error here: reading its
-        tensors raises `UnknownCodecError`. `base` may hold more archives than the index names.
+        is checked before any chunk is read. A codec that is not registered, or whose package is missing, is not an
+        error here: reading its tensors raises `UnknownCodecError` or `MissingDependencyError`. `base` may hold more archives than the index names.
         """
         p = os.fspath(path)
         f: BinaryIO | PartsFile = Path(p).open("rb")  # noqa: SIM115 - the handle lives as long as the Archive
@@ -937,7 +937,7 @@ class Archive:
             raise KeyError(f"{self.path}: no tensor named {name!r}") from None
 
     def _codec(self, entry: TensorEntry) -> Codec:
-        if entry.name not in self._codecs:  # its codec was not registered when the archive was opened
+        if entry.name not in self._codecs:  # its codec was not registered, or not buildable, when the archive opened
             codec = _built_codec(self.path, entry)
             _check_lossless(self.path, entry, codec)
             self._codecs[entry.name] = codec
@@ -1053,8 +1053,8 @@ def _check_lossless(path: str, entry: TensorEntry, codec: Codec) -> None:
 
 def _index_codecs(path: str, index: ArchiveIndex) -> dict[str, Codec]:
     """The codec of each tensor, checked by `_built_codec` and `_check_lossless`, built once per distinct id and
-    params. A tensor whose codec is not registered is left out, so the archive opens and reading it raises
-    `UnknownCodecError`.
+    params. A tensor whose codec is not registered, or cannot be built because its package is missing, is left out,
+    so the archive opens and reading it raises `UnknownCodecError` or `MissingDependencyError`.
     """
     built: dict[tuple[str, str], Codec | None] = {}
     codecs: dict[str, Codec] = {}
@@ -1063,7 +1063,7 @@ def _index_codecs(path: str, index: ArchiveIndex) -> dict[str, Codec]:
         if key not in built:
             try:
                 built[key] = _built_codec(path, entry)
-            except UnknownCodecError:
+            except (UnknownCodecError, MissingDependencyError):
                 built[key] = None
         codec = built[key]
         if codec is not None:

@@ -32,6 +32,7 @@ A codec declares its settings as a nested `Params` model, a pydantic `BaseModel`
 - Give every field of `Params` a default. A `CodecChoice` that leaves a parameter out gets the default.
 - `CodecChoice.params` is a JSON object that `CodecChoice` does not check. `write_archive` builds the codec of each tensor from the choice, and the `Params` model checks the object at that point. An unknown name or a value of the wrong type raises `pydantic.ValidationError`. The script tries both after the round trip.
 - The archive index stores the full parameters of each tensor, with the defaults filled in, so a reader builds the codec from the index alone. The script reads `params` from `archive.index_by_name`.
+- `Archive.open` checks the stored parameters with `Params`, and refuses an archive whose parameters it rejects with `ArchiveFormatError`. When you rename or remove a field, or change its type, change the version in `id` too, so that archives written with the old `Params` still open with the old codec.
 - `params: Params` in the class body only tells a type checker the type of `self.params`.
 
 ## Add an assigner
