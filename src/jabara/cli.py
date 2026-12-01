@@ -895,10 +895,9 @@ class Overview(_Parser):
     # namespace with the arguments of every command, so `main` parses with the command's own class instead.
 
     def arguments(self) -> None:
-        # argparse prints the version and exits 0 as soon as it meets the option, before it asks for a command.
-        ArgumentParser.add_argument(
-            self, "--version", action="version", version=f"jabara {__version__}", help="print the version and exit"
-        )
+        # Listed for the help only: `main` answers --version itself, since argparse's version action would exit 0
+        # before it checks the other arguments.
+        ArgumentParser.add_argument(self, "--version", action="store_true", help="print the version and exit")
         self.add_subparsers(dest="command", required=True, metavar="COMMAND")
         for name, command in COMMANDS.items():
             self.add_subparser(name, command, help=(inspect.getdoc(command) or "").split("\n")[0])
@@ -941,7 +940,12 @@ def main(argv: list[str] | None = None) -> None:
     if "--" in argv:
         parser.error("'--' is not accepted; write a path that starts with '-' as ./-name")
     if not isinstance(parser, _Command):
-        parser.parse_args(argv)  # exits: 0 for --version, else 2, as the first argument is no command
+        if "--version" in argv:
+            if argv != ["--version"]:
+                parser.error("write --version on its own")
+            print(f"jabara {__version__}")
+            return
+        parser.parse_args(argv)  # exits with status 2: the first argument is no command
         raise SystemExit(2)
     args = argv[1:]
     if isinstance(parser, _Configured):

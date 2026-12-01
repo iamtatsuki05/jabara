@@ -147,6 +147,9 @@ USAGE = [
     ("compress", "ckpt", "--parts", "2", "--part-size", "1MB"),
     ("codecs", "--no-such-flag"),
     ("codecs", "--version"),
+    ("--version", "--no-such-flag"),
+    ("--no-such-flag", "--version"),
+    ("--version", "codecs"),
 ]
 
 

@@ -67,11 +67,16 @@ def test_full_help_has_every_section(capsys: Capture, name: str) -> None:
 
 def test_version_prints_the_version_and_exits_0(capsys: Capture) -> None:
     assert printed(capsys, "--version") == f"jabara {__version__}\n"
-    # A command does not take it: after a command it is an unknown flag, a usage error.
-    with pytest.raises(SystemExit) as e:
-        main(["codecs", "--version"])
-    assert e.value.code == 2
-    assert "unrecognized arguments: --version" in capsys.readouterr().err
+    # A command does not take it, and it stands alone: anything else with it is a usage error.
+    for argv, error in [
+        (["codecs", "--version"], "unrecognized arguments: --version"),
+        (["--version", "--bogus"], "write --version on its own"),
+        (["--version", "codecs"], "write --version on its own"),
+    ]:
+        with pytest.raises(SystemExit) as e:
+            main(argv)
+        assert e.value.code == 2, argv
+        assert error in capsys.readouterr().err, argv
 
 
 def test_overview(capsys: Capture) -> None:

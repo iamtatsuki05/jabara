@@ -55,7 +55,7 @@ Exit status:
 
 | Status | Meaning | Output |
 | --- | --- | --- |
-| 0 | success, or help printed (`-h` short, `-H` or `--help` full, `jabara help [COMMAND]` full) | results or help on stdout |
+| 0 | success, or help printed (`-h` short, `-H` or `--help` full, `jabara help [COMMAND]` full), or the version (`jabara --version`) | results or help on stdout |
 | 1 | the command failed or refused: not found, checksum mismatch, missing or wrong base, output exists, file beside its archive, permission denied | one line `jabara: <message>` on stderr, which names the path; stdout is empty, except that `verify` on a directory has printed `ok` for the archives before the one that failed, and `--recursive` has printed the lines of the checkpoints it finished; `compress` and `decompress` with `--recursive` leave the checkpoints before the failed one done |
 | 2 | usage error; no command ran | stderr: the usage line and one `jabara: error: ...` line; bare `jabara` prints the short overview and no error line |
 

@@ -11,7 +11,7 @@ The first version on PyPI.
 
 ### Added
 
-- `jabara --version` prints `jabara <version>`, such as `jabara 0.2.1`, and exits 0. Only `jabara` itself takes it; after a command, `--version` is an unknown flag and a usage error.
+- `jabara --version` prints `jabara <version>`, such as `jabara 0.2.1`, and exits 0. It stands alone: with any other argument, or after a command, it is a usage error.
 
 ### Changed
 
