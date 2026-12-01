@@ -126,6 +126,15 @@ replacement = '\1https://raw.githubusercontent.com/iamtatsuki05/jabara/v$HFPR_VE
 pattern = '(\]\()(?!https?://|#)([^)]+)\)'
 replacement = '\1https://github.com/iamtatsuki05/jabara/blob/v$HFPR_VERSION/\2)'
 
+# The same for the HTML of the header: an image by its raw address, a link by its page, both at the release's tag.
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '(<img\b[^>]*?\ssrc=")(?!https?://)([^"]+)"'
+replacement = '\1https://raw.githubusercontent.com/iamtatsuki05/jabara/v$HFPR_VERSION/\2"'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '(<a\b[^>]*?\shref=")(?!https?://|#)([^"]+)"'
+replacement = '\1https://github.com/iamtatsuki05/jabara/blob/v$HFPR_VERSION/\2"'
+
 # The sdist holds what builds the wheel, and the README and changelog; the rest of the repository (tests, docs, site,
 # experiments, data) needs the clone.
 [tool.hatch.build.targets.sdist]

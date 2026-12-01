@@ -299,8 +299,9 @@ def built_pages() -> set[str]:
 
 @pytest.mark.parametrize("readme", READMES, ids=name)
 def test_readme_links_name_files_and_built_pages(readme: Path) -> None:
-    text = readme.read_text(encoding="utf-8")
-    targets = re.findall(r"\]\(([^)\s]+)\)", re.sub(FENCE, "", text))
+    text = re.sub(FENCE, "", readme.read_text(encoding="utf-8"))
+    # The header is HTML, so its links and images are attributes, not Markdown links.
+    targets = re.findall(r"\]\(([^)\s]+)\)", text) + re.findall(r'\b(?:href|src)="([^"]+)"', text)
     assert any(t.startswith(SITE_DOCS) for t in targets)
     pages = built_pages()
     for target in targets:

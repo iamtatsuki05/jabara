@@ -1,16 +1,39 @@
-<!-- translated-from: blob 981290278acd -->
-# Jabara
+<!-- translated-from: blob 0e518ecea67f -->
+<p align="center">
+  <img alt="" src="web/public/icon-192.png" width="96" height="96">
+</p>
 
-[English](README.md) / 日本語
+<h1 align="center">Jabara</h1>
+
+<p align="center">
+  <a href="https://pypi.org/project/jabara/"><img alt="PyPI のバージョン" src="https://img.shields.io/pypi/v/jabara"></a>
+  <a href="https://pypi.org/project/jabara/"><img alt="対応する Python のバージョン" src="https://img.shields.io/pypi/pyversions/jabara"></a>
+  <a href="LICENSE"><img alt="ライセンス: MIT" src="https://img.shields.io/github/license/iamtatsuki05/jabara"></a>
+</p>
+
+<p align="center">
+  <a href="https://jabara.iamtatsuki05.com/demo/"><img alt="ライブデモ（ブラウザ内で動く）" src="https://img.shields.io/badge/%E3%83%A9%E3%82%A4%E3%83%96%E3%83%87%E3%83%A2-%E3%83%96%E3%83%A9%E3%82%A6%E3%82%B6%E5%86%85%E3%81%A7%E5%8B%95%E3%81%8F-cb3000"></a>
+  <a href="https://jabara.iamtatsuki05.com/docs/ja/"><img alt="日本語のドキュメント" src="https://img.shields.io/badge/%E3%83%89%E3%82%AD%E3%83%A5%E3%83%A1%E3%83%B3%E3%83%88-%E6%97%A5%E6%9C%AC%E8%AA%9E-cb3000"></a>
+  <a href="https://jabara.iamtatsuki05.com/docs/"><img alt="英語のドキュメント" src="https://img.shields.io/badge/%E3%83%89%E3%82%AD%E3%83%A5%E3%83%A1%E3%83%B3%E3%83%88-English-cb3000"></a>
+  <a href="https://jabara.iamtatsuki05.com/results/"><img alt="結果ビューア" src="https://img.shields.io/badge/%E7%B5%90%E6%9E%9C-%E3%83%93%E3%83%A5%E3%83%BC%E3%82%A2-cb3000"></a>
+  <a href="https://jabara.iamtatsuki05.com/"><img alt="プロジェクトページ" src="https://img.shields.io/badge/%E3%83%97%E3%83%AD%E3%82%B8%E3%82%A7%E3%82%AF%E3%83%88-%E3%83%9A%E3%83%BC%E3%82%B8-cb3000"></a>
+</p>
+
+<h4 align="center">
+  <p><a href="README.md">English</a> | <b>日本語</b></p>
+</h4>
+
+<h3 align="center">
+  <p>LLM の学習チェックポイントを圧縮する: 重みとオプティマイザ状態</p>
+</h3>
+
+<p align="center">
+  <img alt="ライブデモの結果。小さなチェックポイントについて、各コーデックの保存サイズを重み・一次モーメント・二次モーメントに分けた棒で示す。可逆な 5 コーデックにはビット単位で一致した印が、非可逆な 2 コーデックには最大誤差が付く。" src="docs/assets/readme-demo.png" width="840">
+</p>
 
 Jabara は、学習チェックポイント（モデルの重みとオプティマイザ状態）を圧縮する。可逆圧縮、以前のチェックポイントとの差分、量子化は、どれも同じコーデックインタフェースで扱う。既定では、すべてのテンソルをビット単位で同一に復元し、読み出すたびに CRC-32 を検査する。非可逆なコーデックを使うのは、利用者が明示的に選んだときだけである。
 
-![ライブデモの結果。小さなチェックポイントについて、各コーデックの保存サイズを重み・一次モーメント・二次モーメントに分けた棒で示す。可逆な 5 コーデックにはビット単位で一致した印が、非可逆な 2 コーデックには最大誤差が付く。](docs/assets/readme-demo.png)
-
-- **ライブデモ:** https://jabara.iamtatsuki05.com/demo/ （ブラウザ内で動き、何もアップロードしない）
-- **プロジェクトページ:** https://jabara.iamtatsuki05.com/
-- **結果ビューア:** https://jabara.iamtatsuki05.com/results/
-- **ドキュメント:** [English](https://jabara.iamtatsuki05.com/docs/) / [日本語](https://jabara.iamtatsuki05.com/docs/ja/)
+[ライブデモ](https://jabara.iamtatsuki05.com/demo/)はブラウザ内で動き、何もアップロードしない。測定結果は[結果ビューア](https://jabara.iamtatsuki05.com/results/)で見られる。ドキュメントは [English](https://jabara.iamtatsuki05.com/docs/) と[日本語](https://jabara.iamtatsuki05.com/docs/ja/)がある。
 
 ## 対象とする用途
 

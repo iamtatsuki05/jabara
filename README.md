@@ -1,15 +1,38 @@
-# Jabara
+<p align="center">
+  <img alt="" src="web/public/icon-192.png" width="96" height="96">
+</p>
 
-English / [日本語](README_JA.md)
+<h1 align="center">Jabara</h1>
+
+<p align="center">
+  <a href="https://pypi.org/project/jabara/"><img alt="PyPI version" src="https://img.shields.io/pypi/v/jabara"></a>
+  <a href="https://pypi.org/project/jabara/"><img alt="Python versions" src="https://img.shields.io/pypi/pyversions/jabara"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/iamtatsuki05/jabara"></a>
+</p>
+
+<p align="center">
+  <a href="https://jabara.iamtatsuki05.com/demo/"><img alt="Live demo, runs in your browser" src="https://img.shields.io/badge/live%20demo-runs%20in%20your%20browser-cb3000"></a>
+  <a href="https://jabara.iamtatsuki05.com/docs/"><img alt="Documentation in English" src="https://img.shields.io/badge/docs-English-cb3000"></a>
+  <a href="https://jabara.iamtatsuki05.com/docs/ja/"><img alt="Documentation in Japanese" src="https://img.shields.io/badge/docs-%E6%97%A5%E6%9C%AC%E8%AA%9E-cb3000"></a>
+  <a href="https://jabara.iamtatsuki05.com/results/"><img alt="Results viewer" src="https://img.shields.io/badge/results-viewer-cb3000"></a>
+  <a href="https://jabara.iamtatsuki05.com/"><img alt="Project page" src="https://img.shields.io/badge/project-page-cb3000"></a>
+</p>
+
+<h4 align="center">
+  <p><b>English</b> | <a href="README_JA.md">日本語</a></p>
+</h4>
+
+<h3 align="center">
+  <p>Compress LLM training checkpoints: weights and optimizer state</p>
+</h3>
+
+<p align="center">
+  <img alt="The result of the live demo: for a small checkpoint, the stored size of each codec as a bar split into weights, first moment, and second moment, with five lossless codecs marked bit-exact and two lossy codecs marked with their largest error." src="docs/assets/readme-demo.png" width="840">
+</p>
 
 Jabara compresses training checkpoints: model weights and optimizer state. Lossless compression, deltas against an earlier checkpoint, and quantization all sit behind one codec interface. By default Jabara restores every tensor bit for bit, every read checks a CRC-32, and an archive gets a lossy codec only when you opt in.
 
-![The result of the live demo: for a small checkpoint, the stored size of each codec as a bar split into weights, first moment, and second moment, with five lossless codecs marked bit-exact and two lossy codecs marked with their largest error.](docs/assets/readme-demo.png)
-
-- **Live demo:** https://jabara.iamtatsuki05.com/demo/ (runs in your browser and uploads nothing)
-- **Project page:** https://jabara.iamtatsuki05.com/
-- **Results viewer:** https://jabara.iamtatsuki05.com/results/
-- **Documentation:** [English](https://jabara.iamtatsuki05.com/docs/) / [日本語](https://jabara.iamtatsuki05.com/docs/ja/)
+The [live demo](https://jabara.iamtatsuki05.com/demo/) runs in your browser and uploads nothing. The [results viewer](https://jabara.iamtatsuki05.com/results/) shows the measurements, and the documentation is in [English](https://jabara.iamtatsuki05.com/docs/) and [日本語](https://jabara.iamtatsuki05.com/docs/ja/).
 
 ## Who it is for
 

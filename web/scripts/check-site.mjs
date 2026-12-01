@@ -120,8 +120,9 @@ try {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
   let readmeLinks = 0
   for (const name of ['README.md', 'README_JA.md']) {
-    for (const [, target] of readFileSync(join(repoRoot, name), 'utf8').matchAll(/\]\(([^)\s]+)\)/g)) {
-      const link = target.split('#')[0]
+    // A Markdown link, or the href of the HTML header.
+    for (const [, markdown, href] of readFileSync(join(repoRoot, name), 'utf8').matchAll(/\]\(([^)\s]+)\)|\bhref="([^"]+)"/g)) {
+      const link = (markdown ?? href).split('#')[0]
       if (!link.startsWith(`${SITE}docs/`)) continue
       readmeLinks++
       expect((await get(`${base}${link.slice(SITE.length)}`)).status === 200, `${name} links ${link}, which the site does not serve`)

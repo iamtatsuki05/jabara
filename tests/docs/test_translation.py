@@ -252,5 +252,9 @@ def test_readme_ja_links_the_japanese_pages() -> None:
 
 
 def test_readmes_link_each_other_at_the_top() -> None:
-    assert "(README_JA.md)" in "".join(text_of(README).splitlines()[:5])
-    assert "(README.md)" in "".join(text_of(README_JA).splitlines()[:5])
+    # The top is the HTML header, before the first section, so the link is an href and not a Markdown link.
+    def top(path: Path) -> str:
+        return text_of(path).split("\n## ", 1)[0]
+
+    assert '<a href="README_JA.md">' in top(README)
+    assert '<a href="README.md">' in top(README_JA)

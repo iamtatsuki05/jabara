@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import tarfile
@@ -46,3 +47,15 @@ def test_sdist_holds_only_the_library_its_manual_pages_and_the_package_files(dis
     nested = files - top
     assert all(f.startswith(("src/jabara/", "docs/man/man1/")) for f in nested), sorted(nested)
     assert "src/jabara/__init__.py" in nested
+
+
+def test_long_description_names_every_link_and_image_by_its_full_address(dist: Path) -> None:
+    # PyPI shows README.md outside the repository, where a relative address resolves to nothing.
+    (wheel,) = dist.glob("*.whl")
+    metadata = zipfile.ZipFile(wheel).read(f"jabara-{__version__}.dist-info/METADATA").decode("utf-8")
+    description = metadata.split("\n\n", 1)[1]
+    relative = re.findall(r'\]\((?!https?://|#)[^)]+\)|\b(?:href|src)="(?!https?://|#)[^"]+"', description)
+    assert not relative, relative
+    tag = f"iamtatsuki05/jabara/v{__version__}"
+    assert f'src="https://raw.githubusercontent.com/{tag}/docs/assets/readme-demo.png"' in description
+    assert f'href="https://github.com/iamtatsuki05/jabara/blob/v{__version__}/README_JA.md"' in description
