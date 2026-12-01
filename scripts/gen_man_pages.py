@@ -1,6 +1,6 @@
-"""Write the manual pages of the `jabara` command into man/man1/, from the same pages as its help.
+"""Write the manual pages of the `jabara` command into docs/man/man1/, from the same pages as its help.
 
-The wheel installs man/man1/ as share/man/man1 (pyproject.toml, `shared-data`), so `man jabara` works once the
+The wheel installs docs/man/man1/ as share/man/man1 (pyproject.toml, `shared-data`), so `man jabara` works once the
 environment's bin directory is on PATH. The pages are committed rather than built with the wheel: building them runs
 the package, and the isolated build environment does not have its dependencies.
 
@@ -18,7 +18,7 @@ from pathlib import Path
 from jabara import _man
 from jabara.cli import COMMANDS, _page
 
-MAN1 = Path(__file__).resolve().parents[1] / "man" / "man1"
+MAN1 = Path(__file__).resolve().parents[1] / "docs" / "man" / "man1"
 
 
 def pages() -> dict[str, str]:
@@ -28,7 +28,7 @@ def pages() -> dict[str, str]:
 
 
 def stale() -> list[str]:
-    """The pages whose committed file differs from what the code produces now, and stray files in man/man1/."""
+    """The pages whose committed file differs from what the code produces now, and stray files in docs/man/man1/."""
     want = pages()
     have = {p.name for p in MAN1.glob("*")} if MAN1.is_dir() else set()
     differ = [n for n, text in want.items() if not (MAN1 / n).is_file() or (MAN1 / n).read_text("utf-8") != text]
@@ -52,7 +52,7 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--check"]:
         names = stale()
         for name in names:
-            sys.stderr.write(f"stale: man/man1/{name}; run python scripts/gen_man_pages.py\n")
+            sys.stderr.write(f"stale: docs/man/man1/{name}; run python scripts/gen_man_pages.py\n")
         raise SystemExit(1 if names else 0)
     for name in write():
-        sys.stdout.write(f"updated man/man1/{name}\n")
+        sys.stdout.write(f"updated docs/man/man1/{name}\n")

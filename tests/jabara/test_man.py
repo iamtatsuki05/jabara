@@ -1,4 +1,4 @@
-"""The manual pages: generated from the help, committed in man/man1/, valid roff, and shown by `jabara man`."""
+"""The manual pages: generated from the help, committed in docs/man/man1/, valid roff, and shown by `jabara man`."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ JABARA = str(Path(sys.executable).parent / "jabara")
 
 
 def test_committed_pages_are_current() -> None:
-    assert GEN.stale() == [], "man/man1 is stale: run python scripts/gen_man_pages.py"
+    assert GEN.stale() == [], "docs/man/man1 is stale: run python scripts/gen_man_pages.py"
 
 
 def test_one_page_for_jabara_and_each_command() -> None:
@@ -40,7 +40,7 @@ LINTERS = {"mandoc": ["mandoc", "-T", "lint", "-W", "warning"], "groff": ["groff
 def test_pages_are_valid_roff(linter: str) -> None:
     if shutil.which(linter) is None:
         pytest.skip(f"{linter} is not installed")
-    for page in sorted((ROOT / "man" / "man1").glob("*.1")):
+    for page in sorted((ROOT / "docs" / "man" / "man1").glob("*.1")):
         result = subprocess.run([*LINTERS[linter], str(page)], capture_output=True, text=True, check=False)
         assert (result.returncode, result.stdout + result.stderr) == (0, ""), page.name
 
@@ -49,7 +49,7 @@ def test_pages_are_valid_roff(linter: str) -> None:
 def test_jabara_man_prints_the_installed_page_off_a_terminal(name: str | None) -> None:
     result = subprocess.run([JABARA, "man", *([name] if name else [])], capture_output=True, text=True, check=True)
     page = "jabara.1" if name is None else f"jabara-{name}.1"
-    assert result.stdout == (ROOT / "man" / "man1" / page).read_text(encoding="utf-8")
+    assert result.stdout == (ROOT / "docs" / "man" / "man1" / page).read_text(encoding="utf-8")
 
 
 def test_roff_escapes_what_roff_would_read_as_markup() -> None:
