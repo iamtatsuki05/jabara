@@ -998,6 +998,7 @@ def test_bench_with_zipnn_prints_nothing_on_stderr(model: Path) -> None:
 
 @pytest.fixture
 def zipnn_archive(tmp_path: Path) -> Path:
+    pytest.importorskip("zipnn")
     path = tmp_path / "z.pt.jbr"
     save_state(
         {"weight": torch.randn(8, 8)},

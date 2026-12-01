@@ -50,6 +50,8 @@ def accepts(codec_id: str, dtype: str) -> bool:
 
 
 def round_trip(codec_id: str, dtype: str, data: bytes) -> None:
+    if codec_id == "zipnn/1":
+        pytest.importorskip("zipnn")
     meta = TensorMeta(name="t", dtype=dtype, shape=(len(data) // DTYPE_ITEMSIZE[dtype],))
     codec = get_codec(codec_id)
     payload = codec.encode(memoryview(data), meta)
@@ -81,6 +83,7 @@ def test_zipnn_rejects_other_dtypes(dtype: str) -> None:
 @pytest.mark.parametrize("threads", [1, 4])
 @pytest.mark.parametrize("dtype", sorted(ZIPNN_DTYPES))
 def test_zipnn_writes_neither_the_callers_buffer_nor_the_payload(dtype: str, threads: int) -> None:
+    pytest.importorskip("zipnn")
     # zipnn writes into float32 and bfloat16 input, even read-only input; zipnn/1 hands it float16 input as it is.
     rec = make_record("t", dtype, (600_001,), seed=1)  # several of zipnn's 256 KiB blocks
     data = bytes(rec.data) + special_floats(dtype)
@@ -123,7 +126,10 @@ def install_fake_zipnn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, emitted:
     """A `zipnn` module that runs `emitted` at import, in place of the real package, imported afresh."""
     (tmp_path / "zipnn.py").write_text(FAKE_ZIPNN.format(emitted=emitted))
     monkeypatch.syspath_prepend(str(tmp_path))
-    monkeypatch.delitem(sys.modules, "zipnn", raising=False)
+    # setitem records what to restore, the real module or no entry; delitem alone records nothing when zipnn is not
+    # installed, and the fake module stayed imported for every later test of the worker.
+    monkeypatch.setitem(sys.modules, "zipnn", None)
+    monkeypatch.delitem(sys.modules, "zipnn")
     monkeypatch.setattr(zipnn_codec, "_ZIPNN", None)
 
 
