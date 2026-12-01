@@ -19,8 +19,8 @@ on:
         default: true
       upgrade:
         description: >-
-          Install the newest releases that pyproject.toml allows instead of uv.lock in the test jobs, as a user's
-          installer would. The linters stay on uv.lock.
+          Install the newest releases that pyproject.toml allows instead of uv.lock in test-uv, test-core and
+          test-experiments, as a user's installer would. The linters and the web jobs stay on uv.lock.
         type: boolean
         default: false
 
@@ -75,6 +75,8 @@ jobs:
       test-core (${{ matrix.os }}, ${{ matrix.python-version }}${{ matrix.outside-ci-ok && ', outside ci-ok' || '' }})
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.outside-ci-ok == true }}
+    # ci-ok waits for every job, the one outside it too; a hung runner would hold it for the default six hours.
+    timeout-minutes: 30
     env:
       OMP_NUM_THREADS: 1
       MKL_NUM_THREADS: 1

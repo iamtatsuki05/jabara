@@ -2,8 +2,8 @@ name: CI
 
 # A push to main does not trigger this workflow directly: pages.yml calls it, without the Python jobs, for the checks
 # the deployment waits for, and runs the Python jobs in the same run. Once a week, and when started by hand, it runs
-# every job on main with the newest releases of the dependencies instead of uv.lock (tests.yml, input upgrade), so that
-# a release that breaks Jabara shows up even when no pull request is open.
+# every job on main, and the test jobs install the newest releases of the dependencies instead of uv.lock (tests.yml,
+# input upgrade), so that a release that breaks Jabara shows up even when no pull request is open.
 on:
   pull_request:
   schedule:
