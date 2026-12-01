@@ -9,11 +9,6 @@ Each version is a [GitHub release](https://github.com/iamtatsuki05/jabara/releas
 
 - `write_archive` and `jabara.torch.save_state` apply their base checks to every archive behind a base (the base of a base, and so on), not only to the bases given: writing over one raises `ValueError`, and one that is a delta archive opened without its own base raises `BaseMismatchError`. Before, saving each checkpoint as a delta of the one before under two file names used in turn wrote the third save over the first, and neither of the other two archives could be read again.
 
-### Security
-
-- The `torch`, `hf`, and `lightning` extras require torch 2.6 or later: up to 2.5.1, `torch.load(weights_only=True)`, which Jabara calls on every torch file it compresses and on the file it restores from the archive of one, can run code that the file holds (CVE-2025-32434). Under an older torch that another package installed, Jabara does not call it: a torch file is compressed with the role `other`, and `load_state` refuses its archive with `ArchiveFormatError` naming the version. Jabara also hands `torch.load` only a file that starts with a zip header: a torch file with other bytes before its zip is still compressed and restored byte for byte, with the role `other`, and `load_state` refuses its archive.
-- The docs, the command help, and the site say what happens to a torch file (taken apart from the pickle's opcodes without running it; tensor names come from PyTorch's restricted unpickler), and that a `zipnn/1` archive should be decoded only when it comes from a writer you trust, because a crafted or damaged chunk can end the process before its CRC-32 is checked.
-
 ## [0.2.1] - 2026-12-01
 
 The first version on PyPI.
