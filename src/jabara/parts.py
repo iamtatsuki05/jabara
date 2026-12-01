@@ -330,7 +330,8 @@ def write_parts(
     first part, and the old parts are deleted; the old one, and the old parts are put back and the new ones removed,
     so the old archive is as it was and the call can run again. Only a kill, a second error or interrupt inside that
     cleanup, or a file system with no inode numbers (cleanup then touches nothing) can leave new parts under their
-    names, temporary files, or the old parts under `*.old.<hex>.tmp` names beside them (DESIGN.md, "Split archives"). A part after the first that exists and is not in `replacing` is not overwritten (`FileExistsError`,
+    names, temporary files, or the old parts under `*.old.<hex>.tmp` names beside them (DESIGN.md, "Split
+    archives"). A part after the first that exists and is not in `replacing` is not overwritten (`FileExistsError`,
     before anything is written)."""
     edges = [0, *cuts, total]
     count = len(edges) - 1

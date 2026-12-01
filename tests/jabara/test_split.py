@@ -881,7 +881,13 @@ def test_without_inode_numbers_a_failure_loses_neither_archive(
     """On a file system that reports no inode number, the cleanup after a failure cannot tell which first part is on
     disk, so it touches nothing: at every step, every file of the old archive or every file of the new one is still
     there, under some name."""
-    monkeypatch.setattr(parts, "_identity", lambda path: None)
+    real_stat = Path.stat
+
+    def no_inode(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        st = real_stat(self, follow_symlinks=follow_symlinks)
+        return os.stat_result((st.st_mode, 0, *st[2:]))
+
+    monkeypatch.setattr(Path, "stat", no_inode)
     setup = recompress(3, 2)
     (ref := tmp_path / "ref").mkdir()
     _, action = setup(ref)
