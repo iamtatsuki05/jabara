@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import functools
 import inspect
 import json
@@ -97,15 +98,10 @@ CLOSED_OUTPUT = 141
 
 def _reader_gone(e: OSError) -> bool:
     """Whether `e` means that standard output has no reader any more, as after `head` exits. POSIX raises EPIPE.
-    Windows raises EINVAL, which also means a bad file name, so there the test is whether standard output still
-    flushes."""
+    Windows raises EINVAL, which it also raises for a bad file name; that error names the file, a write does not."""
     if isinstance(e, BrokenPipeError):
         return True
-    try:
-        sys.stdout.flush()
-    except OSError:
-        return True
-    return False
+    return os.name == "nt" and e.errno == errno.EINVAL and e.filename is None
 
 
 def _count(n: int, noun: str) -> str:
