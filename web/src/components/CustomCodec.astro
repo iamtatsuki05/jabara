@@ -59,7 +59,7 @@ report = compare(load_records("model.safetensors"), candidates_for(["bytegroup-l
   </div>
   <div id="code-error" class="banner caution code-error" hidden></div>
   <p id="code-modules" class="notes-line">
-    Checked to import in the worker with no extra download: {MODULES.map((m, i) => (
+    These modules import in the worker with no extra download: {MODULES.map((m, i) => (
       <Fragment>{i > 0 && ', '}<code translate="no">{m}</code></Fragment>
     ))}. Most of Python's standard library comes with the runtime; of other packages, only those the library needs are
     installed, and the page installs nothing for your code.

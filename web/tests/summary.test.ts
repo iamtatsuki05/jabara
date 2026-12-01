@@ -134,7 +134,7 @@ describe('the chart', () => {
     const root = render()
     expect(text(root, 'zstd/1', '.chip')).toBe('Bit-exact')
     expect(root.querySelector('li[data-candidate="quant8-log/1"]')!.classList.contains('lossy')).toBe(true)
-    expect(text(root, 'quant8-log/1', '.chip')).toBe('Values changedmax error 1.23e-2 (weights)')
+    expect(text(root, 'quant8-log/1', '.chip')).toBe('Values changedlargest error 1.23e-2 (weights)')
     expect(root.querySelector('code, .id')).toBeNull() // the ids stay out of the chart; each name carries its id as a title
     expect(root.querySelector<HTMLElement>('li[data-candidate="zstd/1"] .bar-name')!.title).toBe('zstd/1')
   })

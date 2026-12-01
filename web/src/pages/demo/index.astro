@@ -84,7 +84,7 @@ npm run preview</code></pre>
           <h1 id="h-demo">Compress a training checkpoint in your browser</h1>
           <p class="lead">
             Jabara is a Python library that compresses training checkpoints: the model weights and the optimizer state.
-            Each kind of tensor can get its own codec. Press the button to run the real library on a small checkpoint on
+            Each tensor role can get its own codec. Press the button to run the real library on a small checkpoint on
             your device, and see how many bytes each codec stores and whether it decodes to the same bytes.
           </p>
 
@@ -114,7 +114,7 @@ npm run preview</code></pre>
         </div>
 
         <details id="advanced" class="advanced">
-          <summary>Your own file or codec, the other checkpoint, or other codecs</summary>
+          <summary>Other checkpoints, other codecs, or your own file or codec</summary>
           <div class="advanced-body card">
             <div class="advanced-input">
               <fieldset class="choices" id="inputs">
@@ -150,7 +150,7 @@ npm run preview</code></pre>
           </dl>
           <p class="anatomy-note">
             Adam keeps two values for every weight, so the optimizer state is twice the size of the weights when they
-            share a dtype. The parts hold different kinds of numbers, so Jabara records the role of each tensor and can
+            share a dtype. The roles hold different kinds of numbers, so Jabara records the role of each tensor and can
             give each role its own codec.
           </p>
         </figure>
@@ -182,7 +182,7 @@ npm run preview</code></pre>
           <h3 id="h-device">Computed on this device</h3>
           <p class="notes-line">
             Each result above is computed by Jabara in this browser, on this device. Nothing is uploaded: the
-            checkpoint, the file you choose, your own codec and the results stay here. This is what the browser tells a
+            checkpoint, the file you choose, your own codec, and the results stay here. This is what the browser tells a
             page about the device.
           </p>
           <dl id="device-list" class="env device-list">
@@ -205,7 +205,7 @@ npm run preview</code></pre>
           </div>
           <p id="outcome-summary" class="notes-line"></p>
           <p class="notes-line">
-            Stored is the sum of the chunk payloads over the raw tensor bytes; smaller is better. A role under 1 KiB is
+            Stored / raw is the stored size as a percentage of the raw size: the chunk payloads over the raw tensor bytes. Smaller is better. A role under 1 KiB is
             listed in a note and not charted. A lossy row shows the largest error it introduced.
           </p>
           <p id="throughput-note" class="notes-line"></p>

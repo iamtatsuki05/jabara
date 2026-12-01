@@ -50,7 +50,7 @@ const STEP_TEXT: Record<Step, string> = {
   packages: `Download ${PYODIDE_PACKAGES.filter((p) => p !== 'micropip').join(', ')}`,
   library: 'Install Jabara from this site',
   read: 'Download the checkpoint',
-  compare: 'Compress, decompress, and check each codec',
+  compare: 'Encode, decode, and check each codec',
 }
 
 const GROUPS: Group[] = ['lossless', 'delta', 'lossy', 'unavailable']
@@ -82,7 +82,7 @@ export function environmentRows(
   ]
 }
 
-/** The earlier step of the same run, if the preset has one: the base for the difference codecs. */
+/** The earlier step of the same run, if the preset has one: the base for the delta codecs. */
 export function baseOf(manifest: Manifest, preset: Preset): Preset | null {
   const earlier = manifest.presets.filter((p) => p.step < preset.step)
   return earlier.length ? earlier.reduce((a, b) => (a.step > b.step ? a : b)) : null
@@ -95,8 +95,8 @@ export function consentText(loaded: boolean, selection: Selection, base: Preset 
     : `Downloads about ${DOWNLOAD_MB} MB the first time: the Python runtime and its packages from ${PYODIDE_HOST}, then Jabara from this site.`
   const code = withCode ? ' Your code runs on this device too.' : ''
   if (selection.kind === 'preset') {
-    const earlier = !base ? '' : usesBase ? ` and the earlier one it is compared against, ${mib(base.bytes)}` : withCode ? `, and the earlier one, ${mib(base.bytes)}, if your codec reads it` : ''
-    return `${runtime} Then the checkpoint, ${mib(selection.preset.bytes)}${earlier}.${code} Nothing is uploaded.`
+    const earlier = !base ? '' : usesBase ? ` and its base, the earlier checkpoint (${mib(base.bytes)})` : withCode ? `, and the earlier checkpoint (${mib(base.bytes)}), if your codec reads it` : ''
+    return `${runtime} Then the checkpoint (${mib(selection.preset.bytes)})${earlier}.${code} Nothing is uploaded.`
   }
   if (!selection.picked) return `${runtime} Choose a .safetensors file first, under "Your own file". Nothing is uploaded.`
   return `${runtime} Your file, ${fmtBytes(selection.picked.size)}, is read on this device and is not uploaded.${code}`
@@ -315,7 +315,7 @@ export async function init(): Promise<void> {
       : ''
     $('file-hint').textContent =
       selection.kind === 'file' && selection.picked
-        ? `${selection.picked.name}, ${fmtBytes(selection.picked.size)}, ${Object.keys(selection.picked.roles).length} tensors. Roles by name: a last name part of exp_avg, exp_avg_sq, max_exp_avg_sq, momentum_buffer, or step takes the role of the library's OptimizerSchema; every other tensor is a weight.`
+        ? `${selection.picked.name}, ${fmtBytes(selection.picked.size)}, ${Object.keys(selection.picked.roles).length} tensors. Roles come from the names: a tensor whose last name part is exp_avg, exp_avg_sq, max_exp_avg_sq, momentum_buffer, or step gets the role OptimizerSchema gives it. Every other tensor is a weight.`
         : ''
   }
 
@@ -448,7 +448,7 @@ export async function init(): Promise<void> {
     }
     const n = codecs.length
     $('chart-caption').textContent = n
-      ? `The ${n} codec${n > 1 ? 's' : ''} to compare. Each bar will show the bytes the codec stores, against the checkpoint's original size.`
+      ? `The ${n} codec${n > 1 ? 's' : ''} to compare. Each bar will show the bytes the codec stores, against the checkpoint's raw size.`
       : 'No codec is ticked.'
   }
 
@@ -508,7 +508,7 @@ export async function init(): Promise<void> {
     renderViewSwitch(summary)
     // Insert the bars at zero, then size them on the next frame so that each grows to its value.
     requestAnimationFrame(() => requestAnimationFrame(() => applyView()))
-    $('result-line').textContent = `${outcome.label}: ${fmtBytes(summary.raw)} of tensors in ${summary.roles.length} part${summary.roles.length > 1 ? 's' : ''}. Sizes computed by Jabara in this browser.`
+    $('result-line').textContent = `${outcome.label}: ${fmtBytes(summary.raw)} of tensors in ${summary.roles.length} role${summary.roles.length > 1 ? 's' : ''}. Sizes computed by Jabara in this browser.`
     const kb = outcome.stats
     $('outcome-summary').textContent = `${outcome.label}: ${mib(kb.rawBytes)} of tensors. The WebAssembly heap grew to ${mib(kb.heapBytes)}.`
     const tick = kb.timerResolution
@@ -517,11 +517,11 @@ export async function init(): Promise<void> {
     $('results').dataset.report = JSON.stringify(outcome.report.rows)
     const e = outcome.report.environment
     $('throughput-note').textContent =
-      `Throughput is in MB/s of raw data, 1 MB being 10^6 bytes, the unit jabara bench reports; sizes are in KiB and MiB, powers of 1024 bytes. The best time is beside it. Each value is the best of ${e.repeats} repeat(s); the line under it runs from the slowest repeat to the best. Each chart is scaled to the codecs of its role. ` +
+      `Throughput is in MB/s of raw data, where 1 MB is 10^6 bytes, as jabara bench reports it. Sizes are in KiB and MiB, powers of 1024 bytes. The best time is beside it. Each value is the best of ${e.repeats} repeat${e.repeats === 1 ? '' : 's'}; the line under it runs from the slowest repeat to the best. Each chart is scaled to the codecs of its role. ` +
       `The clock of this browser ticks every ${fmtTick(tick)}, so a time read off it can be off by one tick. ` +
       `A cell whose best time is under ${TIMED_TICKS} ticks (${fmtSeconds(TIMED_TICKS * tick, tick)}) says "below timer resolution" instead of a time and a throughput. Sizes and the round-trip column do not depend on the clock.`
     $('env-note').textContent =
-      `Each timing is the best of ${e.repeats} repeat(s) after ${e.warmup_passes} warm-up pass, on ${e.threads} thread, which was kept busy for ${fmtSpin(e.spin_seconds)}, untimed, before each timed pass. ` +
+      `Each timing is the best of ${e.repeats} repeat${e.repeats === 1 ? '' : 's'} after ${e.warmup_passes} warm-up pass${e.warmup_passes === 1 ? '' : 'es'}, on ${e.threads} thread${e.threads === 1 ? '' : 's'}, which was kept busy for ${fmtSpin(e.spin_seconds)}, untimed, before each timed pass. ` +
       'The browser reports no load average, no processor name, and no processor count that Python can see, so the table leaves them out. ' +
       'The processor count shown is the one the browser gives to pages, which can be lower than the device has.'
   }
@@ -557,8 +557,8 @@ export async function init(): Promise<void> {
     const raw = bars(s, view).raw
     $('chart-caption').textContent =
       view === null
-        ? `Stored size of the whole checkpoint against its original ${fmtBytes(raw)}. Each color is one part; hatched bars changed values.`
-        : `Stored size of the ${roleInfo(view).label.toLowerCase()} against their original ${fmtBytes(raw)}.`
+        ? `Stored size of the whole checkpoint against its raw size, ${fmtBytes(raw)}. Each color is one role; hatched bars changed values.`
+        : `Stored size of the ${roleInfo(view).label.toLowerCase()} against their raw size, ${fmtBytes(raw)}.`
   }
 
   function render(): void {
@@ -741,11 +741,11 @@ export async function init(): Promise<void> {
   const cap = MAX_TENSOR_VALUES.toLocaleString('en')
   $('drop-note').textContent =
     `Up to ${MAX_FILE_BYTES / MIB} MiB, with at most ${cap} values in any one tensor (${(MAX_TENSOR_VALUES * 4) / MIB} MiB of float32). ` +
-    'The size is checked before the file is read, and the tensors from its header alone. The file stays in this browser and is not uploaded.'
+    'The page checks the size before it reads the file, and checks the tensors from the header alone. The file stays in this browser and is not uploaded.'
   $('about').textContent =
     `The page calls jabara.bench.compare on the tensors you choose, one codec at a time, inside a Web Worker, with Pyodide ${PYODIDE_VERSION}. The sizes and the bit-exact flag are the library's own and do not depend on the device.`
   $('units').textContent =
-    'Sizes are in KiB and MiB, powers of 1024 bytes. The download size beside the button is in MB, and the throughput in the table in MB/s of raw data, 1 MB being 10^6 bytes, the unit jabara bench reports. ' +
+    'Sizes are in KiB and MiB, powers of 1024 bytes. The download size beside the button is in MB, and the throughput in the table in MB/s of raw data, where 1 MB is 10^6 bytes, as jabara bench reports it. ' +
     `Browsers round their clocks. The table shows the tick of this browser's clock, measured before the run, and a best time under ${TIMED_TICKS} ticks says "below timer resolution" instead of a time.`
   const limits = [
     `A dropped file may be at most ${MAX_FILE_BYTES / MIB} MiB, with at most ${cap} values in any one tensor. The memory a run takes grows with the largest tensor. ` +
@@ -754,7 +754,7 @@ export async function init(): Promise<void> {
     'One thread. The WebAssembly build cannot start a second one, so every run uses a single thread.',
     'Times come from this browser and device and are slower than native code, so compare them only with times from the same browser and device. ' +
       "The codecs of one run take turns on one thread in one process and can change each other's times, so the rows of a run are not independent measurements.",
-    'The difference codecs run only on the presets, against the earlier step of the same run.',
+    'The delta codecs run only on the presets, against the earlier step of the same run.',
   ]
   $('limits').replaceChildren(...limits.map((t) => Object.assign(document.createElement('li'), { textContent: t })))
 

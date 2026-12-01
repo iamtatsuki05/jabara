@@ -138,7 +138,7 @@ function speedCell(label: string, speed: Speed, kind: Kind, max: number, identit
     const val = el('span', 'val', `${fmtRate(best)} MB/s`)
     // The identity baseline is a memory copy: its number is a reference, and drawing it would set the scale.
     const timed = timing && seconds !== null ? `best ${fmtSeconds(seconds, timing.resolution)}; ${range_}` : range_
-    val.append(el('small', '', identity ? `reference, not charted; ${timed}` : timed))
+    val.append(el('small', '', identity ? `baseline, not charted; ${timed}` : timed))
     td.append(val)
     if (!identity) {
       td.append(range(slowest, best, max, kind, `${label} ${fmtRate(slowest)} to ${fmtRate(best)} MB/s over ${runs} runs`))
@@ -152,10 +152,10 @@ function roundTripCell(row: BenchRow): HTMLElement {
   if (row.decode_error !== null) {
     td.append(el('span', 'fail', 'decode failed, not bit-exact'))
   } else if (row.lossless) {
-    td.append(row.bit_exact ? el('span', '', 'bit-exact') : el('span', 'fail', 'not bit-exact, though the codec claims lossless'))
+    td.append(row.bit_exact ? el('span', '', 'bit-exact') : el('span', 'fail', 'not bit-exact, though the codec claims to be lossless'))
   } else {
     const err = row.max_abs_err === null ? 'unknown' : row.max_abs_err.toExponential(2)
-    td.append(el('span', '', `${row.bit_exact ? 'bit-exact' : 'not bit-exact'}, max abs error ${err}`))
+    td.append(el('span', '', `${row.bit_exact ? 'bit-exact' : 'not bit-exact'}, largest error ${err}`))
   }
   return td
 }
@@ -234,7 +234,7 @@ function roleSection(g: RoleGroups, lossy: Set<string>, opts: RenderOptions): HT
 function tinyNote(tiny: RoleGroups[]): HTMLElement[] {
   if (tiny.length === 0) return []
   const list = tiny.map((g) => `${g.role} (${g.rawBytes} B)`).join(', ')
-  const note = el('p', 'notes-line', `Not charted, under ${fmtBytes(MIN_CHARTED_BYTES)} raw, too small for a percentage to mean anything: ${list}.`)
+  const note = el('p', 'notes-line', `Not charted, under ${MIN_CHARTED_BYTES / 1024} KiB raw, too small for a meaningful percentage: ${list}.`)
   const bad = tiny.flatMap(problems)
   return bad.length ? [note, el('p', 'error', `Problems in those roles: ${bad.join('; ')}.`)] : [note]
 }
@@ -248,7 +248,7 @@ function environmentNote(e: BenchReport['environment']): string {
         'minute. Below the CPU count, every process had a core. Above it, some waited, so timings come out slower ' +
         'and less steady than on an idle machine.'
   return (
-    `${load} Each timing is the best of ${e.repeats} repeats after ${e.warmup_passes} warm-up pass(es), on ${e.threads} thread(s). ` +
+    `${load} Each timing is the best of ${e.repeats} repeat${e.repeats === 1 ? '' : 's'} after ${e.warmup_passes} warm-up pass${e.warmup_passes === 1 ? '' : 'es'}, on ${e.threads} thread${e.threads === 1 ? '' : 's'}. ` +
     `Before each timed pass, the threads of the run were kept busy for ${fmtSpin(e.spin_seconds)}, untimed. A timing is the codec's share of a save or load, not a prediction of how long one takes.`
   )
 }
@@ -256,7 +256,7 @@ function environmentNote(e: BenchReport['environment']): string {
 function cautionText(e: BenchReport['environment']): string {
   return (
     `Caution: the load average before this run, ${e.load_average_1m!.toFixed(2)}, was above the CPU count, ${e.cpu_count}. ` +
-    'The machine was busy, so the throughput numbers are slower and less steady than an idle machine would give. ' +
+    'The machine was busy, so the throughput numbers are lower and less steady than an idle machine would give. ' +
     'Sizes and round-trip results do not depend on load.'
   )
 }
@@ -298,7 +298,7 @@ export function renderReport(report: BenchReport, opts: RenderOptions = {}): voi
   $('env').replaceChildren(...fields.flatMap(([k, v]) => [el('dt', '', k), el('dd', '', v)]))
   $('env-note').textContent = environmentNote(e)
   $('throughput-note').textContent =
-    `Throughput is in MB/s of raw data, 1 MB being 10^6 bytes, the unit jabara bench reports; sizes are in KiB and MiB, powers of 1024 bytes. Each value is the best of ${e.repeats} repeats; the line under it runs from the slowest repeat to the best, and the dot marks the best. Each chart is scaled to the codecs of its role, not to raw/1.`
+    `Throughput is in MB/s of raw data, where 1 MB is 10^6 bytes, as jabara bench reports it. Sizes are in KiB and MiB, powers of 1024 bytes. Each value is the best of ${e.repeats} repeat${e.repeats === 1 ? '' : 's'}; the line under it runs from the slowest repeat to the best, and the dot marks the best. Each chart is scaled to the codecs of its role, not to raw/1.`
   $('caution').hidden = !overloaded(e)
   $('caution-text').textContent = overloaded(e) ? cautionText(e) : ''
   $('environment').hidden = false

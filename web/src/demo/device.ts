@@ -31,7 +31,7 @@ export function browserName(b: BrowserInfo): string {
     const m = userAgent.match(pattern)
     if (m) return `${name} ${m[1]}`
   }
-  return 'not recognised from the user agent'
+  return 'not recognized from the user agent'
 }
 
 /**

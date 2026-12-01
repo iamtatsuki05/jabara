@@ -32,7 +32,7 @@ async function runDemo(page: Page): Promise<void> {
 
 async function openAdvanced(page: Page): Promise<void> {
   const advanced = page.locator('#advanced')
-  if ((await advanced.getAttribute('open')) === null) await page.getByText('Your own file or codec, the other checkpoint, or other codecs').click()
+  if ((await advanced.getAttribute('open')) === null) await page.getByText('Other checkpoints, other codecs, or your own file or codec').click()
   await expect(page.locator('#file')).toBeEnabled()
 }
 
@@ -81,7 +81,7 @@ test('one press runs the bundled checkpoint, and the browser matches the host li
   await expect(page.locator('#verdict-title')).toHaveText('All 5 lossless codecs gave back the original, bit for bit')
   await expect(page.locator('#parts')).toContainText('Weights')
   await expect(page.locator('#roles')).toContainText('bit-exact')
-  await expect(page.locator('#roles')).toContainText('max abs error')
+  await expect(page.locator('#roles')).toContainText('largest error')
   // Emscripten's constants (a load average of 0.1, one CPU) are not shown as facts about the device.
   // The block beside the result names this device as the browser reports it, and the runtime that ran.
   const device = page.locator('#device-list')
