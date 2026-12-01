@@ -265,6 +265,59 @@ def test_a_legacy_torch_file_is_refused(tmp_path: Path) -> None:
     assert path.exists()
 
 
+def legacy_then_zip(path: Path) -> None:
+    """At `path`, a legacy torch file followed by a zip of the members of a current one, its offsets counted from the
+    start of the file. `zipfile`, and so Jabara, takes it as a torch zip; `torch.load` reads only the legacy file,
+    whose path ran code up to torch 2.5.1 even with `weights_only=True` (CVE-2025-32434)."""
+    legacy, current = path.with_name("legacy.pt"), path.with_name("current.pt")
+    torch.save({"legacy": torch.zeros(2)}, legacy, _use_new_zipfile_serialization=False)
+    torch.save({"w": torch.ones(4)}, current)
+    path.write_bytes(legacy.read_bytes())
+    with zipfile.ZipFile(current) as z, zipfile.ZipFile(path, "a") as out:
+        for info in z.infolist():
+            out.writestr(info.filename, z.read(info), compress_type=zipfile.ZIP_STORED)
+
+
+def record_torch_loads(monkeypatch: pytest.MonkeyPatch) -> list[bytes]:
+    """The first four bytes of every file `torch.load` is given from now on."""
+    given: list[bytes] = []
+    load = torch.load
+
+    def recording(f: Path, *args: object, **kwargs: object) -> object:
+        given.append(Path(f).read_bytes()[:4])
+        return load(f, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(torch, "load", recording)
+    return given
+
+
+def test_a_file_that_does_not_start_as_a_zip_is_compressed_without_torch_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "optimizer.pt"
+    legacy_then_zip(path)
+    before = sha(path)
+    given = record_torch_loads(monkeypatch)
+    with pytest.warns(RolesUnknownWarning, match="does not start with a zip header"):
+        compress_file(path)
+    assert given == []
+    decompress_file(path.with_name(path.name + SUFFIX))
+    assert sha(path) == before
+
+
+def test_load_state_does_not_hand_torch_load_a_file_that_does_not_start_as_a_zip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "optimizer.pt"
+    legacy_then_zip(path)
+    with pytest.warns(RolesUnknownWarning):
+        compress_file(path)
+    given = record_torch_loads(monkeypatch)
+    with pytest.raises(ArchiveFormatError, match="does not start with a zip header"):
+        load_state(path.with_name(path.name + SUFFIX))
+    assert given == []
+
+
 def test_a_directory_takes_the_framework_files_and_leaves_the_rest(tmp_path: Path) -> None:
     taken = [
         "optimizer.pt",
