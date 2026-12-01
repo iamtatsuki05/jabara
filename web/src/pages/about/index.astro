@@ -292,6 +292,7 @@ const bibtex = `@misc{okada2026jabara,
             in native code that trusts the lengths in the payload, so a crafted chunk, or one
             damaged on disk or in transfer, can end the process before Jabara can check it. The CRC-32 does not help:
             it covers the decoded bytes, so it is checked only after <code>zipnn</code> returns.
+            <code>jabara verify</code> then reports no <code>ChecksumError</code>.
           </li>
           <li>
             The codec interface codes one tensor at a time. A method that codes several tensors together, such as one
