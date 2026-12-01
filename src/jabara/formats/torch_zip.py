@@ -186,14 +186,20 @@ def _layout(path: Path, raw: mmap.mmap) -> tuple[list[_Storage], list[str]]:
 
 def _old_torch(version: str) -> str | None:
     """Why Jabara does not call `torch.load` under torch `version`, or None when it may. A pre-release of 2.6 is
-    older than 2.6, as it is for the `torch>=2.6` of the extras."""
+    older than 2.6, as it is for the `torch>=2.6` of the extras, and a version it cannot compare counts as older."""
     from torch.torch_version import TorchVersion
 
-    # TorchVersion defines its comparisons at run time, so mypy sees str's. Against a str it falls back to comparing
-    # text when `version` is not PEP 440 ('unknown' >= '2.6'); against a tuple it raises TypeError instead.
-    if TorchVersion(version) >= (2, 6):  # type: ignore[operator]
-        return None
-    return f"torch {version} is older than 2.6, and its torch.load(weights_only=True) can run code (CVE-2025-32434)"
+    cve = "its torch.load(weights_only=True) can run code (CVE-2025-32434)"
+    try:
+        # TorchVersion defines its comparisons at run time, so mypy sees str's.
+        if TorchVersion(version) >= (2, 6):  # type: ignore[operator]
+            return None
+    except (TypeError, ImportError) as e:
+        # TypeError: `version` is not PEP 440 ('unknown'). ImportError: torch 2.1 and older compare through
+        # `packaging` or `pkg_resources` without depending on either.
+        why = "not a version number" if isinstance(e, TypeError) else str(e)
+        return f"cannot tell whether torch {version!r} is 2.6 or later ({why}), and before 2.6 {cve}"
+    return f"torch {version} is older than 2.6, and {cve}"
 
 
 def _names_and_roles(path: Path, sizes: dict[str, int]) -> dict[str, tuple[str, str, tuple[int, ...] | None]]:
