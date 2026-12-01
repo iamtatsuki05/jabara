@@ -63,7 +63,7 @@ True
 
 `encode_seconds` and `decode_seconds` time the codec's work on the chunks in memory: `Codec.encode`, or `Codec.decode` plus the length and CRC-32 check of each decoded chunk. Throughput is the raw bytes divided by those seconds. The seconds leave out creating the thread pool, building the codecs, joining the chunks, comparing the output, and file access. They are the codec's share of a save or a load, not the time of the whole operation. Two flags mark the rows where a save or a load does more work that no row times:
 
-- `needs_base` is true when a tensor of the row uses a delta codec. A save and a load decode the whole base tensor first.
+- `needs_base` is true when a tensor of the row uses a delta codec. A save and a load also decode each chunk of the base tensor that a chunk refers to.
 - `check_decode` is true when a tensor of the row uses a lossy codec. A save decodes it once more to check it and to compute `max_abs_err`.
 
 Every save also computes the CRC-32 of the input and writes the file, and every load reads the file. To time a whole save or load, time `compress_file` and `decompress_file` on your files.

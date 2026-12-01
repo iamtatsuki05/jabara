@@ -1,0 +1,3 @@
+### Changed
+
+- Delta tensors (`xor-delta/1`, `sub-delta/1`) use every thread of `threads` in `write_archive`, `verify`, and reads of several tensors: each chunk decodes the chunk of the base tensor it refers to in its own task, so a delta tensor no longer waits for the chunks before it and no longer holds its whole decoded base tensor. On a 1.6 GB checkpoint at 8 threads, `compress` took 4.4 s instead of 11.3 s, `verify` 0.9 s instead of 3.3 s, and `decompress` 1.2 s instead of 4.2 s. Archives are the same bytes. Peak memory at 8 threads is higher, by at most `threads` base chunks (their stored and decoded bytes); at 1 thread it is lower. A base tensor whose codec has threads of its own, such as `zipnn/1`, is still decoded whole first.
