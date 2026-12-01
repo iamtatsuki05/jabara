@@ -1,4 +1,4 @@
-% translated-from: blob b0286959d65b
+% translated-from: blob 16861f09bf65
 # コマンドライン
 
 `jabara` コマンドは、チェックポイントの圧縮、復元、一覧表示、検証、分割、結合、比較を行う。`PATH` は、チェックポイントのファイルまたはディレクトリである。下のコマンドごとの節は、引数パーサから生成している。
@@ -10,9 +10,14 @@
 
 ## ファイルとディレクトリ
 
-- ファイルに対する `compress` が対象にするのは `*.safetensors`、`*.pt`、`*.pth`、`*.bin`、`*.ckpt`、`*.npy`、`*.npz`、`*.gguf`、`*.h5`、`*.hdf5`、`*.keras`、`*.onnx`、`*.onnx.data`、`*.onnx_data`、`*.data-?????-of-?????`、`weight.bin`、`*.msgpack` で、隣に `<name>.jbr` を書く。シンボリックリンクは拒否し、`jabara:` の行を 1 行出力して終了ステータス 1 で終わる。リンク先のファイルを指定する。ディレクトリに対しては、名前が `*.safetensors`、`optimizer.pt`、`optimizer.bin`、`pytorch_model*.bin`、`*.ckpt`、`mp_rank_*_model_states.pt`、`*_optim_states.pt`、`model_optim_rng.pt`、`*.data-?????-of-?????`、`flax_model*.msgpack` の通常のファイルを、再帰せずに対象にし、ほかのファイルには触れない。そのようなファイルへのシンボリックリンクは通常のファイルではないので、リンクもリンク先もそのまま残る。リンクでできた Hugging Face hub のスナップショットも壊れない。これらのファイルを書くフレームワークは {doc}`formats` にある。アーカイブが可逆なら、`decompress` は各ファイルをバイト単位で同一に書き戻す。`model-00001-of-00002.safetensors` のように分割したモデルのファイルは、それぞれ一つのアーカイブになり、`model.safetensors.index.json` はそのまま残る。どれもないディレクトリはエラーになる。
-- ファイルに対する `decompress` が対象にするのは `*.jbr` で、接尾辞を除いた名前で書き出す。既存のファイルへの上書きは拒否する。ディレクトリに対しては、すべての `*.jbr` ファイルを復元する。
-- Linux と macOS では、アーカイブは置き換えるファイルのパーミッションビットを受け継ぎ（分割したアーカイブではすべての部品）、`decompress` は復元するファイルにアーカイブのビットを与える。`gzip` と同じである。所有者だけが読めるチェックポイントは、そのまま所有者だけが読める。`split` と `join` は、変更するアーカイブのビットを保つ。
+- ファイルに対する `compress` が対象にするのは `*.safetensors`、`*.pt`、`*.pth`、`*.bin`、`*.ckpt`、`*.npy`、`*.npz`、`*.gguf`、`*.h5`、`*.hdf5`、`*.keras`、`*.onnx`、`*.onnx.data`、`*.onnx_data`、`*.data-?????-of-?????`、`weight.bin`、`*.msgpack` で、隣に `<name>.jbr` を書く。リンクしたファイルは拒否する（下記）。ディレクトリに対しては、名前が `*.safetensors`、`optimizer.pt`、`optimizer.bin`、`pytorch_model*.bin`、`*.ckpt`、`mp_rank_*_model_states.pt`、`*_optim_states.pt`、`model_optim_rng.pt`、`*.data-?????-of-?????`、`flax_model*.msgpack` の通常のファイルを、再帰せずに対象にし、ほかのファイルには触れない。これらのファイルを書くフレームワークは {doc}`formats` にある。アーカイブが可逆なら、`decompress` は各ファイルをバイト単位で同一に書き戻す。`model-00001-of-00002.safetensors` のように分割したモデルのファイルは、それぞれ一つのアーカイブになり、`model.safetensors.index.json` はそのまま残る。どれもないディレクトリはエラーになる。
+- ファイルに対する `decompress` が対象にするのは `*.jbr` で、接尾辞を除いた名前で書き出す。既存のファイルへの上書きは拒否する。ディレクトリに対しては、リンクしていないすべての `*.jbr` ファイルを復元する。
+- `compress` と `decompress` は、リンクしたファイル、つまりシンボリックリンクと、ハードリンクが 2 つ以上あるファイルには触れない。置き換えてもデータは別の名前に残るので空き容量は増えず、リンクでできた Hugging Face hub のスナップショットは壊れる。`--keep` を渡しても同じである。
+  - ディレクトリ、`--recursive`、`--dry-run` では、リンクしたファイルごとに標準エラーへ 1 行を出力し、ほかのファイルはいつもどおり処理する。行は `jabara: <path>: is a symbolic link; left alone` または `jabara: <path>: is one of <n> hard links to its data; left alone` である。
+  - チェックポイントのファイルがすべてリンクであるディレクトリは、それらの行のあとにエラーになり、終了ステータスは 1 である。メッセージは `jabara: <dir>: no checkpoint files to compress, only links to them, which compress leaves alone` である。`--recursive` で、サブディレクトリにリンクしたファイルしかない親ディレクトリは `jabara: <parent>: no checkpoint directories to compress, only directories of links to checkpoint files, which compress leaves alone` になる。`decompress` で、アーカイブがすべてリンクであるディレクトリは `jabara: <dir>: no archives to restore, only links to them, which decompress leaves alone` になる。
+  - リンクしたファイルを単独で指定すると、`jabara: <path>: is a symbolic link; compress and decompress leave such a file alone` の 1 行を出力して拒否し、終了ステータス 1 で終わる。
+  - リンクの先のデータを圧縮または復元するには、リンク先のファイルかそのコピーを指定する。`ls`、`verify`、`bench`、`--base` はリンクをたどって読む。
+- Linux と macOS では、アーカイブは置き換えるファイルのパーミッションビットを受け継ぎ（分割したアーカイブではすべての部品）、`decompress` は復元するファイルにアーカイブのビットを与える。`gzip` と同じである。所有者だけが読めるチェックポイントは、コマンドの実行中もそのまま所有者だけが読める。一時ファイルは、ビットを与えるまで所有者だけが読める。`split` と `join` は、変更するアーカイブのビットを保つ。FAT や SMB のマウントのように、モードの変更を拒否するファイルシステムでは、ファイルはそのファイルシステムが示すモードになり、メッセージは出ない。
 - `compress` と `decompress` は、何かを変更する前に、隣に自身のアーカイブがあるファイル（`model.safetensors` と `model.safetensors.jbr`）を拒否する。先にどちらか一方を削除すること。
 - ディレクトリに対する `compress` と `decompress` は、すべてが成功するか、何も変わらないかのどちらかである。まずすべての出力を書いて検証し、`--keep` を渡さない限り、そのあとで入力を削除する。一つのファイルでも失敗すると、書き出した出力を削除し、入力はすべて元の場所に残る。
 - `ls` と `verify` は、アーカイブまたはディレクトリを受け取る。ディレクトリに対しては `*.jbr` ファイルを読み、アーカイブがないディレクトリはエラーになる。
@@ -29,7 +34,7 @@
   - `compress` は、torch のファイルのテンソルに、パスからオプティマイザの役割を付けるので、モデルの `state_dict` のテンソルには役割 `other` が付く。`export-weights` はそのアーカイブを拒否し、`jabara: model.pt.jbr: no tensors with role 'weight'` を出力して終了ステータス 1 で終了する。`optimizer.pt` のアーカイブも同じである。
   - `OUT` は存在してはならない。
   - `export-weights` はベースを受け取らないので、差分アーカイブは読めない。
-- `bench` は、アーカイブ、`compress` が対象にするファイル、ディレクトリのどれかを読む。ディレクトリでは、`compress` が対象にするファイル、そのようなファイルへのシンボリックリンク、`*.jbr` ファイルを読み、各テンソルの名前の前にファイル名と `/` を付ける。アーカイブは、復元先のファイルの名前で数えるので、圧縮したディレクトリと圧縮していないディレクトリで、テンソル名は同じになる。ファイルとそのアーカイブが並んでいるディレクトリはエラーになる。`bench` は差分アーカイブを読めない。
+- `bench` は、アーカイブ、`compress` が対象にするファイル、ディレクトリのどれかを読む。ディレクトリでは、`compress` が対象にするファイル（リンクしたものを含む）と `*.jbr` ファイルを読み、各テンソルの名前の前にファイル名と `/` を付ける。アーカイブは、復元先のファイルの名前で数えるので、圧縮したディレクトリと圧縮していないディレクトリで、テンソル名は同じになる。ファイルとそのアーカイブが並んでいるディレクトリはエラーになる。`bench` は差分アーカイブを読めない。
 
 ## チェックポイントの親ディレクトリ
 
