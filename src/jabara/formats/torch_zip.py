@@ -1,4 +1,4 @@
-"""The zip files that `torch.save` writes, taken apart without unpickling them. See DESIGN.md.
+"""The zip files that `torch.save` writes, taken apart by parsing their pickle, not running it. See DESIGN.md.
 
 `torch.save` writes a zip whose members are stored, not compressed: `data.pkl`, the pickle of the object, and one
 member `data/<key>` per tensor storage, which holds the storage's bytes as they are in memory. The split keeps the
@@ -27,7 +27,7 @@ from pydantic import JsonValue
 
 from jabara.errors import ArchiveFormatError, RolesUnknownWarning
 from jabara.formats import splice
-from jabara.formats._zip import stored_members
+from jabara.formats._zip import starts_as_zip, stored_members
 from jabara.formats.base import CheckpointFormat, Split
 from jabara.formats.registry import register_format
 from jabara.formats.splice import Span
@@ -188,11 +188,13 @@ def _names_and_roles(path: Path, sizes: dict[str, int]) -> dict[str, tuple[str, 
     """`sizes` holds the byte size of each storage by key, in the order `data.pkl` names them first. For each key,
     the path of the first tensor that views it (keys joined by `/`, as `save_state` names them), its role by
     `OptimizerSchema`, and the tensor's shape when it covers the whole storage. Raises `RuntimeError` with the reason
-    when `torch.load(weights_only=True)` cannot read the file."""
+    when the file does not start as a zip or `torch.load(weights_only=True)` cannot read it."""
     try:
         import torch
     except ImportError as e:
         raise RuntimeError("torch is not installed") from e
+    if not starts_as_zip(path):
+        raise RuntimeError("it does not start with a zip header, so it is not handed to torch.load")
 
     order = iter(sizes)
     by_ptr: dict[int, str] = {}

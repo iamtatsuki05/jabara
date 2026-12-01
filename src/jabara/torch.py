@@ -17,6 +17,7 @@ from pydantic import JsonValue
 from jabara.assign import Assigner
 from jabara.container import Archive, ArchiveInfo, write_archive
 from jabara.errors import ArchiveFormatError, UnsupportedDtypeError, UnsupportedStateError
+from jabara.formats._zip import starts_as_zip
 from jabara.formats.torch_zip import TorchZip
 from jabara.schemas import OptimizerSchema, StateSchema
 from jabara.skeleton import flatten, unflatten
@@ -145,6 +146,11 @@ def _load_torch_zip(archive: Archive, device: torch.device, threads: int | None)
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "state.pt"
         restore(archive, out, threads=threads)
+        if not starts_as_zip(out):
+            raise ArchiveFormatError(
+                f"{archive.path}: the torch file in it does not start with a zip header, so it is not handed to "
+                "torch.load"
+            )
         try:
             return torch.load(out, map_location=device, weights_only=True)
         except Exception as e:
@@ -165,10 +171,11 @@ def load_state(
     the device `map_location` names (None is CPU), `nn.Parameter` leaves as `nn.Parameter`, `requires_grad` as saved,
     and every `OrderedDict` with the `_metadata` it had (a module `state_dict` loads with its module versions). A
     delta archive needs `base`, the open archive it was written against. An archive of a torch file is restored to a
-    temporary file and read with `torch.load(weights_only=True)`, which refuses a file that holds other objects than
-    tensors and plain values. Raises `ValueError` for a `map_location` that is not None, a `str`, or a
-    `torch.device`, or that names the meta device, before the archive is opened, and `ArchiveFormatError` for an
-    archive of anything else.
+    temporary file and read with PyTorch's restricted unpickler, `torch.load(weights_only=True)`, which refuses a file
+    that holds other objects than tensors and plain values. Raises `ValueError` for a `map_location` that is not None,
+    a `str`, or a `torch.device`, or that names the meta device, before the archive is opened, and
+    `ArchiveFormatError` for a restored torch file that does not start with a zip header (`torch.load` is not called)
+    or that `torch.load` refuses, and for an archive of anything else.
     """
     import torch
 
