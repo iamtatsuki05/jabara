@@ -642,7 +642,7 @@ def write_archive(
     record writes an archive with wrong contents, and no error is raised. The file is written to a new temporary file next to
     `path`, synced to stable storage, and renamed at the end. Raises `LossyNotAllowedError` for a lossy codec
     unless `allow_lossy`, `MissingBaseError` for a delta tensor with no base match and no fallback,
-    `BaseMismatchError` if a base is a delta archive opened without its own base, and `ValueError` for a `path` that is a base archive itself,
+    `BaseMismatchError` if a base, or an archive behind one, is a delta archive opened without its own base, and `ValueError` for a `path` that is a base archive itself or an archive behind one (see `_check_base_chain`),
     a duplicate tensor name, a wrong data length, a lossy decode of the wrong length, a `max_abs_err` that is not
     finite, a `skeleton` or `source` that would not read back, `threads` below 1, or `chunk_size` above
     `MAX_CHUNK_SIZE`.
@@ -655,14 +655,7 @@ def write_archive(
     final = os.fspath(path)
     n_threads = _thread_count(threads)
     bases = _bases(base)
-    for b in bases:
-        if b.index.base is not None and not b._bases:  # noqa: SLF001 - Archive and write_archive share this module
-            raise BaseMismatchError(
-                f"{b.path}: a delta archive is a base only when it was opened with its own base, which decoding it needs"
-            )
-        # Compared by inode, not by name, so neither a symlink nor another spelling of the path gets past it.
-        if os.path.exists(final) and os.path.samestat(Path(final).stat(), os.fstat(b._f.fileno())):  # noqa: SLF001 - Archive and write_archive share this module
-            raise ValueError(f"{final}: is the base archive {b.path}; the new archive would replace the base it needs")
+    _check_base_chain(final, bases)
     entries: list[TensorEntry] = []
     with _Workers(n_threads) as workers, _durable.writing(final) as tmp, tmp.open("wb") as f:
         f.write(MAGIC)
@@ -685,6 +678,30 @@ def write_archive(
         stored_bytes=sum(c.length for e in entries for c in e.chunks),
         elapsed_seconds=time.perf_counter() - start,
     )
+
+
+def _check_base_chain(path: str | os.PathLike[str], bases: Sequence[Archive]) -> None:
+    """Check that an archive written at `path` against `bases` leaves every archive behind them readable. The walk
+    reaches each of `bases`, the bases each was opened with, and so on, each archive once. Raises
+    `BaseMismatchError` for a delta archive among them that was opened without its own base, which decoding it
+    needs, and `ValueError` when `path` is the file of one of them (compared by device and inode, so neither a
+    symlink nor another spelling of the path gets past it): the new archive would replace a base it needs.
+    """
+    target = Path(path).stat() if os.path.exists(path) else None
+    stack, seen = list(bases), set()
+    while stack:
+        b = stack.pop()
+        # Bases of format 2 archives can share a base; walking each again costs time exponential in the depth.
+        if id(b) in seen:
+            continue
+        seen.add(id(b))
+        if b.index.base is not None and not b._bases:  # noqa: SLF001 - Archive and write_archive share this module
+            raise BaseMismatchError(
+                f"{b.path}: a delta archive is a base only when it was opened with its own base, which decoding it needs"
+            )
+        if target is not None and os.path.samestat(target, os.fstat(b._f.fileno())):  # noqa: SLF001 - Archive and write_archive share this module
+            raise ValueError(f"{path}: is the base archive {b.path}; the new archive would replace the base it needs")
+        stack.extend(b._bases)  # noqa: SLF001 - Archive and write_archive share this module
 
 
 def _index(entries: list[TensorEntry], skeleton: JsonValue, source: JsonValue, used: list[Archive]) -> ArchiveIndex:
