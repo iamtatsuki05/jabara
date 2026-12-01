@@ -351,7 +351,7 @@ TEXTS: dict[str, _Text] = {
 }
 
 EXIT_STATUS = (
-    ("0", "The command succeeded, or help was printed."),
+    ("0", "The command succeeded, or help or the version was printed."),
     ("1", "The command failed. It prints one line, 'jabara: MESSAGE', on standard error."),
     ("2", "Usage error. It prints the usage and an error line on standard error, and runs nothing."),
 )

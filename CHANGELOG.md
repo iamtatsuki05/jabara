@@ -1,9 +1,22 @@
 # Changelog
 
 Notable changes to the `jabara` package, the `jabara` command, the site, and the docs.
-Each version is a [GitHub release](https://github.com/iamtatsuki05/jabara/releases). Jabara is not on PyPI.
+Each version is a [GitHub release](https://github.com/iamtatsuki05/jabara/releases). From 0.2.1, each version is also on [PyPI](https://pypi.org/project/jabara/).
 
 ## [Unreleased]
+
+## [0.2.1] - 2026-12-01
+
+The first version on PyPI.
+
+### Added
+
+- `jabara --version` prints `jabara <version>`, such as `jabara 0.2.1`, and exits 0. It stands alone: with any other argument, or after a command, it is a usage error.
+
+### Changed
+
+- Jabara is published on PyPI. Install it with `pip install jabara`, an extra with `pip install "jabara[torch]"`, or in a uv project with `uv add jabara`. The README files, the installation pages in English and Japanese, the project and About pages, and `llms.txt` say so; installing from a clone is for working on Jabara itself.
+- The message for a missing `zipnn` package says `pip install "jabara[zipnn]"`, like the other missing extras.
 
 ## [0.2.0] - 2026-12-01
 
@@ -66,5 +79,6 @@ First release.
 - Documentation in English and Japanese: installation, a tutorial, how-to guides (Hugging Face `Trainer`, PyTorch Lightning, a plain PyTorch loop, choosing codecs, delta checkpoints, lossy codecs, exporting weights, comparing codecs, extending Jabara), explanations, and a reference for the command, the codecs, the archive format, the JSON schemas, and the Python API.
 - The official transformers `run_clm.py`, PyTorch ImageNet, and Lightning ImageNet examples with Jabara added in fenced blocks. CI checks that the rest of each file is identical to upstream.
 
+[0.2.1]: https://github.com/iamtatsuki05/jabara/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/iamtatsuki05/jabara/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/iamtatsuki05/jabara/releases/tag/v0.1.0

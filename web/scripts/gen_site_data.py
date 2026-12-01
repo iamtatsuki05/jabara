@@ -34,9 +34,6 @@ from jabara.schemas import OptimizerSchema
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "web" / "src"
 INDEX = ROOT / "web" / "index.html"
-REPO_URL = "https://github.com/iamtatsuki05/jabara"
-# Set to True when the package is on PyPI; the install section of the project page then reads `pip install jabara`.
-PUBLISHED_ON_PYPI = False
 SCALARS = {"string": "string", "integer": "number", "number": "number", "boolean": "boolean", "null": "null"}
 
 SAMPLES = ("custom_codec", "custom_assigner", "custom_schema")
@@ -133,13 +130,7 @@ def example_codec() -> str:
 
 
 def install_html() -> str:
-    if PUBLISHED_ON_PYPI:
-        return '<pre tabindex="0"><code>pip install jabara</code></pre>'
-    commands = f"git clone {REPO_URL}\ncd jabara\npip install ."
-    return (
-        "<p>Jabara is not on PyPI yet. Install it from source:</p>\n"
-        f'<pre tabindex="0"><code>{html.escape(commands, quote=False)}</code></pre>'
-    )
+    return '<pre tabindex="0"><code>pip install jabara</code></pre>'
 
 
 def sample_html(name: str) -> str:

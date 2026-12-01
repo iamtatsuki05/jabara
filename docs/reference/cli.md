@@ -65,7 +65,7 @@ Sizes are tensor bytes, not file sizes: `<raw>` counts the bytes of the tensors,
 
 1. `-h`, `-H`, or `--help`, spelled exactly that way and placed anywhere, prints the help of the command named first, or the overview if the first argument is not a command. `-h` prints the short help, and `-H` and `--help` print the full help. It exits with status 0 and runs nothing. Another spelling, such as `-hx`, `-hh`, or `--help=x`, is a usage error. No other short flag exists.
 2. `--` is a usage error wherever it stands.
-3. Every other argument that starts with `-` must be a flag of the command. It is never a path or a value. Write a path that starts with `-` as `./-name`. An unknown flag, a misspelled flag, a prefix of a flag (`--kee`), and a flag of another command are usage errors.
+3. Every other argument that starts with `-` must be a flag of the command. It is never a path or a value. Write a path that starts with `-` as `./-name`. An unknown flag, a misspelled flag, a prefix of a flag (`--kee`), and a flag of another command are usage errors. Besides the help flags, `jabara` itself has one flag, `--version`: `jabara --version` prints `jabara <version>`, such as `jabara 0.2.1`, and exits with status 0. With any other argument, `--version` is a usage error, and after a command it is an unknown flag.
 4. Every other argument is a string. Nothing is read as a Python literal, so `run#2`, `123`, `a,b`, and `True` are paths. An empty path, such as the one an unset `"$CKPT"` gives, is a usage error. A missing positional argument or a surplus one is a usage error.
 5. `--keep`, `--json`, `--recursive`, and `--dry-run` are switches. `--keep`, `--keep=true`, and `--keep=false` are accepted, and any other value, such as `--keep=0`, is a usage error. A switch takes no separate value, so in `--keep false` the word `false` is a surplus argument.
 6. `--threads`, `--jobs`, `--repeats`, and `--parts` take a positive integer in ASCII digits, as `--threads 2` or `--threads=2`. `--part-size` takes digits and a unit, such as `500MiB`. `--parts` and `--part-size` cannot be combined, `split` needs one of them, and `--parts` is 2 or more. `--candidates` takes one codec id, or several separated by commas. A flag given twice takes the last value.
@@ -91,7 +91,7 @@ The package installs a manual page for `jabara` and for each command, such as `j
 
 | Status | When |
 | --- | --- |
-| 0 | The command succeeded, or help was printed. |
+| 0 | The command succeeded, or help or the version was printed. |
 | 1 | The command raised a `JabaraError`, an `OSError`, or a `ValueError`. `jabara` prints one line, `jabara: <message>`, to standard error. |
 | 2 | Usage error. `jabara` prints the usage line and one error line to standard error, and runs no command. A bad configuration file gives one line, `jabara: <file>: <message>`, and no usage line. |
 

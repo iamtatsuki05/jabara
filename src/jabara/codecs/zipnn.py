@@ -49,8 +49,7 @@ def _zipnn_class() -> _ZipNNClass:
                         from zipnn import ZipNN
                 except ImportError as e:
                     raise MissingDependencyError(
-                        "codec zipnn/1 needs the zipnn package; "
-                        'install the zipnn extra (add --extra zipnn to your "uv sync --no-dev" command, or run pip install ".[zipnn]")'
+                        'codec zipnn/1 needs the zipnn package; install the zipnn extra: pip install "jabara[zipnn]"'
                     ) from e
                 _ZIPNN = ZipNN
     return _ZIPNN

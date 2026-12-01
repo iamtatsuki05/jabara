@@ -17,9 +17,9 @@ bit unless a lossy codec was chosen on purpose, and every read checks a CRC-32 p
   read a checkpoint again (resume, `load_best_model_at_end`) and deletes old ones (`save_total_limit`), which may be
   the bases of delta archives. `lsof +D DIR` lists the processes that have a file in `DIR` open. Ask the user if
   unsure.
-- Check the installation: `jabara codecs` exits 0 and lists codec ids. Without the `torch` extra, a torch file
-  (`*.pt`, `*.pth`, `*.bin`, `*.ckpt`) is still compressed and restored, but its tensors get the role `other`, with one
-  `jabara:` line on stderr that says so.
+- Check the installation: `jabara --version` prints `jabara <version>`, and `jabara codecs` exits 0 and lists codec
+  ids. Without the `torch` extra, a torch file (`*.pt`, `*.pth`, `*.bin`, `*.ckpt`) is still compressed and restored,
+  but its tensors get the role `other`, with one `jabara:` line on stderr that says so.
 
 ## Safe workflow for one checkpoint directory
 

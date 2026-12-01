@@ -11,7 +11,7 @@ describe('the project page as it is served, before any script runs', () => {
 
   it('carries the generated install lines, the three samples and the codec table in its HTML', () => {
     expect(doc.querySelectorAll('pre')).toHaveLength(4)
-    expect(doc.querySelector('.install pre')!.textContent).toContain('pip install .')
+    expect(doc.querySelector('.install pre')!.textContent).toBe('pip install jabara')
     expect(doc.querySelectorAll('#codecs tbody tr')).toHaveLength(8)
     for (const name of ['custom_codec', 'custom_assigner', 'custom_schema']) expect(doc.body.textContent).toContain(`examples/extend/${name}.py`)
   })

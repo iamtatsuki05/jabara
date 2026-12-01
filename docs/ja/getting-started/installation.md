@@ -1,25 +1,20 @@
-% translated-from: blob 74fd9758a34c
+% translated-from: blob 83c29f8ce395
 # インストール
 
-Jabara には Python 3.10 以降が必要である。PyPI にはまだ公開していないので、クローンから仮想環境にインストールする。オペレーティングシステムや Homebrew が管理する Python では、仮想環境の外で `pip install .` を実行すると `externally-managed-environment` で止まる。
-
-uv では、`uv sync` が `.venv` を作り、コアと、`--extra` で指定した各 extra の依存関係を、ロックされた版でインストールする。`--no-dev` を付けると、テスト用のツールは入らない。
-
-```console
-$ git clone https://github.com/iamtatsuki05/jabara
-$ cd jabara
-$ uv sync --no-dev --extra torch
-$ source .venv/bin/activate
-```
+Jabara には Python 3.10 以降が必要である。[PyPI](https://pypi.org/project/jabara/) から仮想環境にインストールする。オペレーティングシステムや Homebrew が管理する Python では、仮想環境の外で `pip install` を実行すると `externally-managed-environment` で止まる。
 
 pip では、仮想環境を作って有効にしてから、インストールする。
 
 ```console
-$ git clone https://github.com/iamtatsuki05/jabara
-$ cd jabara
 $ python -m venv .venv
 $ source .venv/bin/activate
-$ pip install ".[torch]"
+$ pip install "jabara[torch]"
+```
+
+uv のプロジェクトでは、`uv add` が Jabara を `pyproject.toml` に記録し、プロジェクトの `.venv` にインストールする。
+
+```console
+$ uv add "jabara[torch]"
 ```
 
 Windows では、`source` の行の代わりに `.venv\Scripts\activate` を実行する。以降のページは、環境が有効になっているものとして書いている。uv では、有効にする代わりに、各コマンドの先頭に `uv run` を付けてもよい。
@@ -28,7 +23,7 @@ Windows では、`source` の行の代わりに `.venv\Scripts\activate` を実�
 
 ## オプションの extra
 
-オプションの機能を使うには、それぞれに対応する extra が必要である。uv では `--extra` の後に、pip では角括弧の中に extra の名前を書く。`uv sync --no-dev --extra hf --extra zipnn` と `pip install ".[hf,zipnn]"` は、同じ二つの extra をインストールする。
+オプションの機能を使うには、それぞれに対応する extra が必要である。パッケージ名の後の角括弧の中に extra の名前を書く。`pip install "jabara[hf,zipnn]"` と `uv add "jabara[hf,zipnn]"` は、同じ二つの extra をインストールする。
 
 | extra | インストールされるもの | 必要になる場面 |
 | --- | --- | --- |
@@ -57,6 +52,6 @@ zstd/1
 
 ## Jabara の開発
 
-クローンで `uv sync` を実行すると、`dev` グループの依存関係がロックされた版でインストールされる。このグループには、すべての extra のパッケージとテスト用のツールが含まれる。`uv run tox` は、テスト、Ruff、mypy を実行する。
+Jabara 自体を変更するときは、代わりに https://github.com/iamtatsuki05/jabara のクローンからインストールする。クローンで `uv sync` を実行すると、`dev` グループの依存関係がロックされた版でインストールされる。このグループには、すべての extra のパッケージとテスト用のツールが含まれる。`uv run tox` は、テスト、Ruff、mypy を実行する。
 
 次は、{doc}`tutorial` に進む。

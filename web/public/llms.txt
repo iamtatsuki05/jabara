@@ -4,7 +4,7 @@
 
 Jabara is for checkpoints that are kept and read back to resume or analyse a run, such as the checkpoints of seed and hyperparameter sweeps. It is not a format to serve a model from. A framework cannot memory-map an archive, and saves and loads take longer than without Jabara.
 
-Jabara needs Python 3.10 or newer. It is not on PyPI yet, so install it from a clone of https://github.com/iamtatsuki05/jabara. Use it from the `jabara` command, from Python, or through the adapters for the Hugging Face `Trainer` and PyTorch Lightning. The documentation is in English and in Japanese (https://jabara.iamtatsuki05.com/docs/ja/).
+Jabara needs Python 3.10 or newer. Install it from PyPI with `pip install jabara` (https://pypi.org/project/jabara/). Use it from the `jabara` command, from Python, or through the adapters for the Hugging Face `Trainer` and PyTorch Lightning. The documentation is in English and in Japanese (https://jabara.iamtatsuki05.com/docs/ja/).
 
 What you can do, each with a how-to or reference page below:
 
@@ -24,7 +24,7 @@ What you can do, each with a how-to or reference page below:
 
 ## Documentation
 
-- [Installation](https://jabara.iamtatsuki05.com/docs/getting-started/installation.html): install from a clone, with the extras `torch`, `hf`, `lightning`, and `zipnn`
+- [Installation](https://jabara.iamtatsuki05.com/docs/getting-started/installation.html): install with pip or uv, with the extras `torch`, `hf`, `lightning`, `zipnn`, `yaml`, and `hdf5`
 - [Tutorial](https://jabara.iamtatsuki05.com/docs/getting-started/tutorial.html): compress, inspect, verify, and restore a checkpoint with the command and from Python
 - [Hugging Face Trainer](https://jabara.iamtatsuki05.com/docs/how-to/hugging-face-trainer.html): compress every checkpoint a `Trainer` saves and resume from one
 - [PyTorch Lightning](https://jabara.iamtatsuki05.com/docs/how-to/pytorch-lightning.html): store Lightning checkpoints as archives with `JabaraCheckpointIO`

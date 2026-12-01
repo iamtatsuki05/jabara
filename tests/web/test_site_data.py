@@ -33,8 +33,7 @@ def test_generated_file_is_current(gen: ModuleType, name: str) -> None:
 def test_project_page_carries_its_content_in_static_html() -> None:
     page = (WEB / "index.html").read_text()
     assert "<script" not in page  # nothing is filled in after load, so the page reads without JavaScript
-    assert "git clone" in page
-    assert "pip install ." in page
+    assert '<pre tabindex="0"><code>pip install jabara</code></pre>' in page
     assert page.count("<pre") == 4
     for name in ("custom_codec", "custom_assigner", "custom_schema"):
         assert f"examples/extend/{name}.py" in page
@@ -56,14 +55,9 @@ def test_codec_table_lists_every_builtin_codec_with_its_kind(gen: ModuleType) ->
             assert f'{reference.relation} <a href="{reference.work.url}"' in row
 
 
-def test_install_section_is_from_source_until_the_package_is_published(
-    gen: ModuleType, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    assert gen.PUBLISHED_ON_PYPI is False
-    assert "pip install git+" not in (WEB / "index.html").read_text()
-    monkeypatch.setattr(gen, "PUBLISHED_ON_PYPI", True)
-    assert "pip install jabara" in gen.install_html()
-    assert "git clone" not in gen.install_html()
+def test_install_section_installs_from_pypi(gen: ModuleType) -> None:
+    assert gen.install_html() == '<pre tabindex="0"><code>pip install jabara</code></pre>'
+    assert "git clone" not in (WEB / "index.html").read_text()
 
 
 def test_every_manifest_report_validates_as_bench_report() -> None:
