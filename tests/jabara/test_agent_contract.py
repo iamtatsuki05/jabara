@@ -89,6 +89,30 @@ def jabara(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
     return headless([JABARA, *args], cwd)
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("--help",),
+        ("--version",),
+        ("help", "ls"),
+        ("codecs",),
+        ("ls", "arch"),
+        ("ls", "--json", "arch"),
+        ("verify", "arch"),
+    ],
+    ids=" ".join,
+)
+def test_a_closed_pipe_ends_the_command_quietly_with_status_141(workspace: Path, args: tuple[str, ...]) -> None:
+    """A reader that is gone before the command writes, as `head` is once it has its lines: no traceback, no
+    message, and the status a shell reports for a program that SIGPIPE ends."""
+    read, write = os.pipe()
+    os.close(read)
+    with subprocess.Popen([JABARA, *args], cwd=workspace, stdout=write, stderr=subprocess.PIPE) as proc:
+        os.close(write)
+        _, err = proc.communicate(timeout=60)
+    assert (proc.returncode, err) == (141, b"")
+
+
 def test_a_program_that_reads_stdin_would_time_out(tmp_path: Path) -> None:
     with pytest.raises(subprocess.TimeoutExpired):
         headless([sys.executable, "-c", "input()"], tmp_path, timeout=2)
