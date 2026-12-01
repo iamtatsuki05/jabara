@@ -64,7 +64,7 @@ jobs:
             # docs/ and the examples that docs/ includes.
             case "$path" in
               tests/* | src/jabara_experiments/* | scripts/* | config/* | data/* | skills/* | \
-                AGENTS.md | CHANGELOG.md | DESIGN.md | README_JA.md | tox.ini) ;;
+                AGENTS.md | CHANGELOG.md | changelog.d/* | DESIGN.md | README_JA.md | tox.ini) ;;
               *)
                 web=true ;;
             esac
