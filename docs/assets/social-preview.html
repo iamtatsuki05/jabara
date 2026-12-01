@@ -1,7 +1,8 @@
 <!doctype html>
 <!--
-  Source for social-preview.png, the GitHub social preview (1280x640). It repeats the layout and the light colours of
-  web/public/og.png (web/scripts/make-icons.mjs), so change both together. Re-render from the repository root after
+  Source for social-preview.png, the GitHub social preview (1280x640). It repeats the layout of web/public/og.png
+  (web/scripts/make-icons.mjs) on a white background, where og.png has the site's own; change the layout of both
+  together. Re-render from the repository root after
   `npm ci` in web/:
     cd web && node -e "const {chromium}=require('@playwright/test');(async()=>{const b=await chromium.launch();const p=await b.newPage({viewport:{width:1280,height:640}});await p.goto('file://'+require('path').resolve('../docs/assets/social-preview.html'));await p.evaluate(()=>document.fonts.ready);await p.screenshot({path:'../docs/assets/social-preview.png'});await b.close()})()"
 -->
@@ -29,7 +30,7 @@
       :root {
         --tile: #cb3000;
         --fold: #fefdfa;
-        --paper: #f9f5ec;
+        --paper: #ffffff;
         --ink: #0e1838;
         --muted: #545d75;
       }
