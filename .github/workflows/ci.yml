@@ -97,6 +97,25 @@ jobs:
       web: ${{ needs.changes.outputs.web == 'true' }}
       upgrade: ${{ github.event_name == 'schedule' || inputs.upgrade == true }}
 
+  # On every event, whatever the changed paths: test-uv runs the same test only when a pull request changes a path that
+  # the Python jobs read, and a conflict marker left in web/ alone once reached main this way.
+  conflict-markers:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          version: "0.13.10"
+
+      # The test needs nothing but pytest; uv.lock pins pytest 9.2.0.
+      - name: Look for merge conflict markers in the tracked files
+        run: uvx --from pytest==9.2.0 pytest -p no:cacheprovider tests/test_conflict_markers.py
+
   docs:
     runs-on: ubuntu-latest
     steps:
@@ -182,7 +201,7 @@ jobs:
   # should require this check.
   ci-ok:
     if: always()
-    needs: [changes, tests, docs, site]
+    needs: [changes, tests, conflict-markers, docs, site]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
