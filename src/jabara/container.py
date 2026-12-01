@@ -642,7 +642,7 @@ def write_archive(
     record writes an archive with wrong contents, and no error is raised. The file is written to a new temporary file next to
     `path`, synced to stable storage, and renamed at the end. Raises `LossyNotAllowedError` for a lossy codec
     unless `allow_lossy`, `MissingBaseError` for a delta tensor with no base match and no fallback,
-    `BaseMismatchError` if a base, or an archive behind one, is a delta archive opened without its own base, and `ValueError` for a `path` that is a base archive itself or an archive behind one (see `check_base_chain`),
+    `BaseMismatchError` if a base, or an archive behind one, is a delta archive opened without its own base, and `ValueError` for a `path` that is a base archive itself or an archive behind one (see `_check_base_chain`),
     a duplicate tensor name, a wrong data length, a lossy decode of the wrong length, a `max_abs_err` that is not
     finite, a `skeleton` or `source` that would not read back, `threads` below 1, or `chunk_size` above
     `MAX_CHUNK_SIZE`.
@@ -655,7 +655,7 @@ def write_archive(
     final = os.fspath(path)
     n_threads = _thread_count(threads)
     bases = _bases(base)
-    check_base_chain(final, bases)
+    _check_base_chain(final, bases)
     entries: list[TensorEntry] = []
     with _Workers(n_threads) as workers, _durable.writing(final) as tmp, tmp.open("wb") as f:
         f.write(MAGIC)
@@ -680,7 +680,7 @@ def write_archive(
     )
 
 
-def check_base_chain(path: str | os.PathLike[str], bases: Sequence[Archive]) -> None:
+def _check_base_chain(path: str | os.PathLike[str], bases: Sequence[Archive]) -> None:
     """Check that an archive written at `path` against `bases` leaves every archive behind them readable. The walk
     reaches each of `bases`, the bases each was opened with, and so on, each archive once. Raises
     `BaseMismatchError` for a delta archive among them that was opened without its own base, which decoding it
