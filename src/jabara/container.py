@@ -699,9 +699,11 @@ def _check_base_chain(path: str | os.PathLike[str], bases: Sequence[Archive]) ->
     """Check that an archive written at `path` against `bases` leaves every archive behind them readable. The walk
     reaches each of `bases`, the bases each was opened with, and so on, each archive once. Raises
     `BaseMismatchError` for a delta archive among them that was opened without its own base, which decoding it
-    needs, and `ValueError` when `path` is the file of one of them, or of any part of one that is split (compared by
-    device and inode, so neither a symlink nor another spelling of the path gets past it): the new archive would
-    replace a base it needs.
+    needs, and `ValueError` when `path` is the file of one of them, or of any part of one that is split: the new
+    archive would replace a base it needs. Files are compared by device and inode, so neither a symlink nor another
+    spelling of the path gets past it. A first part is compared through the base's open file; a later part is found
+    by its name beside the path the base was opened with, so a base opened by a relative path is checked against
+    the current directory, as it is read.
     """
     target = Path(path).stat() if os.path.exists(path) else None
     stack, seen = list(bases), set()
