@@ -32,6 +32,7 @@ from jabara.errors import (
     MissingBaseError,
     MissingDependencyError,
     UnknownCodecError,
+    UnsupportedDtypeError,
 )
 from jabara.parts import PART_MAGIC, PartsFile
 from jabara.types import TensorMeta, TensorRecord, as_memoryview
@@ -603,7 +604,9 @@ def _bases(base: Archive | Sequence[Archive] | None) -> list[Archive]:
 
 
 def _resolve(meta: TensorMeta, choice: CodecChoice, *, has_base: bool) -> tuple[CodecChoice, Codec]:
-    """The codec for `meta`; `has_base` says whether the base holds a tensor with the same name, dtype, and shape."""
+    """The codec for `meta`; `has_base` says whether the base holds a tensor with the same name, dtype, and shape.
+    Raises `UnsupportedDtypeError` when the codec that would code the tensor does not list its dtype in `dtypes`.
+    """
     codec = get_codec(choice.codec_id, choice.params)
     if codec.needs_ref and not has_base:
         if choice.fallback is None:
@@ -612,6 +615,13 @@ def _resolve(meta: TensorMeta, choice: CodecChoice, *, has_base: bool) -> tuple[
         codec = get_codec(choice.codec_id, choice.params)
         if codec.needs_ref:
             raise ValueError(f"tensor {meta.name!r}: fallback codec {choice.codec_id} must not need a ref")
+    # Checked here, not only in the codec: a tensor with no items has no chunk to encode, and a user's codec may
+    # forget its own check.
+    if meta.dtype not in codec.dtypes:
+        raise UnsupportedDtypeError(
+            f"tensor {meta.name!r}: codec {choice.codec_id} does not take dtype {meta.dtype}; "
+            f"it takes {', '.join(sorted(codec.dtypes))}"
+        )
     return choice, codec
 
 
@@ -649,7 +659,8 @@ def write_archive(
     `BaseMismatchError` if a base, or an archive behind one, is a delta archive opened without its own base, and `ValueError` for a `path` that is a base archive itself or an archive behind one (see `_check_base_chain`),
     a duplicate tensor name, a wrong data length, a lossy decode of the wrong length, a `max_abs_err` that is not
     finite, a `skeleton` or `source` that would not read back, `threads` below 1, or `chunk_size` above
-    `MAX_CHUNK_SIZE`.
+    `MAX_CHUNK_SIZE`. Raises `UnsupportedDtypeError` for a tensor whose dtype is not in the `dtypes` of the codec that
+    would code it.
     """
     start = time.perf_counter()
     if chunk_size > MAX_CHUNK_SIZE:

@@ -5,6 +5,10 @@ Each version is a [GitHub release](https://github.com/iamtatsuki05/jabara/releas
 
 ## [Unreleased]
 
+### Changed
+
+- `write_archive` checks `Codec.dtypes` of the codec that codes each tensor and raises `UnsupportedDtypeError` before any chunk is coded, so a codec of your own that narrows `dtypes` is never handed another dtype, even when it has no check of its own. One case behaves differently: a tensor with no items sent to a codec that does not take its dtype is refused like any other tensor. Before, it was stored, for example an empty `int8` tensor as `quant8-linear/1`.
+
 ### Fixed
 
 - `write_archive` and `jabara.torch.save_state` apply their base checks to every archive behind a base (the base of a base, and so on), not only to the bases given: writing over one raises `ValueError`, and one that is a delta archive opened without its own base raises `BaseMismatchError`. Before, saving each checkpoint as a delta of the one before under two file names used in turn wrote the third save over the first, and neither of the other two archives could be read again.
