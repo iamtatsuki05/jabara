@@ -4,7 +4,7 @@ import hashlib
 import io
 import os
 import shutil
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import BinaryIO
@@ -34,7 +34,9 @@ from jabara.files import (
     decompress_dir,
     decompress_file,
     export_weights,
+    join_archive,
     load_records,
+    split_archive,
 )
 from jabara.formats import CheckpointFormat, Split, registry
 from jabara.schemas import WeightsSchema
@@ -709,18 +711,60 @@ def test_compress_leaves_a_users_file_named_like_a_temporary(tmp_path: Path, fai
     assert sorted(p.name for p in tmp_path.iterdir()) == sorted([user.name, src.name if fails else src.name + ".jbr"])
 
 
-def test_written_files_get_the_permissions_open_would_give(tmp_path: Path) -> None:
+@pytest.fixture
+def umask_022() -> Iterator[None]:
+    old = os.umask(0o022)
+    try:
+        yield
+    finally:
+        os.umask(old)
+
+
+def bits(path: Path) -> int:
+    return path.stat().st_mode & 0o777
+
+
+posix_only = pytest.mark.skipif(os.name != "posix", reason="Windows files have no permission bits")
+
+
+@posix_only
+@pytest.mark.usefixtures("umask_022")
+@pytest.mark.parametrize("parts", [None, 2], ids=["one file", "2 parts"])
+def test_an_archive_takes_the_bits_of_its_file_and_a_restored_file_those_of_its_archive(
+    tmp_path: Path, parts: int | None
+) -> None:
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    src.chmod(0o600)
+    compress_file(src, parts=parts)
+    made = sorted(tmp_path.iterdir())
+    assert len(made) == (parts or 1)
+    assert {p.name: bits(p) for p in made} == {p.name: 0o600 for p in made}
+    (tmp_path / "model.safetensors.jbr").chmod(0o640)
+    decompress_file(tmp_path / "model.safetensors.jbr")
+    assert bits(src) == 0o640
+
+
+@posix_only
+@pytest.mark.usefixtures("umask_022")
+def test_directories_split_and_join_keep_the_bits_and_new_files_get_what_open_gives(tmp_path: Path) -> None:
+    (ckpt := tmp_path / "ckpt").mkdir()
+    write_safetensors_file(ckpt / "model.safetensors")
+    torch.save({"w": torch.ones(3)}, ckpt / "optimizer.pt")
+    (ckpt / "model.safetensors").chmod(0o600)
+    (ckpt / "optimizer.pt").chmod(0o640)
+    compress_dir(ckpt)
+    archive = ckpt / "model.safetensors.jbr"
+    assert (bits(archive), bits(ckpt / "optimizer.pt.jbr")) == (0o600, 0o640)
+    assert [bits(p) for p in split_archive(archive, parts=2)] == [0o600, 0o600]
+    join_archive(archive)
+    assert bits(archive) == 0o600
+    decompress_dir(ckpt)
+    assert (bits(ckpt / "model.safetensors"), bits(ckpt / "optimizer.pt")) == (0o600, 0o640)
+    # A file with no file before it gets the mode open gives, not the 0o600 of a mkstemp temporary file.
     (tmp_path / "plain").write_bytes(b"")
-    mode = (tmp_path / "plain").stat().st_mode
-    write_safetensors_file(tmp_path / "model.safetensors")
-    torch.save({"w": torch.ones(3)}, tmp_path / "optimizer.pt")
-    compress_file(tmp_path / "model.safetensors")
-    compress_file(tmp_path / "optimizer.pt", keep=True)
-    decompress_file(tmp_path / "model.safetensors.jbr", keep=True)
-    (tmp_path / "optimizer.pt").unlink()
-    decompress_file(tmp_path / "optimizer.pt.jbr", keep=True)
-    for name in ("model.safetensors.jbr", "optimizer.pt.jbr", "model.safetensors", "optimizer.pt"):
-        assert (tmp_path / name).stat().st_mode == mode, name
+    write_archive(tmp_path / "new.jbr", [TensorRecord(TensorMeta(name="w", dtype="uint8", shape=(3,)), b"abc")])
+    assert bits(tmp_path / "new.jbr") == bits(tmp_path / "plain") == 0o644
 
 
 # --- symbolic links ---
