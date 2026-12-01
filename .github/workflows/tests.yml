@@ -186,8 +186,9 @@ jobs:
   # the lowest release that pyproject.toml and the other requirements together allow, and the newest releases of
   # everything else. A floor that the code has outgrown fails here. The log lists the versions; where one is above its
   # floor, another requirement raised it. The lightning extra needs a newer torch than the others, so one install of
-  # every extra would test only that torch: the lightning entry installs that extra and runs its tests, the other entry
-  # installs every other extra (list them all there) and runs the rest. uv sync cannot resolve this: uv locks every
+  # every extra would test only that torch: the core entry leaves that extra out and runs every test but its own, at the
+  # torch floor of the other extras; the lightning entry installs it and runs its tests. The dev group installs every
+  # package of every extra in both entries; only the torch floor differs. uv sync cannot resolve this: uv locks every
   # group at once, and the integrations group names protobuf and scikit-learn without a lower bound, whose lowest
   # releases do not build. uv pip reads only the groups it is given. tests/docs is left out: it compares pages and
   # generated files with what the locked versions print (a torch.save file of torch 2.6, a JSON schema of pydantic 2.8
@@ -287,7 +288,7 @@ jobs:
           gate = os.environ["GATE"] == "true"
           level = "error" if gate else "warning"
           failed = broken = False
-          deps = {(d["name"], d["version"]): d for path in sys.argv[1:] for d in json.load(open(path))["dependencies"]}
+          deps = {(d["name"], d.get("version")): d for path in sys.argv[1:] for d in json.load(open(path))["dependencies"]}
           for dep in deps.values():
               if "skip_reason" in dep:
                   print(f"::error::{dep['name']} was not audited: {dep['skip_reason']}")
@@ -296,7 +297,8 @@ jobs:
               # fixed release the other names: merge them.
               merged = {}
               for v in dep.get("vulns", []):
-                  key = next((k for k in merged if k == v["id"] or k in v["aliases"]), v["id"])
+                  ids = {v["id"], *v["aliases"]}
+                  key = next((k for k, m in merged.items() if ids & (m["aliases"] | {k})), v["id"])
                   m = merged.setdefault(key, {"id": key, "aliases": set(), "fix_versions": set()})
                   m["aliases"] |= set(v["aliases"]) | {v["id"]}
                   m["fix_versions"] |= set(v["fix_versions"])
