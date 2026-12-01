@@ -221,3 +221,7 @@ def test_a_delta_directory_with_its_base_directory(tmp_path: Path) -> None:
 def test_main_accepts_jobs_with_a_single_archive(archived: Path, capsys: Capture) -> None:
     one = min(archived.glob(f"*{SUFFIX}"))
     assert run(capsys, "decompress", str(one), "--jobs", "4", "--keep") == [str(one.with_suffix(""))]
+
+
+def test_an_empty_directory_restores_nothing_for_any_jobs(tmp_path: Path) -> None:
+    assert decompress_dir(tmp_path, jobs=4) == []

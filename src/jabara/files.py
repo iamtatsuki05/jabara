@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import threading
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager
@@ -646,7 +645,7 @@ def decompress_dir(
     # decompress_file refuses an existing file, which is then not this call's to delete
     restored = [out for out in (p.with_suffix("") for p in archives) if not out.exists()]
     try:
-        if jobs == 1:
+        if jobs == 1 or not archives:
             for p in archives:
                 decompress_file(p, keep=True, threads=threads, base=base)
         else:
@@ -671,25 +670,26 @@ def _restore_together(
     """Restore `archives` on `jobs` threads and return when every one is done, or raise the error of the first that
     failed in the order given. Tasks start in that order, so every archive before the first failure has started and
     runs to the end; after a failure, the ones that have not started are skipped."""
-    failed = threading.Event()
+    first_failure = len(archives)  # the lowest index that failed; only archives after it are skipped
 
-    def one(p: Path) -> None:
-        if failed.is_set():
+    def one(i: int) -> None:
+        nonlocal first_failure
+        if first_failure < i:
             return
         try:
-            decompress_file(p, keep=True, threads=threads, base=base)
+            decompress_file(archives[i], keep=True, threads=threads, base=base)
         except BaseException:
-            failed.set()
+            first_failure = min(first_failure, i)
             raise
 
     # The pool's exit waits for every running restore, so no file is written once the caller deletes the outputs.
     with ThreadPoolExecutor(jobs) as pool:
-        futures = [pool.submit(one, p) for p in archives]
+        futures = [pool.submit(one, i) for i in range(len(archives))]
         try:
             for f in futures:
                 f.result()
         except BaseException:
-            failed.set()
+            first_failure = 0
             raise
 
 

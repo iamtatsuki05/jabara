@@ -31,7 +31,7 @@ The output, the restored files, and the exit status are the same as for `--jobs 
 
 ## What it costs
 
-Each archive that restores at the same time holds its decoded tensors and the file it is writing. The peak memory grows by about the size of one file for each archive that you add to the run: `--jobs 8` on a directory of 64 MiB files needs about eight files' worth of room, and `--jobs 2` on two 256 MiB files about two. Choose `N` from the memory you can spare, not from the number of files. A value above the number of archives is the number of archives.
+Each archive that restores at the same time holds its decoded tensors and the file it is writing. The peak memory grows with `N`, by up to about the size of one file for each archive that you add to the run: `--jobs 8` on a directory of 64 MiB files needs up to about eight files' worth of room (the table below peaked lower). Choose `N` from the memory you can spare, not from the number of files. A value above the number of archives is the number of archives.
 
 `--threads` stays the budget of the whole command. Each archive gets `THREADS / N` of them, and at least one, so about `THREADS` threads decode at once however large `N` is. With `--jobs` above `--threads`, each archive still gets one thread, so `N` threads work.
 
