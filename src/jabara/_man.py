@@ -1,6 +1,6 @@
 """Manual pages of the `jabara` command, rendered from the same `Page` as the help (`jabara._help`).
 
-The pages in man/man1/ are this module's output, committed and installed with the wheel under share/man/man1;
+The pages in docs/man/man1/ are this module's output, committed and installed with the wheel under share/man/man1;
 scripts/gen_man_pages.py writes them and tests/jabara/test_man.py checks that they are current.
 """
 

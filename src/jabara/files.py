@@ -153,7 +153,7 @@ def compress_file(
 ) -> ArchiveInfo:
     """Compress one file next to itself. With `base`, an archive of an earlier checkpoint or a directory of such
     archives, float tensors are stored as `xor-delta/1` against the tensor of the same name, dtype, and shape in
-    them unless `assign` says otherwise; tensors without one are stored whole.
+    them unless `assign` says otherwise; tensors without one are stored without a delta.
 
     The archive is written and verified under a temporary name and only then renamed to its own, so an archive
     under the final name has always been verified."""
@@ -161,7 +161,7 @@ def compress_file(
     fmt = check_source(src)
     out = src.with_name(src.name + SUFFIX)
     if out.exists() and (needing := dependants(src.parent, [out])):
-        raise ValueError(f"{out}: is the base of {_names(needing)}; replacing it would make them unreadable")
+        raise ValueError(f"{out}: is the base of {_names(needing, src)}; replacing it would make them unreadable")
     with open_bases(base, to_write=True) as bases:
         if bases and assign is None:
             assign = UniformAssigner(DELTA_CODEC)
@@ -301,8 +301,9 @@ def _index_of(archive: Path) -> _Index:
         )
 
 
-def _names(paths: Sequence[Path]) -> str:
-    shown = ", ".join(str(p) for p in paths[:3])
+def _names(paths: Sequence[Path], like: Path) -> str:
+    # The scan reads absolute paths; a path the caller gave relative stays relative in the message.
+    shown = ", ".join(str(p if like.is_absolute() else os.path.relpath(p)) for p in paths[:3])
     return shown if len(paths) <= 3 else f"{shown} and {len(paths) - 3} more"  # noqa: PLR2004 - how many to name
 
 
@@ -365,7 +366,7 @@ def refuse_to_orphan(directory: Path, archives: Sequence[Path]) -> None:
     delta archive of a sibling checkpoint directory without its base. Decompress those first, or keep the archives."""
     if found := dependants(directory, archives):
         raise ValueError(
-            f"{directory}: {_names(found)} are delta archives written against archives that this would delete; "
+            f"{directory}: {_names(found, directory)} are delta archives written against archives that this would delete; "
             "decompress those first, or pass --keep"
         )
 
@@ -453,7 +454,9 @@ class ParentScan:
         while left:
             free = next((d for d in left if not any(d in needs[o] for o in left)), None)
             if free is None:
-                raise ValueError(f"{_names(left)}: their archives are each other's bases; cannot order the restore")
+                raise ValueError(
+                    f"{_names(left, left[0])}: their archives are each other's bases; cannot order the restore"
+                )
             left.remove(free)
             order.append(free)
         return order
@@ -533,7 +536,7 @@ def decompress_dir(
     """Restore every `*.jbr` file in the directory, in name order, and return the restored paths. Delta archives need
     `base`, as `decompress_file` does.
 
-    All or nothing, as `compress_dir`: every file is restored and checked first, and the archives are deleted (unless
+    All or nothing, like `compress_dir`: every file is restored and checked first, and the archives are deleted (unless
     `keep`) only once all are. A failure deletes the files this call restored and re-raises; every archive stays.
     """
     archives = _archive_files(Path(path))
@@ -555,7 +558,7 @@ def decompress_dir(
 
 
 def export_weights(archive_path: str | os.PathLike[str], out: str | os.PathLike[str]) -> None:
-    """Write the tensors with role "weight" as a safetensors file."""
+    """Write the tensors with the role `weight` as a safetensors file."""
     out = Path(out)
     with Archive.open(archive_path) as archive:
         if _kind(archive) == "safetensors":
@@ -593,7 +596,7 @@ def _file_records(p: Path, threads: int | None) -> list[TensorRecord]:
         fmt = format_of_file(p)
     except ValueError:
         patterns = ", ".join(n for f in formats() for n in f.names)
-        raise ValueError(f"{p}: not a checkpoint file Jabara recognises (*{SUFFIX}, {patterns})") from None
+        raise ValueError(f"{p}: not a checkpoint file Jabara recognizes (*{SUFFIX}, {patterns})") from None
     return fmt.split(p).records
 
 
@@ -622,5 +625,5 @@ def load_records(path: str | os.PathLike[str], *, threads: int | None = None) ->
             for r in _file_records(f, threads)
         ]
     if not records:
-        raise ValueError(f"{p}: no checkpoint files Jabara recognises")
+        raise ValueError(f"{p}: no checkpoint files Jabara recognizes")
     return records

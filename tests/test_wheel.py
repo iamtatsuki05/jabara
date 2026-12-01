@@ -19,6 +19,6 @@ def test_wheel_holds_only_the_library_and_its_manual_pages(tmp_path: Path) -> No
     data = f"jabara-{__version__}.data"
     assert {name.split("/")[0] for name in names} == {"jabara", f"jabara-{__version__}.dist-info", data}
     # The data directory holds the manual pages and nothing else; they install under <environment>/share/man/man1.
-    pages = sorted(p.name for p in (REPO / "man" / "man1").glob("*.1"))
+    pages = sorted(p.name for p in (REPO / "docs" / "man" / "man1").glob("*.1"))
     assert pages
     assert sorted(n for n in names if n.startswith(data)) == [f"{data}/data/share/man/man1/{p}" for p in pages]

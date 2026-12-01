@@ -36,7 +36,7 @@ def format_of_file(path: Path) -> CheckpointFormat:
         if any(fnmatchcase(path.name, p) for p in fmt.names):
             return fmt
     patterns = ", ".join(p for fmt in _FORMATS.values() for p in fmt.names)
-    raise ValueError(f"{path}: not a checkpoint file Jabara recognises ({patterns})")
+    raise ValueError(f"{path}: not a checkpoint file Jabara recognizes ({patterns})")
 
 
 def format_in_directory(path: Path) -> CheckpointFormat | None:
