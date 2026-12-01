@@ -47,3 +47,8 @@ class NonFiniteError(JabaraError):
 
 class RolesUnknownWarning(UserWarning):
     """A checkpoint file was compressed without the names and roles of its tensors, which only loading it gives."""
+
+
+class LinkLeftAloneWarning(UserWarning):
+    """`compress_dir` or `decompress_dir` left a file alone because another name reaches its data: a symbolic link, or
+    a file with more than one hard link. Replacing it would free nothing and could break that name."""

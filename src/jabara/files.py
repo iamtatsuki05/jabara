@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import warnings
 import zlib
 from collections.abc import Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -24,6 +25,7 @@ from jabara.errors import (
     ArchiveFormatError,
     BaseMismatchError,
     JabaraError,
+    LinkLeftAloneWarning,
     LossyNotAllowedError,
     UnsupportedDtypeError,
 )
@@ -87,7 +89,7 @@ def open_bases(
     if not paths:
         raise FileNotFoundError(f"{b}: no *{SUFFIX} archives in this base directory; compress it first")
     if to_write:
-        bare = [p.name for p in checkpoint_files(b) if not p.with_name(p.name + SUFFIX).exists()]
+        bare = [p.name for p in checkpoint_files(b, links=True) if not p.with_name(p.name + SUFFIX).exists()]
         if bare:
             raise ValueError(f"{b}: base directory holds {', '.join(bare)} without an archive; compress it first")
     with ExitStack() as stack:
@@ -150,8 +152,7 @@ def _kind(archive: Archive) -> object:
 
 def check_source(src: Path) -> CheckpointFormat:
     """The format of `src`, a file `compress_file` takes. Raises `FileNotFoundError` or `ValueError` otherwise."""
-    if src.is_symlink():
-        raise ValueError(f"{src}: is a symbolic link; compress the file it points to instead")
+    _refuse_linked(src)
     if not src.is_file():
         raise FileNotFoundError(f"{src}: no such file")
     return format_of_file(src)
@@ -200,14 +201,15 @@ def split_archive(
     size = _part_size(part_size, parts)
     if _parts.is_split(first):
         raise ValueError(f"{first}: is already split; join it first")
-    mode = first.stat().st_mode
+    mode = _durable.bits(first)
     with Archive.open(first) as archive:
         bounds, index_crc = archive.boundaries(), archive.index_crc
     cuts = _parts.plan_cuts(bounds, part_size=size, parts=parts)
     if not cuts:
         return [first]
     written = _parts.write_parts(first, first, cuts, total=bounds[-1], index_crc=index_crc)
-    _give_mode(mode, written)
+    for p in written:  # 0o600 until here
+        _durable.set_bits(p, mode)
     return written
 
 
@@ -223,14 +225,12 @@ def join_archive(path: str | os.PathLike[str]) -> Path:
     if not _parts.is_split(first):
         raise ValueError(f"{first}: is not split")
     rest = _parts.continuation_paths(first)
-    mode = first.stat().st_mode
     with _durable.writing(first) as tmp:
         with tmp.open("wb") as out:
             _, index_crc = _parts.copy_joined(first, out)
         with Archive.open(tmp) as joined:
             if joined.index_crc != index_crc:
                 raise ArchiveFormatError(f"{first}: the parts were cut from an archive with another index")
-    _give_mode(mode, [first])
     for p in rest:
         p.unlink(missing_ok=True)
     return first
@@ -263,7 +263,6 @@ def compress_file(
     src = Path(path)
     size = _part_size(part_size, parts)
     fmt = check_source(src)
-    mode = src.stat().st_mode
     out = src.with_name(src.name + SUFFIX)
     if out.exists() and (needing := dependants(src.parent, [out])):
         raise ValueError(f"{out}: is the base of {_names(needing, src)}; replacing it would make them unreadable")
@@ -309,7 +308,8 @@ def compress_file(
             else:
                 _parts._install([tmp], [out], [p for p in old if p.exists()])  # noqa: SLF001 - package-internal: write_parts installs the same way
                 placed = [out]
-        _give_mode(mode, placed)
+        for p in placed:  # 0o600 until here, as every temporary file is
+            _durable.set_bits(p, _durable.bits(src))
     # The records are views of a map of the file, and Windows refuses to delete a file that is mapped.
     del split, records
     if not keep:
@@ -333,14 +333,6 @@ class _Crc32(io.RawIOBase, BinaryIO):
         self.crc = zlib.crc32(data, self.crc)
         self.size += n
         return n
-
-
-def _give_mode(st_mode: int, paths: Iterable[Path]) -> None:
-    """Give each of `paths` the permission bits of `st_mode`, as `gzip` gives a file the bits of the one it replaces.
-    On Windows a mode is only a read-only flag, which would stop the later delete of an archive, so nothing is done."""
-    if os.name == "posix":
-        for p in paths:
-            p.chmod(st_mode & 0o777)
 
 
 def _size_and_crc(path: Path) -> tuple[int, int]:
@@ -417,7 +409,7 @@ def _rebuild(archive: Archive, out: BinaryIO, *, name: Path, threads: int | None
 def restore(archive: Archive, out: Path, *, threads: int | None = None) -> None:
     """Write the file that `archive`, an open archive of a file in a registered format, was made from, at `out`.
     Raises `ArchiveFormatError` for an archive of no registered format."""
-    with _durable.writing(out) as tmp, tmp.open("w+b") as f:
+    with _durable.writing(out, like=archive.path) as tmp, tmp.open("w+b") as f:
         _rebuild(archive, f, name=out, threads=threads)
 
 
@@ -433,10 +425,10 @@ def decompress_file(
     src = Path(path)
     if src.suffix != SUFFIX:
         raise ValueError(f"{src}: not a {SUFFIX} archive")
+    _refuse_linked(src)
     out = src.with_suffix("")
     if out.exists():
         raise FileExistsError(f"{out}: already exists")
-    mode = src.stat().st_mode
     with open_bases(base) as bases, Archive.open(src, base=bases) as archive:
         kind = _kind(archive)
         if format_of_kind(kind) is not None:
@@ -444,28 +436,50 @@ def decompress_file(
         elif kind == "torch":  # an archive that 0.1.0 wrote from a torch file through save_state
             import torch
 
-            with _durable.writing(out) as tmp:
+            with _durable.writing(out, like=src) as tmp:
                 torch.save(load_state(src, threads=threads, base=bases), tmp)
         else:
             raise ArchiveFormatError(f"{src}: source kind {kind!r} has no file to restore; use export-weights")
-    _give_mode(mode, [out])
     if not keep:
         _parts.remove(src)
     return out
 
 
-def checkpoint_files(path: str | os.PathLike[str]) -> list[Path]:
+def _linked(path: Path) -> str | None:
+    """Why `compress` and `decompress` leave the file `path` alone, or None: another name reaches its data, so
+    replacing it would free nothing and could break that name (DESIGN.md, "Linked files")."""
+    if path.is_symlink():
+        return "is a symbolic link"
+    if (n := path.stat().st_nlink) > 1:
+        return f"is one of {n} hard links to its data"
+    return None
+
+
+def _refuse_linked(path: Path) -> None:
+    if reason := _linked(path):
+        raise ValueError(f"{path}: {reason}; compress and decompress leave such a file alone")
+
+
+def skip_links(paths: Iterable[Path]) -> list[Path]:
+    """`paths` without the linked files, which `compress_dir` and `decompress_dir` leave alone: a symbolic link, or a
+    file with more than one hard link. Each one left out is named in a `LinkLeftAloneWarning`."""
+    kept = []
+    for p in paths:
+        if reason := _linked(p):
+            warnings.warn(LinkLeftAloneWarning(f"{p}: {reason}; left alone"), stacklevel=2)
+        else:
+            kept.append(p)
+    return kept
+
+
+def checkpoint_files(path: str | os.PathLike[str], *, links: bool = False) -> list[Path]:
     """The files `compress_dir` takes from the directory `path`, in name order: the regular files whose names a
     format takes in a directory (`jabara.formats`), except a file that already is a Jabara archive, such as a `.ckpt`
-    that the Lightning plugin writes. A symbolic link is no regular file here, even one to such a file."""
-    return [p for p in _checkpoint_files(path) if not p.is_symlink()]
-
-
-def _checkpoint_files(path: str | os.PathLike[str]) -> list[Path]:
-    """`checkpoint_files` with the symbolic links to such files, for reading."""
+    that the Lightning plugin writes, and a linked file (see `skip_links`). With `links`, the linked ones too: for
+    reading, and for asking whether every checkpoint file of a directory has its archive."""
     found = []
     for p in sorted(Path(path).iterdir()):
-        if p.is_file() and format_in_directory(p) is not None:
+        if p.is_file() and format_in_directory(p) is not None and (links or not _linked(p)):
             with p.open("rb") as f:
                 if f.read(len(MAGIC)) != MAGIC:
                     found.append(p)
@@ -478,11 +492,11 @@ def _natural_key(name: str) -> tuple[list[int | str], str]:
     return [int(t) if i % 2 else t for i, t in enumerate(re.split(r"([0-9]+)", name))], name
 
 
-def _is_checkpoint_dir(directory: Path) -> bool:
-    return any(checkpoint_files(directory)) or bool(_archive_files(directory))
+def _is_checkpoint_dir(directory: Path, *, links: bool) -> bool:
+    return any(checkpoint_files(directory, links=links)) or bool(_archive_files(directory))
 
 
-def checkpoint_dirs(path: str | os.PathLike[str]) -> list[Path]:
+def checkpoint_dirs(path: str | os.PathLike[str], *, links: bool = False) -> list[Path]:
     """The checkpoint directories of the parent `path`: its immediate subdirectories that hold a file `compress_dir`
     takes or a `*.jbr` archive, in natural order of name, then `path` itself last if it holds such a file. A Hugging
     Face `output_dir` keeps the final model beside its `checkpoint-*` directories, hence the last place.
@@ -490,6 +504,7 @@ def checkpoint_dirs(path: str | os.PathLike[str]) -> list[Path]:
     One level only: a PEFT checkpoint keeps adapter subdirectories that its loader reads by name, so nothing deeper
     is a checkpoint. A hidden directory (name starts with `.`) and a symbolic link to a directory are skipped, so the
     walk never leaves the tree. Raises `FileNotFoundError` or `NotADirectoryError` for a `path` that is no directory.
+    With `links`, a directory whose checkpoint files are all linked counts too (see `checkpoint_files`).
     """
     root = Path(path)
     if not root.exists():
@@ -497,8 +512,8 @@ def checkpoint_dirs(path: str | os.PathLike[str]) -> list[Path]:
     if not root.is_dir():
         raise NotADirectoryError(f"{root}: not a directory")
     kids = [d for d in root.iterdir() if not d.name.startswith(".") and not d.is_symlink() and d.is_dir()]
-    found = [d for d in sorted(kids, key=lambda d: _natural_key(d.name)) if _is_checkpoint_dir(d)]
-    return [*found, root] if _is_checkpoint_dir(root) else found
+    found = [d for d in sorted(kids, key=lambda d: _natural_key(d.name)) if _is_checkpoint_dir(d, links=links)]
+    return [*found, root] if _is_checkpoint_dir(root, links=links) else found
 
 
 class _Index(NamedTuple):
@@ -611,9 +626,9 @@ class ParentScan:
     def archives(self, directory: Path) -> list[Path]:
         return self._archives[directory]
 
-    def sizes(self, directory: Path) -> tuple[int, int]:
-        """The raw and the stored tensor bytes of the readable archives in `directory`."""
-        found = [self._index[a] for a in self._archives[directory] if a in self._index]
+    def sizes(self, archives: Iterable[Path]) -> tuple[int, int]:
+        """The raw and the stored tensor bytes of the readable ones of `archives`, archives of the directories."""
+        found = [self._index[a] for a in archives if a in self._index]
         return sum(i.raw for i in found), sum(i.stored for i in found)
 
     def resolve(self, archive: Path) -> tuple[list[Path], list[BaseRef]]:
@@ -715,7 +730,7 @@ def compress_dir(
     if base is not None and Path(base).is_dir() and Path(base).samefile(path):
         raise ValueError(f"{base}: is the directory being compressed; a base must be an earlier checkpoint")
     _part_size(part_size, parts)  # before any file is touched
-    sources = list(checkpoint_files(path))
+    sources = skip_links(checkpoint_files(path, links=True))
     infos: list[ArchiveInfo] = []
     written: list[Path] = []
     try:
@@ -776,7 +791,7 @@ def decompress_dir(
     """
     if jobs < 1:
         raise ValueError(f"jobs must be at least 1, got {jobs}")
-    archives = _archive_files(Path(path))
+    archives = skip_links(_archive_files(Path(path)))
     # decompress_file refuses an existing file, which is then not this call's to delete
     restored = [out for out in (p.with_suffix("") for p in archives) if not out.exists()]
     try:
@@ -887,7 +902,7 @@ def load_records(path: str | os.PathLike[str], *, threads: int | None = None) ->
         return _file_records(p, threads)
     records = []
     seen: set[str] = set()
-    for f in sorted([*_checkpoint_files(p), *_archive_files(p)]):
+    for f in sorted([*checkpoint_files(p, links=True), *_archive_files(p)]):
         name = f.name.removesuffix(SUFFIX)
         if name in seen:
             raise ValueError(f"{p}: holds both {name} and {name}{SUFFIX}; remove one")
