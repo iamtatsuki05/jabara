@@ -1,4 +1,4 @@
-% translated-from: blob 81f6255e37de
+% translated-from: blob 4194a94b2d67
 # PyTorch Lightning で Jabara を使う
 
 `JabaraCheckpointIO` を使うと、Lightning の `Trainer` のチェックポイントを Jabara のアーカイブとして保存し、そこから学習を再開できる。Jabara は `lightning` extra 付きでインストールする（{doc}`../getting-started/installation` を参照）。
@@ -157,9 +157,9 @@ s3://bucket/last.ckpt: JabaraCheckpointIO reads and writes local files only; pas
 
 プラグインがチェックポイントを圧縮するのは、`Trainer` のストラテジーがチェックポイントをプラグインに渡したときだけである。Lightning 2.6 では、これはストラテジーによって決まる。
 
-- **単一デバイスと、プロセス数を問わない DDP: 対応する。** DDP では、チェックポイントを保存し削除するのはグローバルランク 0 のプロセスだけなので、二つのプロセスが同じアーカイブを同時に書いたり削除したりすることはない。`ckpt_path` で再開するときは、すべてのプロセスがアーカイブを読む。そのため、`TorchCheckpointIO` と同じく、アーカイブはすべてのプロセスが読めるファイルシステムに置く必要がある。CPU 上の 2 プロセスの DDP で、アーカイブから再開した学習は、中断しなかった学習と同じパラメータで終わる。
-- **DeepSpeed、`FSDPStrategy(state_dict_type="sharded")`、`ModelParallelStrategy()`: 圧縮されない。** これらのストラテジーは、各チェックポイントを独自のコードでディレクトリとして保存し、プラグインを呼ばない。そのため、ディレクトリの中のファイルはアーカイブではない。`ModelParallelStrategy` は、既定の `save_distributed_checkpoint=True` でこの動作になる。
-- **`FSDPStrategy(state_dict_type="full")` と `ModelParallelStrategy(save_distributed_checkpoint=False)`: 保存はされるが、再開できない。** これらのストラテジーは一つのファイルをプラグイン経由で保存するので、そのファイルはアーカイブになる。しかし読み戻すときは、プラグインを通さずに自分で `torch.load` を呼ぶので、そのアーカイブを `ckpt_path` に渡した `fit` はエラーになる。「アーカイブを読めるもの」のとおりにアーカイブを先に復元し、復元したファイルから再開すること。
+- **単一デバイスと、プロセス数を問わない DDP: 対応する。** `strategy="ddp"` では、チェックポイントを保存し削除するのはグローバルランク 0 のプロセスだけなので、二つのプロセスが同じアーカイブを書いたり削除したりすることはない。`strategy="ddp_spawn"` では、ワーカを起動したプロセス（ランクを持たない）も、一時ファイルをプラグイン経由で読んで削除する。このファイルは、`fit` の終わりにワーカが学習済みの重みを渡すためのものである。`ckpt_path` で再開するときは、すべてのプロセスがアーカイブを読む。そのため、`TorchCheckpointIO` と同じく、アーカイブはすべてのプロセスが読めるファイルシステムに置く必要がある。CPU 上の 2 プロセスの DDP で、アーカイブから再開した学習は、中断しなかった学習と同じパラメータで終わる。
+- **DeepSpeed、`FSDPStrategy(state_dict_type="sharded")`、`ModelParallelStrategy()`: 圧縮されない。** これらのストラテジーは、各チェックポイントをプラグインを通さずに独自のコードでディレクトリとして保存する。そのため、ディレクトリの中のファイルはアーカイブではない。`ModelParallelStrategy` は、既定の `save_distributed_checkpoint=True` でこの動作になる。
+- **`FSDPStrategy(state_dict_type="full")` と `ModelParallelStrategy(save_distributed_checkpoint=False)`: 保存はされるが、再開できない。** `state_dict_type="full"` は `FSDPStrategy` の既定値なので、`strategy="fsdp"` もこれに当たる。これらのストラテジーは一つのファイルをプラグイン経由で保存するので、そのファイルはアーカイブになる。しかし読み戻すときは、プラグインを通さずに自分で読む（`FSDPStrategy` は Lightning の遅延読み込み、`ModelParallelStrategy` は `torch.load` を使う）ので、そのアーカイブを `ckpt_path` に渡した `fit` はエラーになる。「アーカイブを読めるもの」のとおりにアーカイブを先に復元し、復元したファイルから再開すること。
 
 Lightning は、どのストラテジーが動いているかをプラグインに知らせない。そのため、プラグインは学習の前にストラテジーを拒否できず、ストラテジーが自分で書いたチェックポイントも見えない。プラグインが気づけるのは、`ModelCheckpoint` がそうしたディレクトリを削除するとき（たとえば `save_top_k` 個だけ残すため）だけである。このとき、プラグインは `TorchCheckpointIO` と同じくディレクトリを削除し、プロセスごとに一度だけ警告する。
 
