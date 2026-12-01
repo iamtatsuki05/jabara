@@ -18,7 +18,7 @@ from jabara.assign import Assigner
 from jabara.container import Archive, ArchiveInfo, write_archive
 from jabara.errors import ArchiveFormatError, UnsupportedDtypeError, UnsupportedStateError
 from jabara.formats._zip import starts_as_zip
-from jabara.formats.torch_zip import TorchZip
+from jabara.formats.torch_zip import TorchZip, old_torch
 from jabara.schemas import OptimizerSchema, StateSchema
 from jabara.skeleton import flatten, unflatten
 from jabara.types import DTYPE_ITEMSIZE, TensorMeta, TensorRecord
@@ -143,6 +143,8 @@ def _load_torch_zip(archive: Archive, device: torch.device, threads: int | None)
 
     from jabara.files import restore  # noqa: PLC0415 - jabara.files imports this module
 
+    if reason := old_torch(torch.__version__):
+        raise ArchiveFormatError(f"{archive.path}: {reason}; install torch 2.6 or later to read the torch file in it")
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "state.pt"
         restore(archive, out, threads=threads)
@@ -174,8 +176,9 @@ def load_state(
     temporary file and read with PyTorch's restricted unpickler, `torch.load(weights_only=True)`, which refuses a file
     that holds other objects than tensors and plain values. Raises `ValueError` for a `map_location` that is not None,
     a `str`, or a `torch.device`, or that names the meta device, before the archive is opened, and
-    `ArchiveFormatError` for a restored torch file that does not start with a zip header (`torch.load` is not called)
-    or that `torch.load` refuses, and for an archive of anything else.
+    `ArchiveFormatError` under torch before 2.6 and for a restored torch file that does not start with a zip header
+    (`torch.load` is not called in either case), for one that `torch.load` refuses, and for an archive of anything
+    else.
     """
     import torch
 

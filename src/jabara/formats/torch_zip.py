@@ -184,15 +184,25 @@ def _layout(path: Path, raw: mmap.mmap) -> tuple[list[_Storage], list[str]]:
     return storages, [key for key, _, _ in ids]
 
 
+def old_torch(version: str) -> str | None:
+    """Why Jabara does not call `torch.load` under torch `version`, or None when it may."""
+    if tuple(int(n) for n in version.split(".")[:2]) >= (2, 6):
+        return None
+    return f"torch {version} is older than 2.6, and its torch.load(weights_only=True) can run code (CVE-2025-32434)"
+
+
 def _names_and_roles(path: Path, sizes: dict[str, int]) -> dict[str, tuple[str, str, tuple[int, ...] | None]]:
     """`sizes` holds the byte size of each storage by key, in the order `data.pkl` names them first. For each key,
     the path of the first tensor that views it (keys joined by `/`, as `save_state` names them), its role by
     `OptimizerSchema`, and the tensor's shape when it covers the whole storage. Raises `RuntimeError` with the reason
-    when the file does not start as a zip or `torch.load(weights_only=True)` cannot read it."""
+    when torch is older than 2.6, the file does not start as a zip, or `torch.load(weights_only=True)` cannot read
+    it."""
     try:
         import torch
     except ImportError as e:
         raise RuntimeError("torch is not installed") from e
+    if reason := old_torch(torch.__version__):
+        raise RuntimeError(reason)
     if not starts_as_zip(path):
         raise RuntimeError("it does not start with a zip header, so it is not handed to torch.load")
 
