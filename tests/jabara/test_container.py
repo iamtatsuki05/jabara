@@ -743,4 +743,6 @@ def test_delta_archive_opened_without_its_base_cannot_be_a_base(tmp_path: Path) 
 
 
 def test_default_assigner_is_default(tmp_path: Path) -> None:
-    write_archive(tmp_path / "a.jbr", records(), assign=DefaultAssigner())
+    write_archive(tmp_path / "none.jbr", records(), assign=None)
+    write_archive(tmp_path / "default.jbr", records(), assign=DefaultAssigner())
+    assert (tmp_path / "none.jbr").read_bytes() == (tmp_path / "default.jbr").read_bytes()
