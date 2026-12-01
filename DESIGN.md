@@ -5,7 +5,7 @@ Jabara is a unified library for compressing training checkpoints: model weights 
 ## Goals and non-goals
 
 - One interface for many methods. Lossless coders, checkpoint differences (delta), and quantization are all codecs. A user picks a codec per tensor role; a method author adds one class.
-- Lossless by default. A restored tensor is bit-identical to the saved one, checked by a per-chunk checksum on every read. A lossy codec runs only when the caller opts in, and the archive records the error it introduced.
+- Lossless by default. A restored tensor equals the saved one bit for bit, checked by a per-chunk checksum on every read. A lossy codec runs only when the caller opts in, and the archive records the error it introduced.
 - Fair comparison is built in. `jabara.bench` runs any set of codecs on the same tensors with the same measurement (ratio, speed, round-trip check), in memory.
 - Works inside the training loop: it needs no GPU. `threads` sets how many threads code chunks in parallel, the chunks of different tensors of one call together; the files of a directory are coded one after another, and the adapters compress inside the save call, so a save returns when the archive is written.
 - Three things are replaceable without touching the rest: the codec, the optimizer state schema, and the framework adapter.

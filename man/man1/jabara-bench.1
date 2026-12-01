@@ -9,9 +9,10 @@ safetensors or torch file, or a directory.
 [\-\-config FILE] [\-\-show\-config] PATH
 .SH DESCRIPTION
 Default candidates are the lossless codecs that need no base; with \-\-base (a
-path of the same kinds) the delta codecs join them. \-\-candidates a,b,c names
-codecs instead, lossy ones included. It takes no \-\-recursive: it holds every
-tensor in memory, and a parent of several checkpoints would multiply that.
+path of the same kinds as PATH), the delta codecs are added. \-\-candidates
+a,b,c names codecs instead, lossy ones included. It takes no \-\-recursive: it
+holds every tensor in memory, and a parent of several checkpoints would
+multiply that.
 .PP
 It runs each candidate codec in memory on the same tensors and writes no file.
 Without \-\-candidates it runs every lossless codec that needs no base, plus the
@@ -36,7 +37,7 @@ print the short (\-h) or the full help and exit.
 print the report as JSON (also \-\-json=true or \-\-json=false).
 .TP
 \fB\-\-base\fR \fIBASE\fR
-the base tensors, a path of the same kinds. Takes a path.
+the base tensors, a path of the same kinds as PATH. Takes a path.
 .TP
 \fB\-\-repeats\fR \fIN\fR
 timed runs per codec. Takes a positive integer. Default: 3.

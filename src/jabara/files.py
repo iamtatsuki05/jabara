@@ -153,7 +153,7 @@ def compress_file(
 ) -> ArchiveInfo:
     """Compress one file next to itself. With `base`, an archive of an earlier checkpoint or a directory of such
     archives, float tensors are stored as `xor-delta/1` against the tensor of the same name, dtype, and shape in
-    them unless `assign` says otherwise; tensors without one are stored whole.
+    them unless `assign` says otherwise; tensors without one are stored without a delta.
 
     The archive is written and verified under a temporary name and only then renamed to its own, so an archive
     under the final name has always been verified."""
@@ -536,7 +536,7 @@ def decompress_dir(
     """Restore every `*.jbr` file in the directory, in name order, and return the restored paths. Delta archives need
     `base`, as `decompress_file` does.
 
-    All or nothing, as `compress_dir`: every file is restored and checked first, and the archives are deleted (unless
+    All or nothing, like `compress_dir`: every file is restored and checked first, and the archives are deleted (unless
     `keep`) only once all are. A failure deletes the files this call restored and re-raises; every archive stays.
     """
     archives = _archive_files(Path(path))
@@ -558,7 +558,7 @@ def decompress_dir(
 
 
 def export_weights(archive_path: str | os.PathLike[str], out: str | os.PathLike[str]) -> None:
-    """Write the tensors with role "weight" as a safetensors file."""
+    """Write the tensors with the role `weight` as a safetensors file."""
     out = Path(out)
     with Archive.open(archive_path) as archive:
         if _kind(archive) == "safetensors":
@@ -596,7 +596,7 @@ def _file_records(p: Path, threads: int | None) -> list[TensorRecord]:
         fmt = format_of_file(p)
     except ValueError:
         patterns = ", ".join(n for f in formats() for n in f.names)
-        raise ValueError(f"{p}: not a checkpoint file Jabara recognises (*{SUFFIX}, {patterns})") from None
+        raise ValueError(f"{p}: not a checkpoint file Jabara recognizes (*{SUFFIX}, {patterns})") from None
     return fmt.split(p).records
 
 
@@ -625,5 +625,5 @@ def load_records(path: str | os.PathLike[str], *, threads: int | None = None) ->
             for r in _file_records(f, threads)
         ]
     if not records:
-        raise ValueError(f"{p}: no checkpoint files Jabara recognises")
+        raise ValueError(f"{p}: no checkpoint files Jabara recognizes")
     return records
