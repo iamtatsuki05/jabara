@@ -318,6 +318,39 @@ def test_load_state_does_not_hand_torch_load_a_file_that_does_not_start_as_a_zip
     assert given == []
 
 
+def test_under_torch_before_2_6_a_torch_file_is_compressed_without_torch_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, opt, _ = trained()
+    path = tmp_path / "optimizer.pt"
+    torch.save(opt.state_dict(), path)
+    before = sha(path)
+    given = record_torch_loads(monkeypatch)
+    monkeypatch.setattr(torch, "__version__", "2.5.1")
+    with pytest.warns(RolesUnknownWarning, match=r"torch 2\.5\.1 is older than 2\.6"):
+        compress_file(path)
+    assert given == []
+    with Archive.open(path.with_name(path.name + SUFFIX)) as archive:
+        assert {archive.meta(n).role for n in archive.names()} == {"other"}
+    decompress_file(path.with_name(path.name + SUFFIX))
+    assert sha(path) == before
+
+
+def test_under_torch_before_2_6_load_state_refuses_the_archive_of_a_torch_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "optimizer.pt"
+    torch.save({"w": torch.ones(4)}, path)
+    compress_file(path)
+    given = record_torch_loads(monkeypatch)
+    monkeypatch.setattr(torch, "__version__", "2.5.1")
+    with pytest.raises(ArchiveFormatError, match=r"torch 2\.5\.1 is older than 2\.6"):
+        load_state(path.with_name(path.name + SUFFIX))
+    assert given == []
+    monkeypatch.setattr(torch, "__version__", "2.6.0+cpu")
+    assert_same_state(load_state(path.with_name(path.name + SUFFIX)), {"w": torch.ones(4)})
+
+
 def test_a_directory_takes_the_framework_files_and_leaves_the_rest(tmp_path: Path) -> None:
     taken = [
         "optimizer.pt",
