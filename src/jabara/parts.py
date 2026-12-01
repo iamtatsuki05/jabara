@@ -351,26 +351,34 @@ def write_parts(
 
 def _install(temps: Sequence[Path], paths: Sequence[Path], replaced: Sequence[Path]) -> None:
     aside = {p: Path(f"{p}.{secrets.token_hex(4)}.tmp") for p in replaced}
-    placed: list[Path] = []
+    ours = [_identity(tmp) for tmp in temps]
     try:
         for p, moved in aside.items():
             os.replace(p, moved)  # noqa: PTH105 - as _durable.replace renames
         for tmp, path in [*zip(temps[1:], paths[1:], strict=True), (temps[0], paths[0])]:
             _durable.replace(tmp, path)
-            placed.append(path)
-    except BaseException:
-        if paths[0] not in placed:  # the first part is the commit: before it, put the old parts back
-            for path in placed:
-                path.unlink(missing_ok=True)
+    finally:
+        # The disk decides, not how far the loop got: a rename has happened when a directory sync after it fails or
+        # an interrupt lands before the call returns. The first part is the commit.
+        if _identity(paths[0]) == ours[0]:  # the new set is in place; the old parts are no longer needed
+            for moved in aside.values():
+                moved.unlink(missing_ok=True)
+        else:  # remove the new parts that reached their names, then put the old parts back
+            for path, mine in zip(paths[1:], ours[1:], strict=True):
+                if _identity(path) == mine:
+                    path.unlink()
             for p, moved in aside.items():
                 if moved.exists():
                     os.replace(moved, p)  # noqa: PTH105
-        else:  # the new set is in place; the old parts are no longer needed
-            for moved in aside.values():
-                moved.unlink(missing_ok=True)
-        raise
-    for moved in aside.values():
-        moved.unlink(missing_ok=True)
+
+
+def _identity(path: Path) -> tuple[int, int] | None:
+    """The device and inode of the file at `path`, which a rename keeps; None when there is none."""
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return None
+    return st.st_dev, st.st_ino
 
 
 def _copy_range(source: BinaryIO, out: BinaryIO, lo: int, hi: int) -> int:

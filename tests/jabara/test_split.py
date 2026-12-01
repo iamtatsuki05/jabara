@@ -765,7 +765,7 @@ def with_fault(action: Callable[[], object], at: int | None, exc: BaseException)
     steps: list[str] = []
 
     def step(name: str) -> None:
-        steps.append(re.sub(r"\.[0-9a-f]{8}\.tmp$", ".<hex>.tmp", name))
+        steps.append(re.sub(r"\.[0-9a-f]{8}\.tmp", ".<hex>.tmp", name))
         if len(steps) - 1 == at:
             raise exc
 
@@ -818,7 +818,7 @@ def recompress(old: int, new: int) -> Callable[[Path], tuple[Path, Callable[[], 
 @pytest.mark.parametrize(
     "setup",
     [split_in_three, recompress(3, 2), recompress(2, 4)],
-    ids=["split 1 to 3", "compress 3 over 2", "compress 2 over 4"],
+    ids=["split into 3", "3 parts replaced by 2", "2 parts replaced by 4"],
 )
 def test_a_failure_at_any_step_leaves_the_old_archive_or_the_new_one(
     tmp_path: Path, setup: Callable[[Path], tuple[Path, Callable[[], object]]], exc: BaseException
