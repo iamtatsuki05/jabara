@@ -422,3 +422,12 @@ def test_recursive_decompress_protects_what_sits_beside_its_own_directory(tmp_pa
     assert snapshot(tmp_path) == before
     run(capsys, "decompress", str(base), "--recursive", "--keep")
     assert (base / "optimizer.pt").exists()
+
+
+def test_the_refusal_to_delete_a_base_names_the_dependants_as_the_path_was_given(
+    delta: Path, capsys: Capture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(delta)
+    _, err = fails(capsys, "decompress", NATURAL[0])
+    assert err.startswith(f"jabara: {NATURAL[0]}: checkpoint-")
+    assert str(delta) not in err

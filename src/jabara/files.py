@@ -161,7 +161,7 @@ def compress_file(
     fmt = check_source(src)
     out = src.with_name(src.name + SUFFIX)
     if out.exists() and (needing := dependants(src.parent, [out])):
-        raise ValueError(f"{out}: is the base of {_names(needing)}; replacing it would make them unreadable")
+        raise ValueError(f"{out}: is the base of {_names(needing, src)}; replacing it would make them unreadable")
     with open_bases(base, to_write=True) as bases:
         if bases and assign is None:
             assign = UniformAssigner(DELTA_CODEC)
@@ -301,8 +301,9 @@ def _index_of(archive: Path) -> _Index:
         )
 
 
-def _names(paths: Sequence[Path]) -> str:
-    shown = ", ".join(str(p) for p in paths[:3])
+def _names(paths: Sequence[Path], like: Path) -> str:
+    # The scan reads absolute paths; a path the caller gave relative stays relative in the message.
+    shown = ", ".join(str(p if like.is_absolute() else os.path.relpath(p)) for p in paths[:3])
     return shown if len(paths) <= 3 else f"{shown} and {len(paths) - 3} more"  # noqa: PLR2004 - how many to name
 
 
@@ -365,7 +366,7 @@ def refuse_to_orphan(directory: Path, archives: Sequence[Path]) -> None:
     delta archive of a sibling checkpoint directory without its base. Decompress those first, or keep the archives."""
     if found := dependants(directory, archives):
         raise ValueError(
-            f"{directory}: {_names(found)} are delta archives written against archives that this would delete; "
+            f"{directory}: {_names(found, directory)} are delta archives written against archives that this would delete; "
             "decompress those first, or pass --keep"
         )
 
@@ -453,7 +454,9 @@ class ParentScan:
         while left:
             free = next((d for d in left if not any(d in needs[o] for o in left)), None)
             if free is None:
-                raise ValueError(f"{_names(left)}: their archives are each other's bases; cannot order the restore")
+                raise ValueError(
+                    f"{_names(left, left[0])}: their archives are each other's bases; cannot order the restore"
+                )
             left.remove(free)
             order.append(free)
         return order
