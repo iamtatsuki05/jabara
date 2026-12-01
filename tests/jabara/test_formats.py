@@ -355,16 +355,18 @@ def test_under_torch_before_2_6_load_state_refuses_the_archive_of_a_torch_file(
 @pytest.mark.parametrize(
     ("version", "refused"),
     [
-        ("2.4.1", True),
-        ("1.13.1+cu117", True),
-        ("2.6.0rc1", True),  # a pre-release sorts before 2.6, as `torch>=2.6` and torch's own TorchVersion have it
-        ("2.6.0", False),
-        ("2.6.0+cu124", False),
-        ("2.10.0", False),
+        ("2.4.1", "torch 2.4.1 is older than 2.6"),
+        ("1.13.1+cu117", "torch 1.13.1+cu117 is older than 2.6"),
+        # a pre-release sorts before 2.6, as `torch>=2.6` and torch's own TorchVersion have it
+        ("2.6.0rc1", "torch 2.6.0rc1 is older than 2.6"),
+        ("unknown", "cannot tell whether torch 'unknown' is 2.6 or later (not a version number)"),
+        ("2.6.0", None),
+        ("2.6.0+cu124", None),
+        ("2.10.0", None),
     ],
 )
 def test_torch_load_is_called_from_torch_2_6_on(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str, refused: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str, refused: str | None
 ) -> None:
     _, opt, _ = trained()
     path = tmp_path / "optimizer.pt"
@@ -372,11 +374,12 @@ def test_torch_load_is_called_from_torch_2_6_on(
     given = record_torch_loads(monkeypatch)
     monkeypatch.setattr(torch, "__version__", version)
     archive = path.with_name(path.name + SUFFIX)
-    reason = re.escape(f"torch {version} is older than 2.6")
     if refused:
-        with pytest.warns(RolesUnknownWarning, match=reason):
+        with pytest.warns(RolesUnknownWarning, match=re.escape(refused)):
             compress_file(path)
-        with pytest.raises(ArchiveFormatError, match=reason):
+        with Archive.open(archive) as a:
+            assert {a.meta(n).role for n in a.names()} == {"other"}
+        with pytest.raises(ArchiveFormatError, match=re.escape(refused)):
             load_state(archive)
         assert given == []
     else:
@@ -387,6 +390,27 @@ def test_torch_load_is_called_from_torch_2_6_on(
             assert {a.meta(n).role for n in a.names()} != {"other"}
         assert_same_state(load_state(archive), opt.state_dict())
         assert len(given) == 2
+
+
+def test_a_torch_that_cannot_compare_its_version_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """torch 2.1 and older compare versions through `packaging` or `pkg_resources` without depending on either."""
+    from torch.torch_version import TorchVersion
+
+    path = tmp_path / "optimizer.pt"
+    torch.save({"w": torch.ones(4)}, path)
+    given = record_torch_loads(monkeypatch)
+    monkeypatch.setattr(torch, "__version__", "2.1.2")
+
+    def missing(self: object, other: object) -> bool:
+        raise ModuleNotFoundError("No module named 'pkg_resources'")
+
+    monkeypatch.setattr(TorchVersion, "__ge__", missing)
+    reason = re.escape("cannot tell whether torch '2.1.2' is 2.6 or later (No module named 'pkg_resources')")
+    with pytest.warns(RolesUnknownWarning, match=reason):
+        compress_file(path)
+    with pytest.raises(ArchiveFormatError, match=reason):
+        load_state(path.with_name(path.name + SUFFIX))
+    assert given == []
 
 
 def test_a_directory_takes_the_framework_files_and_leaves_the_rest(tmp_path: Path) -> None:
