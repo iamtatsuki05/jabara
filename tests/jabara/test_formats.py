@@ -7,6 +7,7 @@ import collections
 import hashlib
 import os
 import random
+import re
 import shutil
 import sys
 import warnings
@@ -349,6 +350,43 @@ def test_under_torch_before_2_6_load_state_refuses_the_archive_of_a_torch_file(
     assert given == []
     monkeypatch.setattr(torch, "__version__", "2.6.0+cpu")
     assert_same_state(load_state(path.with_name(path.name + SUFFIX)), {"w": torch.ones(4)})
+
+
+@pytest.mark.parametrize(
+    ("version", "refused"),
+    [
+        ("2.4.1", True),
+        ("1.13.1+cu117", True),
+        ("2.6.0rc1", True),  # a pre-release sorts before 2.6, as `torch>=2.6` and torch's own TorchVersion have it
+        ("2.6.0", False),
+        ("2.6.0+cu124", False),
+        ("2.10.0", False),
+    ],
+)
+def test_torch_load_is_called_from_torch_2_6_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str, refused: bool
+) -> None:
+    _, opt, _ = trained()
+    path = tmp_path / "optimizer.pt"
+    torch.save(opt.state_dict(), path)
+    given = record_torch_loads(monkeypatch)
+    monkeypatch.setattr(torch, "__version__", version)
+    archive = path.with_name(path.name + SUFFIX)
+    reason = re.escape(f"torch {version} is older than 2.6")
+    if refused:
+        with pytest.warns(RolesUnknownWarning, match=reason):
+            compress_file(path)
+        with pytest.raises(ArchiveFormatError, match=reason):
+            load_state(archive)
+        assert given == []
+    else:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RolesUnknownWarning)
+            compress_file(path)
+        with Archive.open(archive) as a:
+            assert {a.meta(n).role for n in a.names()} != {"other"}
+        assert_same_state(load_state(archive), opt.state_dict())
+        assert len(given) == 2
 
 
 def test_a_directory_takes_the_framework_files_and_leaves_the_rest(tmp_path: Path) -> None:
