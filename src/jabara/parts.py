@@ -328,9 +328,10 @@ def write_parts(
     replaced) are renamed aside, the new parts after the first are renamed into place, and the first part last, which
     commits. After an exception or an interrupt at any step, the file at `first` decides: the new first part, and the
     old parts are deleted; the old one, and the new parts are removed and the old ones put back, so the old archive is
-    as it was and the call can run again. Only a kill between the renames can leave new parts under their names or
-    the old parts under `*.tmp` names beside them (DESIGN.md, "Split archives"). A part after the first that exists
-    and is not in `replacing` is not overwritten (`FileExistsError`, before anything is written)."""
+    as it was and the call can run again. Only a kill, or an interrupt inside that cleanup, can leave new parts under
+    their names, temporary files, or the old parts under `*.old.<hex>.tmp` names beside them (DESIGN.md, "Split
+    archives"). A part after the first that exists and is not in `replacing` is not overwritten (`FileExistsError`,
+    before anything is written)."""
     edges = [0, *cuts, total]
     count = len(edges) - 1
     paths = [part_path(first, n) for n in range(1, count + 1)]
@@ -351,7 +352,8 @@ def write_parts(
 
 
 def _install(temps: Sequence[Path], paths: Sequence[Path], replaced: Sequence[Path]) -> None:
-    aside = {p: Path(f"{p}.{secrets.token_hex(4)}.tmp") for p in replaced}
+    # `.old.` tells an old part set aside from a new part's temporary file, for someone recovering after a kill.
+    aside = {p: Path(f"{p}.old.{secrets.token_hex(4)}.tmp") for p in replaced}
     ours = [_identity(tmp) for tmp in temps]
     try:
         for p, moved in aside.items():
