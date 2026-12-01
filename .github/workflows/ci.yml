@@ -1,9 +1,19 @@
 name: CI
 
 # A push to main does not trigger this workflow directly: pages.yml calls it, without the Python jobs, for the checks
-# the deployment waits for, and runs the Python jobs in the same run.
+# the deployment waits for, and runs the Python jobs in the same run. Once a week, and when started by hand, it runs
+# every job on main with the newest releases of the dependencies instead of uv.lock (tests.yml, input upgrade), so that
+# a release that breaks Jabara shows up even when no pull request is open.
 on:
   pull_request:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      upgrade:
+        description: Install the newest releases of the dependencies instead of uv.lock, as the weekly run does.
+        type: boolean
+        default: true
   workflow_call:
     inputs:
       python:
@@ -85,6 +95,7 @@ jobs:
       python: ${{ needs.changes.outputs.python == 'true' }}
       experiments: ${{ needs.changes.outputs.experiments == 'true' }}
       web: ${{ needs.changes.outputs.web == 'true' }}
+      upgrade: ${{ github.event_name == 'schedule' || inputs.upgrade == true }}
 
   docs:
     runs-on: ubuntu-latest

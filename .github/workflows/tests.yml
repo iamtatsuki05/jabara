@@ -17,6 +17,12 @@ on:
         description: Run the web app's tests (web, web-e2e).
         type: boolean
         default: true
+      upgrade:
+        description: >-
+          Install the newest releases that pyproject.toml allows instead of uv.lock in the test jobs, as a user's
+          installer would. The linters stay on uv.lock.
+        type: boolean
+        default: false
 
 jobs:
   # Everything but tests/jabara_experiments, which test-experiments runs.
@@ -50,7 +56,7 @@ jobs:
 
       # The integrations group lets tests/integrations run the official example scripts.
       - name: Install dependencies
-        run: uv sync --locked --group integrations --python ${{ matrix.python-version }}
+        run: uv sync ${{ inputs.upgrade && '--upgrade' || '--locked' }} --group integrations --python ${{ matrix.python-version }}
 
       - name: Run tests
         run: uv run tox -e py -- --ignore=tests/jabara_experiments
@@ -109,7 +115,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --locked --group integrations --python ${{ matrix.python-version }}
+        run: uv sync ${{ inputs.upgrade && '--upgrade' || '--locked' }} --group integrations --python ${{ matrix.python-version }}
 
       - name: Run tests
         run: uv run tox -e py -- ${{ matrix.args }}
