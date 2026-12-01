@@ -8,7 +8,7 @@ import os
 import struct
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, BinaryIO
 
 from pydantic import BaseModel, JsonValue, NonNegativeInt, Strict, ValidationError
 
@@ -112,19 +112,23 @@ def write_safetensors(path: str | os.PathLike[str], header: bytes, tensors: Iter
     temporary file next to `path`, synced to stable storage, and renamed at the end. Raises `ValueError` if the
     tensor bytes do not add up to the header's offsets.
     """
-    expected = 0
-    for info in json.loads(header).values():
-        if "data_offsets" in info:
-            expected = max(expected, info["data_offsets"][1])
     with _durable.writing(path) as tmp, tmp.open("wb") as f:
-        f.write(struct.pack("<Q", len(header)))
-        f.write(header)
-        written = 0
-        for chunk in tensors:
-            f.write(chunk)
-            written += len(chunk)
-        if written != expected:
-            raise ValueError(f"tensor bytes ({written}) do not match the header ({expected})")
+        _write(f, header, tensors)
+
+
+def _write(out: BinaryIO, header: bytes, tensors: Iterable[bytes]) -> None:
+    expected = 0
+    for name, info in json.loads(header).items():
+        if name != "__metadata__" and "data_offsets" in info:
+            expected = max(expected, info["data_offsets"][1])
+    out.write(struct.pack("<Q", len(header)))
+    out.write(header)
+    written = 0
+    for chunk in tensors:
+        out.write(chunk)
+        written += len(chunk)
+    if written != expected:
+        raise ValueError(f"tensor bytes ({written}) do not match the header ({expected})")
 
 
 @register_format
@@ -145,14 +149,14 @@ class Safetensors(CheckpointFormat):
         source: dict[str, JsonValue],
         remainder: bytes,  # noqa: ARG002 - CheckpointFormat.join's signature; the header is the whole remainder
         tensors: Iterable[bytes],
-        out: Path,
+        out: BinaryIO,
         *,
         exact: bool,  # noqa: ARG002 - CheckpointFormat.join's signature; the header holds no checksum
     ) -> None:
         header = source.get("header")
         if not isinstance(header, str):
-            raise ArchiveFormatError(f"{out}: safetensors source has no header text")
+            raise ArchiveFormatError("safetensors source has no header text")
         try:
-            write_safetensors(out, header.encode("utf-8"), tensors)
+            _write(out, header.encode("utf-8"), tensors)
         except (ValueError, TypeError, KeyError, IndexError, AttributeError) as e:
-            raise ArchiveFormatError(f"{out}: stored safetensors header does not fit its tensors ({e})") from e
+            raise ArchiveFormatError(f"stored safetensors header does not fit its tensors ({e})") from e

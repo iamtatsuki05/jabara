@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 import torch
+from pydantic import JsonValue
 from safetensors.torch import load_file, save_file
 
 import jabara._durable
@@ -24,6 +27,7 @@ from jabara.errors import (
     MissingBaseError,
 )
 from jabara.files import compress_dir, compress_file, decompress_dir, decompress_file, export_weights, load_records
+from jabara.formats import CheckpointFormat, Split, registry
 from jabara.schemas import WeightsSchema
 from jabara.torch import save_state
 from jabara.types import TensorMeta, TensorRecord
@@ -62,6 +66,124 @@ def test_safetensors_restores_identical_bytes(tmp_path: Path) -> None:
     assert decompress_file(archive) == src
     assert sha(src) == digest
     assert not archive.exists()
+
+
+def write_metadata_named_data_offsets(path: Path) -> None:
+    """A valid safetensors file whose `__metadata__` has a key named like a tensor entry's field."""
+    save_file({"w": torch.arange(4, dtype=torch.float32)}, str(path), metadata={"data_offsets": "x"})
+
+
+def test_safetensors_with_data_offsets_in_its_metadata_restores_identical_bytes(tmp_path: Path) -> None:
+    src = tmp_path / "model.safetensors"
+    write_metadata_named_data_offsets(src)
+    want = src.read_bytes()
+    compress_file(src)
+    export_weights(tmp_path / "model.safetensors.jbr", tmp_path / "exported.safetensors")
+    assert (tmp_path / "exported.safetensors").read_bytes() == want
+    decompress_file(tmp_path / "model.safetensors.jbr")
+    assert src.read_bytes() == want
+
+
+class Unrebuildable(CheckpointFormat):
+    """Takes a `*.broken` file as one float32 tensor and does not give it back: its `join` raises, or writes the
+    bytes reversed."""
+
+    kind = "test-unrebuildable"
+    names = ("*.broken",)
+    in_directory = ("*.broken",)
+    frameworks = ()
+
+    def __init__(self, how: str) -> None:
+        self.how = how
+
+    def split(self, path: Path) -> Split:
+        data = path.read_bytes()
+        return Split([TensorRecord(TensorMeta(name="t", dtype="float32", shape=(len(data) // 4,)), data)], {})
+
+    def join(
+        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
+    ) -> None:
+        if self.how == "raises":
+            raise ArchiveFormatError("this format cannot rebuild its files")
+        out.write(b"".join(tensors)[::-1])
+
+
+LOSSY = UniformAssigner(CodecChoice(codec_id="quant8-linear/1"))
+
+
+@pytest.mark.parametrize("lossy", [False, True])
+@pytest.mark.parametrize("how", ["raises", "other bytes"])
+def test_a_file_its_format_cannot_rebuild_is_kept_and_gets_no_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str, lossy: bool
+) -> None:
+    monkeypatch.setitem(registry._FORMATS, Unrebuildable.kind, Unrebuildable(how))
+    src = tmp_path / "weights.broken"
+    src.write_bytes(torch.linspace(-1, 1, 64).numpy().tobytes())
+    before = src.read_bytes()
+    with pytest.raises(ArchiveFormatError, match=r"weights\.broken"):
+        compress_file(src, assign=LOSSY if lossy else None, allow_lossy=lossy)
+    assert src.read_bytes() == before
+    assert [p.name for p in tmp_path.iterdir()] == ["weights.broken"]
+
+
+class WholeFile(CheckpointFormat):
+    """Takes a `*.whole` file as one byte tensor and writes it back with `writelines`, after a `seek` if `how` says."""
+
+    kind = "test-whole-file"
+    names = ("*.whole",)
+    in_directory = ()
+    frameworks = ()
+
+    def __init__(self, how: str) -> None:
+        self.how = how
+
+    def split(self, path: Path) -> Split:
+        data = path.read_bytes()
+        return Split([TensorRecord(TensorMeta(name="t", dtype="uint8", shape=(len(data),), role="other"), data)], {})
+
+    def join(
+        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
+    ) -> None:
+        if self.how == "seek":
+            out.seek(0)
+        out.writelines(tensors)
+
+
+def test_a_format_that_writes_with_writelines_compresses_and_restores(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(registry._FORMATS, WholeFile.kind, WholeFile("writelines"))
+    src = tmp_path / "data.whole"
+    src.write_bytes(bytes(range(256)) * 4)
+    before = src.read_bytes()
+    compress_file(src)
+    decompress_file(tmp_path / "data.whole.jbr")
+    assert src.read_bytes() == before
+
+
+def test_a_format_that_seeks_on_a_lossless_restore_is_refused_and_the_file_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(registry._FORMATS, WholeFile.kind, WholeFile("seek"))
+    src = tmp_path / "data.whole"
+    src.write_bytes(bytes(range(256)) * 4)
+    before = src.read_bytes()
+    with pytest.raises(io.UnsupportedOperation):
+        compress_file(src)
+    assert src.read_bytes() == before
+    assert [p.name for p in tmp_path.iterdir()] == ["data.whole"]
+
+
+def test_a_directory_with_a_file_its_format_cannot_rebuild_is_left_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(registry._FORMATS, Unrebuildable.kind, Unrebuildable("other bytes"))
+    write_safetensors_file(tmp_path / "model.safetensors")  # compressed first, by name
+    (tmp_path / "weights.broken").write_bytes(torch.linspace(-1, 1, 64).numpy().tobytes())
+    before = {p.name: sha(p) for p in tmp_path.iterdir()}
+    with pytest.raises(ArchiveFormatError, match=r"weights\.broken"):
+        compress_dir(tmp_path)
+    assert {p.name: sha(p) for p in tmp_path.iterdir()} == before
 
 
 def test_keep_leaves_the_source_in_place(tmp_path: Path) -> None:

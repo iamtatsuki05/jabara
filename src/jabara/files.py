@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
-from collections.abc import Iterator, Sequence
+import shutil
+import zlib
+from collections.abc import Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, BinaryIO, NamedTuple
+
+from pydantic import JsonValue
 
 from jabara import _durable
 from jabara import parts as _parts
@@ -22,10 +27,20 @@ from jabara.errors import (
     LossyNotAllowedError,
     UnsupportedDtypeError,
 )
-from jabara.formats import CheckpointFormat, file_patterns, format_in_directory, format_of_file, format_of_kind
+from jabara.formats import (
+    CheckpointFormat,
+    Split,
+    file_patterns,
+    format_in_directory,
+    format_of_file,
+    format_of_kind,
+)
 from jabara.formats.safetensors import _DTYPES, write_safetensors
 from jabara.torch import load_state
 from jabara.types import TensorMeta, TensorRecord
+
+if TYPE_CHECKING:
+    from _typeshed import ReadableBuffer
 
 #: The suffix an archive adds to the name of the file it restores.
 SUFFIX = ".jbr"
@@ -34,6 +49,7 @@ REMAINDER = "(remainder)"
 _SAFETENSORS_DTYPES = {name: code for code, name in _DTYPES.items()}
 BASE_FALLBACK = CodecChoice(codec_id="bytegroup-zstd/1")
 DELTA_CODEC = CodecChoice(codec_id="xor-delta/1", fallback=BASE_FALLBACK)
+_READ = 1 << 24  # bytes read at a time to checksum a file
 
 
 def _archive_files(directory: Path) -> list[Path]:
@@ -253,6 +269,7 @@ def compress_file(
             records = [*records, TensorRecord(meta, split.remainder)]
             source["remainder"] = REMAINDER
             assign = _KeepRemainder(assign)
+        original = _size_and_crc(src)
         old = _parts.continuation_paths(out)  # of an archive that this one replaces
         with _durable.scratch(out) as tmp:
             try:
@@ -270,7 +287,7 @@ def compress_file(
                     raise
                 raise LossyNotAllowedError(f"{src}: {split.lossless_only}; {e}") from e
             with Archive.open(tmp, base=bases) as archive:
-                archive.verify(threads=threads)
+                _check_restore(archive, src, split, original, threads=threads)
                 bounds, index_crc = archive.boundaries(), archive.index_crc
             cuts = _parts.plan_cuts(bounds, part_size=size, parts=parts) if (size or parts) else []
             if cuts:
@@ -292,22 +309,100 @@ def _refuse_base_as_output(out: Path, bases: list[Archive]) -> None:
             raise ValueError(f"{out}: is the base archive {b.path}; the new archive would replace the base it needs")
 
 
-def restore(archive: Archive, out: Path, *, threads: int | None = None) -> None:
-    """Write the file that `archive`, an open archive of a file in a registered format, was made from, at `out`.
-    Raises `ArchiveFormatError` for an archive of no registered format."""
+class _Crc32(io.RawIOBase, BinaryIO):
+    """A file that keeps only the size and CRC-32 of the bytes written to it, in order: `compress_file` restores into
+    it to check an archive without writing the file again. It cannot seek or read."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.size = self.crc = 0
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, data: ReadableBuffer, /) -> int:
+        n = memoryview(data).nbytes
+        self.crc = zlib.crc32(data, self.crc)
+        self.size += n
+        return n
+
+
+def _size_and_crc(path: Path) -> tuple[int, int]:
+    sink = _Crc32()
+    with path.open("rb") as f:
+        shutil.copyfileobj(f, sink, _READ)
+    return sink.size, sink.crc
+
+
+def _check_restore(
+    archive: Archive, src: Path, split: Split, original: tuple[int, int], *, threads: int | None
+) -> None:
+    """Raise unless restoring `archive`, written from `split` of the file `src` of this size and CRC-32, gives that
+    file back. A lossless archive is restored as `decompress_file` restores it, decoding and checking every chunk. A
+    lossy one cannot give the original back: every chunk is decoded and checked, and the format must rebuild the
+    original from the tensors that `split` read."""
+    sink = _Crc32()
+    if _exact(archive):
+        _rebuild(archive, sink, name=src, threads=threads)
+    else:
+        archive.verify(threads=threads)
+        fmt, source = _format_of(archive)
+        _join(fmt, source, split.remainder, (bytes(r.data) for r in split.records), sink, exact=True, name=src)
+    if (sink.size, sink.crc) != original:
+        raise ArchiveFormatError(
+            f"{src}: its archive restores {sink.size} bytes with CRC-32 {sink.crc:08x}, "
+            f"not the {original[0]} bytes with CRC-32 {original[1]:08x} of the file"
+        )
+
+
+def _format_of(archive: Archive) -> tuple[CheckpointFormat, dict[str, JsonValue]]:
     source = archive.index.source
     fmt = format_of_kind(source.get("kind") if isinstance(source, dict) else None)
     if fmt is None or not isinstance(source, dict):
         raise ArchiveFormatError(f"{archive.path}: not an archive of a file in a registered format")
+    return fmt, source
+
+
+def _exact(archive: Archive) -> bool:
+    return all(t.max_abs_err is None for t in archive.stats())
+
+
+def _join(
+    fmt: CheckpointFormat,
+    source: dict[str, JsonValue],
+    remainder: bytes,
+    tensors: Iterable[bytes],
+    out: BinaryIO,
+    *,
+    exact: bool,
+    name: Path,
+) -> None:
+    try:
+        fmt.join(source, remainder, tensors, out, exact=exact)
+    except ArchiveFormatError as e:
+        raise ArchiveFormatError(f"{name}: {e}") from e
+
+
+def _rebuild(archive: Archive, out: BinaryIO, *, name: Path, threads: int | None) -> None:
+    """Write the file that `archive` was made from to `out`, an empty file open for writing (`CheckpointFormat.join`).
+    `name` is the file that errors of the format name."""
+    fmt, source = _format_of(archive)
     remainder_name = source.get("remainder")
     names = [n for n in archive.names() if n != remainder_name]
     remainder = b""
     if isinstance(remainder_name, str):
         with closing(archive._read_many([remainder_name], threads=threads)) as decoded:  # noqa: SLF001 - package-internal: Archive keeps its batched read out of the public API
             remainder = b"".join(next(decoded)[1])
-    exact = all(t.max_abs_err is None for t in archive.stats())
     with closing(archive._read_many(names, threads=threads)) as decoded:  # noqa: SLF001 - package-internal: Archive keeps its batched read out of the public API
-        fmt.join(source, remainder, (b"".join(parts) for _, parts in decoded), out, exact=exact)
+        tensors = (b"".join(parts) for _, parts in decoded)
+        _join(fmt, source, remainder, tensors, out, exact=_exact(archive), name=name)
+
+
+def restore(archive: Archive, out: Path, *, threads: int | None = None) -> None:
+    """Write the file that `archive`, an open archive of a file in a registered format, was made from, at `out`.
+    Raises `ArchiveFormatError` for an archive of no registered format."""
+    with _durable.writing(out) as tmp, tmp.open("w+b") as f:
+        _rebuild(archive, f, name=out, threads=threads)
 
 
 def decompress_file(
