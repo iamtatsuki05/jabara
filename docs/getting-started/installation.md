@@ -18,12 +18,12 @@ $ uv add "jabara[torch]"
 
 On Windows, run `.venv\Scripts\activate` in place of the `source` line. Later pages assume that the environment is active. With uv, you can instead start each command with `uv run`.
 
-The tests run on Linux with Python 3.10 to 3.14 and on macOS (Apple silicon) with Python 3.13, and a change is merged only when they pass. They also run on Windows with Python 3.13, but there a change can be merged while some of them fail. These fail on Windows:
+The library's tests run on Linux with Python 3.10 to 3.14 and on macOS (Apple silicon) with Python 3.13, and a change is merged only when they pass. They also run on Windows with Python 3.13, but there a change can be merged while some of them fail. These fail on Windows:
 
 - `jabara compress` without `--keep` writes the archive, then exits with status 1 and `[WinError 32]`, because it deletes an input that it still holds open. `compress_file` and `compress_dir` with `keep=False` raise `PermissionError` the same way. With `--keep`, `jabara compress` works.
 - `jabara split`, and `jabara compress` with `--part-size` or `--parts`, exit with status 1 and `[WinError 5]` when the parts replace the archive.
 - The paths that the commands print use `\`, where these pages show `/`.
-- `jabara --help` exits with status 120 when the program that reads its output has closed the pipe.
+- `jabara --help` prints a traceback and exits with status 120 when the program that reads its output has closed the pipe.
 
 Many tests compress a file without `--keep` before they check another command, so on Windows the other commands are tested less than on Linux and macOS.
 
