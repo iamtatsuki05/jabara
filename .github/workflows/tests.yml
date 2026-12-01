@@ -64,7 +64,8 @@ jobs:
   # The other platforms and Python versions that pyproject.toml's classifiers name. They run the tests of test-uv
   # except tests/integrations (the frameworks' example scripts, which test-uv runs), so that they finish before test-uv.
   # On Windows, Git would otherwise check out text files with CRLF line ends, and the tests that hash a committed file
-  # or compare one byte for byte would read other bytes than the repository's.
+  # or compare one byte for byte would read other bytes than the repository's. zipnn publishes no Windows wheel, and
+  # its source passes GCC flags to the compiler, which MSVC rejects, so Windows installs everything else.
   test-core:
     if: inputs.python
     name: test-core (${{ matrix.os }}, ${{ matrix.python-version }})
@@ -84,7 +85,7 @@ jobs:
           - { os: ubuntu-latest, python-version: "3.12" }
           - { os: ubuntu-latest, python-version: "3.14" }
           - { os: macos-latest, python-version: "3.13" }
-          - { os: windows-latest, python-version: "3.13" }
+          - { os: windows-latest, python-version: "3.13", sync-args: --no-install-package zipnn }
     steps:
       - name: Keep LF line ends in the checkout
         if: runner.os == 'Windows'
@@ -105,10 +106,13 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync ${{ inputs.upgrade && '--upgrade' || '--locked' }} --python ${{ matrix.python-version }}
+        run: >-
+          uv sync ${{ inputs.upgrade && '--upgrade' || '--locked' }} --python ${{ matrix.python-version }}
+          ${{ matrix.sync-args }}
 
+      # --no-sync: a sync here would install what the step above left out.
       - name: Run tests
-        run: uv run tox -e py -- --ignore=tests/jabara_experiments --ignore=tests/integrations
+        run: uv run --no-sync tox -e py -- --ignore=tests/jabara_experiments --ignore=tests/integrations
 
   # The experiment tests take most of the suite's time, so they run in shards. Together the shards select every test
   # of tests/jabara_experiments once: test_llm.py is split by -k into a complementary pair, test_report.py is one
