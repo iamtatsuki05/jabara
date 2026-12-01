@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from jabara.assign import CodecChoice
-from jabara.codecs import Codec, register_codec
+from jabara.codecs import Codec, registry
 from jabara.container import Archive, write_archive
 from jabara.errors import UnsupportedDtypeError
 from jabara.types import TensorMeta, TensorRecord
@@ -15,7 +15,6 @@ from tests.jabara.conftest import Fixed
 from tests.jabara.test_delta_archive import delta
 
 
-@register_codec
 class Float32Only(Codec):
     """Declares float32 only and, unlike the built-in codecs, never checks the dtype itself."""
 
@@ -28,6 +27,13 @@ class Float32Only(Codec):
 
     def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
         return bytes(payload)
+
+
+@pytest.fixture(autouse=True)
+def float32_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Registered for these tests only: a registered codec is a default bench candidate in every later test, and
+    # this one does not take the bfloat16 tensors there.
+    monkeypatch.setitem(registry._CODECS, Float32Only.id, Float32Only)
 
 
 def record(dtype: str, items: int) -> TensorRecord:
