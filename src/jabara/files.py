@@ -19,7 +19,7 @@ from pydantic import JsonValue
 from jabara import _durable
 from jabara import parts as _parts
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, UniformAssigner
-from jabara.container import MAGIC, Archive, ArchiveInfo, BaseRef, _thread_count, write_archive
+from jabara.container import MAGIC, Archive, ArchiveInfo, BaseRef, _check_base_chain, _thread_count, write_archive
 from jabara.errors import (
     ArchiveFormatError,
     BaseMismatchError,
@@ -247,7 +247,12 @@ def compress_file(
     With `part_size` (bytes, or a size such as `"2GiB"`) or `parts`, the archive is cut into several files, as
     `split_archive` does. The archive is written and verified under a temporary name and only then renamed to its
     own, so an archive under the final name has always been verified. A set of parts is renamed into place with its
-    first part last, so until then the first part's path holds what it held before."""
+    first part last, so until then the first part's path holds what it held before. When the archive replaced was
+    split, its other parts are set aside first, then deleted once the new archive is in place or put back if it is
+    not, so the old archive or the new one is complete at every step.
+
+    Raises `ValueError` when the archive would replace a file that `base` reads, or that an archive behind it reads,
+    or one that a delta archive beside it is written against."""
     src = Path(path)
     size = _part_size(part_size, parts)
     fmt = check_source(src)
@@ -257,7 +262,8 @@ def compress_file(
     with open_bases(base, to_write=True) as bases:
         if bases and assign is None:
             assign = UniformAssigner(DELTA_CODEC)
-        _refuse_base_as_output(out, bases)
+        # write_archive runs this walk on its temporary file, not on `out`.
+        _check_base_chain(out, bases)
         split = fmt.split(src)
         if reserved := {"kind", "remainder"} & set(split.source):
             raise ValueError(f"format {fmt.kind!r}: its source uses the reserved key {min(reserved)!r}")
@@ -291,22 +297,12 @@ def compress_file(
                 bounds, index_crc = archive.boundaries(), archive.index_crc
             cuts = _parts.plan_cuts(bounds, part_size=size, parts=parts) if (size or parts) else []
             if cuts:
-                new = _parts.write_parts(tmp, out, cuts, total=bounds[-1], index_crc=index_crc, replacing=old)
+                _parts.write_parts(tmp, out, cuts, total=bounds[-1], index_crc=index_crc, replacing=old)
             else:
-                _durable.replace(tmp, out)
-                new = [out]
-        for stale in set(old) - set(new):
-            stale.unlink(missing_ok=True)
+                _parts._install([tmp], [out], [p for p in old if p.exists()])  # noqa: SLF001 - package-internal: write_parts installs the same way
     if not keep:
         src.unlink()
     return info.model_copy(update={"path": os.fspath(out)})
-
-
-def _refuse_base_as_output(out: Path, bases: list[Archive]) -> None:
-    # write_archive refuses to replace its base, but it writes to the temporary name; the check is on `out`.
-    for b in bases:
-        if out.exists() and out.samefile(b.path):
-            raise ValueError(f"{out}: is the base archive {b.path}; the new archive would replace the base it needs")
 
 
 class _Crc32(io.RawIOBase, BinaryIO):
@@ -699,7 +695,7 @@ def compress_dir(
         with open_bases(base, to_write=True) as bases:
             # Checked for every file before the first is written, so that a refusal replaces no archive.
             for p in sources:
-                _refuse_base_as_output(p.with_name(p.name + SUFFIX), bases)
+                _check_base_chain(p.with_name(p.name + SUFFIX), bases)
             for p in sources:
                 out = p.with_name(p.name + SUFFIX)
                 before = _file_id(out)
