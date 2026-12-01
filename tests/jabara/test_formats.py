@@ -7,6 +7,7 @@ import collections
 import hashlib
 import os
 import random
+import re
 import shutil
 import sys
 import warnings
@@ -263,6 +264,153 @@ def test_a_legacy_torch_file_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ArchiveFormatError, match=r"legacy format .*save it again"):
         compress_file(path)
     assert path.exists()
+
+
+def legacy_then_zip(path: Path) -> None:
+    """At `path`, a legacy torch file followed by a zip of the members of a current one, its offsets counted from the
+    start of the file. `zipfile`, and so Jabara, takes it as a torch zip; `torch.load` reads only the legacy file,
+    whose path ran code up to torch 2.5.1 even with `weights_only=True` (CVE-2025-32434)."""
+    legacy, current = path.with_name("legacy.pt"), path.with_name("current.pt")
+    torch.save({"legacy": torch.zeros(2)}, legacy, _use_new_zipfile_serialization=False)
+    torch.save({"w": torch.ones(4)}, current)
+    path.write_bytes(legacy.read_bytes())
+    with zipfile.ZipFile(current) as z, zipfile.ZipFile(path, "a") as out:
+        for info in z.infolist():
+            out.writestr(info.filename, z.read(info), compress_type=zipfile.ZIP_STORED)
+
+
+def record_torch_loads(monkeypatch: pytest.MonkeyPatch) -> list[bytes]:
+    """The first four bytes of every file `torch.load` is given from now on."""
+    given: list[bytes] = []
+    load = torch.load
+
+    def recording(f: Path, *args: object, **kwargs: object) -> object:
+        given.append(Path(f).read_bytes()[:4])
+        return load(f, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(torch, "load", recording)
+    return given
+
+
+def test_a_file_that_does_not_start_as_a_zip_is_compressed_without_torch_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "optimizer.pt"
+    legacy_then_zip(path)
+    before = sha(path)
+    given = record_torch_loads(monkeypatch)
+    with pytest.warns(RolesUnknownWarning, match="does not start with a zip header"):
+        compress_file(path)
+    assert given == []
+    decompress_file(path.with_name(path.name + SUFFIX))
+    assert sha(path) == before
+
+
+def test_load_state_does_not_hand_torch_load_a_file_that_does_not_start_as_a_zip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "optimizer.pt"
+    legacy_then_zip(path)
+    with pytest.warns(RolesUnknownWarning):
+        compress_file(path)
+    given = record_torch_loads(monkeypatch)
+    with pytest.raises(ArchiveFormatError, match="does not start with a zip header"):
+        load_state(path.with_name(path.name + SUFFIX))
+    assert given == []
+
+
+def test_under_torch_before_2_6_a_torch_file_is_compressed_without_torch_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, opt, _ = trained()
+    path = tmp_path / "optimizer.pt"
+    torch.save(opt.state_dict(), path)
+    before = sha(path)
+    given = record_torch_loads(monkeypatch)
+    monkeypatch.setattr(torch, "__version__", "2.5.1")
+    with pytest.warns(RolesUnknownWarning, match=r"torch 2\.5\.1 is older than 2\.6"):
+        compress_file(path)
+    assert given == []
+    with Archive.open(path.with_name(path.name + SUFFIX)) as archive:
+        assert {archive.meta(n).role for n in archive.names()} == {"other"}
+    decompress_file(path.with_name(path.name + SUFFIX))
+    assert sha(path) == before
+
+
+def test_under_torch_before_2_6_load_state_refuses_the_archive_of_a_torch_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "optimizer.pt"
+    torch.save({"w": torch.ones(4)}, path)
+    compress_file(path)
+    given = record_torch_loads(monkeypatch)
+    monkeypatch.setattr(torch, "__version__", "2.5.1")
+    with pytest.raises(ArchiveFormatError, match=r"torch 2\.5\.1 is older than 2\.6"):
+        load_state(path.with_name(path.name + SUFFIX))
+    assert given == []
+    monkeypatch.setattr(torch, "__version__", "2.6.0+cpu")
+    assert_same_state(load_state(path.with_name(path.name + SUFFIX)), {"w": torch.ones(4)})
+
+
+@pytest.mark.parametrize(
+    ("version", "refused"),
+    [
+        ("2.4.1", "torch 2.4.1 is older than 2.6"),
+        ("1.13.1+cu117", "torch 1.13.1+cu117 is older than 2.6"),
+        # a pre-release sorts before 2.6, as `torch>=2.6` and torch's own TorchVersion have it
+        ("2.6.0rc1", "torch 2.6.0rc1 is older than 2.6"),
+        ("unknown", "cannot tell whether torch 'unknown' is 2.6 or later (not a version number)"),
+        ("2.6.0", None),
+        ("2.6.0+cu124", None),
+        ("2.10.0", None),
+    ],
+)
+def test_torch_load_is_called_from_torch_2_6_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str, refused: str | None
+) -> None:
+    _, opt, _ = trained()
+    path = tmp_path / "optimizer.pt"
+    torch.save(opt.state_dict(), path)
+    given = record_torch_loads(monkeypatch)
+    monkeypatch.setattr(torch, "__version__", version)
+    archive = path.with_name(path.name + SUFFIX)
+    if refused:
+        with pytest.warns(RolesUnknownWarning, match=re.escape(refused)):
+            compress_file(path)
+        with Archive.open(archive) as a:
+            assert {a.meta(n).role for n in a.names()} == {"other"}
+        with pytest.raises(ArchiveFormatError, match=re.escape(refused)):
+            load_state(archive)
+        assert given == []
+    else:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RolesUnknownWarning)
+            compress_file(path)
+        with Archive.open(archive) as a:
+            assert {a.meta(n).role for n in a.names()} != {"other"}
+        assert_same_state(load_state(archive), opt.state_dict())
+        assert len(given) == 2
+
+
+def test_a_torch_that_cannot_compare_its_version_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """torch 2.1 and older compare versions through `packaging` or `pkg_resources` without depending on either."""
+    from torch.torch_version import TorchVersion
+
+    path = tmp_path / "optimizer.pt"
+    torch.save({"w": torch.ones(4)}, path)
+    given = record_torch_loads(monkeypatch)
+    monkeypatch.setattr(torch, "__version__", "2.1.2")
+
+    def missing(self: object, other: object) -> bool:
+        raise ModuleNotFoundError("No module named 'pkg_resources'")
+
+    monkeypatch.setattr(TorchVersion, "__ge__", missing)
+    reason = re.escape("cannot tell whether torch '2.1.2' is 2.6 or later (No module named 'pkg_resources')")
+    with pytest.warns(RolesUnknownWarning, match=reason):
+        compress_file(path)
+    with pytest.raises(ArchiveFormatError, match=reason):
+        load_state(path.with_name(path.name + SUFFIX))
+    assert given == []
 
 
 def test_a_directory_takes_the_framework_files_and_leaves_the_rest(tmp_path: Path) -> None:

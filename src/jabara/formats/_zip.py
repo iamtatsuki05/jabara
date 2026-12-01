@@ -64,6 +64,14 @@ def _central_crc_positions(raw: mmap.mmap, bad: Callable[[str], ArchiveFormatErr
     return found
 
 
+def starts_as_zip(path: Path) -> bool:
+    """Whether the file starts with a zip local header, as `torch.save` writes it. `torch.load` reads any other file
+    as a legacy pickle, a path that can run code up to torch 2.5.1 even with `weights_only=True` (CVE-2025-32434),
+    while `zipfile.is_zipfile` also accepts a zip that follows other bytes."""
+    with path.open("rb") as f:
+        return f.read(len(_LOCAL_HEADER)) == _LOCAL_HEADER
+
+
 def stored_members(
     path: Path, raw: mmap.mmap, bad: Callable[[str], ArchiveFormatError], why_stored: str
 ) -> dict[str, Member]:

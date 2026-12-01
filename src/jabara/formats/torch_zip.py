@@ -1,4 +1,4 @@
-"""The zip files that `torch.save` writes, taken apart without unpickling them. See DESIGN.md.
+"""The zip files that `torch.save` writes, taken apart from the pickle's opcodes without running it. See DESIGN.md.
 
 `torch.save` writes a zip whose members are stored, not compressed: `data.pkl`, the pickle of the object, and one
 member `data/<key>` per tensor storage, which holds the storage's bytes as they are in memory. The split keeps the
@@ -27,7 +27,7 @@ from pydantic import JsonValue
 
 from jabara.errors import ArchiveFormatError, RolesUnknownWarning
 from jabara.formats import splice
-from jabara.formats._zip import stored_members
+from jabara.formats._zip import starts_as_zip, stored_members
 from jabara.formats.base import CheckpointFormat, Split
 from jabara.formats.registry import register_format
 from jabara.formats.splice import Span
@@ -184,15 +184,38 @@ def _layout(path: Path, raw: mmap.mmap) -> tuple[list[_Storage], list[str]]:
     return storages, [key for key, _, _ in ids]
 
 
+def _old_torch(version: str) -> str | None:
+    """Why Jabara does not call `torch.load` under torch `version`, or None when it may. A pre-release of 2.6 is
+    older than 2.6, as it is for the `torch>=2.6` of the extras, and a version it cannot compare counts as older."""
+    from torch.torch_version import TorchVersion
+
+    cve = "its torch.load(weights_only=True) can run code (CVE-2025-32434)"
+    try:
+        # TorchVersion defines its comparisons at run time, so mypy sees str's.
+        if TorchVersion(version) >= (2, 6):  # type: ignore[operator]
+            return None
+    except (TypeError, ImportError) as e:
+        # TypeError: `version` is not PEP 440 ('unknown'). ImportError: torch 2.1 and older compare through
+        # `packaging` or `pkg_resources` without depending on either.
+        why = "not a version number" if isinstance(e, TypeError) else str(e)
+        return f"cannot tell whether torch {version!r} is 2.6 or later ({why}), and before 2.6 {cve}"
+    return f"torch {version} is older than 2.6, and {cve}"
+
+
 def _names_and_roles(path: Path, sizes: dict[str, int]) -> dict[str, tuple[str, str, tuple[int, ...] | None]]:
     """`sizes` holds the byte size of each storage by key, in the order `data.pkl` names them first. For each key,
     the path of the first tensor that views it (keys joined by `/`, as `save_state` names them), its role by
     `OptimizerSchema`, and the tensor's shape when it covers the whole storage. Raises `RuntimeError` with the reason
-    when `torch.load(weights_only=True)` cannot read the file."""
+    when torch is older than 2.6, the file does not start as a zip, or `torch.load(weights_only=True)` cannot read
+    it."""
     try:
         import torch
     except ImportError as e:
         raise RuntimeError("torch is not installed") from e
+    if reason := _old_torch(torch.__version__):
+        raise RuntimeError(f"{reason}; install torch 2.6 or later to keep the names and roles of its tensors")
+    if not starts_as_zip(path):
+        raise RuntimeError("it does not start with a zip header, so it is not handed to torch.load")
 
     order = iter(sizes)
     by_ptr: dict[int, str] = {}

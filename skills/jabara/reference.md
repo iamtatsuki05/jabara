@@ -176,8 +176,9 @@ Signatures: `compress_dir(path, *, keep=False, threads=None, assign=None, allow_
   instead of printing (`FileNotFoundError`, `FileExistsError`, `ValueError`, or a `jabara.errors.JabaraError`). Unlike
   the command, `compress_file` and `compress_dir` replace an archive that sits next to its original, and
   `export_weights` replaces an existing output, so check for those pairs first.
-- `jabara.torch.save_state(state, path)` and `load_state(path)`: a nested PyTorch state in an archive, read without
-  unpickling. `load_state` also reads the archive of a torch file, through `torch.load(weights_only=True)`.
+- `jabara.torch.save_state(state, path)` and `load_state(path)`: a nested PyTorch state in an archive that holds no
+  pickle. `load_state` also reads the archive of a torch file, with PyTorch's restricted unpickler,
+  `torch.load(weights_only=True)`.
 - `jabara.hf.attach(trainer)`: compresses every checkpoint a Hugging Face `Trainer` saves and restores it on resume.
   `jabara.lightning.JabaraCheckpointIO()`: the same for PyTorch Lightning.
 - Roles that the built-in schemas produce: `weight`, `adam_m`, `adam_v`, `adam_vmax`, `momentum`, `muon_momentum`,

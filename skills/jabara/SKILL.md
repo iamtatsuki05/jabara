@@ -18,8 +18,8 @@ bit unless a lossy codec was chosen on purpose, and every read checks a CRC-32 p
   the bases of delta archives. `lsof +D DIR` lists the processes that have a file in `DIR` open. Ask the user if
   unsure.
 - Check the installation: `jabara --version` prints `jabara <version>`, and `jabara codecs` exits 0 and lists codec
-  ids. Without the `torch` extra, a torch file (`*.pt`, `*.pth`, `*.bin`, `*.ckpt`) is still compressed and restored,
-  but its tensors get the role `other`, with one `jabara:` line on stderr that says so.
+  ids. Without the `torch` extra, or with a torch older than 2.6, a torch file (`*.pt`, `*.pth`, `*.bin`, `*.ckpt`) is
+  still compressed and restored, but its tensors get the role `other`, with one `jabara:` line on stderr that says so.
 
 ## Safe workflow for one checkpoint directory
 
@@ -82,8 +82,12 @@ limit. Every command reads the set through the first part, the `.jbr` file.
 2. Never pick a lossy codec (`quant8-linear/1`, `quant8-log/1`) without the user's explicit consent. The command
    never writes one; the Python API needs `allow_lossy=True`. `jabara bench` with a lossy candidate only measures.
 3. Never remove a file only because a command refused. A refusal changes nothing; follow the recovery below.
-4. Do not write `zipnn/1` unless the user asks for it: every machine that restores the archive then needs the
-   `zipnn` package.
+4. Do not write `zipnn/1` unless the user asks for it: every machine that restores the archive then needs the `zipnn`
+   package. Decode a `zipnn/1` archive only when it comes from a writer you trust. `zipnn` decodes in native code that
+   trusts the lengths in the payload, so a crafted chunk, or one damaged on disk or in transfer, can end the process
+   (SIGABRT, SIGSEGV, or SIGBUS) before Jabara can check it. The CRC-32 does not help: it covers the decoded bytes, so
+   it is checked only after `zipnn` returns. `jabara verify` then reports no `ChecksumError`, and `--recursive` stops
+   at that archive.
 5. Treat a split archive as one: the `.jbr` file and every `.jbr.002`, `.jbr.003`, ... beside it move, copy, and go
    together. Deleting or losing one part loses the archive (see "Split archives" in [reference.md](reference.md)).
 

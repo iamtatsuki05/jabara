@@ -72,6 +72,12 @@ class ZipNNCodec(Codec):
     `zipnn` holds the GIL for a whole call and runs the call on threads of its own, so the container's thread pool
     cannot run two chunks at once. `with_threads` hands it the caller's thread budget instead; the bytes it writes
     are the same for every thread count. An instance from `get_codec` uses one thread.
+
+    Decode a `zipnn/1` archive only when it comes from a writer you trust. `zipnn` decodes in native code that
+    trusts the lengths in the payload, so a crafted chunk, or one damaged on disk or in transfer, can end the
+    process (SIGABRT, SIGSEGV, or SIGBUS) before Jabara can check it. The CRC-32 does not help: it covers the
+    decoded bytes, so it is checked only after `zipnn` returns. `jabara verify` then reports no `ChecksumError`, and
+    `--recursive` stops at that archive.
     """
 
     id = "zipnn/1"

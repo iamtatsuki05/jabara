@@ -1,4 +1,4 @@
-% translated-from: blob d6e26218a07c
+% translated-from: blob 8a8fae42035d
 # コーデック、Assigner、状態スキーマ、ファイル形式を追加する
 
 コーデック、Assigner、状態スキーマ、チェックポイントのファイル形式は、Jabara のほかの部分を変えずに追加できる。どれも抽象基底クラスのサブクラスである。コーデック、Assigner、状態スキーマの四つの例は、クローンの `examples/extend/` にある完全なスクリプトである。各スクリプトはクラスを定義し、一時ディレクトリにアーカイブを書き出し、読み込んだ内容を検査する。リポジトリのテストは、この四つをすべて実行する。ファイル形式は、組み込みの形式とそのテストで示す。
@@ -74,6 +74,6 @@ Assigner は、各テンソルの `CodecChoice` を選ぶ。`Assigner` のサブ
 - `kind` はアーカイブのインデックスに保存され、`decompress_file` はそれで形式を見つける。そのため、一度決めたら変えないこと。登録済みの kind を登録すると、`register_format` は `ValueError` を発生させる。ほかの形式が取る名前のパターンを登録したときも同じだが、二つのどちらかが `claims` をオーバーライドしていれば登録できる。複数の形式が名前を取るファイルについて、`claims(head)` はその先頭 128 バイトを受け取り、そのファイルがこの形式のものかを返す。MindSpore の形式は protocol buffer で始まる `.ckpt` を自分のものとし、zip の `.ckpt` は `torch-zip` が取る。
 - `names` は、単独で指定されたファイルの `fnmatch` パターンである。`in_directory` は、`compress_dir` と `jabara compress DIR` がチェックポイントのディレクトリから取るファイルのパターンである。スケジューラの状態のように、チェックポイントがテンソルと並べて保存するファイルは含めないこと。ディレクトリはチェックポイントではなくデータとして `.npy` ファイルを持つこともあるので、`Npy` は何も挙げない。
 - `split` は、各テンソルがファイルのどこにあるかを `Span` として求め、それを `jabara.formats.splice.cut` に渡す。`cut` は、レコード、アーカイブのインデックスに保存する `source`、ファイルのそれ以外のバイト列である `remainder` を返す。Jabara は remainder をもう一つのテンソル `(remainder)` として常に可逆に保存する。`join` はそれらを `splice.join` に渡し、`splice.join` がファイルを書き戻す。形式が `Split` を自分で組み立ててもよい。
-- `split` は、ファイルが持つコードを実行してはならない。`Npy` は、Python のリテラルであるヘッダを、コードを実行しない `ast.literal_eval` で読む。Python オブジェクトの配列は pickle なので、そのバイト列は `uint8` として保持し、オブジェクトとして読むことはない。
+- `split` は、ファイルが持つコードを実行してはならない。pickle は実行せずにオペコードから分解すること。形式が呼んでよい unpickler は PyTorch の制限付き unpickler である `torch.load(weights_only=True)` だけで、`TorchZip` のように、torch 2.6 以降で、zip のヘッダで始まるファイルにだけ呼ぶ。`Npy` は、Python のリテラルであるヘッダを、コードを実行しない `ast.literal_eval` で読む。Python オブジェクトの配列は pickle なので、そのバイト列は `uint8` として保持し、オブジェクトとして読むことはない。
 - テンソルがビット単位で同一に戻るとき、`join(split(f))` は `f` をバイト単位で同一に組み立て直さなければならない。同一に戻ったかどうかは `exact` が `join` に伝える。非可逆なコーデックがどれかのテンソルを保存したときは偽になる。`join` は、書き込み用に開いた空のファイル `out` にファイルを書く。`exact` が真のときは、シークも読み出しもせずに先頭から末尾まで書かなければならない。`compress_file` は、元のファイルを削除する前に、CRC-32 だけを残す書き込み先に `join` を実行して、結果を元のファイルと比べる。そのため、例外を発生させる `join` や別のバイト列を書く `join` では、元のファイルは残る。`ArchiveFormatError` はファイル名を付けずに発生させる。ファイル名は Jabara が付ける。zip のように独自のチェックサムを持つファイルは、それを記録する位置を `cut` に渡し（`Span.crc_at`、`Checksum`）、非可逆に復元したあと `splice.join` が書き直す。インデックスがチェックサムを持つ TensorFlow のシャードのように、`join` が書き直せないチェックサムを持つファイルは、その理由を `Split.lossless_only` に入れる。`compress_file` はそのファイルに非可逆なコーデックを使わせない。
 - `jabara` コマンドが知っているのは組み込みの形式だけで、{doc}`../reference/formats` に各エントリの大きさとともに一覧がある。自分のモジュールで登録した形式は、そのモジュールを import する Python のコードで、`compress_file`、`decompress_file`、`compress_dir`、`load_records` とともに使える。

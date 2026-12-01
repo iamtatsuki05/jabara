@@ -33,6 +33,8 @@ Each optional feature needs its extra. Name it in brackets after the package nam
 | `yaml` | `pyyaml` | `--config` with a `.yaml` or `.yml` file; without it the command prints how to install it and exits with status 1 (see {doc}`../how-to/run-from-a-config-file`) |
 | `hdf5` | `h5py` | `jabara compress` and `jabara bench` on HDF5 files (`*.h5`, `*.hdf5`, a Keras `*.weights.h5`) and Keras `*.keras` files; without it they exit with status 1 and name the extra |
 
+The `torch`, `hf`, and `lightning` extras require torch 2.6 or later. Up to 2.5.1, `torch.load(weights_only=True)`, which Jabara calls on a torch file, can run code that the file holds (CVE-2025-32434). Under an older torch that another package installed, Jabara does not call it: the tensors of a torch file get the role `other`, and `load_state` refuses the archive of one.
+
 ## Check the installation
 
 `jabara codecs` lists the registered codecs:
