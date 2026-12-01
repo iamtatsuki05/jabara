@@ -1491,9 +1491,9 @@ integrations = [
 
 [package.metadata]
 requires-dist = [
-    { name = "accelerate", marker = "extra == 'hf'", specifier = ">=1.0" },
+    { name = "accelerate", marker = "extra == 'hf'", specifier = ">=1.1" },
     { name = "h5py", marker = "extra == 'hdf5'", specifier = ">=3.10" },
-    { name = "lightning", marker = "extra == 'lightning'", specifier = ">=2.4" },
+    { name = "lightning", marker = "extra == 'lightning'", specifier = ">=2.6" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "pydantic", specifier = ">=2.8" },
     { name = "pyyaml", marker = "extra == 'yaml'", specifier = ">=6.0" },
@@ -1513,10 +1513,10 @@ provides-extras = ["torch", "hf", "lightning", "zipnn", "yaml", "hdf5"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "accelerate", specifier = ">=1.0" },
+    { name = "accelerate", specifier = ">=1.1" },
     { name = "filelock", specifier = ">=3.12" },
     { name = "h5py", marker = "python_full_version < '3.15'", specifier = ">=3.10" },
-    { name = "lightning", specifier = ">=2.4" },
+    { name = "lightning", specifier = ">=2.6" },
     { name = "mypy", specifier = ">=1.13" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "pytest-xdist", specifier = ">=3.8.0" },
