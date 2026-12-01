@@ -1,4 +1,4 @@
-% translated-from: blob 24c822da5bbc
+% translated-from: blob ec0a8f42c706
 # チェックポイントのファイル形式
 
 形式は、チェックポイントのファイルをテンソルに分解し、元のファイルに組み立て直す。`jabara compress` と `compress_file` は下の対応しているどの形式のファイルも受け取り、アーカイブが可逆なら、`jabara decompress` はそれをバイト単位で同一に書き戻す。表は、形式のレジストリ `jabara.formats` から生成していて、どのエントリも受け取らない形式とその理由も挙げる。
@@ -10,7 +10,7 @@
 - `gguf`：バージョン 2 または 3 の GGUF ファイルで、`struct` だけで読む。ヘッダとメタデータはそのまま残す。浮動小数点数型と整数型のテンソルは dtype を保ち、量子化されたテンソルは役割 `other` の `uint8` のバイト列として保持する。テンソルがなくメタデータだけのファイルは、全体をそのまま保持する。
 - `hdf5` と `keras`：Keras 3 の `.weights.h5` のような HDF5 ファイルと、それを含む Keras 3 の `.keras` の zip。`hdf5` extra（`h5py`）が必要で、`h5py` が各データセットのファイル内の位置を示す。チャンク化、圧縮、外部、仮想のデータセットは、バイト列が一か所にないので拒否する。`optimizer/`（Keras 3）と `optimizer_weights/`（旧 Keras）の下のデータセットの役割は `other` になる。
 - `onnx` と `onnx-data`：ONNX のモデルと、その外部データのファイル。モデルは `onnx` パッケージを使わず protocol buffer として読む。グラフの各 initializer の `raw_data` を圧縮し、モデルの残り（グラフ、ノードとサブグラフのテンソル）はそのまま保持する。外部データのファイルは、`<model>.onnx` の隣にあって `<model>.onnx.data` または `<model>.onnx_data` という名前のときに取る。各テンソルがそのファイルのどこにあるかは、モデルが示す。
-- `mindspore`：`mindspore.save_checkpoint` が書く `.ckpt` で、MindSpore を使わず protocol buffer として読む。zip である `.ckpt`（PyTorch Lightning）はこれまでどおり `torch-zip` が取る。Jabara は先頭のバイト列で二つを見分ける。MindSpore のオプティマイザの状態は、名前から役割を得る（`moment1.` は `adam_m`、`moment2.` は `adam_v`）。`crc_check=True` で保存したチェックポイントは、MindSpore が検査するテンソルの CRC-32 を持つので、可逆にしか圧縮しない。暗号化したものは拒否する。
+- `mindspore`：`mindspore.save_checkpoint` が書く `.ckpt` で、MindSpore を使わず protocol buffer として読む。zip である `.ckpt`（PyTorch Lightning）はこれまでどおり `torch-zip` が取る。Jabara は先頭のバイト列で二つを見分ける。MindSpore のオプティマイザの状態は、名前から役割を得る（`moment1.` は `adam_m`、`moment2.` は `adam_v`）。`crc_check=True` で保存したチェックポイントは、ファイルのそれ以外の部分の CRC-32 で終わり、MindSpore がそれを検査するので、可逆にしか圧縮しない。暗号化したものは拒否する。
 - `tensorflow`：TensorFlow のチェックポイントのデータシャード `<prefix>.data-00000-of-00001`。テンソルの位置は、隣の `<prefix>.index` が示す。Jabara はこの表を TensorFlow を使わずに読み、インデックスはそのまま残す。インデックスは各テンソルの CRC32C を持ち、TensorFlow がそれを検査するので、シャードは可逆にしか圧縮しない。非可逆なコーデックで `compress_file(..., allow_lossy=True)` を呼ぶと `LossyNotAllowedError` になる。
 - `coreml-weights`：Core ML の ML プログラムの `weight.bin` で、`.mlpackage` の `Data/com.apple.CoreML/weights/` にある。各 blob が一つのテンソルで、プログラムがそれを参照するオフセットで名前を付ける。zip である `weight.bin` は `torch-zip` が取る。
 - これらの形式は extra を必要としない。どれも標準ライブラリだけでファイルを読む。extra が必要な形式は `hdf5` と `keras` だけである。

@@ -42,8 +42,11 @@ def _by_content(path: Path, taking: list[CheckpointFormat]) -> CheckpointFormat:
     first."""
     if len(taking) == 1:
         return taking[0]
-    with path.open("rb") as f:
-        head = f.read(HEAD)
+    try:
+        with path.open("rb") as f:
+            head = f.read(HEAD)
+    except OSError:  # no such file, or a directory: the format that takes it reports that as it did before
+        head = b""
     asking = [fmt for fmt in taking if _asks(fmt)]
     rest = [fmt for fmt in taking if not _asks(fmt)] or taking
     return next((fmt for fmt in asking if fmt.claims(head)), rest[0])

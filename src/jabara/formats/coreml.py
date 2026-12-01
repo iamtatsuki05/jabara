@@ -4,8 +4,8 @@
 The file is a 64-byte header (the number of blobs, a uint32, and the version, 2), then per blob a 64-byte record (the
 sentinel `0xDEADBEEF`, the blob's data type, its size, and its offset) and its bytes, each at an offset aligned to 64.
 The program in `model.mlmodel` refers to a blob by the offset of its record, so Jabara names each blob
-`blob/<offset>` by that offset, a flat tensor of its data type; a type of fewer than 8 bits (a palettized or
-quantized weight) is kept as `uint8` bytes.
+`blob/<offset>` by that offset, a flat tensor of its data type; any other type (fewer than 8 bits, as a palettized or
+quantized weight has, or an 8-bit float) is kept as `uint8` bytes.
 A `weight.bin` that `torch.save` wrote is a zip; the registry tells the two apart by their first bytes.
 """
 
@@ -28,7 +28,17 @@ _HEADER = _RECORD = _ALIGN = 64
 _VERSION = 2
 _SENTINEL = 0xDEADBEEF
 # Blob data types whose bytes are a plain little-endian array, by Jabara's dtype name.
-_DTYPES = {1: "float16", 2: "float32", 3: "uint8", 4: "int8", 6: "int16", 7: "uint16", 14: "int32", 15: "uint32"}
+_DTYPES = {
+    1: "float16",
+    2: "float32",
+    3: "uint8",
+    4: "int8",
+    5: "bfloat16",
+    6: "int16",
+    7: "uint16",
+    14: "int32",
+    15: "uint32",
+}
 
 
 @register_format

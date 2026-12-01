@@ -17,8 +17,9 @@ from jabara.errors import ArchiveFormatError
 
 VARINT, FIXED64, BYTES, FIXED32 = 0, 1, 2, 5
 _MAX_VARINT = 10  # bytes of a 64-bit varint
-#: The most dimensions a tensor may have, so that a hostile packed field cannot fill memory with sizes.
-MAX_DIMS = 64
+#: The most dimensions a tensor may have (TensorFlow allows 254), so that a hostile packed field cannot fill memory
+#: with sizes.
+MAX_DIMS = 255
 
 Bad = Callable[[str], ArchiveFormatError]
 #: The bytes of a file: a memory map, or bytes in a test.

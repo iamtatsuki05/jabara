@@ -83,10 +83,11 @@ def cut(
     """The records, the `source`, and the remainder for tensors at `spans`. `ArchiveFormatError` for spans that
     overlap or run past the end of the file, or a tensor whose bytes do not match its dtype and shape."""
     ordered = sorted(spans, key=lambda s: s.start)
-    names = [s.meta.name for s in ordered]
-    if len(set(names)) != len(names):
-        twice = next(n for n in names if names.count(n) > 1)
-        raise ArchiveFormatError(f"{path}: two tensors are named {twice!r}")
+    seen: set[str] = set()
+    for s in ordered:
+        if s.meta.name in seen:
+            raise ArchiveFormatError(f"{path}: two tensors are named {s.meta.name!r}")
+        seen.add(s.meta.name)
     last = 0
     for s in ordered:
         if s.start < last or s.end > len(raw) or s.end - s.start != s.meta.nbytes:

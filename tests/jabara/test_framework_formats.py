@@ -168,6 +168,12 @@ def test_a_ckpt_goes_to_the_format_whose_file_it_is(tmp_path: Path) -> None:
     assert {p.name: sha(p) for p in tmp_path.iterdir()} == before
 
 
+def test_a_shared_name_that_is_not_a_file_goes_to_the_format_that_claims_nothing(tmp_path: Path) -> None:
+    (tmp_path / "dir.ckpt").mkdir()
+    assert format_of_file(tmp_path / "missing.ckpt").kind == "torch-zip"
+    assert format_of_file(tmp_path / "dir.ckpt").kind == "torch-zip"
+
+
 def test_a_ckpt_that_no_format_claims_gets_the_torch_message(tmp_path: Path) -> None:
     path = tmp_path / "old.ckpt"
     torch.save({"w": torch.ones(4)}, path, _use_new_zipfile_serialization=False)
@@ -390,9 +396,18 @@ def test_a_damaged_file_is_refused_or_comes_back_as_it_was(fmt: str, seed: int, 
     assert target.read_bytes() == before
 
 
+def test_two_tensors_of_one_name_among_many_are_refused(tmp_path: Path) -> None:
+    # The names come from the file; finding the one named twice takes time linear in their number.
+    path = tmp_path / "model.onnx"
+    tensors = [ff.field(8, f"t{i}".encode()) + ff.field(9, b"") for i in range(40_000)]
+    ff.onnx_model(path, [*tensors, ff.field(8, b"z") + ff.field(9, b""), ff.field(8, b"z") + ff.field(9, b"")])
+    with pytest.raises(ArchiveFormatError, match="two tensors are named 'z'"):
+        compress_file(path)
+
+
 def test_a_tensor_with_too_many_dimensions_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "model.onnx"
     packed = ff.field(1, b"".join(ff.varint(1) for _ in range(100_000)))
     ff.onnx_model(path, [packed + ff.field(2, 1) + ff.field(8, b"w") + ff.field(9, bytes(4))])
-    with pytest.raises(ArchiveFormatError, match="more than 64 dimensions"):
+    with pytest.raises(ArchiveFormatError, match="more than 255 dimensions"):
         compress_file(path)

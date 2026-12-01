@@ -4,7 +4,7 @@ alone. See DESIGN.md.
 The file is a `Checkpoint` message: a run of `value` fields (1), each a tag (1, the parameter's name) and a
 `TensorProto` (2) with its dimensions (1), its type as text (2, such as `Float32`), and its bytes (3,
 `tensor_content`). MindSpore writes a parameter of more than 512 MiB as several values with one tag, each holding a
-run of its rows; Jabara names them `<tag>/0`, `<tag>/1`, and so on, each a flat tensor. A file saved with
+part of its bytes; Jabara names them `<tag>/0`, `<tag>/1`, and so on, each a flat tensor. A file saved with
 `crc_check=True` ends in `crc_num` and the CRC-32 of the rest, as 10 big-endian bytes. A `.ckpt` from PyTorch
 Lightning is a zip; the registry tells the two apart by their first bytes.
 """
@@ -108,7 +108,7 @@ class MindSpore(CheckpointFormat):
             role = _ROLES.get(tag.split(".", 1)[0], "weight")
             if parts[tag] == 1:
                 meta = splice.tensor_meta(tag, dtype, dims, stop - start, role)
-            else:  # one run of rows of a parameter that MindSpore cut up
+            else:  # one part of a parameter that MindSpore cut up
                 flat = [(stop - start) // DTYPE_ITEMSIZE[dtype]] if dtype else []
                 meta = splice.tensor_meta(f"{tag}/{seen[tag]}", dtype, flat, stop - start, role)
                 seen[tag] += 1
