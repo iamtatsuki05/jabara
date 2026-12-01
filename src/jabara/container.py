@@ -31,6 +31,7 @@ from jabara.errors import (
     LossyNotAllowedError,
     MissingBaseError,
     MissingDependencyError,
+    UnknownCodecError,
 )
 from jabara.parts import PART_MAGIC, PartsFile
 from jabara.types import TensorMeta, TensorRecord, as_memoryview
@@ -836,15 +837,17 @@ class Archive:
         self._lock = threading.Lock()
         self._bases = bases
         self.index_by_name: dict[str, TensorEntry] = {t.name: t for t in index.tensors}
-        self._codecs: dict[str, Codec] = {}
+        self._codecs = _index_codecs(path, index)
 
     @classmethod
     def open(cls, path: str | os.PathLike[str], *, base: Archive | Sequence[Archive] | None = None) -> Archive:
         """Open the archive at `path`. Raises `ArchiveFormatError` for a file that is not a readable archive,
         including an index that contradicts itself or the file (see `ChunkEntry`, `TensorEntry`, and the unique
-        names of `ArchiveIndex`) or a chunk outside the data area or overlapping another, and `BaseMismatchError`
+        names of `ArchiveIndex`), a chunk outside the data area or overlapping another, codec params that the codec
+        refuses, or a `lossless` or `max_abs_err` that contradicts the codec, and `BaseMismatchError`
         when `base` is given and lacks an archive this one was written against, matched by index CRC-32. All of this
-        is checked before any chunk is read. `base` may hold more archives than the index names.
+        is checked before any chunk is read. A codec that is not registered is not an error here: reading its
+        tensors raises `UnknownCodecError`. `base` may hold more archives than the index names.
         """
         p = os.fspath(path)
         f: BinaryIO | PartsFile = Path(p).open("rb")  # noqa: SIM115 - the handle lives as long as the Archive
@@ -934,8 +937,10 @@ class Archive:
             raise KeyError(f"{self.path}: no tensor named {name!r}") from None
 
     def _codec(self, entry: TensorEntry) -> Codec:
-        if entry.name not in self._codecs:
-            self._codecs[entry.name] = get_codec(entry.codec, entry.params)
+        if entry.name not in self._codecs:  # its codec was not registered when the archive was opened
+            codec = _built_codec(self.path, entry)
+            _check_lossless(self.path, entry, codec)
+            self._codecs[entry.name] = codec
         return self._codecs[entry.name]
 
     def _read_at(self, offset: int, length: int) -> bytes:
@@ -1024,6 +1029,47 @@ class Archive:
             )
             for t in self.index.tensors
         ]
+
+
+def _built_codec(path: str, entry: TensorEntry) -> Codec:
+    """The codec `entry` names, built with its params. Raises `ArchiveFormatError` for params the codec refuses and
+    `UnknownCodecError` for an id that is not registered.
+    """
+    try:
+        return get_codec(entry.codec, entry.params)
+    except ValueError as e:  # pydantic's ValidationError, or a delta codec that refuses its inner codec
+        raise ArchiveFormatError(f"{path}: tensor {entry.name!r}: codec {entry.codec} refuses its params ({e})") from e
+
+
+def _check_lossless(path: str, entry: TensorEntry, codec: Codec) -> None:
+    """Raise `ArchiveFormatError` unless `lossless` is the codec's own flag and `max_abs_err` is None exactly when
+    it is lossless, as the writer records them: `stats` and an exact restore trust these fields."""
+    if entry.lossless != codec.lossless or (entry.max_abs_err is None) != codec.lossless:
+        raise ArchiveFormatError(
+            f"{path}: tensor {entry.name!r}: the index says lossless {entry.lossless} with max_abs_err "
+            f"{entry.max_abs_err}, but codec {entry.codec} is {'lossless' if codec.lossless else 'lossy'}"
+        )
+
+
+def _index_codecs(path: str, index: ArchiveIndex) -> dict[str, Codec]:
+    """The codec of each tensor, checked by `_built_codec` and `_check_lossless`, built once per distinct id and
+    params. A tensor whose codec is not registered is left out, so the archive opens and reading it raises
+    `UnknownCodecError`.
+    """
+    built: dict[tuple[str, str], Codec | None] = {}
+    codecs: dict[str, Codec] = {}
+    for entry in index.tensors:
+        key = (entry.codec, repr(entry.params))  # repr is the cheapest key of a dict: json.dumps costs a build
+        if key not in built:
+            try:
+                built[key] = _built_codec(path, entry)
+            except UnknownCodecError:
+                built[key] = None
+        codec = built[key]
+        if codec is not None:
+            _check_lossless(path, entry, codec)
+            codecs[entry.name] = codec
+    return codecs
 
 
 def _matched_bases(path: str, refs: list[BaseRef], given: list[Archive]) -> list[Archive]:
