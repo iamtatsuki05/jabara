@@ -24,7 +24,7 @@ from jabara.schemas import WeightsSchema
 from jabara.torch import save_state
 from tests.jabara.conftest import require_zipnn
 from tests.jabara.statecmp import assert_same_state
-from tests.jabara.test_files import linked_checkpoint, write_metadata_named_data_offsets, write_safetensors_file
+from tests.jabara.test_files import link, linked_checkpoint, write_metadata_named_data_offsets, write_safetensors_file
 from tests.jabara.test_torch import stepped
 
 Capture = pytest.CaptureFixture[str]
@@ -1152,6 +1152,32 @@ def test_decompress_of_a_directory_of_linked_archives_says_so(tmp_path: Path, ca
     ]
     assert linked.is_symlink()
     assert archive.exists()
+
+
+@pytest.mark.parametrize("recursive", [False, True], ids=["directory", "--recursive"])
+def test_decompress_keeps_the_base_of_a_linked_delta_archive_it_leaves_alone(
+    tmp_path: Path, capsys: Capture, recursive: bool
+) -> None:
+    parent = tmp_path / "run"
+    first, later = parent / "ckpt-1", parent / ("ckpt-2" if recursive else "ckpt-1")
+    for d in (first, later):
+        d.mkdir(parents=True, exist_ok=True)
+    write_safetensors_file(first / "a.safetensors")
+    write_safetensors_file(later / "b.safetensors")
+    run("compress", str(first / "a.safetensors"))
+    run("compress", str(later / "b.safetensors"), "--base", str(first / "a.safetensors.jbr"))
+    (tmp_path / "elsewhere").mkdir()
+    link(later / "b.safetensors.jbr", tmp_path / "elsewhere" / "b.safetensors.jbr", "hard")
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        run("decompress", *([str(parent), "--recursive"] if recursive else [str(first)]))
+    err = capsys.readouterr().err.splitlines()
+    # In a directory the refusal comes first; with --recursive the checkpoint of the linked archive goes first.
+    left_alone = [f"jabara: {later / 'b.safetensors.jbr'}: is one of 2 hard links to its data; left alone"]
+    assert err[:-1] == (left_alone if recursive else [])
+    assert "are delta archives written against archives that this would delete" in err[-1]
+    assert (first / "a.safetensors.jbr").exists()
+    assert not (first / "a.safetensors").exists()
 
 
 @pytest.mark.parametrize("dry_run", [False, True], ids=["compress", "--dry-run"])
