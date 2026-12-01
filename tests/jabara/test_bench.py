@@ -205,24 +205,31 @@ def test_repeats_must_be_positive() -> None:
         compare(tensors(), {"d": DefaultAssigner()}, repeats=0)
 
 
-# Seconds per chunk of each stage the timed regions must leave out or keep. Every sum the tests tell apart differs by
-# more than SLACK, which covers sleep overshoot and the loop around the codec.
+# Seconds per chunk of each stage the timed regions must leave out or keep. The stages do not sleep: they wait on a
+# clock that the test adds to time.perf_counter, the clock of the report's seconds, so a timed region holds exactly
+# the waits inside it, however long the machine oversleeps. Every sum the tests tell apart differs by more than SLACK,
+# which covers the real time of the loop around the codec.
 ENCODE, DECODE, CHECKSUM, SLACK = 0.08, 0.12, 0.06, 0.045
+WAITED = [0.0]
+
+
+def wait(seconds: float) -> None:
+    WAITED[0] += seconds
 
 
 @register_codec
 class Metered(Codec):
-    """Lossless identity whose encode and decode each sleep a known, different time per chunk."""
+    """Lossless identity whose encode and decode each wait a known, different time per chunk."""
 
     id = "test-metered/1"
     lossless = True
 
     def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
-        time.sleep(ENCODE)
+        wait(ENCODE)
         return bytes(data)
 
     def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
-        time.sleep(DECODE)
+        wait(DECODE)
         return bytes(payload)
 
 
@@ -240,15 +247,17 @@ def one_chunk() -> list[TensorRecord]:
 
 @pytest.mark.parametrize("codec_id", ["test-metered/1", "test-metered-lossy/1"])
 def test_seconds_are_the_codecs_share_and_nothing_else(codec_id: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    # Every CRC-32 sleeps too. Timing the input checksum or the check decode with the encode, encoding twice, or
+    # Every CRC-32 waits too. Timing the input checksum or the check decode with the encode, encoding twice, or
     # decoding twice moves a number out of its band. The reader's CRC-32 of each decoded chunk is part of decode.
     crc32 = zlib.crc32
+    perf_counter = time.perf_counter
 
     def slow_crc32(data: memoryview | bytes, value: int = 0) -> int:
-        time.sleep(CHECKSUM)
+        wait(CHECKSUM)
         return crc32(data, value)
 
     monkeypatch.setattr(zlib, "crc32", slow_crc32)
+    monkeypatch.setattr(time, "perf_counter", lambda: perf_counter() + WAITED[0])
     row = compare(one_chunk(), {"m": uniform(codec_id)}, threads=1, repeats=3).rows[0]
     assert ENCODE <= row.encode_seconds < ENCODE + SLACK
     assert row.decode_seconds is not None

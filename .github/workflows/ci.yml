@@ -1,9 +1,19 @@
 name: CI
 
 # A push to main does not trigger this workflow directly: pages.yml calls it, without the Python jobs, for the checks
-# the deployment waits for, and runs the Python jobs in the same run.
+# the deployment waits for, and runs the Python jobs in the same run. Once a week, and when started by hand, it runs
+# every job on main, and the test jobs install the newest releases of the dependencies instead of uv.lock (tests.yml,
+# input upgrade), so that a release that breaks Jabara shows up even when no pull request is open.
 on:
   pull_request:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      upgrade:
+        description: Install the newest releases of the dependencies instead of uv.lock, as the weekly run does.
+        type: boolean
+        default: true
   workflow_call:
     inputs:
       python:
@@ -12,8 +22,8 @@ on:
         default: true
 
 jobs:
-  # A pull request runs the Python jobs only when it changes a path they read. Each rule below matches only paths that
-  # the jobs it turns off do not read; any other path runs every job.
+  # A pull request runs the Python jobs and the web app's jobs only when it changes a path they read. Each rule below
+  # matches only paths that the jobs it turns off do not read; any other path runs every job.
   changes:
     runs-on: ubuntu-latest
     permissions:
@@ -21,10 +31,11 @@ jobs:
     outputs:
       python: ${{ steps.paths.outputs.python }}
       experiments: ${{ steps.paths.outputs.experiments }}
+      web: ${{ steps.paths.outputs.web }}
     steps:
       - name: Checkout repository
         if: github.event_name == 'pull_request'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 2
 
@@ -40,13 +51,23 @@ jobs:
             [ "$PYTHON" != false ] || run=false
             echo "python=$run" >> "$GITHUB_OUTPUT"
             echo "experiments=$run" >> "$GITHUB_OUTPUT"
+            echo "web=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # The checkout is the merge commit, whose first parent is the base. --no-renames lists a moved file's old path.
           changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
           python=false
           experiments=false
+          web=false
           while IFS= read -r path; do
+            # Read by neither the web app nor its build: the build reads web/, the library and its packaging files,
+            # docs/ and the examples that docs/ includes.
+            case "$path" in
+              tests/* | src/jabara_experiments/* | scripts/* | config/* | data/* | skills/* | \
+                AGENTS.md | CHANGELOG.md | changelog.d/* | DESIGN.md | README_JA.md | tox.ini) ;;
+              *)
+                web=true ;;
+            esac
             case "$path" in
               # Read by tests/web, or Python files and settings that the linters read.
               web/index.html | web/public/data/* | web/public/demo/* | web/src/demo/*.json | web/src/*.generated.ts | \
@@ -65,6 +86,7 @@ jobs:
           printf '%s\n' "$changed"
           echo "python=$python" | tee -a "$GITHUB_OUTPUT"
           echo "experiments=$experiments" | tee -a "$GITHUB_OUTPUT"
+          echo "web=$web" | tee -a "$GITHUB_OUTPUT"
 
   tests:
     needs: changes
@@ -72,21 +94,43 @@ jobs:
     with:
       python: ${{ needs.changes.outputs.python == 'true' }}
       experiments: ${{ needs.changes.outputs.experiments == 'true' }}
+      web: ${{ needs.changes.outputs.web == 'true' }}
+      upgrade: ${{ github.event_name == 'schedule' || inputs.upgrade == true }}
+
+  # On every event, whatever the changed paths: test-uv runs the same test only when a pull request changes a path that
+  # the Python jobs read, and a conflict marker left in web/ alone once reached main this way.
+  conflict-markers:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          version: "0.13.10"
+
+      # The test needs nothing but pytest; uv.lock pins pytest 9.2.0.
+      - name: Look for merge conflict markers in the tracked files
+        run: uvx --from pytest==9.2.0 pytest -p no:cacheprovider tests/test_conflict_markers.py
 
   docs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
         with:
+          version: "0.13.10"
           enable-cache: true
 
       - name: Install dependencies
@@ -105,7 +149,7 @@ jobs:
 
       # Pages deploys this build (pages.yml) and the site job below checks it inside the deployed layout.
       - name: Upload the built site
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: docs-html
           path: docs/_build/html
@@ -121,23 +165,25 @@ jobs:
         working-directory: web
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: web/package-lock.json
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          version: "0.13.10"
 
       - name: Install dependencies
         run: npm ci
 
       - name: Download the built documentation
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: docs-html
           path: docs/_build/html
@@ -155,7 +201,7 @@ jobs:
   # should require this check.
   ci-ok:
     if: always()
-    needs: [changes, tests, docs, site]
+    needs: [changes, tests, conflict-markers, docs, site]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
