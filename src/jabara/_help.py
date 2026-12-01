@@ -146,6 +146,10 @@ TEXTS: dict[str, _Text] = {
             torch.load(weights_only=True) does not read it, it prints one 'jabara:' line on standard error and stores
             its tensors with the role 'other', and the file still comes back byte for byte.
 
+            With --max-part-size SIZE or --parts N, each archive is written as several files, as 'jabara split' cuts
+            one; an archive that fits SIZE stays one file. The parts are chosen after the tensors are coded, so
+            --dry-run does not show them.
+
             It prints one line per archive: 'PATH: RAW -> STORED bytes (P% of original)'. {_SIZES}
         """,
         examples="""
@@ -155,13 +159,13 @@ TEXTS: dict[str, _Text] = {
             $ jabara compress checkpoint-1100/model.safetensors --base checkpoint-1000/model.safetensors.jbr
             checkpoint-1100/model.safetensors.jbr: ... -> ... bytes (...% of original)
         """,
-        see_also=("decompress", "verify", "ls", "bench"),
+        see_also=("decompress", "verify", "ls", "split", "bench"),
     ),
     "decompress": _Text(
         description="""
             On a file it reads ARCHIVE.jbr and writes the file without the .jbr suffix; it refuses to write over a
             file that exists. On a directory it restores every *.jbr file in it, all or nothing. It deletes each
-            archive unless --keep is given.
+            archive, every part of a split one, unless --keep is given.
 
             It prints the path of each restored file.
         """,
@@ -220,6 +224,44 @@ TEXTS: dict[str, _Text] = {
             ok checkpoint-1000/optimizer.pt.jbr
         """,
         see_also=("compress", "decompress", "ls"),
+    ),
+    "split": _Text(
+        description="""
+            It cuts the archive, or every *.jbr file of the directory that is not split yet, into several files and
+            does not encode anything again. SIZE is a whole number and a unit: KB, MB, GB, TB count 1000s, KiB, MiB,
+            GiB, TiB count 1024s, and no unit or B counts bytes, in any case. With --max-part-size every part,
+            its 48-byte header included, is at most SIZE bytes; an archive that fits stays as it is. With --parts every
+            archive gets N parts of about the same size. A cut falls between chunks, so a chunk is never split; it
+            refuses a SIZE below one chunk and an N above the number of places it can cut. The first part keeps the
+            path of the archive and the others are beside it, named PATH.002, PATH.003 and so on. Every other
+            command takes the first part, or the directory, as the whole archive.
+
+            It prints 'PATH: N parts' for each archive. On a directory it prints 'PATH: skipped, already split' for
+            an archive that is split. It writes every part under a temporary name and renames the first part last,
+            so an archive is never left half cut; on a directory a failure stops there, and the archives before it
+            stay split.
+        """,
+        examples="""
+            $ jabara split checkpoint-1000/model.safetensors.jbr --max-part-size 300KB
+            checkpoint-1000/model.safetensors.jbr: 2 parts
+        """,
+        see_also=("join", "compress", "verify"),
+    ),
+    "join": _Text(
+        description="""
+            It writes the parts of the split archive whose first part is PATH, or of every split *.jbr file of the
+            directory, back as one archive, byte for byte as it was before it was cut, and deletes the other
+            parts. It checks the parts first, and a part that is missing, out of order, truncated, changed or cut from
+            another archive stops it with status 1 before it changes a file.
+
+            It prints 'PATH: joined N parts' for each archive. On a directory it prints 'PATH: skipped, not split'
+            for an archive that is one file.
+        """,
+        examples="""
+            $ jabara join checkpoint-1000/model.safetensors.jbr
+            checkpoint-1000/model.safetensors.jbr: joined 2 parts
+        """,
+        see_also=("split", "verify"),
     ),
     "export-weights": _Text(
         description="""

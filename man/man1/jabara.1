@@ -36,6 +36,16 @@ Decode every chunk of an archive, or of every archive in a directory, and
 check its checksum.
 See \fBjabara\-verify\fR(1).
 .TP
+\fBjabara split\fR
+Cut an archive, or every archive in a directory, into parts of at most a given
+size or into a given number.
+See \fBjabara\-split\fR(1).
+.TP
+\fBjabara join\fR
+Join the parts of a split archive, or of every split archive in a directory,
+into one archive.
+See \fBjabara\-join\fR(1).
+.TP
 \fBjabara export\-weights\fR
 Write the weight tensors of ARCHIVE as a safetensors file.
 See \fBjabara\-export\-weights\fR(1).

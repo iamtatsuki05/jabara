@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from jabara import _durable
+from jabara import parts as _parts
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, UniformAssigner
 from jabara.container import MAGIC, Archive, ArchiveInfo, BaseRef, write_archive
 from jabara.errors import ArchiveFormatError, BaseMismatchError, JabaraError, UnsupportedDtypeError
@@ -142,6 +143,69 @@ class _KeepRemainder(Assigner):
         return BASE_FALLBACK if meta.name == REMAINDER else self.assign.choose(meta)
 
 
+def _part_size(max_part_size: int | str | None, parts: int | None) -> int | None:
+    """`max_part_size` in bytes (None if not given), after checking it and `parts`: at most one is given, a size is
+    positive, and `parts` is 2 or more."""
+    if max_part_size is not None and parts is not None:
+        raise ValueError("give either max_part_size or parts, not both")
+    if parts is not None and parts < 2:  # noqa: PLR2004 - one part is no split
+        raise ValueError(f"parts is {parts}; a split archive has 2 or more")
+    if max_part_size is None:
+        return None
+    size = _parts.parse_size(max_part_size) if isinstance(max_part_size, str) else max_part_size
+    if size < 1:
+        raise ValueError(f"max_part_size is {size}; it must be a positive number of bytes")
+    return size
+
+
+def split_archive(
+    path: str | os.PathLike[str], *, max_part_size: int | str | None = None, parts: int | None = None
+) -> list[Path]:
+    """Cut the archive at `path` into several files without re-encoding it, and return their paths, the first being
+    `path` itself. Give `max_part_size`, the most bytes of a part, as a number or a string such as `"500MiB"` or
+    `"2GB"` (`parse_size`), or `parts`, how many parts, 2 or more. Cuts fall between chunks, so no chunk is split and
+    each chunk's CRC-32 still covers it; the cut points are the same for the same archive and request. The archive
+    comes back whole as `join_archive` writes it, byte for byte. An archive that already fits `max_part_size` stays as
+    it is, and the result is `[path]`.
+
+    Raises `ValueError` when the archive is already split, a part would hold more than `max_part_size` because one
+    chunk is larger, or `parts` is more than the archive has cut points for, and `FileExistsError` when a file
+    that the parts need already exists. Nothing is changed in those cases."""
+    first = Path(path)
+    size = _part_size(max_part_size, parts)
+    if _parts.is_split(first):
+        raise ValueError(f"{first}: is already split; join it first")
+    with Archive.open(first) as archive:
+        bounds, index_crc = archive.boundaries(), archive.index_crc
+    cuts = _parts.plan_cuts(bounds, max_part_size=size, parts=parts)
+    if not cuts:
+        return [first]
+    return _parts.write_parts(first, first, cuts, total=bounds[-1], index_crc=index_crc)
+
+
+def join_archive(path: str | os.PathLike[str]) -> Path:
+    """Join the parts of the split archive whose first part is `path` into one archive at `path`, and delete the other
+    parts. The result is the archive that was split, byte for byte. Raises `ArchiveFormatError` for a part that is
+    missing, out of place, truncated, changed, or cut from another archive, and `ValueError` for an archive that is
+    not split. Nothing is changed in those cases; the joined file is renamed over `path` before the other parts are
+    deleted."""
+    first = Path(path)
+    if not first.exists():
+        raise FileNotFoundError(f"{first}: no such file")
+    if not _parts.is_split(first):
+        raise ValueError(f"{first}: is not split")
+    rest = _parts.continuation_paths(first)
+    with _durable.writing(first) as tmp:
+        with tmp.open("wb") as out:
+            _, index_crc = _parts.copy_joined(first, out)
+        with Archive.open(tmp) as joined:
+            if joined.index_crc != index_crc:
+                raise ArchiveFormatError(f"{first}: the parts were cut from an archive with another index")
+    for p in rest:
+        p.unlink(missing_ok=True)
+    return first
+
+
 def compress_file(
     path: str | os.PathLike[str],
     *,
@@ -150,14 +214,19 @@ def compress_file(
     assign: Assigner | None = None,
     allow_lossy: bool = False,
     base: str | os.PathLike[str] | None = None,
+    max_part_size: int | str | None = None,
+    parts: int | None = None,
 ) -> ArchiveInfo:
     """Compress one file next to itself. With `base`, an archive of an earlier checkpoint or a directory of such
     archives, float tensors are stored as `xor-delta/1` against the tensor of the same name, dtype, and shape in
     them unless `assign` says otherwise; tensors without one are stored whole.
 
-    The archive is written and verified under a temporary name and only then renamed to its own, so an archive
-    under the final name has always been verified."""
+    With `max_part_size` (bytes, or a size such as `"2GiB"`) or `parts`, the archive is cut into several files, as
+    `split_archive` does. The archive is written and verified under a temporary name and only then renamed to its
+    own, so an archive under the final name has always been verified. A set of parts is renamed into place with its
+    first part last, so until then the first part's path holds what it held before."""
     src = Path(path)
+    size = _part_size(max_part_size, parts)
     fmt = check_source(src)
     out = src.with_name(src.name + SUFFIX)
     if out.exists() and (needing := dependants(src.parent, [out])):
@@ -177,12 +246,22 @@ def compress_file(
             records = [*records, TensorRecord(meta, split.remainder)]
             source["remainder"] = REMAINDER
             assign = _KeepRemainder(assign)
-        with _durable.writing(out) as tmp:
+        old = _parts.continuation_paths(out)  # of an archive that this one replaces
+        with _durable.scratch(out) as tmp:
             info = write_archive(
                 tmp, records, source=source, assign=assign, threads=threads, allow_lossy=allow_lossy, base=bases
             )
             with Archive.open(tmp, base=bases) as archive:
                 archive.verify(threads=threads)
+                bounds, index_crc = archive.boundaries(), archive.index_crc
+            cuts = _parts.plan_cuts(bounds, max_part_size=size, parts=parts) if (size or parts) else []
+            if cuts:
+                new = _parts.write_parts(tmp, out, cuts, total=bounds[-1], index_crc=index_crc, replacing=old)
+            else:
+                _durable.replace(tmp, out)
+                new = [out]
+        for stale in set(old) - set(new):
+            stale.unlink(missing_ok=True)
     if not keep:
         src.unlink()
     return info.model_copy(update={"path": os.fspath(out)})
@@ -240,7 +319,7 @@ def decompress_file(
         else:
             raise ArchiveFormatError(f"{src}: source kind {kind!r} has no file to restore; use export-weights")
     if not keep:
-        src.unlink()
+        _parts.remove(src)
     return out
 
 
@@ -479,12 +558,15 @@ def compress_dir(
     assign: Assigner | None = None,
     allow_lossy: bool = False,
     base: str | os.PathLike[str] | None = None,
+    max_part_size: int | str | None = None,
+    parts: int | None = None,
 ) -> list[ArchiveInfo]:
     """Compress each file in the directory that a format takes there (`*.safetensors`, `optimizer.pt`, and the others
     that `jabara.formats` lists), in name order, and return one
     `ArchiveInfo` per file. Other files stay. With `base`, the directory of an earlier compressed checkpoint (or one
     archive of it), each file is delta-coded as `compress_file` codes it: every tensor against the tensor of the same
     name in any archive of the base, so the two checkpoints may split their tensors over files differently.
+    With `max_part_size` or `parts`, each archive is cut into parts, as `compress_file` does.
 
     All or nothing, so the directory stays loadable without Jabara when anything fails: every archive is
     written and verified next to its original first, and the originals are deleted (unless `keep`) only once
@@ -493,6 +575,7 @@ def compress_dir(
     """
     if base is not None and Path(base).is_dir() and Path(base).samefile(path):
         raise ValueError(f"{base}: is the directory being compressed; a base must be an earlier checkpoint")
+    _part_size(max_part_size, parts)  # before any file is touched
     sources = list(checkpoint_files(path))
     infos: list[ArchiveInfo] = []
     written: list[Path] = []
@@ -506,7 +589,16 @@ def compress_dir(
                 before = _file_id(out)
                 try:
                     infos.append(
-                        compress_file(p, keep=True, threads=threads, assign=assign, allow_lossy=allow_lossy, base=base)
+                        compress_file(
+                            p,
+                            keep=True,
+                            threads=threads,
+                            assign=assign,
+                            allow_lossy=allow_lossy,
+                            base=base,
+                            max_part_size=max_part_size,
+                            parts=parts,
+                        )
                     )
                 finally:
                     # Not from `infos`: compress_file can raise after the rename. A new inode means this call put the
@@ -515,7 +607,7 @@ def compress_dir(
                         written.append(out)
     except BaseException:
         for out in written:
-            out.unlink(missing_ok=True)
+            _parts.remove(out)
         raise
     if not keep:
         for p in sources:
@@ -550,7 +642,7 @@ def decompress_dir(
         raise
     if not keep:
         for p in archives:
-            p.unlink()
+            _parts.remove(p)
     return [p.with_suffix("") for p in archives]
 
 

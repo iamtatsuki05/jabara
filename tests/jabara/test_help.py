@@ -47,8 +47,9 @@ def test_short_help_lists_every_option_and_fits_a_screen(capsys: Capture, name: 
     out = printed(capsys, name, "-h")
     assert out.startswith(f"usage: jabara {name} ")
     assert all(s in out for s in option_strings(name) if s not in ("-h", "-H", "--help"))
-    # 24 lines was the budget before --config and --show-config; compress, which has the most options, uses the 25th.
-    assert len(out.splitlines()) <= 25
+    # 24 lines was the budget before --config and --show-config; compress, which has the most options, took the 25th,
+    # and --max-part-size and --parts took six more: two rows, a line of usage, and the wider name column.
+    assert len(out.splitlines()) <= 31
     assert f"'jabara {name} --help' or 'jabara {name} -H' prints the full help." in " ".join(out.split())
 
 

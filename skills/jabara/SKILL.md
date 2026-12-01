@@ -42,6 +42,12 @@ $ jabara verify DIR                # one "ok <path>" line per archive, exit 0
   after a stop or an interruption is safe. The command stops at the first failure and the earlier checkpoints stay
   done. `--delta first` stores later checkpoints as differences from the first: never delete that first checkpoint. `--delta previous` chains each checkpoint to the one before it: never delete any checkpoint while a later one is compressed.
 
+## Split an archive
+
+`jabara compress --max-part-size 2GiB DIR` or `--parts N` writes each archive as parts, and `jabara split` and
+`jabara join` change one that exists, without encoding it again. Use it only when the user needs files below a size
+limit. Every command reads the set through the first part, the `.jbr` file.
+
 ## Resume or restore
 
 - `jabara decompress DIR` restores every archive of `DIR`, all or nothing, and then deletes the archives unless you
@@ -76,6 +82,8 @@ $ jabara verify DIR                # one "ok <path>" line per archive, exit 0
 3. Never remove a file only because a command refused. A refusal changes nothing; follow the recovery below.
 4. Do not write `zipnn/1` unless the user asks for it: every machine that restores the archive then needs the
    `zipnn` package.
+5. Treat a split archive as one: the `.jbr` file and every `.jbr.002`, `.jbr.003`, ... beside it move, copy, and go
+   together. Deleting or losing one part loses the archive (see "Split archives" in [reference.md](reference.md)).
 
 ## Recover from an interrupted or refused run
 

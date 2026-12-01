@@ -6,7 +6,7 @@ checkpoint directory.
 .SH SYNOPSIS
 .B jabara compress
 [\-h] [\-\-threads N] [\-\-base BASE] [\-\-recursive] [\-\-keep] [\-\-dry\-run] [\-\-delta
-MODE] [\-\-config FILE] [\-\-show\-config] PATH
+MODE] [\-\-max\-part\-size SIZE] [\-\-parts N] [\-\-config FILE] [\-\-show\-config] PATH
 .SH DESCRIPTION
 With \-\-base BASE (an archive of an earlier checkpoint, or the directory of
 one), float tensors are stored as differences from the tensors of the same
@@ -14,8 +14,9 @@ name in it. With \-\-recursive, PATH holds several checkpoint directories
 (checkpoint\-100, checkpoint\-200, ...): each is compressed in turn as a
 directory is, the first failure stops the run, \-\-delta first codes every
 checkpoint but the first against the first, and \-\-delta previous codes each
-against the one before it, a chain that restores in order. \-\-dry\-run lists
-what would be compressed and changes nothing.
+against the one before it, a chain that restores in order. With
+\-\-max\-part\-size SIZE or \-\-parts N, each archive is written as several files,
+as split does. \-\-dry\-run lists what would be compressed and changes nothing.
 .PP
 On a file (*.gguf, *.npy, *.npz, *.h5, *.hdf5, *.keras, *.safetensors, *.pt,
 *.pth, *.bin, *.ckpt) it writes FILE.jbr next to it. On a directory it takes
@@ -29,6 +30,11 @@ next to its own archive. A torch file is taken apart without unpickling it;
 when torch.load(weights_only=True) does not read it, it prints one 'jabara:'
 line on standard error and stores its tensors with the role 'other', and the
 file still comes back byte for byte.
+.PP
+With \-\-max\-part\-size SIZE or \-\-parts N, each archive is written as several
+files, as 'jabara split' cuts one; an archive that fits SIZE stays one file.
+The parts are chosen after the tensors are coded, so \-\-dry\-run does not show
+them.
 .PP
 It prints one line per archive: 'PATH: RAW \-> STORED bytes (P% of original)'.
 Sizes count tensor bytes, not file bytes: RAW is the bytes of the tensors and
@@ -64,6 +70,12 @@ print what would be compressed, with its size on disk, and change nothing
 .TP
 \fB\-\-delta\fR \fIMODE\fR
 with \-\-recursive: first or previous, the checkpoint each one is coded against.
+.TP
+\fB\-\-max\-part\-size\fR \fISIZE\fR
+parts of at most SIZE, such as 500MiB or 2GB. Takes a size.
+.TP
+\fB\-\-parts\fR \fIN\fR
+N parts of about the same size. Takes a positive integer.
 .TP
 \fB\-\-config\fR \fIFILE\fR
 read options from a .json, .yaml, .yml, or .toml file. Takes a path.
@@ -101,6 +113,7 @@ checkpoint\-1100/model.safetensors.jbr: ... \-> ... bytes (...% of original)
 \fBjabara\-decompress\fR(1),
 \fBjabara\-verify\fR(1),
 \fBjabara\-ls\fR(1),
+\fBjabara\-split\fR(1),
 \fBjabara\-bench\fR(1)
 .PP
 The documentation:

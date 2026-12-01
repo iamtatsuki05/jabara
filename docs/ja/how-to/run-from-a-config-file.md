@@ -1,4 +1,4 @@
-% translated-from: blob 93a18af94087
+% translated-from: blob ea29e77a2479
 # 設定ファイルから実行する
 
 繰り返す実行、たとえばスイープの全チェックポイントの圧縮は、オプションをファイルに書いておくと、確認も共有もしやすい。オプションを持つコマンドはすべて `--config FILE` を受け取る。`FILE` は JSON（`.json`）、YAML（`.yaml` または `.yml`）、TOML（`.toml`）のいずれかである。コマンドラインのオプションがファイルより優先され、ファイルの値がデフォルトより優先される。
@@ -47,6 +47,8 @@ $ jabara compress --config config-compress.toml --show-config
     "delta": null,
     "dry_run": false,
     "keep": true,
+    "max_part_size": null,
+    "parts": null,
     "path": "checkpoint-1000",
     "recursive": false,
     "threads": 2
@@ -83,6 +85,8 @@ $ jabara compress --config config-compress.toml --threads 4 --keep=false --show-
     "delta": null,
     "dry_run": false,
     "keep": false,
+    "max_part_size": null,
+    "parts": null,
     "path": "checkpoint-1000",
     "recursive": false,
     "threads": 4

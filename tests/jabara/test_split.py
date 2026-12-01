@@ -1,0 +1,650 @@
+"""Archives laid out as several files: `split_archive`, `join_archive`, `compress --max-part-size`, and the reader."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import random
+import shutil
+from itertools import pairwise
+from pathlib import Path
+
+import pytest
+
+from jabara import _durable, parts
+from jabara.container import Archive, write_archive
+from jabara.errors import ArchiveFormatError, BaseMismatchError, JabaraError
+from jabara.files import (
+    compress_dir,
+    compress_file,
+    decompress_dir,
+    decompress_file,
+    join_archive,
+    split_archive,
+)
+from jabara.parts import HEADER_SIZE, PART_MAGIC, parse_size, part_path, plan_cuts
+from tests.jabara.conftest import make_record
+from tests.jabara.test_cli import Capture, fails_in_one_line, run
+from tests.jabara.test_delta_archive import delta, perturbed
+from tests.jabara.test_files import write_safetensors_file
+
+RECORDS = [
+    make_record("a", "float32", (200,), seed=1),
+    make_record("b", "bfloat16", (150,), seed=2),
+    make_record("c", "uint8", (300,), seed=3),
+]
+
+
+def sha(p: Path) -> str:
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def make(tmp_path: Path, name: str = "x.jbr", *, seed: int = 0, chunk_size: int = 100) -> Path:
+    """An archive of many small chunks, so that it can be cut in many places."""
+    records = [make_record(r.meta.name, r.meta.dtype, r.meta.shape, seed=seed + i) for i, r in enumerate(RECORDS)]
+    path = tmp_path / name
+    write_archive(path, records, chunk_size=chunk_size)
+    return path
+
+
+def files(directory: Path) -> list[str]:
+    return sorted(p.name for p in directory.iterdir())
+
+
+def tensors(path: Path) -> dict[str, bytes]:
+    with Archive.open(path) as a:
+        a.verify()
+        return {n: a.read(n) for n in a.names()}
+
+
+# --- sizes ---
+
+
+@pytest.mark.parametrize(
+    ("text", "nbytes"),
+    [
+        ("1", 1),
+        ("512B", 512),
+        ("2KB", 2_000),
+        ("3MB", 3_000_000),
+        ("2GB", 2_000_000_000),
+        ("1TB", 10**12),
+        ("2KiB", 2048),
+        ("500MiB", 500 << 20),
+        ("2GiB", 2 << 30),
+        ("1TiB", 1 << 40),
+        ("2gib", 2 << 30),
+        ("2Gb", 2_000_000_000),
+        (" 7 ".strip(), 7),
+    ],
+)
+def test_parse_size_units(text: str, nbytes: int) -> None:
+    assert parse_size(text) == nbytes
+
+
+@pytest.mark.parametrize("text", ["", "0", "0MiB", "-1", "1.5GB", "GB", "2G", "2 GB", "2XB", "٣", "1e3", "0x10"])
+def test_parse_size_refuses_what_is_not_a_size(text: str) -> None:
+    with pytest.raises(ValueError, match="not a size"):
+        parse_size(text)
+
+
+# --- where to cut ---
+
+
+def test_cuts_fall_on_boundaries_and_every_part_fits() -> None:
+    bounds = [0, 40, 100, 130, 260, 300, 410, 420]
+    for size in range(HEADER_SIZE + 130, HEADER_SIZE + 421):
+        cuts = plan_cuts(bounds, max_part_size=size, parts=None)
+        edges = [0, *cuts, 420]
+        assert set(cuts) <= set(bounds)
+        assert all(b - a + HEADER_SIZE <= size for a, b in pairwise(edges))
+        assert cuts == sorted(set(cuts))
+
+
+def test_an_archive_that_fits_has_no_cuts() -> None:
+    assert plan_cuts([0, 50, 100], max_part_size=100 + HEADER_SIZE, parts=None) == []
+
+
+def test_a_chunk_larger_than_a_part_is_refused() -> None:
+    with pytest.raises(ValueError, match="does not fit in a part"):
+        plan_cuts([0, 50, 400, 450], max_part_size=200, parts=None)
+
+
+@pytest.mark.parametrize("n", [2, 3, 4, 7])
+def test_a_number_of_parts_is_exact_and_near_equal(n: int) -> None:
+    bounds = list(range(0, 1001, 10))
+    cuts = plan_cuts(bounds, max_part_size=None, parts=n)
+    edges = [0, *cuts, 1000]
+    assert len(edges) - 1 == n
+    assert set(cuts) <= set(bounds)
+    assert max(b - a for a, b in pairwise(edges)) - min(b - a for a, b in pairwise(edges)) <= 20
+
+
+def test_more_parts_than_places_to_cut_is_refused() -> None:
+    with pytest.raises(ValueError, match="at most 3 parts"):
+        plan_cuts([0, 10, 20, 30], max_part_size=None, parts=4)
+    assert len(plan_cuts([0, 10, 20, 30], max_part_size=None, parts=3)) == 2
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"max_part_size": 500, "parts": 2}, {"parts": 1}, {"max_part_size": 0}])
+def test_the_request_is_one_size_or_one_count(tmp_path: Path, kwargs: dict[str, int]) -> None:
+    path = make(tmp_path)
+    before = sha(path)
+    with pytest.raises(ValueError, match=r"max_part_size|parts|either"):
+        split_archive(path, **kwargs)
+    assert sha(path) == before
+    assert files(tmp_path) == ["x.jbr"]
+
+
+# --- round trip ---
+
+
+@pytest.mark.parametrize("request_", [{"parts": 2}, {"parts": 5}, {"max_part_size": 1600}, {"max_part_size": "2KiB"}])
+def test_split_then_join_gives_the_same_bytes_and_a_split_archive_reads_as_one(
+    tmp_path: Path, request_: dict[str, int | str]
+) -> None:
+    path = make(tmp_path)
+    original, expected = path.read_bytes(), tensors(path)
+    with Archive.open(path) as a:
+        names, bounds = a.names(), a.boundaries()
+    made = split_archive(path, **request_)  # type: ignore[arg-type]
+    assert made[0] == path
+    assert len(made) > 1
+    assert files(tmp_path) == sorted(p.name for p in made)
+    assert all(p.read_bytes()[: len(PART_MAGIC)] == PART_MAGIC for p in made)
+    # the first part is what the archive is called, and it reads as the archive
+    with Archive.open(path) as a:
+        assert a.names() == names
+        assert a.boundaries() == bounds
+    assert tensors(path) == expected
+    joined = join_archive(path)
+    assert joined == path
+    assert files(tmp_path) == ["x.jbr"]
+    assert path.read_bytes() == original
+
+
+def test_no_chunk_is_cut(tmp_path: Path) -> None:
+    path = make(tmp_path)
+    with Archive.open(path) as a:
+        spans = [(c.offset, c.offset + c.length) for t in a.index.tensors for c in t.chunks]
+    split_archive(path, parts=6)
+    ranges = [(p.start, p.start + p.length) for p in parts.describe(path)]
+    for lo, hi in spans:
+        assert any(a <= lo and hi <= b for a, b in ranges), (lo, hi, ranges)
+
+
+def test_the_cuts_are_the_same_every_time(tmp_path: Path) -> None:
+    (tmp_path / "one").mkdir()
+    (tmp_path / "two").mkdir()
+    one, two = make(tmp_path / "one"), make(tmp_path / "two")
+    split_archive(one, max_part_size=1600)
+    split_archive(two, max_part_size=1600)
+    names = files(one.parent)
+    assert names == files(two.parent)
+    assert [sha(one.parent / n) for n in names] == [sha(two.parent / n) for n in names]
+
+
+def test_an_archive_that_fits_stays_a_single_file(tmp_path: Path) -> None:
+    path = make(tmp_path)
+    before = path.read_bytes()
+    assert split_archive(path, max_part_size="1GiB") == [path]
+    assert path.read_bytes() == before
+    assert files(tmp_path) == ["x.jbr"]
+
+
+def test_splitting_a_split_archive_or_joining_a_whole_one_is_refused(tmp_path: Path) -> None:
+    path = make(tmp_path)
+    with pytest.raises(ValueError, match="is not split"):
+        join_archive(path)
+    split_archive(path, parts=2)
+    before = {n: sha(tmp_path / n) for n in files(tmp_path)}
+    with pytest.raises(ValueError, match="already split"):
+        split_archive(path, parts=3)
+    assert {n: sha(tmp_path / n) for n in files(tmp_path)} == before
+
+
+def test_a_part_that_is_not_the_first_is_not_an_archive(tmp_path: Path) -> None:
+    path = make(tmp_path)
+    split_archive(path, parts=3)
+    with pytest.raises(ArchiveFormatError, match="is part 2 of 3 of a split archive; open its first part"):
+        Archive.open(part_path(path, 2))
+
+
+# --- damage ---
+
+
+def three_parts(tmp_path: Path, name: str = "x.jbr", seed: int = 0) -> list[Path]:
+    return split_archive(make(tmp_path, name, seed=seed), parts=3)
+
+
+def test_a_missing_part_is_named(tmp_path: Path) -> None:
+    for number in (2, 3):
+        folder = tmp_path / str(number)
+        folder.mkdir()
+        made = three_parts(folder)
+        made[number - 1].unlink()
+        with pytest.raises(ArchiveFormatError, match=rf"part {number} of 3 is missing"):
+            Archive.open(made[0])
+        with pytest.raises(ArchiveFormatError, match="is missing"):
+            join_archive(made[0])
+
+
+def test_reordered_parts_are_refused(tmp_path: Path) -> None:
+    made = three_parts(tmp_path)
+    second, third = made[1], made[2]
+    swap = tmp_path / "swap"
+    second.rename(swap)
+    third.rename(second)
+    swap.rename(third)
+    with pytest.raises(ArchiveFormatError, match="is part 3 of 3, not part 2"):
+        Archive.open(made[0])
+    with pytest.raises(ArchiveFormatError):
+        join_archive(made[0])
+
+
+def test_a_part_of_another_archive_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "mine").mkdir()
+    (tmp_path / "theirs").mkdir()
+    mine = three_parts(tmp_path / "mine", seed=0)
+    theirs = three_parts(tmp_path / "theirs", seed=50)
+    shutil.copy(theirs[1], mine[1])
+    with pytest.raises(ArchiveFormatError, match="part of another archive"):
+        Archive.open(mine[0])
+
+
+@pytest.mark.parametrize("number", [1, 2, 3])
+def test_a_truncated_or_extended_part_is_refused(tmp_path: Path, number: int) -> None:
+    for cut in (1, 7, HEADER_SIZE - 1, HEADER_SIZE, HEADER_SIZE + 3):
+        folder = tmp_path / f"cut{cut}"
+        folder.mkdir()
+        made = three_parts(folder)
+        data = made[number - 1].read_bytes()
+        made[number - 1].write_bytes(data[: len(data) - cut])
+        with pytest.raises(ArchiveFormatError):
+            Archive.open(made[0])
+    folder = tmp_path / "longer"
+    folder.mkdir()
+    made = three_parts(folder)
+    made[number - 1].write_bytes(made[number - 1].read_bytes() + b"\0")
+    with pytest.raises(ArchiveFormatError, match="truncated or changed"):
+        Archive.open(made[0])
+
+
+def test_no_flipped_byte_goes_unnoticed(tmp_path: Path) -> None:
+    # Every byte of every part is covered by a header CRC, the index CRC, a chunk CRC, or a magic that is compared.
+    base = tmp_path / "base"
+    base.mkdir()
+    made = split_archive(make(base, chunk_size=64), parts=3)
+    originals = [p.read_bytes() for p in made]
+    for p, data in zip(made, originals, strict=True):
+        for i in range(len(data)):
+            p.write_bytes(data[:i] + bytes([data[i] ^ 0xFF]) + data[i + 1 :])
+            with pytest.raises(JabaraError), Archive.open(made[0]) as a:
+                a.verify()
+        p.write_bytes(data)
+    assert tensors(made[0])
+
+
+def test_a_random_set_of_damaged_parts_never_crashes(tmp_path: Path) -> None:
+    rng = random.Random(7)
+    base = tmp_path / "base"
+    base.mkdir()
+    made = split_archive(make(base), parts=4)
+    originals = [p.read_bytes() for p in made]
+    for _ in range(80):
+        for p, data in zip(made, originals, strict=True):
+            p.write_bytes(data)
+        victim = rng.randrange(len(made))
+        damaged = bytearray(originals[victim])
+        action = rng.choice(["flip", "cut", "grow", "zero", "drop"] if victim else ["flip", "cut", "grow", "zero"])
+        if action == "flip":
+            damaged[rng.randrange(len(damaged))] ^= 1 << rng.randrange(8)
+        elif action == "cut":
+            del damaged[rng.randrange(len(damaged)) :]
+        elif action == "grow":
+            damaged += bytes(rng.randrange(256) for _ in range(rng.randrange(1, 9)))
+        elif action == "zero":
+            damaged[:] = bytes(len(damaged))
+        if action == "drop":
+            made[victim].unlink()
+        else:
+            made[victim].write_bytes(damaged)
+        with pytest.raises(JabaraError), Archive.open(made[0]) as a:
+            a.verify()
+
+
+def test_a_part_that_changes_after_it_was_opened_is_a_clean_error(tmp_path: Path) -> None:
+    made = three_parts(tmp_path)
+    with Archive.open(made[0]) as a:
+        data = made[1].read_bytes()
+        made[1].write_bytes(data[:HEADER_SIZE])
+        with pytest.raises((ArchiveFormatError, JabaraError)):
+            a.verify()
+
+
+# --- writes ---
+
+
+def test_the_first_part_is_replaced_last_and_a_failure_leaves_the_archive_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = make(tmp_path)
+    before = path.read_bytes()
+    renamed: list[str] = []
+    real = os.replace
+
+    def failing(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        renamed.append(Path(dst).name)
+        if len(renamed) == 2:
+            raise OSError("disk full")
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", failing)
+    with pytest.raises(OSError, match="disk full"):
+        split_archive(path, parts=3)
+    monkeypatch.setattr(os, "replace", real)
+    assert renamed == ["x.jbr.003", "x.jbr.002"]  # the first part had not been reached
+    assert files(tmp_path) == ["x.jbr"]
+    assert path.read_bytes() == before
+
+
+def test_the_renames_end_with_the_first_part(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = make(tmp_path)
+    renamed: list[str] = []
+    real = os.replace
+
+    def logged(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        renamed.append(Path(dst).name)
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", logged)
+    split_archive(path, parts=3)
+    assert renamed[-1] == "x.jbr"
+    assert sorted(renamed[:-1]) == ["x.jbr.002", "x.jbr.003"]
+
+
+def test_a_file_in_the_way_of_a_part_is_not_overwritten(tmp_path: Path) -> None:
+    path = make(tmp_path)
+    (tmp_path / "x.jbr.002").write_bytes(b"mine")
+    before = path.read_bytes()
+    with pytest.raises(FileExistsError, match=r"x\.jbr\.002: already exists"):
+        split_archive(path, parts=3)
+    assert path.read_bytes() == before
+    assert (tmp_path / "x.jbr.002").read_bytes() == b"mine"
+    assert files(tmp_path) == ["x.jbr", "x.jbr.002"]
+
+
+def test_no_temporary_file_is_left(tmp_path: Path) -> None:
+    path = make(tmp_path)
+    split_archive(path, parts=3)
+    join_archive(path)
+    assert files(tmp_path) == ["x.jbr"]
+
+
+def test_join_fails_without_changing_anything_when_a_part_is_damaged(tmp_path: Path) -> None:
+    made = three_parts(tmp_path)
+    made[2].write_bytes(made[2].read_bytes()[:-1])
+    before = {n: sha(tmp_path / n) for n in files(tmp_path)}
+    with pytest.raises(ArchiveFormatError):
+        join_archive(made[0])
+    assert {n: sha(tmp_path / n) for n in files(tmp_path)} == before
+
+
+# --- compress and decompress ---
+
+
+def test_compress_writes_parts_that_restore_the_file(tmp_path: Path) -> None:
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    digest = sha(src)
+    info = compress_file(src, keep=True, parts=3)
+    out = tmp_path / "model.safetensors.jbr"
+    assert info.path == str(out)
+    assert files(tmp_path) == [
+        "model.safetensors",
+        "model.safetensors.jbr",
+        "model.safetensors.jbr.002",
+        "model.safetensors.jbr.003",
+    ]
+    with Archive.open(out) as a:
+        a.verify()
+    src.unlink()
+    assert decompress_file(out, keep=True) == src
+    assert sha(src) == digest
+    assert len(files(tmp_path)) == 4
+    src.unlink()
+    decompress_file(out)
+    assert files(tmp_path) == ["model.safetensors"]
+    assert sha(src) == digest
+
+
+def test_compress_with_a_size_that_fits_writes_one_file(tmp_path: Path) -> None:
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    compress_file(src, max_part_size="1GiB")
+    assert files(tmp_path) == ["model.safetensors.jbr"]
+    assert not parts.is_split(tmp_path / "model.safetensors.jbr")
+
+
+def test_a_failed_layout_leaves_no_output_and_keeps_the_input(tmp_path: Path) -> None:
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    with pytest.raises(ValueError, match="does not fit in a part"):
+        compress_file(src, max_part_size=200)
+    with pytest.raises(ValueError, match="at most"):
+        compress_file(src, parts=50)
+    assert files(tmp_path) == ["model.safetensors"]
+
+
+def test_compress_replaces_an_existing_split_archive_without_leaving_its_parts(tmp_path: Path) -> None:
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    compress_file(src, keep=True, parts=4)
+    assert "model.safetensors.jbr.004" in files(tmp_path)
+    compress_file(src, keep=True, parts=2)
+    assert files(tmp_path) == ["model.safetensors", "model.safetensors.jbr", "model.safetensors.jbr.002"]
+    compress_file(src, keep=True)
+    assert files(tmp_path) == ["model.safetensors", "model.safetensors.jbr"]
+    assert not parts.is_split(tmp_path / "model.safetensors.jbr")
+
+
+def test_compress_dir_and_decompress_dir_all_or_nothing_with_parts(tmp_path: Path) -> None:
+    write_safetensors_file(tmp_path / "model.safetensors")
+    shutil.copy(tmp_path / "model.safetensors", tmp_path / "other.safetensors")
+    digests = {n: sha(tmp_path / n) for n in ("model.safetensors", "other.safetensors")}
+    infos = compress_dir(tmp_path, max_part_size="7500")
+    assert [Path(i.path).name for i in infos] == ["model.safetensors.jbr", "other.safetensors.jbr"]
+    assert all(parts.is_split(Path(i.path)) for i in infos)
+    decompress_dir(tmp_path)
+    assert files(tmp_path) == ["model.safetensors", "other.safetensors"]
+    assert {n: sha(tmp_path / n) for n in files(tmp_path)} == digests
+
+
+def test_a_directory_that_fails_deletes_the_parts_it_wrote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_safetensors_file(tmp_path / "a.safetensors")
+    shutil.copy(tmp_path / "a.safetensors", tmp_path / "b.safetensors")
+    real = _durable.replace
+    calls = []
+
+    def failing(tmp: str | os.PathLike[str], final: str | os.PathLike[str]) -> None:
+        calls.append(final)
+        if Path(final).name == "b.safetensors.jbr":
+            raise OSError("boom")
+        real(tmp, final)
+
+    monkeypatch.setattr(_durable, "replace", failing)
+    with pytest.raises(OSError, match="boom"):
+        compress_dir(tmp_path, parts=2)
+    assert files(tmp_path) == ["a.safetensors", "b.safetensors"]
+
+
+def test_decompress_dir_that_fails_keeps_every_part(tmp_path: Path) -> None:
+    write_safetensors_file(tmp_path / "a.safetensors")
+    shutil.copy(tmp_path / "a.safetensors", tmp_path / "b.safetensors")
+    compress_dir(tmp_path, parts=2)
+    before = {n: sha(tmp_path / n) for n in files(tmp_path)}
+    last = tmp_path / "b.safetensors.jbr.002"
+    last.write_bytes(last.read_bytes()[:-1])
+    with pytest.raises(ArchiveFormatError):
+        decompress_dir(tmp_path)
+    assert files(tmp_path) == sorted(before)
+
+
+# --- delta archives ---
+
+
+def delta_pair(tmp_path: Path) -> tuple[Path, Path, list[bytes]]:
+    base = make(tmp_path, "base.jbr")
+    with Archive.open(base) as b:
+        new = [perturbed(make_record(n, b.meta(n).dtype, b.meta(n).shape, seed=i), 9) for i, n in enumerate(b.names())]
+        write_archive(tmp_path / "next.jbr", new, assign=delta("xor-delta/1"), base=b, chunk_size=100)
+    return base, tmp_path / "next.jbr", [bytes(r.data) for r in new]
+
+
+def test_a_split_archive_is_a_base_and_has_a_base(tmp_path: Path) -> None:
+    base, nxt, expected = delta_pair(tmp_path)
+    split_archive(base, parts=3)
+    with Archive.open(base) as b, Archive.open(nxt, base=b) as n:
+        assert [n.read(name) for name in n.names()] == expected
+    split_archive(nxt, parts=2)
+    with Archive.open(base) as b, Archive.open(nxt, base=b) as n:
+        n.verify()
+        assert [n.read(name) for name in n.names()] == expected
+    # the delta archive is still matched to its base by index CRC, and a wrong base is still refused
+    other = make(tmp_path, "other.jbr", seed=70)
+    with Archive.open(other) as o, pytest.raises(BaseMismatchError), Archive.open(nxt, base=o):
+        pass
+    join_archive(base)
+    join_archive(nxt)
+    with Archive.open(base) as b, Archive.open(nxt, base=b) as n:
+        assert [n.read(name) for name in n.names()] == expected
+
+
+def test_a_split_base_is_not_replaced_while_something_needs_it(tmp_path: Path) -> None:
+    first, second = tmp_path / "run" / "checkpoint-1", tmp_path / "run" / "checkpoint-2"
+    first.mkdir(parents=True)
+    second.mkdir()
+    write_safetensors_file(first / "model.safetensors")
+    shutil.copy(first / "model.safetensors", second / "model.safetensors")
+    compress_dir(first, keep=True, parts=2)
+    compress_dir(second, base=first, parts=2)
+    before = {p.name: sha(p) for p in first.iterdir()}
+    with pytest.raises(ValueError, match="is the base of"):
+        compress_file(first / "model.safetensors", parts=3)
+    assert {p.name: sha(p) for p in first.iterdir()} == before
+
+
+def test_decompress_refuses_to_delete_a_split_base(tmp_path: Path, capsys: Capture) -> None:
+    run_dir = tmp_path / "run"
+    first, second = run_dir / "checkpoint-1", run_dir / "checkpoint-2"
+    first.mkdir(parents=True)
+    second.mkdir()
+    write_safetensors_file(first / "model.safetensors")
+    shutil.copy(first / "model.safetensors", second / "model.safetensors")
+    compress_dir(first, parts=2)
+    compress_dir(second, base=first, parts=2)
+    before = {p.name: sha(p) for d in (first, second) for p in d.iterdir()}
+    err = fails_in_one_line(capsys, "decompress", str(first))
+    assert "are delta archives written against archives that this would delete" in err
+    assert {p.name: sha(p) for d in (first, second) for p in d.iterdir()} == before
+    run("decompress", str(second), "--base", str(first))
+    run("decompress", str(first))
+    assert files(first) == files(second) == ["model.safetensors"]
+
+
+# --- the command line ---
+
+
+def test_split_and_join_commands(tmp_path: Path, capsys: Capture) -> None:
+    write_safetensors_file(tmp_path / "model.safetensors")
+    run("compress", str(tmp_path / "model.safetensors"))
+    archive = tmp_path / "model.safetensors.jbr"
+    original = sha(archive)
+    capsys.readouterr()
+    run("split", str(archive), "--parts", "2")
+    assert capsys.readouterr().out == f"{archive}: 2 parts\n"
+    run("ls", str(archive))
+    assert capsys.readouterr().out.startswith(f"{archive}: 4 tensors")
+    run("verify", str(tmp_path))
+    assert capsys.readouterr().out == f"ok {archive}\n"
+    run("join", str(archive))
+    assert capsys.readouterr().out == f"{archive}: joined 2 parts\n"
+    assert sha(archive) == original
+    run("split", str(archive), "--max-part-size", "1GiB")
+    assert capsys.readouterr().out == f"{archive}: 1 part\n"
+    assert sha(archive) == original
+
+
+def test_a_directory_takes_the_archives_in_the_right_state(tmp_path: Path, capsys: Capture) -> None:
+    write_safetensors_file(tmp_path / "a.safetensors")
+    shutil.copy(tmp_path / "a.safetensors", tmp_path / "b.safetensors")
+    run("compress", str(tmp_path))
+    run("split", str(tmp_path / "a.safetensors.jbr"), "--parts", "2")
+    capsys.readouterr()
+    run("split", str(tmp_path), "--parts", "3")
+    assert capsys.readouterr().out == (
+        f"{tmp_path / 'a.safetensors.jbr'}: skipped, already split\n{tmp_path / 'b.safetensors.jbr'}: 3 parts\n"
+    )
+    run("join", str(tmp_path))
+    assert capsys.readouterr().out == (
+        f"{tmp_path / 'a.safetensors.jbr'}: joined 2 parts\n{tmp_path / 'b.safetensors.jbr'}: joined 3 parts\n"
+    )
+    run("join", str(tmp_path))
+    assert capsys.readouterr().out.count("skipped, not split") == 2
+    assert files(tmp_path) == ["a.safetensors.jbr", "b.safetensors.jbr"]
+
+
+def test_a_named_archive_in_the_wrong_state_is_an_error(tmp_path: Path, capsys: Capture) -> None:
+    write_safetensors_file(tmp_path / "model.safetensors")
+    run("compress", str(tmp_path / "model.safetensors"))
+    archive = str(tmp_path / "model.safetensors.jbr")
+    assert fails_in_one_line(capsys, "join", archive).endswith("is not split\n")
+    run("split", archive, "--parts", "2")
+    assert "is already split; join it first" in fails_in_one_line(capsys, "split", archive, "--parts", "2")
+    capsys.readouterr()
+
+
+def test_a_damaged_set_is_one_line_and_status_1(tmp_path: Path, capsys: Capture) -> None:
+    write_safetensors_file(tmp_path / "model.safetensors")
+    run("compress", str(tmp_path / "model.safetensors"), "--parts", "3")
+    (tmp_path / "model.safetensors.jbr.002").unlink()
+    for command in ("verify", "ls", "decompress", "join"):
+        assert "part 2 of 3 is missing" in fails_in_one_line(capsys, command, str(tmp_path / "model.safetensors.jbr"))
+    assert "part 2 of 3 is missing" in fails_in_one_line(capsys, "verify", str(tmp_path))
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["split", "x.jbr"],
+        ["split", "x.jbr", "--parts", "2", "--max-part-size", "1MB"],
+        ["split", "x.jbr", "--parts", "1"],
+        ["split", "x.jbr", "--parts", "0"],
+        ["split", "x.jbr", "--max-part-size", "2G"],
+        ["split", "x.jbr", "--max-part-size", "0"],
+        ["compress", "x", "--parts", "1"],
+        ["compress", "x", "--parts", "2", "--max-part-size", "1MB"],
+        ["compress", "x", "--max-part-size", "big"],
+        ["join", "x.jbr", "--parts", "2"],
+    ],
+)
+def test_usage_errors_run_nothing(argv: list[str], capsys: Capture) -> None:
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as exc:
+        run(*argv)
+    assert exc.value.code == 2
+    assert capsys.readouterr().out == ""
+
+
+def test_the_layout_comes_from_a_config_file_too(tmp_path: Path, capsys: Capture) -> None:
+    write_safetensors_file(tmp_path / "model.safetensors")
+    config = tmp_path / "c.toml"
+    config.write_text('max-part-size = "7500"\n'.replace("-", "_"), encoding="utf-8")
+    run("compress", str(tmp_path / "model.safetensors"), "--config", str(config))
+    assert (tmp_path / "model.safetensors.jbr.002").exists()
+    capsys.readouterr()
+    config.write_text("parts = 1\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        run("compress", str(tmp_path / "model.safetensors"), "--config", str(config))
+    assert exc.value.code == 2
+    assert "needs 2 or more" in capsys.readouterr().err

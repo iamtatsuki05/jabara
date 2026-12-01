@@ -33,12 +33,15 @@ from jabara.files import (
     decompress_dir,
     decompress_file,
     export_weights,
+    join_archive,
     load_records,
     missing_base,
     open_bases,
     refuse_to_orphan,
+    split_archive,
 )
 from jabara.formats import directory_patterns
+from jabara.parts import continuation_paths, is_split, parse_size
 
 if TYPE_CHECKING:
     from typing_extensions import Self, Unpack
@@ -203,6 +206,20 @@ class PositiveInt(int):
         return super().__new__(cls, text)
 
 
+class PartSize(str):
+    """A size on the command line: digits and a unit, such as 500MiB or 2GB (see `jabara.parts.parse_size`). Kept as
+    typed; the command converts it."""
+
+    label = "size"
+
+    def __new__(cls, text: str) -> Self:
+        try:
+            parse_size(text)
+        except ValueError as e:
+            raise ArgumentTypeError(str(e)) from None
+        return super().__new__(cls, text)
+
+
 class CodecList(list[str]):
     """Codec ids, comma-separated."""
 
@@ -319,6 +336,27 @@ class _Archives(_Configured):
             )
 
 
+def _layout_arguments(parser: _Parser) -> None:
+    parser.add_argument(
+        "--max-part-size",
+        metavar="SIZE",
+        help="parts of at most SIZE, such as 500MiB or 2GB",
+    )
+    parser.add_argument("--parts", metavar="N", help="N parts of about the same size")
+
+
+def _check_layout(command: Any, *, required: bool) -> None:  # noqa: ANN401 - a command with the two options above
+    """A usage error unless at most one of `--max-part-size` and `--parts` is given (exactly one when `required`),
+    and `--parts` is 2 or more."""
+    given = [n for n, v in (("--max-part-size", command.max_part_size), ("--parts", command.parts)) if v is not None]
+    if len(given) > 1:
+        command.error("--max-part-size and --parts both set the layout; give one")
+    if required and not given:
+        command.error("give --max-part-size SIZE or --parts N")
+    if command.parts is not None and command.parts < 2:  # noqa: PLR2004 - one part is no split
+        command.error("--parts needs 2 or more: one part is the archive itself")
+
+
 class Compress(_Archives):
     """Compress a checkpoint file, or the files it recognises in a checkpoint directory.
 
@@ -326,8 +364,8 @@ class Compress(_Archives):
     differences from the tensors of the same name in it. With --recursive, PATH holds several checkpoint directories
     (checkpoint-100, checkpoint-200, ...): each is compressed in turn as a directory is, the first failure stops the
     run, --delta first codes every checkpoint but the first against the first, and --delta previous codes each
-    against the one before it, a chain that restores in order. --dry-run lists what would be compressed and changes
-    nothing.
+    against the one before it, a chain that restores in order. With --max-part-size SIZE or --parts N, each archive is
+    written as several files, as split does. --dry-run lists what would be compressed and changes nothing.
     """
 
     path: Positional[PathArg]
@@ -337,6 +375,8 @@ class Compress(_Archives):
     keep: bool = False
     dry_run: bool = False
     delta: Literal["first", "previous"] | None = None
+    max_part_size: PartSize | None = None
+    parts: PositiveInt | None = None
 
     def arguments(self) -> None:
         self.add_argument(
@@ -352,8 +392,10 @@ class Compress(_Archives):
             metavar="MODE",
             help="with --recursive: first or previous, the checkpoint each one is coded against",
         )
+        _layout_arguments(self)
 
     def process_args(self) -> None:
+        _check_layout(self, required=False)
         if self.delta is not None and not self.recursive:
             self.error(
                 "--delta needs --recursive: it codes the checkpoints of a parent directory against the first or the previous one"
@@ -385,12 +427,15 @@ class Compress(_Archives):
             print(f"total: {_count(len(targets), 'file')}, {sum(sizes)} bytes on disk")
             return
         infos = (
-            compress_dir(p, keep=self.keep, threads=self.threads, base=self.base)
+            compress_dir(p, keep=self.keep, threads=self.threads, base=self.base, **self._layout())
             if p.is_dir()
-            else [compress_file(p, keep=self.keep, threads=self.threads, base=self.base)]
+            else [compress_file(p, keep=self.keep, threads=self.threads, base=self.base, **self._layout())]
         )
         for info in infos:
             _report(info)
+
+    def _layout(self) -> dict[str, Any]:
+        return {"max_part_size": self.max_part_size, "parts": self.parts}
 
     def _compress_parent(self, root: Path) -> None:
         dirs = _parent_dirs(root)
@@ -417,7 +462,7 @@ class Compress(_Archives):
         def work(d: Path) -> tuple[int, int, int] | None:
             if not targets[d]:
                 return None
-            infos = compress_dir(d, keep=self.keep, threads=self.threads, base=base_of(d))
+            infos = compress_dir(d, keep=self.keep, threads=self.threads, base=base_of(d), **self._layout())
             for info in infos:
                 _report(info)
             return len(infos), sum(i.raw_bytes for i in infos), sum(i.stored_bytes for i in infos)
@@ -613,6 +658,63 @@ class Verify(_Archives):
             raise ValueError(f"{failed} of {checked} archives failed")
 
 
+class Split(_Configured):
+    """Cut an archive, or every archive in a directory, into parts of at most a given size or into a given number.
+
+    The archive is not encoded again: its bytes are cut between chunks and each part gets a small header, so join
+    gives the archive back byte for byte. Give --max-part-size SIZE or --parts N.
+    """
+
+    path: Positional[PathArg]
+    max_part_size: PartSize | None = None
+    parts: PositiveInt | None = None
+
+    def arguments(self) -> None:
+        self.add_argument("path", metavar="PATH", help="an archive or a directory")
+        _layout_arguments(self)
+
+    def process_args(self) -> None:
+        _check_layout(self, required=True)
+
+    @_guard
+    def run(self) -> None:
+        archives = _archives(self.path)
+        for a in archives:
+            if is_split(a):
+                if not Path(self.path).is_dir():
+                    raise ValueError(f"{a}: is already split; join it first")
+                print(f"{a}: skipped, already split")
+                continue
+            made = split_archive(a, max_part_size=self.max_part_size, parts=self.parts)
+            print(f"{a}: {_count(len(made), 'part')}")
+
+
+class Join(_Configured):
+    """Join the parts of a split archive, or of every split archive in a directory, into one archive.
+
+    PATH is the first part, the .jbr file; the other parts sit beside it. The parts are checked first, and a part that
+    is missing, out of order, damaged, or from another archive stops the command before it changes a file.
+    """
+
+    path: Positional[PathArg]
+
+    def arguments(self) -> None:
+        self.add_argument("path", metavar="PATH", help="the first part of a split archive, or a directory")
+
+    @_guard
+    def run(self) -> None:
+        archives = _archives(self.path)
+        for a in archives:
+            if not is_split(a):
+                if not Path(self.path).is_dir():
+                    raise ValueError(f"{a}: is not split")
+                print(f"{a}: skipped, not split")
+                continue
+            n = len(continuation_paths(a)) + 1
+            join_archive(a)
+            print(f"{a}: joined {_count(n, 'part')}")
+
+
 class ExportWeights(_Configured):
     """Write the weight tensors of ARCHIVE as a safetensors file."""
 
@@ -778,6 +880,8 @@ COMMANDS: dict[str, type[_Command]] = {
     "decompress": Decompress,
     "ls": Ls,
     "verify": Verify,
+    "split": Split,
+    "join": Join,
     "export-weights": ExportWeights,
     "bench": Bench,
     "codecs": Codecs,

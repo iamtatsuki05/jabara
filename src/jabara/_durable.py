@@ -15,20 +15,35 @@ def writing(final: str | os.PathLike[str]) -> Iterator[Path]:
     write. Leaving the block `replace`s it onto `final`; an exception, from the block or from `replace`, deletes it
     instead. A fixed name such as `final + ".tmp"` could be a user's file.
     """
-    while True:
-        tmp = Path(f"{os.fspath(final)}.{secrets.token_hex(4)}.tmp")
-        try:
-            # Not tempfile.mkstemp: its mode 0o600 would carry over to the finished file.
-            os.close(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666))
-            break
-        except FileExistsError:
-            continue
+    tmp = _create(final)
     try:
         yield tmp
         replace(tmp, final)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+
+
+@contextmanager
+def scratch(near: str | os.PathLike[str]) -> Iterator[Path]:
+    """`writing` without the rename: an empty file next to `near`, under a name no existing file has, deleted when the
+    block ends. For bytes that another file is made from."""
+    tmp = _create(near)
+    try:
+        yield tmp
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _create(final: str | os.PathLike[str]) -> Path:
+    while True:
+        tmp = Path(f"{os.fspath(final)}.{secrets.token_hex(4)}.tmp")
+        try:
+            # Not tempfile.mkstemp: its mode 0o600 would carry over to the finished file.
+            os.close(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666))
+        except FileExistsError:
+            continue
+        return tmp
 
 
 def replace(tmp: str | os.PathLike[str], final: str | os.PathLike[str]) -> None:
