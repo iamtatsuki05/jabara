@@ -30,6 +30,7 @@ from jabara.errors import (
     ChecksumError,
     LossyNotAllowedError,
     MissingBaseError,
+    MissingDependencyError,
 )
 from jabara.parts import PART_MAGIC, PartsFile
 from jabara.types import TensorMeta, TensorRecord, as_memoryview
@@ -399,6 +400,8 @@ def _decode_one(codec: Codec, meta: TensorMeta, ref_all: memoryview | None, wher
         out = codec.decode(memoryview(payload), meta, n, _ref(ref_all, lo, n))
     except MissingBaseError:
         raise
+    except MissingDependencyError as e:  # the caller's setup, not a damaged archive
+        raise MissingDependencyError(f"{where} chunk {i}: {e}") from e
     except Exception as e:
         raise ChecksumError(f"{where} chunk {i}: decode failed ({e})") from e
     return _checked_result(codec, out, f"{where} chunk {i}")  # outside the try: a codec bug is not corruption
@@ -943,7 +946,8 @@ class Archive:
     def read(self, name: str, *, threads: int | None = None) -> bytes:
         """Return the raw little-endian bytes of `name`, checked against the chunk checksums. Raises `ChecksumError`
         on a mismatch, `MissingBaseError` for a delta tensor when no base was given, `BaseMismatchError` when the
-        base lacks a tensor of the same name, dtype, and shape, and `KeyError` for an unknown name.
+        base lacks a tensor of the same name, dtype, and shape, `MissingDependencyError` when the codec's package is
+        not installed, and `KeyError` for an unknown name.
         """
         self._codec(self._entry(name))
         with _Workers(_thread_count(threads)) as workers:
