@@ -7,7 +7,7 @@ Each version is a [GitHub release](https://github.com/iamtatsuki05/jabara/releas
 
 ### Fixed
 
-- `write_archive` and `jabara.torch.save_state` refuse to write over an archive behind a base (the base of a base, and so on) with `ValueError`, as they already did for the base itself. Before, saving each checkpoint as a delta of the one before under two file names used in turn wrote the third save over the first, and neither of the other two archives could be read again.
+- `write_archive` and `jabara.torch.save_state` apply their base checks to every archive behind a base (the base of a base, and so on), not only to the bases given: writing over one raises `ValueError`, and one that is a delta archive opened without its own base raises `BaseMismatchError`. Before, saving each checkpoint as a delta of the one before under two file names used in turn wrote the third save over the first, and neither of the other two archives could be read again.
 
 ## [0.2.1] - 2026-12-01
 
