@@ -26,6 +26,9 @@ from jabara.types import DTYPE_ITEMSIZE
 _NDARRAY = 1  # Flax's extension type of an array
 _MAX_DEPTH = 64  # maps and lists nested deeper than any parameter tree, and dimensions of an array
 _OPTIMIZER = "opt_state"  # where a Flax TrainState keeps the optimizer state
+# Tensor names repeat the keys above them; this bounds the bytes they spell out, which a long key reused under many
+# small arrays would otherwise multiply.
+_NAME_BUDGET = 16
 _LIST_OF_THREE = 0x93
 
 # Type bytes that hold a small value or length themselves.
@@ -55,6 +58,7 @@ class _Reader:
     def __init__(self, raw: mmap.mmap, bad: Bad) -> None:
         self.raw, self.bad, self.at = raw, bad, 0
         self.spans: list[Span] = []
+        self.budget = _NAME_BUDGET * len(raw)
 
     def take(self, n: int) -> int:
         """Skip `n` bytes; return where they start."""
@@ -143,6 +147,9 @@ class _Reader:
     def ndarray(self, start: int, end: int, path: tuple[str, ...]) -> None:
         """Read the payload `raw[start:end]` of an array, msgpack of (shape, dtype name, bytes), and record the span
         of its bytes; then go on after the payload. It reads no nested value, so it does not recurse."""
+        self.budget -= sum(len(key) + 1 for key in path)
+        if self.budget < 0:
+            raise self.bad("the names of its arrays spell out more bytes than the file holds many times over")
         name = "/".join(path)
         self.at = start
         if self.raw[self.take(1)] != _LIST_OF_THREE:
@@ -166,7 +173,7 @@ class _Reader:
         if self.at != end:
             raise self.bad(f"array {name!r} does not fill its extension")
         known = dtype if dtype in DTYPE_ITEMSIZE else None
-        role = "other" if path[:1] == (_OPTIMIZER,) else "weight"
+        role = "other" if _OPTIMIZER in path else "weight"
         self.spans.append(Span(data, data + size, splice.tensor_meta(name, known, shape, size, role)))
 
 

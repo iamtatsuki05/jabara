@@ -187,6 +187,8 @@ def msgpack(value: object) -> bytes:
         return _sized(range(0x90, 0xA0), (0xDC, 0xDD), len(value)) + b"".join(msgpack(v) for v in value)
     if isinstance(value, str):
         return _sized(range(0xA0, 0xC0), (0xD9, 0xDA, 0xDB), len(value.encode())) + value.encode()
+    if isinstance(value, bool):
+        return b"\xc3" if value else b"\xc2"
     if isinstance(value, int):
         if value < 0x80:
             return bytes([value])
@@ -199,5 +201,7 @@ def msgpack(value: object) -> bytes:
     if isinstance(value, tuple):  # an array: (shape, dtype name, bytes), for a dtype NumPy lacks such as bfloat16
         shape, dtype, data = value
         payload = msgpack([list(shape), dtype, data])
-        return _sized(range(0), (0xC7, 0xC8, 0xC9), len(payload)) + b"\x01" + payload
+        fixext = {1: 0xD4, 2: 0xD5, 4: 0xD6, 8: 0xD7, 16: 0xD8}.get(len(payload))  # as msgpack-python writes it
+        head = bytes([fixext]) if fixext else _sized(range(0), (0xC7, 0xC8, 0xC9), len(payload))
+        return head + b"\x01" + payload
     raise TypeError(type(value))

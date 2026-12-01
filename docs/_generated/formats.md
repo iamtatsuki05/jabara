@@ -32,7 +32,7 @@
 | Format | Class | Class lines | Module lines |
 | --- | --- | --- | --- |
 | `coreml-weights` | {py:class}`jabara.formats.coreml.CoreMl` | 37 | 72 |
-| `flax-msgpack` | {py:class}`jabara.formats.flax_msgpack.FlaxMsgpack` | 20 | 170 |
+| `flax-msgpack` | {py:class}`jabara.formats.flax_msgpack.FlaxMsgpack` | 20 | 177 |
 | `gguf` | {py:class}`jabara.formats.gguf.Gguf` | 18 | 142 |
 | `hdf5` | {py:class}`jabara.formats.hdf5.Hdf5` | 16 | 126 |
 | `keras` | {py:class}`jabara.formats.hdf5.Keras` | 21 | 126 |

@@ -349,6 +349,7 @@ def flax_state() -> dict[str, object]:
     """A Flax TrainState as flax.serialization.to_bytes writes it, with a bfloat16 embedding and Optax's Adam state."""
     bf16 = ((W.view("<u4") >> 16).astype("<u2")).tobytes()
     params = {"dense": {"kernel": W, "bias": np.zeros(16, "<f4")}, "embed": ((32, 16), "bfloat16", bf16)}
+    params["scale"] = np.array(2.0, "<f4")  # a 16-byte payload, which msgpack writes as a fixext
     adam = {"count": np.array(3, "<i4"), "mu": {"dense": {"kernel": W}}, "nu": {"dense": {"kernel": W}}}
     return {"step": 3, "params": {"params": params}, "opt_state": {"0": adam, "1": {}}}
 
@@ -362,6 +363,7 @@ def test_a_flax_msgpack_file_comes_back_byte_for_byte(tmp_path: Path) -> None:
             "params/params/dense/kernel": ("float32", (32, 16), "weight"),
             "params/params/dense/bias": ("float32", (16,), "weight"),
             "params/params/embed": ("bfloat16", (32, 16), "weight"),
+            "params/params/scale": ("float32", (), "weight"),
             "opt_state/0/count": ("int32", (), "other"),
             "opt_state/0/mu/dense/kernel": ("float32", (32, 16), "other"),
             "opt_state/0/nu/dense/kernel": ("float32", (32, 16), "other"),
@@ -373,7 +375,7 @@ def test_a_flax_array_cut_into_chunks_and_a_dtype_jabara_lacks_are_kept(tmp_path
     path = tmp_path / "flax_model.msgpack"
     chunks = {
         "__msgpack_chunked_array__": True,
-        "shape": [32, 16],
+        "shape": {"0": 32, "1": 16},
         "chunks": {"0": W.ravel()[:300], "1": W.ravel()[300:]},
     }
     fp8 = ((4,), "float8_e4m3fn", bytes(4))
@@ -385,6 +387,15 @@ def test_a_flax_array_cut_into_chunks_and_a_dtype_jabara_lacks_are_kept(tmp_path
             "params/big/chunks/1": ("float32", (212,), "weight"),
             "params/fp8": ("uint8", (4,), "other"),
         },
+    )
+
+
+def test_optax_state_below_the_top_of_the_tree_gets_the_role_other(tmp_path: Path) -> None:
+    path = tmp_path / "run.msgpack"
+    path.write_bytes(ff.msgpack({"train": {"params": {"w": W}, "opt_state": {"mu": {"w": W}}}}))
+    assert round_trip(path) == (
+        "flax-msgpack",
+        {"train/params/w": ("float32", (32, 16), "weight"), "train/opt_state/mu/w": ("float32", (32, 16), "other")},
     )
 
 
@@ -424,8 +435,10 @@ def nested_arrays(depth: int) -> bytes:
         # An array whose shape holds another array, and so on: refused at once, without recursing.
         (nested_arrays(2000), "a dimension of array '' is not a size"),
         (ff.msgpack(((1,) * 65, "float32", bytes(4))), "more than 64 dimensions"),
+        # One long key over thousands of the smallest arrays: their names would spell out L x N bytes.
+        (ff.msgpack({"k" * 10_000: [((0,), "uint8", b"")] * 8_000}), "spell out more bytes"),
     ],
-    ids=["deep", "trailing", "huge count", "reserved type", "array in a shape", "many dimensions"],
+    ids=["deep", "trailing", "huge count", "reserved type", "array in a shape", "many dimensions", "long names"],
 )
 def test_a_hostile_msgpack_file_is_refused(raw: bytes, message: str, tmp_path: Path) -> None:
     path = tmp_path / "flax_model.msgpack"
