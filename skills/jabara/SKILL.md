@@ -83,7 +83,9 @@ limit. Every command reads the set through the first part, the `.jbr` file.
    never writes one; the Python API needs `allow_lossy=True`. `jabara bench` with a lossy candidate only measures.
 3. Never remove a file only because a command refused. A refusal changes nothing; follow the recovery below.
 4. Do not write `zipnn/1` unless the user asks for it: every machine that restores the archive then needs the
-   `zipnn` package.
+   `zipnn` package. Decode a `zipnn/1` archive only when it comes from a writer you trust: `zipnn` decodes in native
+   code that trusts the lengths in the payload, so a damaged or crafted chunk can end the process before Jabara
+   checks its CRC-32.
 5. Treat a split archive as one: the `.jbr` file and every `.jbr.002`, `.jbr.003`, ... beside it move, copy, and go
    together. Deleting or losing one part loses the archive (see "Split archives" in [reference.md](reference.md)).
 

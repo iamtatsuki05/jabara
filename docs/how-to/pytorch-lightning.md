@@ -70,7 +70,7 @@ print(resumed.current_epoch, resumed.global_step)
 3 12
 ```
 
-`load_checkpoint` returns the saved dictionary with every tensor bit for bit. `map_location` can be `None`, a string, or a `torch.device`. A dict or a callable, which `TorchCheckpointIO` accepts, raises `ValueError`. The plugin ignores `weights_only`, because it never unpickles.
+`load_checkpoint` returns the saved dictionary with every tensor bit for bit. `map_location` can be `None`, a string, or a `torch.device`. A dict or a callable, which `TorchCheckpointIO` accepts, raises `ValueError`. The plugin ignores `weights_only`: an archive that the plugin wrote holds no pickle, and the archive of a torch file is always read with `weights_only=True`.
 
 ## What reads an archive
 

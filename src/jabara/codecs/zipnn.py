@@ -72,6 +72,10 @@ class ZipNNCodec(Codec):
     `zipnn` holds the GIL for a whole call and runs the call on threads of its own, so the container's thread pool
     cannot run two chunks at once. `with_threads` hands it the caller's thread budget instead; the bytes it writes
     are the same for every thread count. An instance from `get_codec` uses one thread.
+
+    Decode a `zipnn/1` archive only when it comes from a writer you trust. `zipnn` decodes in native code that trusts
+    the lengths in the payload, so a damaged or crafted chunk can end the process with a signal (SIGABRT, SIGSEGV, or
+    SIGBUS) before Jabara checks its CRC-32.
     """
 
     id = "zipnn/1"

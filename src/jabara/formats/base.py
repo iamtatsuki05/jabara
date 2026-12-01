@@ -35,7 +35,8 @@ class CheckpointFormat(ABC):
     `frameworks`, implements `split` and `join`, and is registered with `@register_format`.
 
     `join(split(path))` must rebuild the file byte for byte when the tensors come back bit for bit. `split` only
-    reads: it never runs code that the file holds.
+    reads: it never runs code that the file holds. It parses a pickle instead of running it; the only unpickler it may
+    call is PyTorch's restricted one, `torch.load(weights_only=True)`, and only on a file that starts with a zip header.
 
     A format may take a name pattern that another format takes too, such as `*.ckpt`, if one of the two overrides
     `claims`. For a file of such a name, the registry asks the formats that override it, in the order they were

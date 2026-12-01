@@ -1,4 +1,4 @@
-% translated-from: blob 6c072a038236
+% translated-from: blob 5f898c42698a
 # PyTorch Lightning で Jabara を使う
 
 `JabaraCheckpointIO` を使うと、Lightning の `Trainer` のチェックポイントを Jabara のアーカイブとして保存し、そこから学習を再開できる。Jabara は `lightning` extra 付きでインストールする（{doc}`../getting-started/installation` を参照）。
@@ -71,7 +71,7 @@ print(resumed.current_epoch, resumed.global_step)
 3 12
 ```
 
-`load_checkpoint` は、保存した辞書を、どのテンソルもビット単位で同一のまま返す。`map_location` には、`None`、文字列、`torch.device` を指定できる。`TorchCheckpointIO` が受け付ける dict や callable を指定すると、`ValueError` が発生する。このプラグインは unpickle を行わないので、`weights_only` を無視する。
+`load_checkpoint` は、保存した辞書を、どのテンソルもビット単位で同一のまま返す。`map_location` には、`None`、文字列、`torch.device` を指定できる。`TorchCheckpointIO` が受け付ける dict や callable を指定すると、`ValueError` が発生する。このプラグインは `weights_only` を無視する。プラグインが書いたアーカイブには pickle が入っておらず、torch のファイルのアーカイブは常に `weights_only=True` で読むからである。
 
 ## アーカイブを読めるもの
 

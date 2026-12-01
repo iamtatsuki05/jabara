@@ -39,7 +39,7 @@ The other leaves are `None`, `bool`, `int`, `str`, and `float`, including `inf` 
 
 ## What it refuses
 
-Anything else raises an error that names its place in the state. Jabara never falls back to pickle, so a load never imports a class that the archive names.
+Anything else raises an error that names its place in the state. Jabara never falls back to pickle, so loading an archive that `save_state` wrote never imports a class that the archive names. The archive of a torch file is read with PyTorch's restricted unpickler, `torch.load(weights_only=True)`.
 
 ```{testcode}
 import collections
