@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -247,21 +248,23 @@ DIRECTORY_WARNING = (
 )
 
 
-def make_checkpoint_path(root: Path, kind: str) -> Path:
-    """`root/x.ckpt` as `kind`, beside a file `t` and a directory `d` that links may point to."""
+def make_checkpoint_path(root: Path, kind: str) -> str | Path:
+    """`root/x.ckpt` as `kind`, beside a file `t` and a directory `d` that links may point to. A `cwd-*` kind keeps
+    `x.ckpt` a file and names `root` itself, which is then the current directory.
+    """
     root.mkdir()
     (root / "t").write_bytes(b"t")
     (root / "d").mkdir()
     (root / "d" / "meta.pt").write_bytes(b"m")
     path = root / "x.ckpt"
-    if kind == "file":
+    if kind == "file" or kind.startswith("cwd-"):
         path.write_bytes(b"x")
     elif kind == "directory":
         path.mkdir()
         (path / "meta.pt").write_bytes(b"m")
     elif kind.startswith("link-to-"):
         path.symlink_to({"link-to-file": "t", "link-to-directory": "d", "link-to-nothing": "gone"}[kind])
-    return path
+    return {"cwd-empty": "", "cwd-dot": ".", "cwd-absolute": str(root.resolve())}.get(kind, path)
 
 
 def tree(root: Path) -> list[tuple[str, str]]:
@@ -275,17 +278,38 @@ def tree(root: Path) -> list[tuple[str, str]]:
 
 
 @pytest.mark.parametrize(
-    "kind", ["file", "directory", "link-to-file", "link-to-directory", "link-to-nothing", "missing"]
+    "kind",
+    [
+        "file",
+        "directory",
+        "link-to-file",
+        "link-to-directory",
+        "link-to-nothing",
+        "missing",
+        "cwd-empty",
+        "cwd-dot",
+        "cwd-absolute",
+    ],
 )
-def test_remove_checkpoint_leaves_what_torch_checkpoint_io_leaves(tmp_path: Path, kind: str) -> None:
+def test_remove_checkpoint_leaves_what_torch_checkpoint_io_leaves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
     """Strategies that save a checkpoint as a directory with their own code (DeepSpeed, sharded FSDP,
     `ModelParallelStrategy`) still hand it to the plugin's `remove_checkpoint` when `ModelCheckpoint` rotates it out.
-    Only a real directory, which the plugin cannot have written, is reported.
+    Only a real directory, which the plugin cannot have written, is reported. The current directory is refused with
+    `ValueError` and left whole, as `TorchCheckpointIO` leaves it.
     """
     left = {}
     for name, io in (("torch", TorchCheckpointIO()), ("jabara", JabaraCheckpointIO())):
         path = make_checkpoint_path(tmp_path / name, kind)
-        with warnings.catch_warnings(record=True) as caught:
+        # A cwd-* case deletes the current directory unless it is refused, so make it one this test owns.
+        monkeypatch.chdir(tmp_path / name)
+        refused = (
+            pytest.raises(ValueError, match="current working directory")
+            if kind.startswith("cwd-")
+            else contextlib.nullcontext()
+        )
+        with warnings.catch_warnings(record=True) as caught, refused:
             warnings.simplefilter("always")
             io.remove_checkpoint(path)
         left[name] = tree(tmp_path / name)
@@ -294,7 +318,8 @@ def test_remove_checkpoint_leaves_what_torch_checkpoint_io_leaves(tmp_path: Path
                 [DIRECTORY_WARNING] if kind == "directory" else []
             )
     assert left["jabara"] == left["torch"]
-    assert dict(left["jabara"]).get("x.ckpt") == ("link" if kind == "link-to-nothing" else None)
+    expected = {"link-to-nothing": "link", "cwd-empty": "file", "cwd-dot": "file", "cwd-absolute": "file"}.get(kind)
+    assert dict(left["jabara"]).get("x.ckpt") == expected
 
 
 class Unsharded(Regressor):
