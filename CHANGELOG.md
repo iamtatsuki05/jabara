@@ -7,7 +7,7 @@ Each version is a [GitHub release](https://github.com/iamtatsuki05/jabara/releas
 
 ### Changed
 
-- The package metadata names Python 3.14, which the tests now run on, besides 3.11 and 3.12 and macOS and Windows. The installation pages list the platforms the tests run on, and say that the `zipnn` extra does not install on Windows.
+- The package metadata names Python 3.14, which the tests now run on, besides 3.11 and 3.12 and macOS and Windows. The installation pages list the platforms the tests pass on, say that `jabara compress` without `--keep` and `jabara split` fail on Windows, and that the `zipnn` extra does not install there.
 
 ### Fixed
 
