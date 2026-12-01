@@ -12,8 +12,8 @@ from typing import Any
 
 import numpy as np
 import pytest
-from numpy.typing import NDArray
 import torch
+from numpy.typing import NDArray
 
 from jabara.assign import CodecChoice, UniformAssigner
 from jabara.container import Archive
