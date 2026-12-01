@@ -6,6 +6,7 @@ from typing import NamedTuple
 
 from jabara.formats.base import CheckpointFormat, Split
 from jabara.formats.coreml import CoreMl
+from jabara.formats.flax_msgpack import FlaxMsgpack
 from jabara.formats.gguf import Gguf
 from jabara.formats.hdf5 import Hdf5, Keras
 from jabara.formats.mindspore import MindSpore
@@ -38,7 +39,7 @@ UNSUPPORTED: tuple[Unsupported, ...] = (
     Unsupported(
         "JAX: Orbax, TensorStore",
         "a directory of zarr or OCDBT files",
-        "each array is split into chunks, usually compressed, over many files",
+        "Orbax compresses every chunk of every array with zstd, with OCDBT or without, and spreads them over many files",
     ),
     Unsupported("PaddlePaddle", "*.pdparams, *.pdopt", "a plain pickle, whose arrays are found only by running it"),
     Unsupported(
@@ -73,6 +74,7 @@ __all__ = [
     "UNSUPPORTED",
     "CheckpointFormat",
     "CoreMl",
+    "FlaxMsgpack",
     "Gguf",
     "Hdf5",
     "Keras",

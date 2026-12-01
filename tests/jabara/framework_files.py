@@ -1,8 +1,9 @@
-"""Writers of TensorFlow, MindSpore, ONNX, and Core ML files, without the frameworks, for the tests of their formats.
+"""Writers of TensorFlow, MindSpore, ONNX, Core ML, and Flax files, without the frameworks, for the tests of their
+formats.
 
 Each writes the layout that the framework writes (checked once against TensorFlow 2.22, MindSpore 2.11, onnx 1.23,
-and coremltools 9.0, which read these files), with only the fields that the formats' readers and the frameworks'
-loaders need.
+coremltools 9.0, and Flax 0.12, which read these files), with only the fields that the formats' readers and the
+frameworks' loaders need.
 """
 
 from __future__ import annotations
@@ -160,3 +161,43 @@ def coreml_weights(path: Path, blobs: list[NDArray[np.generic]]) -> list[int]:
         offsets.append(offset - 64)
     path.write_bytes(bytes(out))
     return offsets
+
+
+# ---- Flax msgpack
+
+
+def _sized(small: range, codes: tuple[int, ...], n: int) -> bytes:
+    """The type byte and length of a msgpack value of length `n`: one byte when it fits `small`, else the first of
+    `codes` (lengths of 1, 2, 4 bytes, or 2, 4 bytes) whose length holds it."""
+    if n < len(small):
+        return bytes([small.start + n])
+    sizes = (1, 2, 4)[-len(codes) :]
+    code, size = next((c, z) for c, z in zip(codes, sizes, strict=True) if n < 1 << 8 * z)
+    return bytes([code]) + n.to_bytes(size, "big")
+
+
+def msgpack(value: object) -> bytes:
+    """msgpack of maps, lists, strings, non-negative integers, bytes, and arrays as Flax writes them: extension type 1
+    holding msgpack of (shape, dtype name, bytes). An array is a NumPy array or such a tuple."""
+    if isinstance(value, dict):
+        return _sized(range(0x80, 0x90), (0xDE, 0xDF), len(value)) + b"".join(
+            msgpack(k) + msgpack(v) for k, v in value.items()
+        )
+    if isinstance(value, list):
+        return _sized(range(0x90, 0xA0), (0xDC, 0xDD), len(value)) + b"".join(msgpack(v) for v in value)
+    if isinstance(value, str):
+        return _sized(range(0xA0, 0xC0), (0xD9, 0xDA, 0xDB), len(value.encode())) + value.encode()
+    if isinstance(value, int):
+        if value < 0x80:
+            return bytes([value])
+        size = next(z for z in (1, 2, 4, 8) if value < 1 << 8 * z)
+        return bytes([{1: 0xCC, 2: 0xCD, 4: 0xCE, 8: 0xCF}[size]]) + value.to_bytes(size, "big")
+    if isinstance(value, bytes):
+        return _sized(range(0), (0xC4, 0xC5, 0xC6), len(value)) + value
+    if isinstance(value, np.ndarray):
+        value = (value.shape, value.dtype.name, value.tobytes())
+    if isinstance(value, tuple):  # an array: (shape, dtype name, bytes), for a dtype NumPy lacks such as bfloat16
+        shape, dtype, data = value
+        payload = msgpack([list(shape), dtype, data])
+        return _sized(range(0), (0xC7, 0xC8, 0xC9), len(payload)) + b"\x01" + payload
+    raise TypeError(type(value))
