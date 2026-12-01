@@ -322,6 +322,29 @@ def test_remove_checkpoint_leaves_what_torch_checkpoint_io_leaves(
     assert dict(left["jabara"]).get("x.ckpt") == expected
 
 
+@pytest.mark.parametrize("name", ["~/x.ckpt", "file:x.ckpt"])
+def test_remove_checkpoint_removes_the_archive_that_save_wrote_and_nothing_else(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """`save_checkpoint` reads `~` and `file:` as plain characters of a path under the current directory, as a logger's
+    unexpanded `save_dir="~/logs"` reaches it. `TorchCheckpointIO` would delete `$HOME/x.ckpt` or `./x.ckpt` instead.
+    """
+    (tmp_path / "home").mkdir()
+    (tmp_path / "work").mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.chdir(tmp_path / "work")
+    for unrelated in (tmp_path / "home" / "x.ckpt", tmp_path / "work" / "x.ckpt"):
+        unrelated.write_bytes(b"not an archive")
+    io = JabaraCheckpointIO()
+    io.save_checkpoint(checkpoint_with(), name)
+    assert (tmp_path / "work" / name).is_file()
+    io.remove_checkpoint(name)
+    assert not (tmp_path / "work" / name).exists()
+    assert (
+        (tmp_path / "home" / "x.ckpt").read_bytes() == (tmp_path / "work" / "x.ckpt").read_bytes() == b"not an archive"
+    )
+
+
 class Unsharded(Regressor):
     def configure_model(self) -> None:
         """`ModelParallelStrategy` requires this hook. A model left whole still gets a sharded checkpoint directory."""
