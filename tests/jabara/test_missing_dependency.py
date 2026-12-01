@@ -24,5 +24,5 @@ def test_a_missing_package_is_not_reported_as_corruption(
     request.getfixturevalue("no_zipnn")
     with Archive.open(path) as archive:
         run = partial(archive.read, "w") if how == "read" else archive.verify
-        with pytest.raises(MissingDependencyError, match="zipnn"):
+        with pytest.raises(MissingDependencyError, match=r"z\.jbr: tensor 'w' chunk 0: codec zipnn/1 needs"):
             run(threads=threads)
