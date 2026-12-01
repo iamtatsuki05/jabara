@@ -1,7 +1,7 @@
-% translated-from: blob 4465234f8908
+% translated-from: blob 37e4bcd67fc3
 # 多数の学習のチェックポイントを圧縮する
 
-シードのスイープやハイパーパラメータの探索を行うと、学習ごとに一つのフォルダができ、その中にチェックポイントのディレクトリがいくつも残る。このガイドでは、`--recursive` でそれらをすべて圧縮し、アーカイブを検証し、別の学習に対する差分が役に立つかを測る。`jabara compress` と `jabara verify` を知っていることを前提にする（{doc}`../getting-started/tutorial` を参照）。
+シードのスイープやハイパーパラメータの探索を行うと、学習ごとに一つのディレクトリができ、その中にチェックポイントのディレクトリがいくつも残る。このガイドでは、`--recursive` でそれらをすべて圧縮し、アーカイブを検証し、別の学習に対する差分が役に立つかを測る。`jabara compress` と `jabara verify` を知っていることを前提にする（{doc}`../getting-started/tutorial` を参照）。
 
 学習の実行中にチェックポイントを圧縮するなら、代わりに各学習に Jabara をアタッチする（{doc}`hugging-face-trainer` と {doc}`pytorch-lightning` を参照）。
 

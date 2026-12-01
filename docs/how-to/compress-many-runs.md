@@ -1,6 +1,6 @@
 # Compress the checkpoints of many runs
 
-A seed sweep or a hyperparameter search leaves one folder per run, each with several checkpoint directories. This guide compresses all of them with `--recursive`, checks the archives, and measures whether a delta against another run would help. It assumes that you know `jabara compress` and `jabara verify` (see the {doc}`../getting-started/tutorial`).
+A seed sweep or a hyperparameter search leaves one directory per run, each with several checkpoint directories. This guide compresses all of them with `--recursive`, checks the archives, and measures whether a delta against another run would help. It assumes that you know `jabara compress` and `jabara verify` (see the {doc}`../getting-started/tutorial`).
 
 To compress the checkpoints while the runs train, attach Jabara to each run instead (see {doc}`hugging-face-trainer` and {doc}`pytorch-lightning`).
 

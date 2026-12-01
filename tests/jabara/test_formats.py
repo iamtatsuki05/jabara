@@ -287,7 +287,7 @@ def test_a_directory_takes_the_framework_files_and_leaves_the_rest(tmp_path: Pat
 
 
 def test_a_file_name_no_format_takes_is_refused(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match=r"weights\.onnx: not a checkpoint file Jabara recognises \(.+\)") as e:
+    with pytest.raises(ValueError, match=r"weights\.onnx: not a checkpoint file Jabara recognizes \(.+\)") as e:
         format_of_file(tmp_path / "weights.onnx")
     assert all(p in str(e.value) for p in ("*.safetensors", "*.pt", "*.npz", "*.gguf", "*.keras"))
 

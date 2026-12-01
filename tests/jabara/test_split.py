@@ -648,3 +648,21 @@ def test_the_layout_comes_from_a_config_file_too(tmp_path: Path, capsys: Capture
         run("compress", str(tmp_path / "model.safetensors"), "--config", str(config))
     assert exc.value.code == 2
     assert "needs 2 or more" in capsys.readouterr().err
+
+
+def test_a_size_that_leaves_no_room_beside_the_header_is_refused() -> None:
+    with pytest.raises(ValueError, match="no room beside its"):
+        plan_cuts([0, 50, 100], max_part_size=HEADER_SIZE, parts=None)
+
+
+def test_a_first_part_that_does_not_start_at_zero_is_refused(tmp_path: Path) -> None:
+    import struct
+    import zlib
+
+    made = three_parts(tmp_path)
+    data = bytearray(made[0].read_bytes())
+    data[28:36] = struct.pack("<Q", 5)  # start; the header CRC is made again so that only this is wrong
+    data[44:48] = struct.pack("<I", zlib.crc32(bytes(data[:44])))
+    made[0].write_bytes(bytes(data))
+    with pytest.raises(ArchiveFormatError, match="starts at byte 5, not 0"):
+        Archive.open(made[0])

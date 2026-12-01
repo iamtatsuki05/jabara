@@ -358,7 +358,7 @@ def _check_layout(command: Any, *, required: bool) -> None:  # noqa: ANN401 - a 
 
 
 class Compress(_Archives):
-    """Compress a checkpoint file, or the files it recognises in a checkpoint directory.
+    """Compress a checkpoint file, or the files it recognizes in a checkpoint directory.
 
     With --base BASE (an archive of an earlier checkpoint, or the directory of one), float tensors are stored as
     differences from the tensors of the same name in it. With --recursive, PATH holds several checkpoint directories
@@ -722,7 +722,7 @@ class ExportWeights(_Configured):
     out: Positional[PathArg]
 
     def arguments(self) -> None:
-        self.add_argument("archive", metavar="ARCHIVE", help="")
+        self.add_argument("archive", metavar="ARCHIVE", help="the archive to read")
         self.add_argument("out", metavar="OUT", help="the safetensors file to write; must not exist")
 
     @_guard
@@ -750,8 +750,8 @@ def _candidates(names: list[str] | None, *, with_base: bool) -> dict[str, Assign
 class Bench(_Configured):
     """Compare codecs in memory on the tensors of PATH: an archive, a safetensors or torch file, or a directory.
 
-    Default candidates are the lossless codecs that need no base; with --base (a path of the same kinds) the
-    delta codecs join them. --candidates a,b,c names codecs instead, lossy ones included. It takes no --recursive:
+    Default candidates are the lossless codecs that need no base; with --base (a path of the same kinds as PATH),
+    the delta codecs are added. --candidates a,b,c names codecs instead, lossy ones included. It takes no --recursive:
     it holds every tensor in memory, and a parent of several checkpoints would multiply that.
     """
 
@@ -765,7 +765,7 @@ class Bench(_Configured):
     def arguments(self) -> None:
         self.add_argument("path", metavar="PATH", help="an archive, a safetensors or torch file, or a directory")
         self.switch("json", "print the report as JSON")
-        self.add_argument("--base", metavar="BASE", help="the base tensors, a path of the same kinds")
+        self.add_argument("--base", metavar="BASE", help="the base tensors, a path of the same kinds as PATH")
         self.add_argument("--repeats", metavar="N", help="timed runs per codec")
         self.add_argument("--threads", metavar="N", help="worker threads (default: up to 8)")
         self.add_argument("--candidates", metavar="a,b,c", help="the codecs to compare instead of the default ones")
@@ -795,7 +795,7 @@ def _rate(nbytes: int, seconds: float) -> str:
 
 
 def _row_line(r: BenchRow) -> str:
-    enc = _rate(r.raw_bytes, r.encode_seconds) if r.encode_seconds else "encode time 0"
+    enc = _rate(r.raw_bytes, r.encode_seconds) if r.encode_seconds else "time 0"
     if r.decode_error is not None:
         dec = f"decode failed ({_one_line(r.decode_error)})"
     elif r.decode_seconds:

@@ -6,7 +6,7 @@
 jabara compress [-h] [--threads N] [--base BASE] [--recursive] [--keep] [--dry-run] [--delta MODE] [--max-part-size SIZE] [--parts N] [--config FILE] [--show-config] PATH
 ```
 
-Compress a checkpoint file, or the files it recognises in a checkpoint directory.
+Compress a checkpoint file, or the files it recognizes in a checkpoint directory.
 
 With --base BASE (an archive of an earlier checkpoint, or the directory of one), float tensors are stored as
 differences from the tensors of the same name in it. With --recursive, PATH holds several checkpoint directories
@@ -144,7 +144,7 @@ Write the weight tensors of ARCHIVE as a safetensors file.
 | Argument | Description |
 | --- | --- |
 | `-h, -H, --help` | print the short (-h) or the full help and exit |
-| `ARCHIVE` |  [path] |
+| `ARCHIVE` | the archive to read [path] |
 | `OUT` | the safetensors file to write; must not exist [path] |
 | `--config FILE` | read options from a .json, .yaml, .yml, or .toml file [path] |
 | `--show-config` | print the settings to be used, as JSON, and exit |
@@ -157,8 +157,8 @@ jabara bench [-h] [--json] [--base BASE] [--repeats N] [--threads N] [--candidat
 
 Compare codecs in memory on the tensors of PATH: an archive, a safetensors or torch file, or a directory.
 
-Default candidates are the lossless codecs that need no base; with --base (a path of the same kinds) the
-delta codecs join them. --candidates a,b,c names codecs instead, lossy ones included. It takes no --recursive:
+Default candidates are the lossless codecs that need no base; with --base (a path of the same kinds as PATH),
+the delta codecs are added. --candidates a,b,c names codecs instead, lossy ones included. It takes no --recursive:
 it holds every tensor in memory, and a parent of several checkpoints would multiply that.
 
 | Argument | Description |
@@ -166,7 +166,7 @@ it holds every tensor in memory, and a parent of several checkpoints would multi
 | `-h, -H, --help` | print the short (-h) or the full help and exit |
 | `PATH` | an archive, a safetensors or torch file, or a directory [path] |
 | `--json` | print the report as JSON (also --json=true or --json=false) |
-| `--base BASE` | the base tensors, a path of the same kinds [path] |
+| `--base BASE` | the base tensors, a path of the same kinds as PATH [path] |
 | `--repeats N` | timed runs per codec [positive integer, default 3] |
 | `--threads N` | worker threads (default: up to 8) [positive integer] |
 | `--candidates a,b,c` | the codecs to compare instead of the default ones [codec ids, comma-separated] |

@@ -102,6 +102,8 @@ def describe(first: Path) -> list[_Part]:
     the files. Raises `ArchiveFormatError` for a part that is missing, out of place, truncated, changed, or cut from
     another archive."""
     head = _read_part(first)
+    if head.number == 1 and head.start != 0:
+        raise ArchiveFormatError(f"{first}: the first part starts at byte {head.start}, not 0")
     if head.number != 1:
         raise ArchiveFormatError(
             f"{first}: is part {head.number} of {head.count} of a split archive; open its first part, the .jbr file"
@@ -244,6 +246,10 @@ def plan_cuts(boundaries: Sequence[int], *, max_part_size: int | None, parts: in
         raise ValueError("give either a maximum part size or a number of parts")
     total = boundaries[-1]
     room = max_part_size - HEADER_SIZE
+    if room < 1:
+        raise ValueError(
+            f"a part of {max_part_size} bytes has no room beside its {HEADER_SIZE}-byte header; use a larger size"
+        )
     cuts: list[int] = []
     start = 0
     while total - start > room:
