@@ -30,7 +30,10 @@ from tests.jabara.conftest import Fixed, make_record
 from tests.jabara.test_lossless_codecs import traced_peak
 from tests.jabara.threadcodecs import NoThreadsInside, ThreadsInside, in_flight
 
-CHUNK = 1000
+# A chunk under 64 KiB runs on the calling thread (DESIGN.md), so the chunks here are larger: these tests are about
+# what the pool does with the chunks it gets.
+CHUNK = 128_000
+ITEMS = CHUNK // 4  # float32 items in one chunk
 
 
 class Gate:
@@ -89,7 +92,7 @@ class Gated(Codec):
 
 
 def single_chunk_tensors(n: int = 24) -> list[TensorRecord]:
-    return [make_record(f"t{i}", "float32", (100,), seed=i, role="weight") for i in range(n)]
+    return [make_record(f"t{i}", "float32", (ITEMS,), seed=i, role="weight") for i in range(n)]
 
 
 def gated() -> UniformAssigner:
@@ -152,8 +155,9 @@ class ByName(Assigner):
 
 def mixed_tensors() -> list[TensorRecord]:
     """Tensors of one chunk, of a few chunks, and of many chunks, at the chunk size `CHUNK`."""
-    return [make_record(f"t{i}", "float32", ((i % 4) * 400 + 10,), seed=i, role="weight") for i in range(20)] + [
-        make_record("t20", "float32", (30 * 250 + 1,), seed=20, role="weight")
+    sizes = [(i % 4) * ITEMS * 8 // 5 + ITEMS // 25 for i in range(20)]
+    return [make_record(f"t{i}", "float32", (n,), seed=i, role="weight") for i, n in enumerate(sizes)] + [
+        make_record("t20", "float32", (30 * ITEMS + 1,), seed=20, role="weight")
     ]
 
 
@@ -404,6 +408,31 @@ class Held(Codec):
         return bytes(payload)
 
 
+@pytest.mark.parametrize("threads", [2, 8])
+def test_chunks_under_64_kib_run_on_the_calling_thread_and_larger_ones_on_the_pool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, threads: int
+) -> None:
+    # Handing a chunk of a few kB to a pool thread costs more than coding it, so 200 tiny tensors make no pool task.
+    # They come first: a tiny chunk behind a chunk still on the pool goes to the pool too, to keep to `threads`.
+    submits: list[object] = []
+    submit = ThreadPoolExecutor.submit
+
+    def counted(pool: ThreadPoolExecutor, fn: Callable[..., object], /, *a: object) -> Future[object]:
+        submits.append(fn)
+        return submit(pool, fn, *a)
+
+    monkeypatch.setattr(ThreadPoolExecutor, "submit", counted)
+    tiny = [make_record(f"t{i}", "float32", (1024,), seed=i) for i in range(200)]
+    large = [make_record(f"l{i}", "float32", (16384,), seed=i) for i in range(3)]  # one chunk of 64 KiB each
+    recs = tiny + large
+    path = tmp_path / "a.jbr"
+    write_archive(path, recs, threads=threads)
+    with Archive.open(path) as ar:
+        ar.verify(threads=threads)
+    assert [bytes(r.data) for r in load_records(path, threads=threads)] == [bytes(r.data) for r in recs]
+    assert len(submits) == 3 * len(large)  # the write, verify, and the read
+
+
 @pytest.mark.parametrize("threads", [2, 3])
 def test_the_window_fills_with_tensors_of_one_chunk_and_never_holds_more(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, threads: int
@@ -426,7 +455,7 @@ def test_delta_tensors_decode_their_base_within_the_window(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, threads: int
 ) -> None:
     window.install(monkeypatch)
-    recs = [make_record(f"d{i}", "float32", (20 * 250,), seed=i) for i in range(6)]
+    recs = [make_record(f"d{i}", "float32", (20 * ITEMS,), seed=i) for i in range(6)]
     write_archive(tmp_path / "base.jbr", recs, chunk_size=CHUNK)
     new = [TensorRecord(r.meta, bytes(b ^ 1 for b in bytes(r.data))) for r in recs]
     delta = UniformAssigner(CodecChoice(codec_id="xor-delta/1"))
@@ -589,7 +618,7 @@ class Slow(Codec):
             raise ValueError("boom")
         return bytes(payload)
 
-recs = [make_record(f"t{i}", "float32", (100,), seed=i) for i in range(40)]
+recs = [make_record(f"t{i}", "float32", (16384,), seed=i) for i in range(40)]  # 64 KiB: one pool task each
 slow = UniformAssigner(CodecChoice(codec_id="test-slow/1"))
 d = tempfile.mkdtemp()
 path = os.path.join(d, "a.jbr")
