@@ -61,6 +61,55 @@ jobs:
       - name: Run tests
         run: uv run tox -e py -- --ignore=tests/jabara_experiments
 
+  # The other platforms and Python versions that pyproject.toml's classifiers name. They run the tests of test-uv
+  # except tests/integrations (the frameworks' example scripts, which test-uv runs), so that they finish before test-uv.
+  # On Windows, Git would otherwise check out text files with CRLF line ends, and the tests that hash a committed file
+  # or compare one byte for byte would read other bytes than the repository's.
+  test-core:
+    if: inputs.python
+    name: test-core (${{ matrix.os }}, ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    env:
+      OMP_NUM_THREADS: 1
+      MKL_NUM_THREADS: 1
+      OPENBLAS_NUM_THREADS: 1
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, python-version: "3.11" }
+          - { os: ubuntu-latest, python-version: "3.12" }
+          - { os: ubuntu-latest, python-version: "3.14" }
+          - { os: macos-latest, python-version: "3.13" }
+          - { os: windows-latest, python-version: "3.13" }
+    steps:
+      - name: Keep LF line ends in the checkout
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          version: "0.13.10"
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync ${{ inputs.upgrade && '--upgrade' || '--locked' }} --python ${{ matrix.python-version }}
+
+      - name: Run tests
+        run: uv run tox -e py -- --ignore=tests/jabara_experiments --ignore=tests/integrations
+
   # The experiment tests take most of the suite's time, so they run in shards. Together the shards select every test
   # of tests/jabara_experiments once: test_llm.py is split by -k into a complementary pair, test_report.py is one
   # shard because its tests share one session fixture, and the rest is the directory without those two files. The
