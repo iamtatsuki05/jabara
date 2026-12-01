@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import shutil
 from collections.abc import Callable, Iterable
@@ -123,6 +124,54 @@ def test_a_file_its_format_cannot_rebuild_is_kept_and_gets_no_archive(
         compress_file(src, assign=LOSSY if lossy else None, allow_lossy=lossy)
     assert src.read_bytes() == before
     assert [p.name for p in tmp_path.iterdir()] == ["weights.broken"]
+
+
+class WholeFile(CheckpointFormat):
+    """Takes a `*.whole` file as one byte tensor and writes it back with `writelines`, after a `seek` if `how` says."""
+
+    kind = "test-whole-file"
+    names = ("*.whole",)
+    in_directory = ()
+    frameworks = ()
+
+    def __init__(self, how: str) -> None:
+        self.how = how
+
+    def split(self, path: Path) -> Split:
+        data = path.read_bytes()
+        return Split([TensorRecord(TensorMeta(name="t", dtype="uint8", shape=(len(data),), role="other"), data)], {})
+
+    def join(
+        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
+    ) -> None:
+        if self.how == "seek":
+            out.seek(0)
+        out.writelines(tensors)
+
+
+def test_a_format_that_writes_with_writelines_compresses_and_restores(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(registry._FORMATS, WholeFile.kind, WholeFile("writelines"))
+    src = tmp_path / "data.whole"
+    src.write_bytes(bytes(range(256)) * 4)
+    before = src.read_bytes()
+    compress_file(src)
+    decompress_file(tmp_path / "data.whole.jbr")
+    assert src.read_bytes() == before
+
+
+def test_a_format_that_seeks_on_a_lossless_restore_is_refused_and_the_file_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(registry._FORMATS, WholeFile.kind, WholeFile("seek"))
+    src = tmp_path / "data.whole"
+    src.write_bytes(bytes(range(256)) * 4)
+    before = src.read_bytes()
+    with pytest.raises(io.UnsupportedOperation):
+        compress_file(src)
+    assert src.read_bytes() == before
+    assert [p.name for p in tmp_path.iterdir()] == ["data.whole"]
 
 
 def test_a_directory_with_a_file_its_format_cannot_rebuild_is_left_as_it_was(

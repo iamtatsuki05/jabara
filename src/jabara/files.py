@@ -309,13 +309,16 @@ def _refuse_base_as_output(out: Path, bases: list[Archive]) -> None:
             raise ValueError(f"{out}: is the base archive {b.path}; the new archive would replace the base it needs")
 
 
-class _Crc32(io.BytesIO):
+class _Crc32(io.RawIOBase, BinaryIO):
     """A file that keeps only the size and CRC-32 of the bytes written to it, in order: `compress_file` restores into
-    it to check an archive without writing the file again. Nothing written can be read back."""
+    it to check an archive without writing the file again. It cannot seek or read."""
 
     def __init__(self) -> None:
         super().__init__()
         self.size = self.crc = 0
+
+    def writable(self) -> bool:
+        return True
 
     def write(self, data: ReadableBuffer, /) -> int:
         n = memoryview(data).nbytes
