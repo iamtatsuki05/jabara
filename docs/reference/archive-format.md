@@ -117,13 +117,14 @@ part file     PART_MAGIC  8 bytes   b"JABARAP\x01"
               index crc   4 bytes   CRC-32 of the archive's index, the one a delta archive records
               start       8 bytes   where this part's bytes begin in the whole archive
               length      8 bytes   how many bytes this part holds
-              header crc  4 bytes   CRC-32 of the 44 bytes above
+              data crc    4 bytes   CRC-32 of this part's data
+              header crc  4 bytes   CRC-32 of the 48 bytes above
               data        length    bytes start to start + length of the whole archive
 ```
 
-All integers are unsigned little-endian. The header is 48 bytes, and the parts' data, laid end to end in order of `number`, is the archive.
+All integers are unsigned little-endian. The header is 52 bytes, and the parts' data, laid end to end in order of `number`, is the archive.
 
 - The first part has the path of the archive, and part *n* has that path with `.` and *n* in at least three digits added (`model.safetensors.jbr.002`).
 - A cut falls on an offset that is the end of a chunk, the start of the index, or the end of the file (`Archive.boundaries`), so no chunk, index, or trailer is split, and the offsets in the index are those of the whole archive, not of a part. A part holds at least one byte, and an archive has at most 100,000 parts.
-- `Archive.open` on the first part checks every part before it reads a chunk: each header's CRC-32, `count`, `total`, and `index crc` agree, `number` is the place of the file, `start` follows the end of the part before, the data adds up to `total`, and each file is `48 + length` bytes. It raises `ArchiveFormatError` otherwise, and again when the index that it reads from the joined bytes does not have the recorded CRC-32. Chunks are then checked as for a single file.
-- `jabara.files.split_archive` writes every part under a temporary name and renames the parts after the first, then the first part, so the first part's path holds the whole archive until the set is complete. `join_archive` writes the whole archive under a temporary name, renames it over the first part, and then deletes the others.
+- `Archive.open` on the first part checks every part before it reads a chunk: each header's CRC-32, `count`, `total`, and `index crc` agree, `number` is the place of the file, `start` follows the end of the part before, the data adds up to `total`, and each file is `52 + length` bytes. It raises `ArchiveFormatError` otherwise, and again when the index that it reads from the joined bytes does not have the recorded CRC-32. Chunks are then checked as for a single file.
+- `jabara.files.split_archive` writes every part under a temporary name and renames the parts after the first, then the first part, so the first part's path holds the whole archive until the set is complete. `join_archive` checks each part's data against its `data crc` while it copies (`Archive.open` does not; chunk CRCs cover a read), writes the whole archive under a temporary name, renames it over the first part, and then deletes the others.

@@ -146,7 +146,7 @@ TEXTS: dict[str, _Text] = {
             torch.load(weights_only=True) does not read it, it prints one 'jabara:' line on standard error and stores
             its tensors with the role 'other', and the file still comes back byte for byte.
 
-            With --max-part-size SIZE or --parts N, each archive is written as several files, as 'jabara split' cuts
+            With --part-size SIZE or --parts N, each archive is written as several files, as 'jabara split' cuts
             one; an archive that fits SIZE stays one file. The parts are chosen after the tensors are coded, so
             --dry-run does not show them.
 
@@ -229,8 +229,8 @@ TEXTS: dict[str, _Text] = {
         description="""
             It cuts the archive, or every *.jbr file of the directory that is not split yet, into several files and
             does not encode anything again. SIZE is a whole number and a unit: KB, MB, GB, TB count 1000s, KiB, MiB,
-            GiB, TiB count 1024s, and no unit or B counts bytes, in any case. With --max-part-size every part,
-            its 48-byte header included, is at most SIZE bytes; an archive that fits stays as it is. With --parts every
+            GiB, TiB count 1024s, and no unit or B counts bytes, in any case. With --part-size every part,
+            its 52-byte header included, is at most SIZE bytes; an archive that fits stays as it is. With --parts every
             archive gets N parts of about the same size. A cut falls between chunks, so a chunk is never split; it
             refuses a SIZE below one chunk and an N above the number of places it can cut. The first part keeps the
             path of the archive and the others are beside it, named PATH.002, PATH.003 and so on. Every other
@@ -242,7 +242,7 @@ TEXTS: dict[str, _Text] = {
             stay split.
         """,
         examples="""
-            $ jabara split checkpoint-1000/model.safetensors.jbr --max-part-size 300KB
+            $ jabara split checkpoint-1000/model.safetensors.jbr --part-size 300KB
             checkpoint-1000/model.safetensors.jbr: 2 parts
         """,
         see_also=("join", "compress", "verify"),

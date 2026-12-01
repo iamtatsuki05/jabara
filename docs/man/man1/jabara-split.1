@@ -5,22 +5,22 @@ jabara\-split \- Cut an archive, or every archive in a directory, into parts of
 at most a given size or into a given number.
 .SH SYNOPSIS
 .B jabara split
-[\-h] [\-\-max\-part\-size SIZE] [\-\-parts N] [\-\-config FILE] [\-\-show\-config] PATH
+[\-h] [\-\-part\-size SIZE] [\-\-parts N] [\-\-config FILE] [\-\-show\-config] PATH
 .SH DESCRIPTION
 The archive is not encoded again: its bytes are cut between chunks and each
 part gets a small header, so join gives the archive back byte for byte. Give
-\-\-max\-part\-size SIZE or \-\-parts N.
+\-\-part\-size SIZE or \-\-parts N.
 .PP
 It cuts the archive, or every *.jbr file of the directory that is not split
 yet, into several files and does not encode anything again. SIZE is a whole
 number and a unit: KB, MB, GB, TB count 1000s, KiB, MiB, GiB, TiB count 1024s,
-and no unit or B counts bytes, in any case. With \-\-max\-part\-size every part,
-its 48\-byte header included, is at most SIZE bytes; an archive that fits stays
-as it is. With \-\-parts every archive gets N parts of about the same size. A
-cut falls between chunks, so a chunk is never split; it refuses a SIZE below
-one chunk and an N above the number of places it can cut. The first part keeps
-the path of the archive and the others are beside it, named PATH.002, PATH.003
-and so on. Every other command takes the first part, or the directory, as the
+and no unit or B counts bytes, in any case. With \-\-part\-size every part, its
+52\-byte header included, is at most SIZE bytes; an archive that fits stays as
+it is. With \-\-parts every archive gets N parts of about the same size. A cut
+falls between chunks, so a chunk is never split; it refuses a SIZE below one
+chunk and an N above the number of places it can cut. The first part keeps the
+path of the archive and the others are beside it, named PATH.002, PATH.003 and
+so on. Every other command takes the first part, or the directory, as the
 whole archive.
 .PP
 It prints 'PATH: N parts' for each archive. On a directory it prints 'PATH:
@@ -37,7 +37,7 @@ an archive or a directory. Takes a path.
 \fB\-h\fR, \fB\-H\fR, \fB\-\-help\fR
 print the short (\-h) or the full help and exit.
 .TP
-\fB\-\-max\-part\-size\fR \fISIZE\fR
+\fB\-\-part\-size\fR \fISIZE\fR
 parts of at most SIZE, such as 500MiB or 2GB. Takes a size.
 .TP
 \fB\-\-parts\fR \fIN\fR
@@ -62,7 +62,7 @@ nothing.
 .SH EXAMPLES
 .RS 4
 .nf
-$ jabara split checkpoint\-1000/model.safetensors.jbr \-\-max\-part\-size 300KB
+$ jabara split checkpoint\-1000/model.safetensors.jbr \-\-part\-size 300KB
 checkpoint\-1000/model.safetensors.jbr: 2 parts
 .fi
 .RE

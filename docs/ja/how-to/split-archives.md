@@ -1,7 +1,7 @@
-% translated-from: blob 301489169fce
+% translated-from: blob ac4c5548bbea
 # アーカイブを分割し、結合して戻す
 
-`.jbr` アーカイブは、既定では 1 つのファイルである。これを複数のファイルに分けて置くこともできる。1 つが指定したサイズまでの部品にするか、指定した数の部品にする。分割したアーカイブは、ストレージサービス、転送ツール、ファイルシステムのサイズ制限に合わせたいときや、大きなチェックポイントを小分けにしてコピーしたいときに向く。分割では何も符号化し直さず、結合すると元のアーカイブがバイト単位で同一に戻る。`jabara compress --max-part-size`、`jabara compress --parts`、`jabara split`、`jabara join`、関数 `jabara.files.split_archive` と `jabara.files.join_archive` がこれを行う。
+`.jbr` アーカイブは、既定では 1 つのファイルである。これを複数のファイルに分けて置くこともできる。1 つが指定したサイズまでの部品にするか、指定した数の部品にする。分割したアーカイブは、ストレージサービス、転送ツール、ファイルシステムのサイズ制限に合わせたいときや、大きなチェックポイントを小分けにしてコピーしたいときに向く。分割では何も符号化し直さず、結合すると元のアーカイブがバイト単位で同一に戻る。`jabara compress --part-size`、`jabara compress --parts`、`jabara split`、`jabara join`、関数 `jabara.files.split_archive` と `jabara.files.join_archive` がこれを行う。
 
 ## 始める前に
 
@@ -44,7 +44,7 @@ ok checkpoint-1000/optimizer.pt.jbr
 $ jabara join checkpoint-1000
 checkpoint-1000/model.safetensors.jbr: joined 2 parts
 checkpoint-1000/optimizer.pt.jbr: joined 2 parts
-$ jabara split checkpoint-1000/model.safetensors.jbr --max-part-size 300KB
+$ jabara split checkpoint-1000/model.safetensors.jbr --part-size 300KB
 checkpoint-1000/model.safetensors.jbr: 2 parts
 $ jabara join checkpoint-1000/model.safetensors.jbr
 checkpoint-1000/model.safetensors.jbr: joined 2 parts
@@ -54,13 +54,13 @@ checkpoint-1000/model.safetensors.jbr: joined 2 parts
 
 ## サイズの書き方
 
-`--max-part-size` は、Hugging Face の `max_shard_size` と同じく、整数と単位を受け取る。基数は単位で決まる。
+`--part-size` は、Hugging Face の `max_shard_size` と同じく、整数と単位を受け取る。基数は単位で決まる。
 
 - `KB`、`MB`、`GB`、`TB` は 1000 のべき乗で数える。`2GB` は 2,000,000,000 バイトである。
 - `KiB`、`MiB`、`GiB`、`TiB` は 1024 のべき乗で数える。`500MiB` は 524,288,000 バイトである。チャンクサイズの 16 MiB もこの単位である。
 - 単位なし、または `B` はバイト数である。単位の大文字と小文字は区別しない。`2G`、`1.5GB`、`0` はエラーである。
 
-このサイズはファイルのサイズなので、`--max-part-size 2GB` の部品は、48 バイトのヘッダを含めて 2,000,000,000 バイト以下である。`--parts N` は、ほぼ同じサイズの部品をちょうど N 個作る。N は 2 以上である。
+このサイズはファイルのサイズなので、`--part-size 2GB` の部品は、52 バイトのヘッダを含めて 2,000,000,000 バイト以下である。`--parts N` は、ほぼ同じサイズの部品をちょうど N 個作る。N は 2 以上である。
 
 ## 切る位置
 
@@ -69,7 +69,7 @@ checkpoint-1000/model.safetensors.jbr: joined 2 parts
 - 部品は、中に入れるチャンクより小さくできない。最大のチャンクより小さいサイズや、インデックスより小さいサイズは、収まらないサイズを示すメッセージで拒否される。`jabara: a chunk (or the index) of 7103 bytes cannot be cut, and it does not fit in a part of 3000 bytes ...` がその例である。既定のチャンクサイズ（符号化前で 16 MiB）なら、64 MiB 以上のサイズは必ず収まる。
 - `--parts N` には、N-1 か所の切れ目が要る。テンソルは 16 MiB より小さければ 1 チャンクなので、小さなテンソルが数個のアーカイブには切れ目が少なく、それより多い部品数の要求は拒否される。
 
-`--max-part-size` に収まるアーカイブは 1 つのファイルのままで、`compress` と `split` が 1 部品の分割アーカイブを作ることはない。
+`--part-size` に収まるアーカイブは 1 つのファイルのままで、`compress` と `split` が 1 部品の分割アーカイブを作ることはない。
 
 ## 壊れた部品と欠けた部品
 
@@ -79,7 +79,13 @@ checkpoint-1000/model.safetensors.jbr: joined 2 parts
 jabara: checkpoint-1000/model.safetensors.jbr.002: part 2 of 3 is missing
 ```
 
-部品の中の 1 バイトの破損は、1 つのファイルの場合と同じように見つかる。部品のヘッダ、インデックス、すべてのチャンクに CRC-32 があり、`jabara verify` はすべてのチャンクを復号する。`join` は先に部品を検査し、1 つでも誤っていれば何も変更しない。結合したアーカイブを一時的な名前で書き、最初の部品の上にリネームしてから、残りの部品を削除するので、途中で止まっても、部品か結合後のアーカイブのどちらかが残る。
+部品の中の 1 バイトの破損は、1 つのファイルの場合と同じように見つかる。部品のヘッダ、インデックス、すべてのチャンクに CRC-32 があり、`jabara verify` はすべてのチャンクを復号する。`join` は、コピーしながら各部品のデータをヘッダの CRC-32 と照らして検査する。復号はしないので、部品の中の 1 バイトの変化でも止まり、差分アーカイブも検査でき、部品に誤りがあれば何も変更しない。結合したアーカイブを一時的な名前で書き、最初の部品の上にリネームしてから、残りの部品を削除するので、途中で止まっても、部品か結合後のアーカイブのどちらかが残る。
+
+## 時間、エラー、ディスク容量
+
+`compress` は、アーカイブ全体を符号化してから切る。切る位置はそのときにしか分からないからである。小さすぎるサイズや、アーカイブが許すより大きい `--parts` は、符号化の後に報告され、元のファイルは残る。ピーク時には、部品を指定した `compress` と `split` はアーカイブとその部品を同時に持ち、`join` は部品と結合後のファイルを同時に持つので、ディスクにはアーカイブの約 2 倍の容量を見込む。
+
+`compress` がすでに分割されているアーカイブを置き換えるときは、古い部品を脇に移し、新しい部品を、最初の部品を最後にして所定の場所に置き、リネームが失敗したら古い部品を戻す。古いアーカイブが部品を失うのは、これらのリネームの間にプロセスが強制終了されたときだけで、その部品は隣にある `.tmp` で終わるファイルである。
 
 ## 差分アーカイブ
 
@@ -87,7 +93,7 @@ jabara: checkpoint-1000/model.safetensors.jbr.002: part 2 of 3 is missing
 
 ## Python から使う
 
-`compress_file` と `compress_dir` は `max_part_size`（整数、または `"2GiB"` のような文字列）と `parts` を受け取る。`split_archive` と `join_archive` は、既存のアーカイブに対して働く。
+`compress_file` と `compress_dir` は `part_size`（整数、または `"2GiB"` のような文字列）と `parts` を受け取る。`split_archive` と `join_archive` は、既存のアーカイブに対して働く。
 
 ```{testsetup}
 import runpy
@@ -114,8 +120,8 @@ print(join_archive(archive) == archive, archive.read_bytes() == whole)
 True True
 ```
 
-`split_archive` は部品のパスを返す。最初の部品がアーカイブ自身で、すでに収まっているときは `[archive]` を返す。`max_part_size` と `parts` はどちらか一方を渡す。サイズの文字列は `jabara.parts.parse_size` が読む。
+`split_archive` は部品のパスを返す。最初の部品がアーカイブ自身で、すでに収まっているときは `[archive]` を返す。`part_size` と `parts` はどちらか一方を渡す。サイズの文字列は `jabara.parts.parse_size` が読む。
 
 ## 設定ファイルに書く
 
-`max_part_size` と `parts` は、`compress` と `split` のほかのオプションと同じく、設定ファイルのキーになる（{doc}`run-from-a-config-file` を参照）。サイズは文字列で書く。`max_part_size = "2GiB"` である。
+`part_size` と `parts` は、`compress` と `split` のほかのオプションと同じく、設定ファイルのキーになる（{doc}`run-from-a-config-file` を参照）。サイズは文字列で書く。`part_size = "2GiB"` である。

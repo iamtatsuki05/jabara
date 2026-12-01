@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import re
+import secrets
 import struct
 import zlib
 from bisect import bisect_left, bisect_right
@@ -19,7 +20,7 @@ from jabara.errors import ArchiveFormatError
 
 #: The first 8 bytes of every part of a split archive. The last byte is the version of the part layout.
 PART_MAGIC = b"JABARAP\x01"
-_HEADER = struct.Struct("<8sIIQIQQ")  # magic, number, count, total, index crc, start, length
+_HEADER = struct.Struct("<8sIIQIQQI")  # magic, number, count, total, index crc, start, length, data crc
 #: The bytes a part holds before its share of the archive: the fields above and the CRC-32 of them.
 HEADER_SIZE = _HEADER.size + 4
 #: The most parts one archive is cut into, so that a damaged header cannot ask for billions of files.
@@ -68,24 +69,30 @@ class _Part:
     index_crc: int
     start: int
     length: int
+    data_crc: int
 
 
 def _read_part(path: Path) -> _Part:
-    with path.open("rb") as f:
-        raw = f.read(HEADER_SIZE)
-        size = os.fstat(f.fileno()).st_size
+    try:
+        with path.open("rb") as f:
+            raw = f.read(HEADER_SIZE)
+            size = os.fstat(f.fileno()).st_size
+    except FileNotFoundError:
+        raise
+    except OSError as e:
+        raise ArchiveFormatError(f"{path}: cannot read this part ({e.strerror or e})") from None
     if len(raw) < HEADER_SIZE or raw[: len(PART_MAGIC)] != PART_MAGIC:
         raise ArchiveFormatError(f"{path}: not a part of a split Jabara archive")
     if zlib.crc32(raw[:-4]) != struct.unpack("<I", raw[-4:])[0]:
         raise ArchiveFormatError(f"{path}: part header checksum mismatch")
-    _, number, count, total, index_crc, start, length = _HEADER.unpack(raw[:-4])
+    _, number, count, total, index_crc, start, length, data_crc = _HEADER.unpack(raw[:-4])
     if not (1 <= number <= count <= MAX_PARTS and length >= 1 and start + length <= total):
         raise ArchiveFormatError(f"{path}: part header is inconsistent")
     if size != HEADER_SIZE + length:
         raise ArchiveFormatError(
             f"{path}: part is {size} bytes but its header says {HEADER_SIZE + length}; it is truncated or changed"
         )
-    return _Part(number, count, total, index_crc, start, length)
+    return _Part(number, count, total, index_crc, start, length, data_crc)
 
 
 def is_split(path: str | os.PathLike[str]) -> bool:
@@ -221,34 +228,47 @@ class PartsFile:
 
 
 def copy_joined(first: str | os.PathLike[str], out: BinaryIO) -> tuple[int, int]:
-    """Write the archive whose first part is `first` to `out`, whole. Returns the number of parts and the CRC-32 of
-    the index that the parts record."""
-    f = PartsFile(os.fspath(first))
-    try:
-        while data := f.read(_COPY):
-            out.write(data)
-        return f.count, f.index_crc
-    finally:
-        f.close()
+    """Write the archive whose first part is `first` to `out`, whole, after checking each part's data against the
+    CRC-32 in its header: a changed byte is an `ArchiveFormatError` here, with no decoding, so a delta archive is
+    checked too. Returns the number of parts and the CRC-32 of the index that the parts record."""
+    parts = describe(Path(first))
+    for number, part in enumerate(parts, start=1):
+        path = part_path(first, number)
+        crc = 0
+        with path.open("rb") as f:
+            f.seek(HEADER_SIZE)
+            left = part.length
+            while left:
+                data = f.read(min(left, _COPY))
+                if not data:
+                    raise ArchiveFormatError(f"{path}: part is shorter than its header says")
+                crc = zlib.crc32(data, crc)
+                out.write(data)
+                left -= len(data)
+        if crc != part.data_crc:
+            raise ArchiveFormatError(f"{path}: part data checksum mismatch; the part is damaged")
+    return len(parts), parts[0].index_crc
 
 
-def plan_cuts(boundaries: Sequence[int], *, max_part_size: int | None, parts: int | None) -> list[int]:
+def plan_cuts(boundaries: Sequence[int], *, part_size: int | None, parts: int | None) -> list[int]:
     """Where to cut an archive: ascending offsets, each one of `boundaries` (the sorted offsets that cut no chunk, the
-    first 0 and the last the size of the archive), that end every part but the last. With `max_part_size`, every part,
+    first 0 and the last the size of the archive), that end every part but the last. With `part_size`, every part,
     its header included, is at most that many bytes, and the parts are as few as greedy cutting makes them. With
     `parts`, there are exactly that many (at least 2), as near the same size as the boundaries allow. No cuts when
     the archive fits in one part. Raises `ValueError` when no cut satisfies the request."""
     if parts is not None:
-        if max_part_size is not None:
+        if part_size is not None:
             raise ValueError("give either a maximum part size or a number of parts, not both")
         return _equal_cuts(boundaries, parts)
-    if max_part_size is None:
+    if part_size is None:
         raise ValueError("give either a maximum part size or a number of parts")
     total = boundaries[-1]
-    room = max_part_size - HEADER_SIZE
+    if total <= part_size:
+        return []
+    room = part_size - HEADER_SIZE
     if room < 1:
         raise ValueError(
-            f"a part of {max_part_size} bytes has no room beside its {HEADER_SIZE}-byte header; use a larger size"
+            f"a part of {part_size} bytes has no room beside its {HEADER_SIZE}-byte header; use a larger size"
         )
     cuts: list[int] = []
     start = 0
@@ -258,7 +278,7 @@ def plan_cuts(boundaries: Sequence[int], *, max_part_size: int | None, parts: in
             unit = boundaries[i + 1] - start
             raise ValueError(
                 f"a chunk (or the index) of {unit} bytes cannot be cut, and it does not fit in a part of "
-                f"{max_part_size} bytes with its {HEADER_SIZE}-byte header; use a larger size"
+                f"{part_size} bytes with its {HEADER_SIZE}-byte header; use a larger size"
             )
         cuts.append(boundaries[i])
         start = boundaries[i]
@@ -304,46 +324,64 @@ def write_parts(
 ) -> list[Path]:
     """Write the archive in the file `src` (`total` bytes, index CRC-32 `index_crc`) as parts that end at `cuts`, the
     first at `first` and the others beside it, and return their paths. Every part is written and synced under a
-    temporary name, then the parts after the first are renamed into place and the first last, so until then `first` is
-    what it was. A part after the first that exists and is not in `replacing` is not overwritten (`FileExistsError`).
-    On failure, the parts this call put in place are deleted, unless the set is already complete."""
+    temporary name first. Then the existing parts after the first that `replacing` lists (those of the archive being
+    replaced) are renamed aside, the new parts after the first are renamed into place, and the first part last. A
+    failure in that sequence puts the old parts back and removes the new ones, so the old archive is readable again;
+    only a kill between the renames can leave it unreadable, with its parts under `*.tmp` names beside it. A part
+    after the first that exists and is not in `replacing` is not overwritten (`FileExistsError`, before anything is
+    written)."""
     edges = [0, *cuts, total]
     count = len(edges) - 1
     paths = [part_path(first, n) for n in range(1, count + 1)]
-    if taken := [p for p in paths[1:] if p.exists() and p not in set(replacing)]:
+    old = set(replacing)
+    if taken := [p for p in paths[1:] if p.exists() and p not in old]:
         raise FileExistsError(f"{taken[0]}: already exists; move it away, it is not a part of {first}")
-    created = [p for p in paths[1:] if not p.exists()]
-    try:
-        with ExitStack() as stack, src.open("rb") as source:
-            # Entered first, left last: the first part is renamed after every other.
-            temps = [stack.enter_context(_durable.writing(p)) for p in paths]
-            for number, (tmp, lo, hi) in enumerate(zip(temps, edges[:-1], edges[1:], strict=True), start=1):
-                header = _HEADER.pack(PART_MAGIC, number, count, total, index_crc, lo, hi - lo)
-                with tmp.open("wb") as out:
-                    out.write(header + struct.pack("<I", zlib.crc32(header)))
-                    _copy_range(source, out, lo, hi)
-    except BaseException:
-        if not _is_complete(first, count, index_crc):
-            for p in created:
-                p.unlink(missing_ok=True)
-        raise
+    with ExitStack() as stack, src.open("rb") as source:
+        temps = [stack.enter_context(_durable.scratch(p)) for p in paths]
+        for number, (tmp, lo, hi) in enumerate(zip(temps, edges[:-1], edges[1:], strict=True), start=1):
+            with tmp.open("wb") as out:
+                out.write(bytes(HEADER_SIZE))
+                crc = _copy_range(source, out, lo, hi)
+                header = _HEADER.pack(PART_MAGIC, number, count, total, index_crc, lo, hi - lo, crc)
+                out.seek(0)
+                out.write(header + struct.pack("<I", zlib.crc32(header)))
+        _install(temps, paths, [p for p in old if p.exists()])
     return paths
 
 
-def _copy_range(source: BinaryIO, out: BinaryIO, lo: int, hi: int) -> None:
+def _install(temps: Sequence[Path], paths: Sequence[Path], replaced: Sequence[Path]) -> None:
+    aside = {p: Path(f"{p}.{secrets.token_hex(4)}.tmp") for p in replaced}
+    placed: list[Path] = []
+    try:
+        for p, moved in aside.items():
+            os.replace(p, moved)  # noqa: PTH105 - as _durable.replace renames
+        for tmp, path in [*zip(temps[1:], paths[1:], strict=True), (temps[0], paths[0])]:
+            _durable.replace(tmp, path)
+            placed.append(path)
+    except BaseException:
+        if paths[0] not in placed:  # the first part is the commit: before it, put the old parts back
+            for path in placed:
+                path.unlink(missing_ok=True)
+            for p, moved in aside.items():
+                if moved.exists():
+                    os.replace(moved, p)  # noqa: PTH105
+        else:  # the new set is in place; the old parts are no longer needed
+            for moved in aside.values():
+                moved.unlink(missing_ok=True)
+        raise
+    for moved in aside.values():
+        moved.unlink(missing_ok=True)
+
+
+def _copy_range(source: BinaryIO, out: BinaryIO, lo: int, hi: int) -> int:
+    """Copy bytes `lo` to `hi` of `source` to `out`; return their CRC-32."""
     source.seek(lo)
-    left = hi - lo
+    left, crc = hi - lo, 0
     while left:
         data = source.read(min(left, _COPY))
         if not data:
             raise ArchiveFormatError(f"{source.name}: is shorter than the archive it was to hold")
         out.write(data)
+        crc = zlib.crc32(data, crc)
         left -= len(data)
-
-
-def _is_complete(first: Path, count: int, index_crc: int) -> bool:
-    try:
-        head = describe(first)[0]
-    except (OSError, ArchiveFormatError):
-        return False
-    return (head.count, head.index_crc) == (count, index_crc)
+    return crc

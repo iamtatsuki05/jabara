@@ -1,4 +1,4 @@
-<!-- translated-from: blob 89678a329f9d -->
+<!-- translated-from: blob d5e79a6ed17c -->
 # Jabara
 
 [English](README.md) / 日本語
@@ -72,7 +72,7 @@ optimizer.load_state_dict(load_state("optimizer.jbr"))
 
 二つの例は[チュートリアル](https://jabara.iamtatsuki05.com/docs/ja/getting-started/tutorial.html)で詳しく説明している。オプションを持つコマンドはすべて、`--config FILE` で JSON、YAML、TOML のファイルからもオプションを読める。[設定ファイルから実行する](https://jabara.iamtatsuki05.com/docs/ja/how-to/run-from-a-config-file.html)を参照。
 
-アーカイブは、1 つが指定したサイズまでの部品（`jabara compress --max-part-size 2GiB`）か、指定した数の部品（`--parts 4`）として、複数のファイルに分けて書くこともできる。どのコマンドも部品をまとめて 1 つのアーカイブとして読み出し、`jabara join` は元のアーカイブをバイト単位で同一に戻す。[アーカイブを分割し、結合して戻す](https://jabara.iamtatsuki05.com/docs/ja/how-to/split-archives.html)を参照。
+アーカイブは、1 つが指定したサイズまでの部品（`jabara compress --part-size 2GiB`）か、指定した数の部品（`--parts 4`）として、複数のファイルに分けて書くこともできる。どのコマンドも部品をまとめて 1 つのアーカイブとして読み出し、`jabara join` は元のアーカイブをバイト単位で同一に戻す。[アーカイブを分割し、結合して戻す](https://jabara.iamtatsuki05.com/docs/ja/how-to/split-archives.html)を参照。
 
 ## コーデック
 

@@ -338,7 +338,7 @@ class _Archives(_Configured):
 
 def _layout_arguments(parser: _Parser) -> None:
     parser.add_argument(
-        "--max-part-size",
+        "--part-size",
         metavar="SIZE",
         help="parts of at most SIZE, such as 500MiB or 2GB",
     )
@@ -346,25 +346,25 @@ def _layout_arguments(parser: _Parser) -> None:
 
 
 def _check_layout(command: Any, *, required: bool) -> None:  # noqa: ANN401 - a command with the two options above
-    """A usage error unless at most one of `--max-part-size` and `--parts` is given (exactly one when `required`),
+    """A usage error unless at most one of `--part-size` and `--parts` is given (exactly one when `required`),
     and `--parts` is 2 or more."""
-    given = [n for n, v in (("--max-part-size", command.max_part_size), ("--parts", command.parts)) if v is not None]
+    given = [n for n, v in (("--part-size", command.part_size), ("--parts", command.parts)) if v is not None]
     if len(given) > 1:
-        command.error("--max-part-size and --parts both set the layout; give one")
+        command.error("--part-size and --parts both set the layout; give one")
     if required and not given:
-        command.error("give --max-part-size SIZE or --parts N")
+        command.error("give --part-size SIZE or --parts N")
     if command.parts is not None and command.parts < 2:  # noqa: PLR2004 - one part is no split
         command.error("--parts needs 2 or more: one part is the archive itself")
 
 
 class Compress(_Archives):
-    """Compress a checkpoint file, or the files it recognizes in a checkpoint directory.
+    """Compress a checkpoint file, or the files of a checkpoint directory.
 
     With --base BASE (an archive of an earlier checkpoint, or the directory of one), float tensors are stored as
     differences from the tensors of the same name in it. With --recursive, PATH holds several checkpoint directories
     (checkpoint-100, checkpoint-200, ...): each is compressed in turn as a directory is, the first failure stops the
     run, --delta first codes every checkpoint but the first against the first, and --delta previous codes each
-    against the one before it, a chain that restores in order. With --max-part-size SIZE or --parts N, each archive is
+    against the one before it, a chain that restores in order. With --part-size SIZE or --parts N, each archive is
     written as several files, as split does. --dry-run lists what would be compressed and changes nothing.
     """
 
@@ -375,23 +375,17 @@ class Compress(_Archives):
     keep: bool = False
     dry_run: bool = False
     delta: Literal["first", "previous"] | None = None
-    max_part_size: PartSize | None = None
+    part_size: PartSize | None = None
     parts: PositiveInt | None = None
 
     def arguments(self) -> None:
-        self.add_argument(
-            "path", metavar="PATH", help="a file, a checkpoint directory, or with --recursive their parent"
-        )
+        self.add_argument("path", metavar="PATH", help="a file, a directory, or with --recursive a parent")
         self.add_argument("--threads", metavar="N", help="worker threads (default: up to 8)")
-        self.add_argument("--base", metavar="BASE", help="an archive of an earlier checkpoint, or its directory")
-        self.switch("recursive", "take every checkpoint directory in PATH, one level down")
+        self.add_argument("--base", metavar="BASE", help="an earlier archive, or its directory")
+        self.switch("recursive", "take each checkpoint directory in PATH")
         self.switch("keep", "keep the input files")
-        self.switch("dry-run", "print what would be compressed, with its size on disk, and change nothing")
-        self.add_argument(
-            "--delta",
-            metavar="MODE",
-            help="with --recursive: first or previous, the checkpoint each one is coded against",
-        )
+        self.switch("dry-run", "list what would be compressed, change nothing")
+        self.add_argument("--delta", metavar="MODE", help="with --recursive: base on the first or the previous")
         _layout_arguments(self)
 
     def process_args(self) -> None:
@@ -435,7 +429,7 @@ class Compress(_Archives):
             _report(info)
 
     def _layout(self) -> dict[str, Any]:
-        return {"max_part_size": self.max_part_size, "parts": self.parts}
+        return {"part_size": self.part_size, "parts": self.parts}
 
     def _compress_parent(self, root: Path) -> None:
         dirs = _parent_dirs(root)
@@ -662,11 +656,11 @@ class Split(_Configured):
     """Cut an archive, or every archive in a directory, into parts of at most a given size or into a given number.
 
     The archive is not encoded again: its bytes are cut between chunks and each part gets a small header, so join
-    gives the archive back byte for byte. Give --max-part-size SIZE or --parts N.
+    gives the archive back byte for byte. Give --part-size SIZE or --parts N.
     """
 
     path: Positional[PathArg]
-    max_part_size: PartSize | None = None
+    part_size: PartSize | None = None
     parts: PositiveInt | None = None
 
     def arguments(self) -> None:
@@ -681,11 +675,13 @@ class Split(_Configured):
         archives = _archives(self.path)
         for a in archives:
             if is_split(a):
+                with Archive.open(a):  # a torn set is an error, not "already split"
+                    pass
                 if not Path(self.path).is_dir():
                     raise ValueError(f"{a}: is already split; join it first")
                 print(f"{a}: skipped, already split")
                 continue
-            made = split_archive(a, max_part_size=self.max_part_size, parts=self.parts)
+            made = split_archive(a, part_size=self.part_size, parts=self.parts)
             print(f"{a}: {_count(len(made), 'part')}")
 
 

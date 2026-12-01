@@ -140,7 +140,7 @@ USAGE = [
     ("verify", "--threads", "0", "arch"),
     ("split", "arch"),
     ("split", "arch", "--parts", "1"),
-    ("compress", "ckpt", "--parts", "2", "--max-part-size", "1MB"),
+    ("compress", "ckpt", "--parts", "2", "--part-size", "1MB"),
     ("codecs", "--no-such-flag"),
 ]
 

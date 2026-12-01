@@ -1,6 +1,6 @@
 # Split an archive into parts and join it back
 
-A `.jbr` archive is one file by default. You can lay it out as several files instead: parts of at most a given size, or a given number of parts. Split archives fit a size limit of a storage service, a transfer tool, or a file system, and they let you copy a large checkpoint in pieces. Cutting does not encode anything again, and joining gives back the archive byte for byte. `jabara compress --max-part-size`, `jabara compress --parts`, `jabara split`, `jabara join`, and the functions `jabara.files.split_archive` and `jabara.files.join_archive` do it.
+A `.jbr` archive is one file by default. You can lay it out as several files instead: parts of at most a given size, or a given number of parts. Split archives fit a size limit of a storage service, a transfer tool, or a file system, and they let you copy a large checkpoint in pieces. Cutting does not encode anything again, and joining gives back the archive byte for byte. `jabara compress --part-size`, `jabara compress --parts`, `jabara split`, `jabara join`, and the functions `jabara.files.split_archive` and `jabara.files.join_archive` do it.
 
 ## Before you start
 
@@ -43,7 +43,7 @@ ok checkpoint-1000/optimizer.pt.jbr
 $ jabara join checkpoint-1000
 checkpoint-1000/model.safetensors.jbr: joined 2 parts
 checkpoint-1000/optimizer.pt.jbr: joined 2 parts
-$ jabara split checkpoint-1000/model.safetensors.jbr --max-part-size 300KB
+$ jabara split checkpoint-1000/model.safetensors.jbr --part-size 300KB
 checkpoint-1000/model.safetensors.jbr: 2 parts
 $ jabara join checkpoint-1000/model.safetensors.jbr
 checkpoint-1000/model.safetensors.jbr: joined 2 parts
@@ -53,13 +53,13 @@ A split of a file that is already split, and a join of a file that is not, are e
 
 ## How the size is written
 
-`--max-part-size` takes a whole number and a unit, as Hugging Face's `max_shard_size` does. The unit decides the base:
+`--part-size` takes a whole number and a unit, as Hugging Face's `max_shard_size` does. The unit decides the base:
 
 - `KB`, `MB`, `GB`, and `TB` count thousands: `2GB` is 2,000,000,000 bytes.
 - `KiB`, `MiB`, `GiB`, and `TiB` count powers of 1024: `500MiB` is 524,288,000 bytes. The chunk size, 16 MiB, is in this unit.
 - No unit, or `B`, counts bytes. Units are not case-sensitive. `2G`, `1.5GB`, and `0` are errors.
 
-The size is the size of a file, so a part of `--max-part-size 2GB` is at most 2,000,000,000 bytes with its 48-byte header. `--parts N` makes exactly N parts of about the same size, and N is 2 or more.
+The size is the size of a file, so a part of `--part-size 2GB` is at most 2,000,000,000 bytes with its 52-byte header. `--parts N` makes exactly N parts of about the same size, and N is 2 or more.
 
 ## Where the cuts are
 
@@ -68,7 +68,7 @@ A cut falls between two chunks, never inside one, so every chunk is in one part 
 - A part cannot be smaller than the chunk it holds. A size below the largest chunk, or below the index, is refused with a message that names the size that does not fit: `jabara: a chunk (or the index) of 7103 bytes cannot be cut, and it does not fit in a part of 3000 bytes ...`. With the default chunk size, 16 MiB before coding, a size of 64 MiB or more always fits.
 - `--parts N` needs N-1 places to cut. A tensor is one chunk when it is smaller than 16 MiB, so an archive of a few small tensors has few places, and a request for more parts than it has is refused.
 
-An archive that fits `--max-part-size` stays one file, and `compress` and `split` do not make a split archive of one part.
+An archive that fits `--part-size` stays one file, and `compress` and `split` do not make a split archive of one part.
 
 ## Damaged and missing parts
 
@@ -78,7 +78,13 @@ Opening a split archive checks every part against the others before it reads a c
 jabara: checkpoint-1000/model.safetensors.jbr.002: part 2 of 3 is missing
 ```
 
-A damaged byte inside a part is found as it is for a single file: the part header, the index, and every chunk have a CRC-32, and `jabara verify` decodes every chunk. `join` checks the parts first and changes nothing when one is wrong. It writes the joined archive under a temporary name, renames it over the first part, and only then deletes the other parts, so a crash leaves either the parts or the whole archive.
+A damaged byte inside a part is found as it is for a single file: the part header, the index, and every chunk have a CRC-32, and `jabara verify` decodes every chunk. `join` checks each part's data against the CRC-32 in its header while it copies, without decoding, so it also stops on a changed byte inside a part, delta archives included, and it changes nothing when a part is wrong. It writes the joined archive under a temporary name, renames it over the first part, and only then deletes the other parts, so a crash leaves either the parts or the whole archive.
+
+## Time, errors, and disk space
+
+`compress` codes the whole archive before it cuts it, because the cut points are known only then. A size that is too small, or a `--parts` that is larger than the archive allows, is reported after the encoding, and the source stays. At its peak, `compress` with parts and `split` hold the archive and its parts at the same time, and `join` holds the parts and the joined file, so plan for about twice the size of the archive on disk.
+
+When `compress` replaces an archive that is already split, it moves the old parts aside, puts the new ones in place with the first part last, and puts the old parts back if a rename fails. Only a kill between those renames can leave the old archive without its parts, which are then the files that end in `.tmp` beside it.
 
 ## Delta archives
 
@@ -86,7 +92,7 @@ A split archive can be a base, and a delta archive can be split. A delta archive
 
 ## Use it from Python
 
-`compress_file` and `compress_dir` take `max_part_size` (an integer, or a string such as `"2GiB"`) and `parts`. `split_archive` and `join_archive` work on an existing archive:
+`compress_file` and `compress_dir` take `part_size` (an integer, or a string such as `"2GiB"`) and `parts`. `split_archive` and `join_archive` work on an existing archive:
 
 ```{testsetup}
 import runpy
@@ -113,8 +119,8 @@ print(join_archive(archive) == archive, archive.read_bytes() == whole)
 True True
 ```
 
-`split_archive` returns the paths of the parts, the first being the archive itself, and `[archive]` when it already fits. Give it `max_part_size` or `parts`, not both. The size strings come from `jabara.parts.parse_size`.
+`split_archive` returns the paths of the parts, the first being the archive itself, and `[archive]` when it already fits. Give it `part_size` or `parts`, not both. The size strings come from `jabara.parts.parse_size`.
 
 ## Set it in a config file
 
-`max_part_size` and `parts` are keys of the `compress` and `split` options like any other (see {doc}`run-from-a-config-file`). The size is a string: `max_part_size = "2GiB"`.
+`part_size` and `parts` are keys of the `compress` and `split` options like any other (see {doc}`run-from-a-config-file`). The size is a string: `part_size = "2GiB"`.

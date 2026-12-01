@@ -44,7 +44,7 @@ $ jabara verify DIR                # one "ok <path>" line per archive, exit 0
 
 ## Split an archive
 
-`jabara compress --max-part-size 2GiB DIR` or `--parts N` writes each archive as parts, and `jabara split` and
+`jabara compress --part-size 2GiB DIR` or `--parts N` writes each archive as parts, and `jabara split` and
 `jabara join` change one that exists, without encoding it again. Use it only when the user needs files below a size
 limit. Every command reads the set through the first part, the `.jbr` file.
 

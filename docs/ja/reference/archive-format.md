@@ -1,4 +1,4 @@
-% translated-from: blob 2d68c569eeba
+% translated-from: blob 117db23b7b07
 # アーカイブ形式
 
 アーカイブは一つのファイルで、名前は慣例として `<original name>.jbr` とする。書き出し側は先頭から末尾まで一度で書き出し、読み出し側は末尾から読み始める。このページが説明するのはバージョン 1 で、これが唯一のバージョンである。
@@ -121,13 +121,14 @@ part file     PART_MAGIC  8 bytes   b"JABARAP\x01"
               index crc   4 bytes   CRC-32 of the archive's index, the one a delta archive records
               start       8 bytes   where this part's bytes begin in the whole archive
               length      8 bytes   how many bytes this part holds
-              header crc  4 bytes   CRC-32 of the 44 bytes above
+              data crc    4 bytes   CRC-32 of this part's data
+              header crc  4 bytes   CRC-32 of the 48 bytes above
               data        length    bytes start to start + length of the whole archive
 ```
 
-整数はすべて符号なしのリトルエンディアンである。ヘッダは 48 バイトで、部品のデータを `number` の順に並べてつなげたものがアーカイブである。
+整数はすべて符号なしのリトルエンディアンである。ヘッダは 52 バイトで、部品のデータを `number` の順に並べてつなげたものがアーカイブである。
 
 - 最初の部品はアーカイブのパスを持ち、第 *n* 部品はそのパスに `.` と、3 桁以上で書いた *n* を付けたパスを持つ（`model.safetensors.jbr.002`）。
 - 切る位置は、チャンクの終わり、インデックスの始まり、ファイルの終わりのいずれかのオフセットである（`Archive.boundaries`）。そのため、チャンク、インデックス、トレーラは分割されず、インデックスのオフセットは部品のものではなく、アーカイブ全体のものである。部品は 1 バイト以上を持ち、アーカイブの部品は 100,000 個までである。
-- 最初の部品に対する `Archive.open` は、チャンクを読む前に、すべての部品を検査する。各ヘッダの CRC-32、`count`、`total`、`index crc` が一致していること、`number` がファイルの位置と合っていること、`start` が前の部品の終わりに続くこと、データの合計が `total` になること、各ファイルが `48 + length` バイトであることである。そうでなければ `ArchiveFormatError` を上げる。結合したバイト列から読んだインデックスが、記録された CRC-32 を持たないときも同じである。そのあとのチャンクの検査は、1 つのファイルの場合と同じである。
-- `jabara.files.split_archive` は、すべての部品を一時的な名前で書き、最初の部品以外をリネームしてから最初の部品をリネームする。そのため、部品の組がそろうまで、最初の部品のパスには元のアーカイブが残る。`join_archive` は、アーカイブ全体を一時的な名前で書き、最初の部品の上にリネームしてから、残りを削除する。
+- 最初の部品に対する `Archive.open` は、チャンクを読む前に、すべての部品を検査する。各ヘッダの CRC-32、`count`、`total`、`index crc` が一致していること、`number` がファイルの位置と合っていること、`start` が前の部品の終わりに続くこと、データの合計が `total` になること、各ファイルが `52 + length` バイトであることである。そうでなければ `ArchiveFormatError` を上げる。結合したバイト列から読んだインデックスが、記録された CRC-32 を持たないときも同じである。そのあとのチャンクの検査は、1 つのファイルの場合と同じである。
+- `jabara.files.split_archive` は、すべての部品を一時的な名前で書き、最初の部品以外をリネームしてから最初の部品をリネームする。そのため、部品の組がそろうまで、最初の部品のパスには元のアーカイブが残る。`join_archive` は、コピーしながら各部品のデータを `data crc` と照らして検査し（`Archive.open` は検査しない。読み出しではチャンクの CRC が守る）、アーカイブ全体を一時的な名前で書き、最初の部品の上にリネームしてから、残りを削除する。

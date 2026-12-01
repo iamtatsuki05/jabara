@@ -9,11 +9,11 @@ No command prompts or reads standard input, and every command writes to standard
 
 | Command | Writes | Deletes | Standard output |
 | --- | --- | --- | --- |
-| `compress PATH [--keep] [--threads N] [--base BASE] [--recursive] [--dry-run] [--delta MODE] [--max-part-size SIZE] [--parts N] [--config FILE] [--show-config]` | `<file>.jbr` next to each input, with `<file>.jbr.002`, ... beside it for `--max-part-size` or `--parts` (nothing with `--dry-run`) | the inputs, after every archive is verified, unless `--keep` | `<archive>: <raw> -> <stored> bytes (<p>% of original)` per archive; `--dry-run`: `<path>: would compress, <n> bytes on disk` per file |
+| `compress PATH [--keep] [--threads N] [--base BASE] [--recursive] [--dry-run] [--delta MODE] [--part-size SIZE] [--parts N] [--config FILE] [--show-config]` | `<file>.jbr` next to each input, with `<file>.jbr.002`, ... beside it for `--part-size` or `--parts` (nothing with `--dry-run`) | the inputs, after every archive is verified, unless `--keep` | `<archive>: <raw> -> <stored> bytes (<p>% of original)` per archive; `--dry-run`: `<path>: would compress, <n> bytes on disk` per file |
 | `decompress PATH [--keep] [--threads N] [--base BASE] [--recursive] [--config FILE] [--show-config]` | the original file names | the archives, after every file is restored, unless `--keep` | the restored path, one per line |
 | `verify PATH [--threads N] [--base BASE] [--recursive] [--config FILE] [--show-config]` | nothing | nothing | `ok <archive>` per archive |
 | `ls PATH [--json] [--recursive] [--config FILE] [--show-config]` | nothing | nothing | one summary line per archive, then one line per tensor; `--json`: see below |
-| `split PATH [--max-part-size SIZE] [--parts N] [--config FILE] [--show-config]` | the parts `<archive>.002`, ... beside the archive, and the first part in place of the archive | nothing | `<archive>: <n> parts` per archive |
+| `split PATH [--part-size SIZE] [--parts N] [--config FILE] [--show-config]` | the parts `<archive>.002`, ... beside the archive, and the first part in place of the archive | nothing | `<archive>: <n> parts` per archive |
 | `join PATH [--config FILE] [--show-config]` | the whole archive, in place of the first part | the other parts | `<archive>: joined <n> parts` per archive |
 | `export-weights ARCHIVE OUT [--config FILE] [--show-config]` | `OUT`, which must not exist | nothing | nothing |
 | `bench PATH [--json] [--base BASE] [--repeats N] [--threads N] [--candidates a,b,c] [--config FILE] [--show-config]` | nothing (in memory) | nothing | a header line and one line per codec and role; `--json`: one line |
@@ -113,7 +113,7 @@ torch.testing.assert_close(b, a, rtol=0, atol=0, equal_nan=True)  # nested dicts
 
 ## Split archives
 
-`compress --max-part-size SIZE` or `--parts N`, and `jabara split`, write an archive as several files: the first keeps
+`compress --part-size SIZE` or `--parts N`, and `jabara split`, write an archive as several files: the first keeps
 the archive's name (`model.safetensors.jbr`) and the others are beside it (`model.safetensors.jbr.002`, `.003`, ...).
 `SIZE` is a whole number and a unit: `KB`, `MB`, `GB`, `TB` count 1000s, `KiB`, `MiB`, `GiB`, `TiB` count 1024s, no unit
 counts bytes. Cuts fall between chunks. `ls`, `verify`, `decompress`, `--base`, and `Archive.open` take the first part
