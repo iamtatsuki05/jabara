@@ -18,6 +18,8 @@ $ uv add "jabara[torch]"
 
 On Windows, run `.venv\Scripts\activate` in place of the `source` line. Later pages assume that the environment is active. With uv, you can instead start each command with `uv run`.
 
+The tests run on Linux with Python 3.10 to 3.14, and on macOS (Apple silicon) and Windows with Python 3.13.
+
 The core depends on `numpy`, `zstandard`, and `pydantic`. It does not import torch and needs no GPU.
 
 ## Optional extras
@@ -34,6 +36,8 @@ Each optional feature needs its extra. Name it in brackets after the package nam
 | `hdf5` | `h5py` | `jabara compress` and `jabara bench` on HDF5 files (`*.h5`, `*.hdf5`, a Keras `*.weights.h5`) and Keras `*.keras` files; without it they exit with status 1 and name the extra |
 
 The `torch`, `hf`, and `lightning` extras require torch 2.6 or later. Up to 2.5.1, `torch.load(weights_only=True)`, which Jabara calls on a torch file, can run code that the file holds (CVE-2025-32434). Under an older torch that another package installed, Jabara does not call it: the tensors of a torch file get the role `other`, and `load_state` refuses the archive of one.
+
+The `zipnn` extra does not install on Windows: zipnn publishes no wheel for Windows, and its source does not build with the Microsoft C compiler.
 
 ## Check the installation
 
