@@ -5,10 +5,6 @@ Each version is a [GitHub release](https://github.com/iamtatsuki05/jabara/releas
 
 ## [Unreleased]
 
-### Changed
-
-- The package metadata names Python 3.14, which the tests now run on, besides 3.11 and 3.12 and macOS and Windows. The installation pages list the platforms the tests run on, say that `jabara compress` without `--keep` and `jabara split` fail on Windows, and that the `zipnn` extra does not install there.
-
 ### Fixed
 
 - `write_archive` and `jabara.torch.save_state` apply their base checks to every archive behind a base (the base of a base, and so on), not only to the bases given: writing over one raises `ValueError`, and one that is a delta archive opened without its own base raises `BaseMismatchError`. Before, saving each checkpoint as a delta of the one before under two file names used in turn wrote the third save over the first, and neither of the other two archives could be read again.
