@@ -118,7 +118,7 @@ export function messageFor(e: DemoError): Message {
     case 'unreadable-file':
       return {
         title: 'The browser could not read this file.',
-        hint: 'A folder cannot be used: pick one .safetensors file. A file that changed on disk after it was picked must be picked again.',
+        hint: 'A directory cannot be used: pick one .safetensors file. A file that changed on disk after it was picked must be picked again.',
       }
     case 'not-safetensors':
       return {
@@ -127,7 +127,7 @@ export function messageFor(e: DemoError): Message {
       }
     case 'unsupported-dtype':
       return {
-        title: 'This file holds a tensor type Jabara does not carry.',
+        title: 'This file holds a dtype that Jabara does not support.',
         hint: 'Jabara reads the integer, float, bfloat16, and complex types of safetensors. Pick another file, or use a preset.',
       }
     case 'checkpoint-download':

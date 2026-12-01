@@ -478,8 +478,8 @@ def site_files(runs: list[Run]) -> dict[str, str]:
                         f"{SECTION_TITLES[s.name]}",
                         "synthetic": False,
                         "note": f"Measured, not synthetic: section {s.name} of checkpoint step {ckpt.step}{base} in "
-                        f"compare.json of run {r.name} ({model}{init}, {cfg.optimizer}, {cfg.steps} steps, "
-                        f"seed {cfg.seed}, trained on {r.train.environment.device}). {b.cpu_model}, {b.threads} "
+                        f"compare.json of run {r.name} ({model}{init}, {OPTIMIZER_NAMES[r.optimizer]}, {cfg.steps} steps, "
+                        f"seed {cfg.seed}, trained on {r.train.environment.device.upper()}). {b.cpu_model}, {b.threads} "
                         f"threads, best of {b.repeats}; jabara commit {env.git_commit}, clean tree; compare.json "
                         f"SHA-256 {r.files['compare'].sha256}.",
                     }

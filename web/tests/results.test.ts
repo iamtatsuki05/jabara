@@ -123,15 +123,15 @@ describe('results viewer', () => {
     expect(text('env-note')).toMatch(/was 2\.00 on 10 CPUs/)
   })
 
-  it('draws no chart for raw/1, labels it a reference, and states the unit and the repeats', async () => {
+  it('draws no chart for raw/1, labels it a baseline, and states the unit and the repeats', async () => {
     const raw = row({ candidate: 'raw/1', codecs: [{ codec_id: 'raw/1', params: {}, tensors: 1 }], stored_bytes: 2 ** 20, encode_seconds_all: [0.0001] })
     serve({ r: { ...good(), rows: [raw, row()] } })
     await show(entry('r'))
     const [rawRow, zstdRow] = document.querySelectorAll('#roles tbody tr')
     expect(rawRow.querySelectorAll('td[data-label="Encode"] svg')).toHaveLength(0)
-    expect(rawRow.querySelector('td[data-label="Encode"]')!.textContent).toContain('reference')
+    expect(rawRow.querySelector('td[data-label="Encode"]')!.textContent).toContain('baseline')
     expect(zstdRow.querySelectorAll('td[data-label="Encode"] svg')).toHaveLength(1)
-    expect(text('throughput-note')).toMatch(/MB\/s of raw data, 1 MB being 10\^6 bytes.*KiB and MiB.*best of 5 repeats/)
+    expect(text('throughput-note')).toMatch(/MB\/s of raw data, where 1 MB is 10\^6 bytes.*KiB and MiB.*best of 5 repeats/)
     expect(document.body.textContent).not.toMatch(/\bpapers?\b/i) // the work is not announced as a paper
   })
 

@@ -33,7 +33,7 @@ export function chip(v: Verdict | null): HTMLElement {
       box.append(icon('check'), 'Lossy, but bit-exact here')
       break
     case 'changed':
-      box.append(icon('warning'), 'Values changed', el('small', '', `max error ${fmtError(v.maxAbsErr)} (${roleInfo(v.role).label.toLowerCase()})`))
+      box.append(icon('warning'), 'Values changed', el('small', '', `largest error ${fmtError(v.maxAbsErr)} (${roleInfo(v.role).label.toLowerCase()})`))
       break
     case 'mismatch':
       box.append(icon('cross'), 'Not bit-exact', el('small', '', `in ${v.roles.map((r) => roleInfo(r).label.toLowerCase()).join(', ')}`))
@@ -55,12 +55,12 @@ export function partsFigure(s: Summary | null): HTMLElement {
   if (s === null) {
     bar.append(el('span', 'block placeholder'))
     const legend = el('ul', 'parts-legend')
-    legend.append(el('li', 'placeholder-text', 'The parts of the checkpoint, with their sizes, appear here after the run.'))
+    legend.append(el('li', 'placeholder-text', 'The roles of the checkpoint, with their sizes, appear here after the run.'))
     box.append(bar, legend)
     return box
   }
   bar.setAttribute('role', 'img')
-  bar.setAttribute('aria-label', `The checkpoint by part: ${s.roles.map((r) => `${roleInfo(r.role).label} ${fmtBytes(r.raw)}`).join(', ')}`)
+  bar.setAttribute('aria-label', `The checkpoint by role: ${s.roles.map((r) => `${roleInfo(r.role).label} ${fmtBytes(r.raw)}`).join(', ')}`)
   const legend = el('ul', 'parts-legend')
   for (const r of s.roles) {
     const info = roleInfo(r.role)

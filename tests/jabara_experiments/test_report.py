@@ -855,6 +855,8 @@ def test_the_site_data_are_the_measured_bench_reports(smoke: Smoke) -> None:
         assert {k: type(v) for k, v in entry.items()} == {"file": str, "title": str, "synthetic": bool, "note": str}
         assert entry["synthetic"] is False
         assert entry["note"].startswith("Measured, not synthetic")
+        # Product and acronym names are written as such: AdamW, not adamw; CUDA, not cuda.
+        assert re.search(r", (AdamW|Muon), \d+ steps, seed \d+, trained on (CPU|CUDA|MPS)\)", entry["note"])
         text = (data / entry["file"]).read_text(encoding="utf-8")
         assert BenchReport.model_validate_json(text).model_dump(mode="json") == section["report"]
 

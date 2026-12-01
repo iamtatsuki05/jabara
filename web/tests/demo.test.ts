@@ -261,7 +261,7 @@ describe('consent line', () => {
     const text = consentText(false, { kind: 'preset', preset }, base, true)
     expect(text).toContain(`about ${DOWNLOAD_MB} MB`)
     expect(text).toContain('cdn.jsdelivr.net')
-    expect(text).toContain('the checkpoint, 2.6 MiB and the earlier one it is compared against, 2.6 MiB')
+    expect(text).toContain('the checkpoint (2.6 MiB) and its base, the earlier checkpoint (2.6 MiB)')
     expect(text).toContain('Nothing is uploaded')
   })
   it('leaves out the earlier checkpoint when no delta codec is ticked, and the runtime once it is loaded', () => {
@@ -271,7 +271,7 @@ describe('consent line', () => {
   })
   it("says the visitor's code runs on this device, and that the earlier checkpoint is read only if the codec needs it", () => {
     const text = consentText(false, { kind: 'preset', preset }, base, false, true)
-    expect(text).toContain('and the earlier one, 2.6 MiB, if your codec reads it. Your code runs on this device too. Nothing is uploaded.')
+    expect(text).toContain('and the earlier checkpoint (2.6 MiB), if your codec reads it. Your code runs on this device too. Nothing is uploaded.')
     expect(consentText(true, { kind: 'file', picked: { name: 'a', size: 1, roles: {} }, file: null }, null, false, true)).toContain('Your code runs on this device too.')
   })
   it('asks for a file before one is chosen, and says a chosen one stays on the device', () => {
@@ -330,7 +330,7 @@ describe('the device block', () => {
       'Firefox 133.0',
       'Safari 18.1',
       'Edge 131.0.2903.70',
-      'not recognised from the user agent',
+      'not recognized from the user agent',
       'Chrome 131.0.0.0',
     ])
   })
