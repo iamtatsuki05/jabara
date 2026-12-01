@@ -1043,12 +1043,13 @@ class Archive:
         """The reference of this archive's delta tensor `meta` in its base archives. Raises `MissingBaseError` when
         the archive was opened without a base, `BaseMismatchError` when no base holds the tensor, and what reading
         the base tensor would raise before its first chunk, down the chain of bases."""
+        name = meta.name
         if not self._bases:
-            raise MissingBaseError(f"{self.path}: tensor {meta.name!r} is a delta and needs its base archive")
+            raise MissingBaseError(f"{self.path}: tensor {name!r} is a delta and needs its base archive")
         base = _reference(self._bases, meta)
         if base is None:
-            raise BaseMismatchError(f"{self.path}: base has no tensor {meta.name!r} with the same dtype and shape")
-        return base._spans(meta.name)  # noqa: SLF001 - one archive reads the tensor of its base
+            raise BaseMismatchError(f"{self.path}: base has no tensor {name!r} with the same dtype and shape")
+        return base._spans(name)  # noqa: SLF001 - one archive reads the tensor of its base
 
     def _spans(self, name: str) -> _BaseSpans:
         """The tensor `name`, to be decoded span by span as the reference of a delta tensor."""
