@@ -54,7 +54,7 @@ const bibtex = `@misc{okada2026jabara,
           GGUF, Keras <code>.keras</code> and HDF5 files, ONNX models, TensorFlow and MindSpore checkpoints, Core ML
           weight files, and Flax msgpack files. Each format is one class that cuts the tensors out of the
           file and puts them back, so a lossless archive restores the file byte for byte, and a new format is one more
-          class plus the code that finds the tensor bytes in the file. The built-in format modules are 87 to 292 lines each. The <NewTabLink href="../docs/reference/formats.html">formats reference</NewTabLink> lists them, with
+          class plus the code that finds the tensor bytes in the file. The built-in format modules are 87 to 302 lines each. The <NewTabLink href="../docs/reference/formats.html">formats reference</NewTabLink> lists them, with
           the formats that Jabara does not take and why.
         </p>
         <p>
@@ -281,16 +281,17 @@ const bibtex = `@misc{okada2026jabara,
           <li>The <code>Trainer</code> adapter refuses multi-process training, DeepSpeed, and FSDP.</li>
           <li>The Lightning plugin reads and writes local paths only.</li>
           <li>
-            Jabara never runs plain pickle. The archives of its training adapters hold tensors, plain values, and
-            dicts, lists, and tuples of them, and refuse a custom object. In a file that <code>torch.save</code> wrote,
-            the pickle is parsed, not run, and tensor names come from PyTorch's restricted unpickler; the file comes
-            back byte for byte.
+            Jabara does not read a pickle with Python's <code>pickle</code>. The archives of its training adapters hold
+            tensors, plain values, and dicts, lists, and tuples of them, and refuse a custom object.
+            A file that <code>torch.save</code> wrote is taken apart from the pickle's opcodes without running it;
+            tensor names come from PyTorch's restricted unpickler, and the file comes back byte for byte.
           </li>
           <li>
             It does not check a <code>zipnn/1</code> chunk before <code>zipnn</code> decodes it.
-            Decode a <code>zipnn/1</code> archive only when it comes from a writer you trust:
-            <code>zipnn</code> decodes in native code that trusts the lengths in the payload, so a damaged or crafted
-            chunk can end the process before Jabara checks its CRC-32.
+            Decode a <code>zipnn/1</code> archive only when it comes from a writer you trust: <code>zipnn</code> decodes
+            in native code that trusts the lengths in the payload, so a crafted chunk, or one
+            damaged on disk or in transfer, can end the process before Jabara can check it. The CRC-32 does not help:
+            it covers the decoded bytes, so it is checked only after <code>zipnn</code> returns.
           </li>
           <li>
             The codec interface codes one tensor at a time. A method that codes several tensors together, such as one

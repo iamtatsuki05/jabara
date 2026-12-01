@@ -134,9 +134,11 @@ the process. This import hides the `FutureWarning` about `torch.jit.script` that
 cannot run two chunks at once. `with_threads` hands it the caller's thread budget instead; the bytes it writes
 are the same for every thread count. An instance from `get_codec` uses one thread.
 
-Decode a `zipnn/1` archive only when it comes from a writer you trust. `zipnn` decodes in native code that trusts
-the lengths in the payload, so a damaged or crafted chunk can end the process with a signal (SIGABRT, SIGSEGV, or
-SIGBUS) before Jabara checks its CRC-32.
+Decode a `zipnn/1` archive only when it comes from a writer you trust. `zipnn` decodes in native code that
+trusts the lengths in the payload, so a crafted chunk, or one damaged on disk or in transfer, can end the
+process (SIGABRT, SIGSEGV, or SIGBUS) before Jabara can check it. The CRC-32 does not help: it covers the
+decoded bytes, so it is checked only after `zipnn` returns. `jabara verify` then reports no `ChecksumError`, and
+`--recursive` stops at that archive.
 
 It needs the `zipnn` extra.
 

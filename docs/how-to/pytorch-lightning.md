@@ -54,7 +54,7 @@ with Archive.open("checkpoints/epoch=1-step=8.ckpt") as archive:
 
 Tensors under `state_dict` have the role `weight`. The rest follow `OptimizerSchema`: the first and second moments of AdamW are `adam_m` and `adam_v`, and a tensor with an unknown name is `other`. Here the `other` tensor is the `kth_value` that `ModelCheckpoint` keeps. Every tensor keeps its dtype, shape, and bits.
 
-Every value that is not a tensor must be a plain JSON value, or a dict, list, or tuple of them. Any other value makes the save raise `UnsupportedStateError`, which names the place in the checkpoint. The plugin never uses pickle. It does not support `storage_options`, and `save_checkpoint` raises `TypeError` if you pass it.
+Every value that is not a tensor must be a plain JSON value, or a dict, list, or tuple of them. Any other value makes the save raise `UnsupportedStateError`, which names the place in the checkpoint. An archive that the plugin writes holds no pickle. It does not support `storage_options`, and `save_checkpoint` raises `TypeError` if you pass it.
 
 ## Resume
 

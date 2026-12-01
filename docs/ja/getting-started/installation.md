@@ -1,4 +1,4 @@
-% translated-from: blob ed324ea65699
+% translated-from: blob 971f82a61b65
 # インストール
 
 Jabara には Python 3.10 以降が必要である。[PyPI](https://pypi.org/project/jabara/) から仮想環境にインストールする。オペレーティングシステムや Homebrew が管理する Python では、仮想環境の外で `pip install` を実行すると `externally-managed-environment` で止まる。
@@ -34,7 +34,7 @@ Windows では、`source` の行の代わりに `.venv\Scripts\activate` を実�
 | `yaml` | `pyyaml` | `.yaml` または `.yml` のファイルを指定する `--config`。この extra がないと、コマンドはインストールの方法を出力して終了ステータス 1 で終了する（{doc}`../how-to/run-from-a-config-file` を参照） |
 | `hdf5` | `h5py` | HDF5 のファイル（`*.h5`、`*.hdf5`、Keras の `*.weights.h5`）と Keras の `*.keras` ファイルに対する `jabara compress` と `jabara bench`。この extra がないと、終了ステータス 1 で終了し、extra の名前を示す |
 
-`torch`、`hf`、`lightning` の extra は、torch 2.6 以降を必要とする。2.5.1 までの torch では、Jabara が torch のファイルに対して呼ぶ `torch.load(weights_only=True)` が、ファイルに含まれるコードを実行しうるからである（CVE-2025-32434）。
+`torch`、`hf`、`lightning` の extra は、torch 2.6 以降を必要とする。2.5.1 までの torch では、Jabara が torch のファイルに対して呼ぶ `torch.load(weights_only=True)` が、ファイルに含まれるコードを実行しうるからである（CVE-2025-32434）。ほかのパッケージが入れた古い torch のもとでは、Jabara はこれを呼ばない。torch のファイルのテンソルの役割は `other` になり、`load_state` は torch のファイルのアーカイブを拒否する。
 
 ## インストールの確認
 

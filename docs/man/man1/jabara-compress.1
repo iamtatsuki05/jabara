@@ -28,11 +28,11 @@ model_optim_rng.pt, not recursively, and leaves every other file alone. It
 writes and verifies every archive first, then deletes the inputs unless \-\-keep
 is given. On a directory, if one file fails, it deletes the archives it wrote
 and every input stays. Before it changes anything, it refuses a file that sits
-next to its own archive. In a torch file, the pickle is parsed, not run, and
-tensor names come from PyTorch's restricted unpickler,
-torch.load(weights_only=True); when that does not read the file, it prints one
-\&'jabara:' line on standard error and stores its tensors with the role 'other',
-and the file still comes back byte for byte.
+next to its own archive. A torch file is taken apart from the pickle's opcodes
+without running it; tensor names come from PyTorch's restricted unpickler,
+torch.load(weights_only=True). When that does not read the file, or torch is
+older than 2.6, it prints one 'jabara:' line on standard error and stores its
+tensors with the role 'other', and the file still comes back byte for byte.
 .PP
 With \-\-part\-size SIZE or \-\-parts N, each archive is written as several files,
 as 'jabara split' cuts one; an archive that fits SIZE stays one file. The

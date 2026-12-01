@@ -1,4 +1,4 @@
-"""The zip files that `torch.save` writes, taken apart by parsing their pickle, not running it. See DESIGN.md.
+"""The zip files that `torch.save` writes, taken apart from the pickle's opcodes without running it. See DESIGN.md.
 
 `torch.save` writes a zip whose members are stored, not compressed: `data.pkl`, the pickle of the object, and one
 member `data/<key>` per tensor storage, which holds the storage's bytes as they are in memory. The split keeps the
