@@ -33,12 +33,12 @@ def run(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run([sys.executable, str(script), *args], capture_output=True, text=True, check=False)
 
 
-def add(repo: Path, name: str, text: str) -> None:
-    (repo / "changelog.d" / name).write_text(text, encoding="utf-8")
+def add(repo: Path, name: str, text: str | bytes) -> None:
+    (repo / "changelog.d" / name).write_bytes(text if isinstance(text, bytes) else text.encode())
 
 
-def tree(repo: Path) -> dict[str, str]:
-    return {str(p.relative_to(repo)): p.read_text(encoding="utf-8") for p in repo.rglob("*") if p.is_file()}
+def tree(repo: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(repo)): p.read_bytes() for p in repo.rglob("*") if p.is_file()}
 
 
 def test_fold_orders_sections_and_fragments_and_keeps_existing_bullets_first(repo: Path) -> None:
@@ -75,10 +75,9 @@ def test_without_fragments_nothing_changes(repo: Path) -> None:
     (repo / "CHANGELOG.md").write_text(unordered, encoding="utf-8")
     before = tree(repo)
 
-    fold, check = run(repo), run(repo, "--check")
+    fold = run(repo)
 
     assert (fold.returncode, fold.stdout) == (0, "changelog.d/ holds no fragment\n")
-    assert check.returncode == 0, check.stderr
     assert tree(repo) == before
 
 
@@ -115,7 +114,20 @@ def test_empty_heading_under_unreleased_is_dropped(repo: Path) -> None:
     assert (repo / "CHANGELOG.md").read_text(encoding="utf-8") == f"{HEAD}### Fixed\n\n- Old fix.\n- A fix.\n\n{TAIL}"
 
 
+RELEASED = f"# Changelog\n\nNotes.\n\n## [0.2.0] - 2026-12-05\n\n### Fixed\n\n- Old fix.\n\n{TAIL}"
+
+
+@pytest.mark.parametrize("unreleased", ["", "## [Unreleased]\n\n"])
+def test_check_passes_on_a_commit_ready_for_release(repo: Path, unreleased: str) -> None:
+    (repo / "CHANGELOG.md").write_text(RELEASED.replace("## [0.2.0]", f"{unreleased}## [0.2.0]"), encoding="utf-8")
+
+    result = run(repo, "--check")
+
+    assert result.returncode == 0, result.stderr
+
+
 def test_check_fails_while_a_fragment_waits_and_changes_nothing(repo: Path) -> None:
+    (repo / "CHANGELOG.md").write_text(RELEASED, encoding="utf-8")
     add(repo, "b.md", "### Added\n\n- B add.\n")
     add(repo, "a.md", "### Fixed\n\n- A fix.\n")
     before = tree(repo)
@@ -123,8 +135,21 @@ def test_check_fails_while_a_fragment_waits_and_changes_nothing(repo: Path) -> N
     result = run(repo, "--check")
 
     assert result.returncode == 1
-    assert "not folded into CHANGELOG.md: a.md, b.md." in result.stderr
+    assert "changelog.d/ holds fragments: a.md, b.md." in result.stderr
     assert tree(repo) == before
+
+
+def test_check_fails_when_a_fold_after_the_rename_leaves_notes_under_unreleased(repo: Path) -> None:
+    # The release pull request folds and renames "## [Unreleased]" to its version; then a fragment arrives from main
+    # and a second fold puts it under a new "## [Unreleased]", which the release notes of the version do not read.
+    (repo / "CHANGELOG.md").write_text(RELEASED, encoding="utf-8")
+    add(repo, "late.md", "### Fixed\n\n- Late fix.\n")
+    assert run(repo).returncode == 0
+
+    result = run(repo, "--check")
+
+    assert result.returncode == 1
+    assert "CHANGELOG.md has notes under '## [Unreleased]'; move them into the section" in result.stderr
 
 
 def test_unknown_heading_under_unreleased_stops_and_writes_nothing(repo: Path) -> None:
@@ -150,6 +175,8 @@ def test_unknown_heading_under_unreleased_stops_and_writes_nothing(repo: Path) -
         ("### Fixes\n\n- A fix.\n", "bad.md:1: expected a heading"),
         ("### Fixed\n- A fix.\n", "bad.md:2: expected a blank line after '### Fixed'"),
         ("### Fixed\n\nA fix.\n", "bad.md:3: expected a '- ' bullet of one line"),
+        ("### Fixed\n\n- A fix. \n", "bad.md:3: expected a '- ' bullet of one line"),
+        (b"### Fixed\n\n- \xe9\n", "bad.md:1: the file is not UTF-8"),
         ("### Fixed\n\n- A fix\n  that wraps.\n", "bad.md:4: expected a '- ' bullet of one line or a blank line"),
         ("### Fixed\n\n- A fix.\n  - A sub-bullet.\n", "bad.md:4: expected a '- ' bullet of one line or a blank line"),
         ("### Fixed\n\n- A fix.\n\n\n### Added\n\n- A.\n", "bad.md:5: expected a heading"),
@@ -157,7 +184,9 @@ def test_unknown_heading_under_unreleased_stops_and_writes_nothing(repo: Path) -
         ("### Fixed\n\n- A fix.\n\n### Added\n", "bad.md:5: '### Added' has no bullets"),
     ],
 )
-def test_malformed_fragment_stops_with_file_and_line_and_writes_nothing(repo: Path, text: str, error: str) -> None:
+def test_malformed_fragment_stops_with_file_and_line_and_writes_nothing(
+    repo: Path, text: str | bytes, error: str
+) -> None:
     add(repo, "a-good.md", "### Added\n\n- A add.\n")
     add(repo, "bad.md", text)
     before = tree(repo)

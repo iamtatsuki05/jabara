@@ -46,8 +46,9 @@ jobs:
           fi
 
       # Only for a version without a release: on other pushes, fragments of pull requests wait in changelog.d/ for
-      # the next release. Failing here skips the tests and the release.
-      - name: Check that the changelog fragments are folded
+      # the next release. Fails while a fragment or a note under "## [Unreleased]" would be missing from the notes of
+      # this version, and failing here skips the tests and the release.
+      - name: Check that the changelog notes are in the version's section
         if: steps.check.outputs.missing == 'true'
         run: python3 scripts/changelog.py --check
 

@@ -4,7 +4,7 @@ A pull request adds one fragment instead of editing CHANGELOG.md, so pull reques
 (changelog.d/README.md gives the form). A release folds them and deletes them (docs/README.md, "Releasing"):
 
     python3 scripts/changelog.py            # fold every fragment, then delete them
-    python3 scripts/changelog.py --check    # exit 1 while a fragment waits to be folded
+    python3 scripts/changelog.py --check    # exit 1 unless the commit can be released
 """
 
 from __future__ import annotations
@@ -33,7 +33,10 @@ def read_fragment(path: Path) -> dict[str, list[str]]:
     def fail(number: int, reason: str) -> NoReturn:
         raise SystemExit(f"{path.parent.name}/{path.name}:{number}: {reason}")
 
-    text = path.read_text(encoding="utf-8")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        fail(1, "the file is not UTF-8")
     if not text:
         fail(1, "the file is empty")
     if not text.endswith("\n"):
@@ -54,7 +57,7 @@ def read_fragment(path: Path) -> dict[str, list[str]]:
             if line:
                 fail(number, f"expected a blank line after '### {heading}'")
             expect = "first bullet"
-        elif re.fullmatch(r"- \S.*", line):
+        elif re.fullmatch(r"- \S(.*\S)?", line):
             sections[heading].append(line)
             expect = "bullet or blank"
         elif expect == "bullet or blank" and not line:
@@ -114,17 +117,35 @@ def fold(root: Path) -> list[Path]:
     return paths
 
 
+def release_problems(root: Path) -> list[str]:
+    """Why the notes of the version being released would miss a change, if they would: a fragment not folded, or
+    notes under "## [Unreleased]", which the release notes do not read."""
+    problems = []
+    if waiting := fragments(root):
+        problems.append(
+            f"changelog.d/ holds fragments: {', '.join(p.name for p in waiting)}. Run python3 scripts/changelog.py "
+            "and move what it puts under '## [Unreleased]' into the section of the version being released."
+        )
+    match = UNRELEASED.search((root / "CHANGELOG.md").read_text(encoding="utf-8"))
+    if match and match.group(1).strip():
+        problems.append(
+            "CHANGELOG.md has notes under '## [Unreleased]'; move them into the section of the version being released."
+        )
+    return problems
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--check", action="store_true", help="change nothing; exit 1 while a fragment is waiting")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="change nothing; exit 1 while a fragment waits or '## [Unreleased]' holds notes (for a release)",
+    )
     args = parser.parse_args()
 
     if args.check:
-        if waiting := fragments(ROOT):
-            raise SystemExit(
-                f"changelog.d/ holds fragments that are not folded into CHANGELOG.md: "
-                f"{', '.join(p.name for p in waiting)}. Run python3 scripts/changelog.py and commit the result."
-            )
+        if problems := release_problems(ROOT):
+            raise SystemExit("\n".join(problems))
         return
     folded = fold(ROOT)
     names = ", ".join(p.name for p in folded)
