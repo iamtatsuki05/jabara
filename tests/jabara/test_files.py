@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import os
+import re
 import shutil
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, nullcontext
@@ -15,6 +17,7 @@ from pydantic import JsonValue
 from safetensors.torch import load_file, save_file
 
 import jabara._durable
+import jabara.errors
 from jabara.assign import CodecChoice, UniformAssigner
 from jabara.codecs import Codec, register_codec
 from jabara.container import Archive, BaseRef, write_archive
@@ -767,30 +770,102 @@ def test_directories_split_and_join_keep_the_bits_and_new_files_get_what_open_gi
     assert bits(tmp_path / "new.jbr") == bits(tmp_path / "plain") == 0o644
 
 
-# --- symbolic links ---
+def looser_than(allowed: int, seen: dict[str, set[int]]) -> dict[str, list[str]]:
+    """The modes seen for each name that let more users read than `allowed` does."""
+    return {name: bad for name, found in seen.items() if (bad := sorted(oct(b) for b in found if b & ~allowed))}
 
 
-def linked_checkpoint(tmp_path: Path) -> tuple[Path, Path, Path]:
-    """A directory laid out as a Hugging Face hub snapshot: `model.safetensors` is a symbolic link to a blob in another
-    directory. A regular `optimizer.pt` sits beside it. Returns the directory, the link, and the blob."""
+@posix_only
+@pytest.mark.usefixtures("umask_022")
+@pytest.mark.parametrize("parts", [None, 2], ids=["one file", "2 parts"])
+def test_no_file_is_ever_more_readable_than_the_file_its_bytes_come_from(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, parts: int | None
+) -> None:
+    # Every file in the directory, at each rename: a temporary file then holds all its bytes.
+    seen: dict[str, set[int]] = {}
+    rename = os.replace
+
+    def watched(a: str | os.PathLike[str], b: str | os.PathLike[str]) -> None:
+        for p in tmp_path.iterdir():
+            seen.setdefault("tmp" if p.name.endswith(".tmp") else p.name, set()).add(bits(p))
+        rename(a, b)
+
+    monkeypatch.setattr(os, "replace", watched)
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    src.chmod(0o600)
+    compress_file(src, parts=parts)
+    assert seen.keys() >= {"tmp", "model.safetensors"}
+    assert looser_than(0o600, seen) == {}
+    seen.clear()
+    decompress_file(tmp_path / "model.safetensors.jbr")
+    assert looser_than(0o600, seen) == {}
+    assert bits(src) == 0o600
+
+
+@posix_only
+@pytest.mark.parametrize("error", [errno.EPERM, errno.ENOTSUP], ids=["EPERM", "ENOTSUP"])
+def test_a_file_system_that_refuses_chmod_compresses_and_restores_as_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: int
+) -> None:
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise OSError(error, os.strerror(error))
+
+    monkeypatch.setattr(os, "chmod", refuse)
+    (ckpt := tmp_path / "ckpt").mkdir()
+    write_safetensors_file(ckpt / "model.safetensors")
+    torch.save({"w": torch.ones(3)}, ckpt / "optimizer.pt")
+    digests = {p.name: sha(p) for p in ckpt.iterdir()}
+    compress_file(ckpt / "model.safetensors", parts=2)
+    decompress_file(ckpt / "model.safetensors.jbr")
+    compress_dir(ckpt)
+    assert sorted(p.name for p in ckpt.iterdir()) == ["model.safetensors.jbr", "optimizer.pt.jbr"]
+    decompress_dir(ckpt)
+    assert {p.name: sha(p) for p in ckpt.iterdir()} == digests
+
+
+# --- linked files ---
+
+LINKS = ["symbolic", "hard"]
+
+
+def link(target: Path, name: Path, kind: str) -> Path:
+    if kind == "symbolic":
+        name.symlink_to(target)
+    else:
+        os.link(target, name)
+    return name
+
+
+def linked_checkpoint(tmp_path: Path, kind: str = "symbolic") -> tuple[Path, Path, Path]:
+    """A directory laid out as a Hugging Face hub snapshot: `model.safetensors` is a link (symbolic by default) to a
+    blob in another directory. A regular `optimizer.pt` sits beside it. Returns the directory, the link, and the
+    blob."""
     (tmp_path / "blobs").mkdir()
     blob = tmp_path / "blobs" / "abc123"
     write_safetensors_file(blob)
     (snapshot := tmp_path / "snapshot").mkdir()
-    (link := snapshot / "model.safetensors").symlink_to(blob)
     torch.save({"w": torch.ones(3)}, snapshot / "optimizer.pt")
-    return snapshot, link, blob
+    return snapshot, link(blob, snapshot / "model.safetensors", kind), blob
 
 
-def test_compress_dir_leaves_a_symbolic_link_and_its_target_alone(tmp_path: Path) -> None:
-    snapshot, link, blob = linked_checkpoint(tmp_path)
+def left_alone(path: Path) -> str:
+    """The message of the warning for a linked file in a directory."""
+    return re.escape(f"{path}: is ") + ".*; left alone"
+
+
+@pytest.mark.parametrize("kind", LINKS)
+def test_compress_dir_leaves_a_linked_file_and_its_target_alone_and_says_so(tmp_path: Path, kind: str) -> None:
+    snapshot, linked, blob = linked_checkpoint(tmp_path, kind)
     digest = sha(blob)
     assert checkpoint_files(snapshot) == [snapshot / "optimizer.pt"]
-    infos = compress_dir(snapshot)
+    assert checkpoint_files(snapshot, links=True) == [linked, snapshot / "optimizer.pt"]
+    with pytest.warns(jabara.errors.LinkLeftAloneWarning, match=left_alone(linked)):
+        infos = compress_dir(snapshot)
     assert [Path(i.path).name for i in infos] == ["optimizer.pt.jbr"]
     assert sorted(p.name for p in snapshot.iterdir()) == ["model.safetensors", "optimizer.pt.jbr"]
-    assert link.is_symlink()
-    assert link.resolve() == blob.resolve()
+    assert linked.is_symlink() == (kind == "symbolic")
+    assert linked.samefile(blob)
     assert sha(blob) == digest
 
 
@@ -799,16 +874,51 @@ def test_a_directory_that_holds_only_links_is_no_checkpoint_directory(tmp_path: 
     (snapshot / "optimizer.pt").unlink()
     assert checkpoint_files(snapshot) == []
     assert checkpoint_dirs(tmp_path) == []
+    assert checkpoint_dirs(tmp_path, links=True) == [snapshot]
 
 
-def test_compress_file_refuses_a_symbolic_link(tmp_path: Path) -> None:
-    _, link, blob = linked_checkpoint(tmp_path)
+@pytest.mark.parametrize("kind", LINKS)
+def test_compress_file_refuses_a_linked_file(tmp_path: Path, kind: str) -> None:
+    _, linked, blob = linked_checkpoint(tmp_path, kind)
     digest = sha(blob)
-    with pytest.raises(ValueError, match="is a symbolic link"):
-        compress_file(link)
-    assert link.is_symlink()
+    with pytest.raises(ValueError, match="compress and decompress leave such a file alone"):
+        compress_file(linked)
+    assert linked.is_symlink() == (kind == "symbolic")
     assert sha(blob) == digest
-    assert not link.with_name(link.name + ".jbr").exists()
+    assert not linked.with_name(linked.name + ".jbr").exists()
+
+
+@pytest.mark.parametrize("kind", LINKS)
+def test_decompress_leaves_a_linked_archive_and_its_target_alone(tmp_path: Path, kind: str) -> None:
+    (blobs := tmp_path / "blobs").mkdir()
+    write_safetensors_file(blobs / "model.safetensors")
+    compress_file(blobs / "model.safetensors")
+    archive = blobs / "model.safetensors.jbr"
+    digest = sha(archive)
+    (snapshot := tmp_path / "snapshot").mkdir()
+    linked = link(archive, snapshot / archive.name, kind)
+    with pytest.raises(ValueError, match="compress and decompress leave such a file alone"):
+        decompress_file(linked)
+    with pytest.warns(jabara.errors.LinkLeftAloneWarning, match=left_alone(linked)):
+        assert decompress_dir(snapshot) == []
+    assert sorted(p.name for p in snapshot.iterdir()) == [archive.name]
+    assert linked.samefile(archive)
+    assert sha(archive) == digest
+
+
+@pytest.mark.parametrize("kind", LINKS)
+def test_a_base_directory_with_a_linked_file_and_no_archive_of_it_is_refused(tmp_path: Path, kind: str) -> None:
+    snapshot, linked, _ = linked_checkpoint(tmp_path, kind)
+    (snapshot / "optimizer.pt").unlink()
+    write_safetensors_file(snapshot / "other.safetensors")
+    with pytest.warns(jabara.errors.LinkLeftAloneWarning):
+        compress_dir(snapshot)
+    src = tmp_path / "next" / "other.safetensors"
+    src.parent.mkdir()
+    write_safetensors_file(src)
+    with pytest.raises(ValueError, match=f"holds {linked.name} without an archive"):
+        compress_file(src, base=snapshot)
+    assert sorted(p.name for p in src.parent.iterdir()) == [src.name]
 
 
 def test_load_records_still_reads_a_linked_checkpoint_file(tmp_path: Path) -> None:
