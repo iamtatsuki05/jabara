@@ -207,6 +207,61 @@ def test_the_budget_holds_while_delta_tensors_read_their_base(tmp_path: Path, th
 
 
 @pytest.mark.parametrize("threads", [2, 4])
+def test_delta_tensors_of_one_chunk_each_are_coded_together_in_a_write_and_verify(
+    tmp_path: Path, threads: int
+) -> None:
+    # Each chunk decodes the base chunk it refers to, so no delta tensor waits for the chunks before it.
+    recs = single_chunk_tensors()
+    gate.reset(0)
+    write_archive(tmp_path / "base.jbr", recs, assign=gated(), chunk_size=CHUNK)
+    new = [TensorRecord(r.meta, bytes(b ^ 1 for b in bytes(r.data))) for r in recs]
+    delta = UniformAssigner(CodecChoice(codec_id="xor-delta/1", params={"inner": Gated.id}, fallback=None))
+    with Archive.open(tmp_path / "base.jbr") as base:
+        gate.reset(threads)
+        write_archive(tmp_path / "d.jbr", new, assign=delta, threads=threads, base=base)
+        assert (gate.peak, gate.peak_tensors) == (threads, threads)
+        with Archive.open(tmp_path / "d.jbr", base=base) as d:
+            gate.reset(threads)
+            d.verify(threads=threads)
+            assert (gate.peak, gate.peak_tensors) == (threads, threads)
+            assert [d.read(r.meta.name, threads=threads) for r in new] == [bytes(r.data) for r in new]
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_a_delta_write_decodes_each_base_chunk_once(tmp_path: Path, threads: int) -> None:
+    recs = [make_record(f"t{i}", "float32", (i * 300 + 10,), seed=i) for i in range(6)]
+    plain = UniformAssigner(CodecChoice(codec_id=NoThreadsInside.id))
+    write_archive(tmp_path / "base.jbr", recs, assign=plain, chunk_size=CHUNK)
+    delta = UniformAssigner(CodecChoice(codec_id="xor-delta/1", params={"inner": "raw/1"}, fallback=None))
+    with Archive.open(tmp_path / "base.jbr") as base:
+        NoThreadsInside.calls.clear()
+        write_archive(tmp_path / "d.jbr", recs, assign=delta, threads=threads, base=base)
+        assert len(NoThreadsInside.calls) == sum(len(base.chunk_lengths(r.meta.name)) for r in recs)
+
+
+@pytest.mark.parametrize("threads", [2, 4])
+def test_a_delta_write_and_verify_hold_a_bounded_number_of_chunks_not_the_whole_base(
+    tmp_path: Path, threads: int
+) -> None:
+    # One tensor of 64 chunks against a base of 64 chunks, all raw/1. Besides the chunks in flight, each running chunk
+    # holds the stored and decoded bytes of its base chunk and the codec's own copies; none holds the whole base.
+    chunk = 64 << 10
+    rec = make_record("big", "uint8", (64 * chunk,), seed=1)
+    raw = Fixed(CodecChoice(codec_id="raw/1"))
+    write_archive(tmp_path / "base.jbr", [rec], assign=raw, chunk_size=chunk)
+    new = TensorRecord(rec.meta, bytes(b ^ 1 for b in bytes(rec.data)))
+    delta = Fixed(CodecChoice(codec_id="xor-delta/1", params={"inner": "raw/1"}, fallback=None))
+    bound = (7 * threads + 2) * chunk + (256 << 10)
+    with Archive.open(tmp_path / "base.jbr") as base:
+        path = tmp_path / "d.jbr"
+        _, peak = traced_peak(lambda: write_archive(path, [new], assign=delta, threads=threads, base=base))
+        assert peak < bound, (peak, bound)
+        with Archive.open(path, base=base) as d:
+            _, peak = traced_peak(lambda: d.verify(threads=threads))
+    assert peak < bound, (peak, bound)
+
+
+@pytest.mark.parametrize("threads", [2, 4])
 def test_a_write_and_a_verify_hold_a_bounded_number_of_chunks(tmp_path: Path, threads: int) -> None:
     # One tensor of 64 chunks of raw/1, whose payload of each chunk is a new copy of it, and decode another copy.
     chunk = 64 << 10
