@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import mmap
 import os
 import stat
+import weakref
 from collections.abc import Callable
 from pathlib import Path
 
@@ -12,7 +14,7 @@ from safetensors.numpy import save_file
 
 from jabara._durable import writing
 from jabara.container import write_archive
-from jabara.files import compress_file, decompress_file
+from jabara.files import compress_dir, compress_file, decompress_file
 from jabara.formats.safetensors import read_safetensors, write_safetensors
 from tests.jabara.conftest import make_record
 
@@ -101,3 +103,40 @@ def test_written_file_gets_the_name_and_the_mode_of_a_new_file(tmp_path: Path) -
     assert [p.name for p in sorted(tmp_path.iterdir())] == ["a.bin", "plain"]
     assert (tmp_path / "a.bin").read_bytes() == b"new"
     assert (tmp_path / "a.bin").stat().st_mode == plain.stat().st_mode
+
+
+@pytest.fixture
+def held_files_cannot_be_deleted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Deleting a file fails while this process still maps it, as on Windows (`PermissionError: [WinError 32]`);
+    POSIX allows it, so without this the delete of a mapped original passes unnoticed here."""
+    maps: list[tuple[os.stat_result, weakref.ref[mmap.mmap]]] = []
+
+    class Tracked(mmap.mmap):
+        def __init__(self, fileno: int, *args: object, **kwargs: object) -> None:
+            maps.append((os.fstat(fileno), weakref.ref(self)))
+
+    unlink = Path.unlink
+
+    def refusing(self: Path, missing_ok: bool = False) -> None:
+        if self.exists():
+            st = self.stat()
+            if any(os.path.samestat(st, at) and (m := ref()) is not None and not m.closed for at, ref in maps):
+                raise PermissionError(13, "the file is mapped by this process", str(self))
+        unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(mmap, "mmap", Tracked)
+    monkeypatch.setattr(Path, "unlink", refusing)
+
+
+@pytest.mark.usefixtures("held_files_cannot_be_deleted")
+@pytest.mark.parametrize("name", ["model.safetensors", "optimizer.pt"])
+def test_compress_lets_go_of_the_original_before_it_deletes_it(tmp_path: Path, name: str) -> None:
+    for directory in (tmp_path / "file", tmp_path / "dir"):
+        directory.mkdir()
+        if name == "optimizer.pt":
+            torch.save({"w": torch.ones(64), "step": torch.tensor(3)}, directory / name)
+        else:
+            save_file({"w": np.ones(64, dtype=np.float32)}, str(directory / name))
+    compress_file(tmp_path / "file" / name)
+    compress_dir(tmp_path / "dir")
+    assert sorted(p.name for p in tmp_path.rglob("*") if p.is_file()) == [f"{name}.jbr", f"{name}.jbr"]

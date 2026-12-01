@@ -68,6 +68,19 @@ def test_safetensors_restores_identical_bytes(tmp_path: Path) -> None:
     assert not archive.exists()
 
 
+def test_compress_and_decompress_read_exactness_from_the_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Archive.stats() builds a model per tensor: about 1 s at 100,000 tensors, to read one field of the index.
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    digest = sha(src)
+    monkeypatch.setattr(Archive, "stats", lambda _: pytest.fail("Archive.stats() was built"))
+    compress_file(src)
+    decompress_file(tmp_path / "model.safetensors.jbr")
+    assert sha(src) == digest
+
+
 def write_metadata_named_data_offsets(path: Path) -> None:
     """A valid safetensors file whose `__metadata__` has a key named like a tensor entry's field."""
     save_file({"w": torch.arange(4, dtype=torch.float32)}, str(path), metadata={"data_offsets": "x"})
