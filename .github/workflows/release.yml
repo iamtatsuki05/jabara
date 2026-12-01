@@ -25,7 +25,7 @@ jobs:
       missing: ${{ steps.check.outputs.missing }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # python3 and not `uv run`: reading one TOML field needs none of the project's dependencies.
       - name: Read the version and look for its release
@@ -70,7 +70,7 @@ jobs:
       VERSION: ${{ needs.check.outputs.version }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # Fails, before anything is created, when CHANGELOG.md has no section for the version.
       - name: Write the release notes

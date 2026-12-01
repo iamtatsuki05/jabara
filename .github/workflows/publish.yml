@@ -49,6 +49,8 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          version: "0.13.10"
 
       # --no-sources builds as a user's installer would, without the [tool.uv.sources] overrides. uv builds the sdist,
       # then the wheel from the sdist, so a file missing from the sdist fails here.
