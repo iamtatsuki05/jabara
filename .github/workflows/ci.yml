@@ -12,8 +12,8 @@ on:
         default: true
 
 jobs:
-  # A pull request runs the Python jobs only when it changes a path they read. Each rule below matches only paths that
-  # the jobs it turns off do not read; any other path runs every job.
+  # A pull request runs the Python jobs and the web app's jobs only when it changes a path they read. Each rule below
+  # matches only paths that the jobs it turns off do not read; any other path runs every job.
   changes:
     runs-on: ubuntu-latest
     permissions:
@@ -21,6 +21,7 @@ jobs:
     outputs:
       python: ${{ steps.paths.outputs.python }}
       experiments: ${{ steps.paths.outputs.experiments }}
+      web: ${{ steps.paths.outputs.web }}
     steps:
       - name: Checkout repository
         if: github.event_name == 'pull_request'
@@ -40,13 +41,23 @@ jobs:
             [ "$PYTHON" != false ] || run=false
             echo "python=$run" >> "$GITHUB_OUTPUT"
             echo "experiments=$run" >> "$GITHUB_OUTPUT"
+            echo "web=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # The checkout is the merge commit, whose first parent is the base. --no-renames lists a moved file's old path.
           changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
           python=false
           experiments=false
+          web=false
           while IFS= read -r path; do
+            # Read by neither the web app nor its build: the build reads web/, the library and its packaging files,
+            # docs/ and the examples that docs/ includes.
+            case "$path" in
+              tests/* | src/jabara_experiments/* | scripts/* | config/* | data/* | skills/* | \
+                AGENTS.md | CHANGELOG.md | DESIGN.md | README_JA.md | tox.ini) ;;
+              *)
+                web=true ;;
+            esac
             case "$path" in
               # Read by tests/web, or Python files and settings that the linters read.
               web/index.html | web/public/data/* | web/public/demo/* | web/src/demo/*.json | web/src/*.generated.ts | \
@@ -65,6 +76,7 @@ jobs:
           printf '%s\n' "$changed"
           echo "python=$python" | tee -a "$GITHUB_OUTPUT"
           echo "experiments=$experiments" | tee -a "$GITHUB_OUTPUT"
+          echo "web=$web" | tee -a "$GITHUB_OUTPUT"
 
   tests:
     needs: changes
@@ -72,6 +84,7 @@ jobs:
     with:
       python: ${{ needs.changes.outputs.python == 'true' }}
       experiments: ${{ needs.changes.outputs.experiments == 'true' }}
+      web: ${{ needs.changes.outputs.web == 'true' }}
 
   docs:
     runs-on: ubuntu-latest
