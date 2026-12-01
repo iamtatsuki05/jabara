@@ -3,6 +3,7 @@
 | Framework | Files | Format | Status |
 | --- | --- | --- | --- |
 | Core ML (an ML program's .mlpackage) | Data/com.apple.CoreML/weights/weight.bin | `coreml-weights` | supported |
+| Flax (flax.serialization.to_bytes), Hugging Face Flax models | *.msgpack, flax_model.msgpack | `flax-msgpack` | supported |
 | llama.cpp, and the tools that convert models for it | *.gguf | `gguf` | supported |
 | Keras 3 (save_weights), legacy Keras, h5py | *.weights.h5, *.h5, *.hdf5 | `hdf5` | supported |
 | Keras 3 (model.save) | *.keras | `keras` | supported |
@@ -19,7 +20,7 @@
 | DeepSpeed | mp_rank_*_model_states.pt, *_optim_states.pt | `torch-zip` | supported |
 | Megatron-LM (torch format) | model_optim_rng.pt | `torch-zip` | supported |
 | PyTorch | *.pt, *.pth, *.bin, named on their own | `torch-zip` | supported |
-| JAX: Orbax, TensorStore | a directory of zarr or OCDBT files | none | not supported: each array is split into chunks, usually compressed, over many files |
+| JAX: Orbax, TensorStore | a directory of zarr or OCDBT files | none | not supported: Orbax compresses every chunk of every array with zstd, with OCDBT or without, and spreads them over many files |
 | PaddlePaddle | *.pdparams, *.pdopt | none | not supported: a plain pickle, whose arrays are found only by running it |
 | ONNX, external data under another name | a file the model names, other than <model>.onnx.data or <model>.onnx_data | none | not supported: only the model says where its tensors sit, and Jabara finds the model by the data file's name |
 | Core ML (neural network) | *.mlmodel | none | not supported: the weights sit inside the specification's many layer messages, which only Core ML's schema tells apart |
@@ -31,6 +32,7 @@
 | Format | Class | Class lines | Module lines |
 | --- | --- | --- | --- |
 | `coreml-weights` | {py:class}`jabara.formats.coreml.CoreMl` | 37 | 72 |
+| `flax-msgpack` | {py:class}`jabara.formats.flax_msgpack.FlaxMsgpack` | 20 | 177 |
 | `gguf` | {py:class}`jabara.formats.gguf.Gguf` | 18 | 142 |
 | `hdf5` | {py:class}`jabara.formats.hdf5.Hdf5` | 16 | 126 |
 | `keras` | {py:class}`jabara.formats.hdf5.Keras` | 21 | 126 |

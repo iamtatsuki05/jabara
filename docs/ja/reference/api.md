@@ -1,4 +1,4 @@
-% translated-from: blob 8056d513f58b
+% translated-from: blob 27c2937a88aa
 # Python API
 
 このページは、`src/jabara` の docstring とシグネチャから生成している。モジュールは、コアの型からアダプタの順に並ぶ。
@@ -67,6 +67,7 @@
 .. automodule:: jabara.formats.mindspore
 .. automodule:: jabara.formats.tensorflow
 .. automodule:: jabara.formats.coreml
+.. automodule:: jabara.formats.flax_msgpack
 ```
 
 ## 比較

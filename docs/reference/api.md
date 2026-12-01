@@ -66,6 +66,7 @@ This page is generated from the docstrings and signatures in `src/jabara`. The m
 .. automodule:: jabara.formats.mindspore
 .. automodule:: jabara.formats.tensorflow
 .. automodule:: jabara.formats.coreml
+.. automodule:: jabara.formats.flax_msgpack
 ```
 
 ## Comparison
