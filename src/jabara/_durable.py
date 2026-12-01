@@ -24,8 +24,7 @@ def writing(final: str | os.PathLike[str], *, like: str | os.PathLike[str] | Non
     try:
         yield tmp
         source = Path(like if like is not None else final)
-        set_bits(tmp, bits(source) if like is not None or source.exists() else default)
-        replace(tmp, final)
+        replace(tmp, final, mode=bits(source) if like is not None or source.exists() else default)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
@@ -44,16 +43,24 @@ def scratch(near: str | os.PathLike[str]) -> Iterator[Path]:
 
 def _create(final: str | os.PathLike[str]) -> tuple[Path, int]:
     """An empty file of mode `0o600` next to `final`, and the bits that `open` gives a new file under the umask."""
+    # A second empty file tells those bits: os.umask would change the umask for every thread while it reads it, and
+    # creating the temporary file itself with them would let another user open it before a chmod.
+    probe = _new(final, 0o666)
+    try:
+        default = bits(probe)
+    finally:
+        probe.unlink()
+    return _new(final, 0o600), default
+
+
+def _new(final: str | os.PathLike[str], mode: int) -> Path:
     while True:
         tmp = Path(f"{os.fspath(final)}.{secrets.token_hex(4)}.tmp")
         try:
-            # Created with what open gives, to learn it without os.umask, which would change it for every thread.
-            os.close(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666))
+            os.close(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode))
         except FileExistsError:
             continue
-        default = bits(tmp)
-        set_bits(tmp, 0o600)  # still empty
-        return tmp, default
+        return tmp
 
 
 def bits(path: str | os.PathLike[str]) -> int:
@@ -74,15 +81,17 @@ def set_bits(path: str | os.PathLike[str], mode: int) -> None:
             raise
 
 
-def replace(tmp: str | os.PathLike[str], final: str | os.PathLike[str]) -> None:
+def replace(tmp: str | os.PathLike[str], final: str | os.PathLike[str], *, mode: int | None = None) -> None:
     """Rename the finished file `tmp` to `final` so that, once this returns, a crash or power loss leaves `final`
     complete: the file's data reaches stable storage before the rename, and the rename itself after it, where the
     platform can sync a directory (POSIX). Callers delete the source a file was made from right after this.
     On macOS, `fsync` reaches the drive but not past its write cache, which takes `F_FULLFSYNC`; that is not done.
+    With `mode`, `tmp` gets those permission bits after the sync, which may need to write, and before the rename.
     """
-    # Read-only on POSIX, where that is enough to sync, so a file whose bits forbid writing is still synced.
-    with Path(tmp).open("rb" if os.name == "posix" else "r+b") as f:
+    with Path(tmp).open("r+b") as f:
         os.fsync(f.fileno())
+    if mode is not None:
+        set_bits(tmp, mode)
     # Python 3.10's Path.replace calls the os.replace pathlib bound at import, which a patched os.replace never sees.
     os.replace(tmp, final)  # noqa: PTH105 - see above
     if os.name == "posix":

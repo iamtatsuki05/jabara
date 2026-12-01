@@ -34,6 +34,7 @@ from jabara.files import (
     decompress_dir,
     decompress_file,
     export_weights,
+    is_linked,
     join_archive,
     load_records,
     missing_base,
@@ -563,7 +564,7 @@ class Decompress(_Archives):
             self._decompress_parent(p)
             return
         if p.is_dir():
-            archives = _archives(p)
+            archives = [a for a in _archives(p) if not is_linked(a)]  # decompress_dir leaves a linked one alone
             _refuse_pairs([(a.with_suffix(""), a) for a in archives])
             if not self.keep:
                 refuse_to_orphan(p, archives)
@@ -580,7 +581,8 @@ class Decompress(_Archives):
     def _decompress_parent(self, root: Path) -> None:
         dirs = _parent_dirs(root)
         scan = ParentScan(dirs)
-        _refuse_pairs([(a.with_suffix(""), a) for d in dirs for a in scan.archives(d)])
+        linked = {a for d in dirs for a in scan.archives(d) if is_linked(a)}
+        _refuse_pairs([(a.with_suffix(""), a) for d in dirs for a in scan.archives(d) if a not in linked])
         if not self.keep and root in dirs:  # the order protects the checkpoints inside PATH, not what sits beside it
             refuse_to_orphan(root, scan.archives(root))
         try:
@@ -592,6 +594,8 @@ class Decompress(_Archives):
             archives = scan.archives(d)
             if not archives:
                 return None
+            if linked and not self.keep:  # the order counts on deleting a delta archive, which a linked one is not
+                refuse_to_orphan(d, [a for a in archives if a not in linked])
             outs = decompress_dir(d, keep=self.keep, threads=self.threads, base=bases[d], jobs=self.jobs)
             for out in outs:
                 print(out)

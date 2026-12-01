@@ -89,9 +89,16 @@ def open_bases(
     if not paths:
         raise FileNotFoundError(f"{b}: no *{SUFFIX} archives in this base directory; compress it first")
     if to_write:
-        bare = [p.name for p in checkpoint_files(b, links=True) if not p.with_name(p.name + SUFFIX).exists()]
+        bare = [p for p in checkpoint_files(b, links=True) if not p.with_name(p.name + SUFFIX).exists()]
+        if linked := [p.name for p in bare if _linked(p)]:
+            raise ValueError(
+                f"{b}: base directory holds {', '.join(linked)} without an archive, and compress leaves a linked file "
+                "alone; put a copy of its target in its place and compress it first"
+            )
         if bare:
-            raise ValueError(f"{b}: base directory holds {', '.join(bare)} without an archive; compress it first")
+            raise ValueError(
+                f"{b}: base directory holds {', '.join(p.name for p in bare)} without an archive; compress it first"
+            )
     with ExitStack() as stack:
         chain = _Chain(stack)
         yield [chain.open(p) for p in paths]
@@ -453,6 +460,11 @@ def _linked(path: Path) -> str | None:
     if (n := path.stat().st_nlink) > 1:
         return f"is one of {n} hard links to its data"
     return None
+
+
+def is_linked(path: Path) -> bool:
+    """Whether `compress` and `decompress` leave the file `path` alone (see `skip_links`)."""
+    return _linked(path) is not None
 
 
 def _refuse_linked(path: Path) -> None:
