@@ -26,7 +26,16 @@ from jabara.errors import (
     LossyNotAllowedError,
     MissingBaseError,
 )
-from jabara.files import compress_dir, compress_file, decompress_dir, decompress_file, export_weights, load_records
+from jabara.files import (
+    checkpoint_dirs,
+    checkpoint_files,
+    compress_dir,
+    compress_file,
+    decompress_dir,
+    decompress_file,
+    export_weights,
+    load_records,
+)
 from jabara.formats import CheckpointFormat, Split, registry
 from jabara.schemas import WeightsSchema
 from jabara.torch import save_state
@@ -712,3 +721,53 @@ def test_written_files_get_the_permissions_open_would_give(tmp_path: Path) -> No
     decompress_file(tmp_path / "optimizer.pt.jbr", keep=True)
     for name in ("model.safetensors.jbr", "optimizer.pt.jbr", "model.safetensors", "optimizer.pt"):
         assert (tmp_path / name).stat().st_mode == mode, name
+
+
+# --- symbolic links ---
+
+
+def linked_checkpoint(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """A directory laid out as a Hugging Face hub snapshot: `model.safetensors` is a symbolic link to a blob in another
+    directory. A regular `optimizer.pt` sits beside it. Returns the directory, the link, and the blob."""
+    (tmp_path / "blobs").mkdir()
+    blob = tmp_path / "blobs" / "abc123"
+    write_safetensors_file(blob)
+    (snapshot := tmp_path / "snapshot").mkdir()
+    (link := snapshot / "model.safetensors").symlink_to(blob)
+    torch.save({"w": torch.ones(3)}, snapshot / "optimizer.pt")
+    return snapshot, link, blob
+
+
+def test_compress_dir_leaves_a_symbolic_link_and_its_target_alone(tmp_path: Path) -> None:
+    snapshot, link, blob = linked_checkpoint(tmp_path)
+    digest = sha(blob)
+    assert checkpoint_files(snapshot) == [snapshot / "optimizer.pt"]
+    infos = compress_dir(snapshot)
+    assert [Path(i.path).name for i in infos] == ["optimizer.pt.jbr"]
+    assert sorted(p.name for p in snapshot.iterdir()) == ["model.safetensors", "optimizer.pt.jbr"]
+    assert link.is_symlink()
+    assert link.resolve() == blob.resolve()
+    assert sha(blob) == digest
+
+
+def test_a_directory_that_holds_only_links_is_no_checkpoint_directory(tmp_path: Path) -> None:
+    snapshot, _, _ = linked_checkpoint(tmp_path)
+    (snapshot / "optimizer.pt").unlink()
+    assert checkpoint_files(snapshot) == []
+    assert checkpoint_dirs(tmp_path) == []
+
+
+def test_compress_file_refuses_a_symbolic_link(tmp_path: Path) -> None:
+    _, link, blob = linked_checkpoint(tmp_path)
+    digest = sha(blob)
+    with pytest.raises(ValueError, match="is a symbolic link"):
+        compress_file(link)
+    assert link.is_symlink()
+    assert sha(blob) == digest
+    assert not link.with_name(link.name + ".jbr").exists()
+
+
+def test_load_records_still_reads_a_linked_checkpoint_file(tmp_path: Path) -> None:
+    # Reading follows links: comparing two hub snapshots changes nothing on disk.
+    snapshot, _, _ = linked_checkpoint(tmp_path)
+    assert "model.safetensors/w" in {r.meta.name for r in load_records(snapshot)}

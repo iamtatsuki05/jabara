@@ -24,7 +24,7 @@ from jabara.schemas import WeightsSchema
 from jabara.torch import save_state
 from tests.jabara.conftest import require_zipnn
 from tests.jabara.statecmp import assert_same_state
-from tests.jabara.test_files import write_metadata_named_data_offsets, write_safetensors_file
+from tests.jabara.test_files import linked_checkpoint, write_metadata_named_data_offsets, write_safetensors_file
 from tests.jabara.test_torch import stepped
 
 Capture = pytest.CaptureFixture[str]
@@ -1095,3 +1095,30 @@ def test_the_library_imports_neither_the_command_line_nor_tap() -> None:
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr
+
+
+# --- symbolic links ---
+
+
+@pytest.mark.parametrize("recursive", [False, True], ids=["directory", "--recursive"])
+def test_compress_leaves_a_linked_checkpoint_file_alone(tmp_path: Path, capsys: Capture, recursive: bool) -> None:
+    snapshot, link, blob = linked_checkpoint(tmp_path)
+    digest = sha(blob)
+    argv = ["compress", str(tmp_path), "--recursive"] if recursive else ["compress", str(snapshot)]
+    run(*argv, "--dry-run")
+    assert str(link) not in capsys.readouterr().out
+    run(*argv)
+    assert f"{snapshot / 'optimizer.pt.jbr'}: " in capsys.readouterr().out
+    assert sorted(p.name for p in snapshot.iterdir()) == ["model.safetensors", "optimizer.pt.jbr"]
+    assert link.is_symlink()
+    assert sha(blob) == digest
+
+
+@pytest.mark.parametrize("dry_run", [False, True], ids=["compress", "--dry-run"])
+def test_compress_refuses_a_linked_file_named_on_its_own(tmp_path: Path, capsys: Capture, dry_run: bool) -> None:
+    _, link, blob = linked_checkpoint(tmp_path)
+    digest = sha(blob)
+    err = fails_in_one_line(capsys, "compress", str(link), *(["--dry-run"] if dry_run else []))
+    assert f"{link}: is a symbolic link" in err
+    assert link.is_symlink()
+    assert sha(blob) == digest
