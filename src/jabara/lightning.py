@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import os
-import shutil
 import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from fsspec.core import split_protocol
-from lightning.pytorch.plugins.io import CheckpointIO
+from lightning.pytorch.plugins.io import CheckpointIO, TorchCheckpointIO
 
 from jabara.assign import Assigner
 from jabara.container import _check_threads
@@ -102,18 +101,16 @@ class JabaraCheckpointIO(CheckpointIO):
         return cast("dict[str, Any]", state)
 
     def remove_checkpoint(self, path: str | os.PathLike[str]) -> None:
-        """Delete what is at `path`, as `TorchCheckpointIO` does: a file or a link (not its target), or a directory
-        with its contents. Nothing happens if `path` does not exist or is a link to nothing.
+        """Delete what is at `path` with `TorchCheckpointIO.remove_checkpoint`: a file or a link (not its target), or a
+        directory with its contents. Nothing happens if `path` does not exist or is a link to nothing, and the current
+        directory raises `ValueError`.
 
-        A directory warns: strategies that save a checkpoint as a directory (DeepSpeed, sharded FSDP,
+        A directory warns once it is deleted: strategies that save a checkpoint as a directory (DeepSpeed, sharded FSDP,
         `ModelParallelStrategy`) write it without this plugin, so it is not an archive, and `ModelCheckpoint` hands it
         here when it rotates it out. This is the first call in which the plugin can see such a checkpoint.
         """
         local = Path(_local(path))
-        if not os.path.exists(local):
-            return
-        if local.is_dir() and not local.is_symlink():
+        directory = local.is_dir() and not local.is_symlink()
+        TorchCheckpointIO().remove_checkpoint(os.fspath(path))
+        if directory:
             warnings.warn(_DIRECTORY_REMOVED, UserWarning, stacklevel=2)
-            shutil.rmtree(local)
-        else:
-            local.unlink()
