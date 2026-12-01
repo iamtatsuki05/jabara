@@ -67,11 +67,15 @@ jobs:
   # or compare one byte for byte would read other bytes than the repository's. zipnn publishes no Windows wheel, and
   # its source passes GCC flags to the compiler, which MSVC rejects, so Windows installs everything else.
   # A matrix entry with outside-ci-ok runs and shows its result, but its failure does not fail the run, so ci-ok passes
-  # without it; its name says so. Windows is outside: `jabara compress` and `jabara split` fail there on files they
-  # still hold open, and tests assume zipnn and POSIX paths and signals. macOS is outside: on the runner, and with two
-  # pytest workers as with three, test_bench.py's test_seconds_are_the_codecs_share_and_nothing_else measures 0.25 to
-  # 0.29 s against a band that ends at 0.225 s; it passes on an Apple silicon laptop. Remove a flag once its cause is
-  # fixed.
+  # without it; its name says so. Each one hides real failures, so each says why and when it comes back:
+  # - Windows: `jabara compress` without --keep unlinks an input it still holds open (WinError 32, files.py:284 and
+  #   :635), `jabara split` replaces an archive it still holds open (WinError 5, parts.py:359), and tests assume zipnn,
+  #   signal.pthread_kill, "/" as the separator in output, and a skeleton depth that pydantic accepts on Windows. Back
+  #   when those are fixed in the library and the tests and this entry passes.
+  # - macOS: test_bench.py's test_seconds_are_the_codecs_share_and_nothing_else measures 0.25 to 0.29 s on the runner,
+  #   with two pytest workers as with three, against a band that ends at 0.225 s; it passes on an Apple silicon laptop
+  #   and every other test passes here. Back when that test no longer depends on the runner's sleep precision and this
+  #   entry passes twice in a row.
   test-core:
     if: inputs.python
     name: >-
