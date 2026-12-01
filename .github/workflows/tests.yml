@@ -182,9 +182,10 @@ jobs:
       - name: Run tests
         run: uv run tox -e py -- ${{ matrix.args }}
 
-  # The core tests (those of test-core) with the lowest release that pyproject.toml allows of every direct dependency,
-  # extra and dev-group entry, and the newest releases of everything else, on the oldest Python. A floor that the code
-  # has outgrown fails here. uv sync cannot resolve this: uv locks every group at once, and the integrations group names
+  # The core tests (those of test-core) on the oldest Python, with each direct dependency, extra and dev-group entry at
+  # the lowest release that pyproject.toml and the other requirements together allow, and the newest releases of
+  # everything else. A floor that the code has outgrown fails here. The log lists the versions; where one is above its
+  # floor, another requirement raised it. uv sync cannot resolve this: uv locks every group at once, and the integrations group names
   # protobuf and scikit-learn without a lower bound, whose lowest releases do not build. uv pip compile reads only the
   # groups it is given.
   test-lowest:
@@ -225,8 +226,8 @@ jobs:
   # - Does a floor admit a vulnerable release? The floors are the lowest release of each direct dependency and extra
   #   that pyproject.toml allows. An advisory with a fixed release fails; the fix is a higher floor.
   # - Does uv.lock pin a vulnerable release that a compatible newer release fixes? An advisory that `uv lock --upgrade`
-  #   removes fails; the fix is `uv lock --upgrade-package`. One it does not remove has no fix that installs on every
-  #   Python the lock covers, such as a fixed release that needs a newer Python than the oldest one supported.
+  #   removes from one of the locked versions fails; the fix is `uv lock --upgrade-package`. One it removes from none
+  #   has no fix that installs on the Python range of that version, such as a fixed release that needs a newer Python.
   audit:
     if: inputs.python
     runs-on: ubuntu-latest
@@ -243,7 +244,8 @@ jobs:
         run: |
           uv pip compile pyproject.toml --all-extras --no-deps --resolution lowest-direct --no-sources \
             --python-version 3.10 --no-header --no-annotate -o "$RUNNER_TEMP/floors.txt"
-          # Exit status 1 means advisories were found; the script below decides which of them fail.
+          # pip-audit exits 1 both when it finds advisories and when it fails; after a failure no JSON is left to read,
+          # and the script fails on reading it.
           uvx pip-audit==2.10.1 --vulnerability-service osv --disable-pip --no-deps --progress-spinner off \
             -r "$RUNNER_TEMP/floors.txt" -f json -o "$RUNNER_TEMP/floors.json" || [ $? -eq 1 ]
           python3 - "$RUNNER_TEMP/floors.json" <<'EOF'
@@ -279,19 +281,24 @@ jobs:
           audit "$RUNNER_TEMP/upgraded.json"
           python3 - "$RUNNER_TEMP/locked.json" "$RUNNER_TEMP/upgraded.json" <<'EOF'
           import collections, json, sys
-          locked, upgraded = (json.load(open(path))["vulnerabilities"] for path in sys.argv[1:])
-          key = lambda v: (v["dependency"]["name"], v["id"])
-          remaining = {key(v) for v in upgraded}
-          for v in locked:
-              fixable = key(v) not in remaining
-              print(f"{v['dependency']['name']} {v['dependency']['version']}: {v['id']} fixed in: {', '.join(v['fix_versions'])}"
-                    f"{'' if fixable else ' (remains after uv lock --upgrade)'}")
-          fixable = collections.Counter(f"{v['dependency']['name']} {v['dependency']['version']}" for v in locked if key(v) not in remaining)
-          unfixed = collections.Counter(f"{v['dependency']['name']} {v['dependency']['version']}" for v in locked if key(v) in remaining)
-          for package, n in sorted(fixable.items()):
-              print(f"::error::uv.lock pins {package}, with {n} advisories that uv lock --upgrade-package fixes")
+          locked, upgraded = (json.load(open(path)) for path in sys.argv[1:])
+          # A package can sit in the lock at several versions (one per Python range). An advisory is fixable when the
+          # upgrade leaves it on fewer of them.
+          def count(audit):
+              return collections.Counter((v["dependency"]["name"], v["id"]) for v in audit["vulnerabilities"])
+          before, after = count(locked), count(upgraded)
+          fixable = {key for key, n in before.items() if after[key] < n}
+          for v in locked["vulnerabilities"]:
+              key = (v["dependency"]["name"], v["id"])
+              print(f"{key[0]} {v['dependency']['version']}: {v['id']} fixed in: {', '.join(v['fix_versions'])}"
+                    f"{'' if key in fixable else ' (remains after uv lock --upgrade)'}")
+          for name, vid in sorted(fixable):
+              print(f"::error::uv.lock pins a release of {name} affected by {vid}; uv lock --upgrade-package {name} fixes it")
+          unfixed = collections.Counter(name for name, vid in before if (name, vid) not in fixable)
           if unfixed:
               print("::warning::advisories that uv lock --upgrade does not fix: " + ", ".join(f"{p} ({n})" for p, n in sorted(unfixed.items())))
+          if locked["adverse_statuses"]:
+              print(f"::warning::packages with an adverse status on the index: {locked['adverse_statuses']}")
           sys.exit(bool(fixable))
           EOF
 
