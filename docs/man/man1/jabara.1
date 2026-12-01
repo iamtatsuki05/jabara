@@ -1,10 +1,10 @@
-.TH JABARA 1 2026-12-01 "jabara 0.2.0" "Jabara Manual"
+.TH JABARA 1 2026-12-01 "jabara 0.2.1" "Jabara Manual"
 .nh
 .SH NAME
 jabara \- Compress and restore training checkpoints.
 .SH SYNOPSIS
 .B jabara
-[\-h] COMMAND ...
+[\-h] [\-\-version] COMMAND ...
 .SH DESCRIPTION
 Jabara stores the weights and the optimizer state of a training checkpoint as
 \&.jbr archives. By default every tensor comes back bit for bit, and every read
@@ -70,6 +70,9 @@ See \fBjabara\-man\fR(1).
 .TP
 \fB\-h\fR, \fB\-H\fR, \fB\-\-help\fR
 print the short (\-h) or the full help and exit.
+.TP
+\fB\-\-version\fR
+print the version and exit.
 .SH EXIT STATUS
 .TP
 .B 0

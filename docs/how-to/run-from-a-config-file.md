@@ -30,7 +30,7 @@ And in YAML, for `bench`. A list of strings is how a file names `candidates`:
 :language: yaml
 ```
 
-Reading YAML needs PyYAML, which the `yaml` extra installs: `pip install ".[yaml]"` from the clone. JSON and TOML need nothing more. Python 3.10 reads TOML with `tomli`, which Jabara installs for it.
+Reading YAML needs PyYAML, which the `yaml` extra installs: `pip install "jabara[yaml]"`. JSON and TOML need nothing more. Python 3.10 reads TOML with `tomli`, which Jabara installs for it.
 
 ## See the settings, then run
 

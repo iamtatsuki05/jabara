@@ -33,7 +33,7 @@ with Archive.open("w.jbr") as archive:
 ```{testoutput}
 {
   "format": 1,
-  "writer": "jabara 0.2.0",
+  "writer": "jabara 0.2.1",
   "tensors": [
     {
       "name": "w",

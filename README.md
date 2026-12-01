@@ -27,17 +27,15 @@ Jabara is for checkpoints that you keep and read back later: the checkpoints of 
 
 ## Install
 
-Jabara needs Python 3.10 or newer and is not on PyPI yet. Install it from a clone into a virtual environment:
+Jabara needs Python 3.10 or newer. Install it from PyPI into a virtual environment:
 
 ```console
-$ git clone https://github.com/iamtatsuki05/jabara
-$ cd jabara
 $ python -m venv .venv
 $ source .venv/bin/activate
-$ pip install ".[torch]"
+$ pip install "jabara[torch]"
 ```
 
-With uv, replace the last three lines with `uv sync --no-dev --extra torch` and `source .venv/bin/activate`.
+In a uv project, run `uv add "jabara[torch]"` instead.
 
 The extras are `torch` (PyTorch state, and the tensor names and roles of `.pt` files), `hf` (the Hugging Face `Trainer` adapter), `lightning` (the PyTorch Lightning plugin), `zipnn` (the `zipnn/1` codec), `yaml` (YAML config files), and `hdf5` (HDF5 and Keras files). See [Installation](https://jabara.iamtatsuki05.com/docs/getting-started/installation.html).
 

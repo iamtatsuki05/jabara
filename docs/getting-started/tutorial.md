@@ -8,7 +8,7 @@ You need Jabara with the `torch` extra in an active virtual environment (see {do
 $ pip install safetensors
 ```
 
-In an environment from `uv sync`, run `uv pip install safetensors` instead, because uv environments have no `pip`.
+In a uv project, run `uv add safetensors` instead, because uv environments have no `pip`.
 
 ## Make a checkpoint directory
 

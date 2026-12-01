@@ -1,4 +1,4 @@
-<!-- translated-from: blob e3e30bb1563d -->
+<!-- translated-from: blob d9c1c46fb8ce -->
 # Jabara
 
 [English](README.md) / 日本語
@@ -28,17 +28,15 @@ Jabara は、残しておいて後で読み込むチェックポイントを対�
 
 ## インストール
 
-Python 3.10 以降が必要である。Jabara はまだ PyPI にないので、クローンから仮想環境にインストールする。
+Python 3.10 以降が必要である。PyPI から仮想環境にインストールする。
 
 ```console
-$ git clone https://github.com/iamtatsuki05/jabara
-$ cd jabara
 $ python -m venv .venv
 $ source .venv/bin/activate
-$ pip install ".[torch]"
+$ pip install "jabara[torch]"
 ```
 
-uv を使う場合は、最後の三行を `uv sync --no-dev --extra torch` と `source .venv/bin/activate` に置き換える。
+uv のプロジェクトでは、代わりに `uv add "jabara[torch]"` を実行する。
 
 extra は次のとおり。詳しくは[インストール](https://jabara.iamtatsuki05.com/docs/ja/getting-started/installation.html)を参照。
 

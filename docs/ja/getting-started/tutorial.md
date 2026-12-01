@@ -1,4 +1,4 @@
-% translated-from: blob 8a3778dc60f3
+% translated-from: blob c6c332e6798d
 # チュートリアル: チェックポイントを圧縮して復元する
 
 このチュートリアルでは、小さなチェックポイントのディレクトリを `jabara` コマンドで圧縮し、中身を確認し、検証し、復元する。そのあと、`save_state` と `load_state` を使って、同じことを Python から行う。
@@ -9,7 +9,7 @@
 $ pip install safetensors
 ```
 
-uv の環境には `pip` がないので、`uv sync` で作った環境では、代わりに `uv pip install safetensors` を実行する。
+uv の環境には `pip` がないので、uv のプロジェクトでは、代わりに `uv add safetensors` を実行する。
 
 ## チェックポイントのディレクトリを作る
 

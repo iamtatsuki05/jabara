@@ -1,24 +1,19 @@
 # Installation
 
-Jabara needs Python 3.10 or newer. It is not on PyPI yet, so install it from a clone into a virtual environment. Outside one, `pip install .` stops with `externally-managed-environment` on a Python that your operating system or Homebrew manages.
-
-With uv, `uv sync` creates `.venv` and installs the locked dependencies of the core and of each extra that you name with `--extra`. `--no-dev` leaves out the test tools:
-
-```console
-$ git clone https://github.com/iamtatsuki05/jabara
-$ cd jabara
-$ uv sync --no-dev --extra torch
-$ source .venv/bin/activate
-```
+Jabara needs Python 3.10 or newer. Install it from [PyPI](https://pypi.org/project/jabara/) into a virtual environment. Outside one, `pip install` stops with `externally-managed-environment` on a Python that your operating system or Homebrew manages.
 
 With pip, create and activate the virtual environment, then install:
 
 ```console
-$ git clone https://github.com/iamtatsuki05/jabara
-$ cd jabara
 $ python -m venv .venv
 $ source .venv/bin/activate
-$ pip install ".[torch]"
+$ pip install "jabara[torch]"
+```
+
+In a uv project, `uv add` records Jabara in `pyproject.toml` and installs it into the project's `.venv`:
+
+```console
+$ uv add "jabara[torch]"
 ```
 
 On Windows, run `.venv\Scripts\activate` in place of the `source` line. Later pages assume that the environment is active. With uv, you can instead start each command with `uv run`.
@@ -27,7 +22,7 @@ The core depends on `numpy`, `zstandard`, and `pydantic`. It does not import tor
 
 ## Optional extras
 
-Each optional feature needs its extra. Name it after `--extra` for uv, or in brackets for pip. `uv sync --no-dev --extra hf --extra zipnn` and `pip install ".[hf,zipnn]"` install the same two extras.
+Each optional feature needs its extra. Name it in brackets after the package name: `pip install "jabara[hf,zipnn]"` and `uv add "jabara[hf,zipnn]"` install the same two extras.
 
 | Extra | Installs | Needed for |
 | --- | --- | --- |
@@ -56,6 +51,6 @@ zstd/1
 
 ## Develop Jabara
 
-`uv sync` in the clone installs the locked dependencies of the `dev` group, which holds the packages of every extra and the test tools. `uv run tox` runs the tests, Ruff, and mypy.
+To change Jabara itself, install it from a clone of https://github.com/iamtatsuki05/jabara instead. `uv sync` in the clone installs the locked dependencies of the `dev` group, which holds the packages of every extra and the test tools. `uv run tox` runs the tests, Ruff, and mypy.
 
 Next, follow the {doc}`tutorial`.

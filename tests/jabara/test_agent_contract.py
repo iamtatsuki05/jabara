@@ -113,6 +113,7 @@ SUCCEEDS = [
     ("bench", "--repeats", "1", "--candidates", "raw/1", "ckpt"),
     ("bench", "--json", "--repeats", "1", "--candidates", "raw/1", "ckpt"),
     ("codecs",),
+    ("--version",),
     ("--help",),
     *[(name, "--help") for name in COMMANDS],
 ]
@@ -145,6 +146,7 @@ USAGE = [
     ("split", "arch", "--parts", "1"),
     ("compress", "ckpt", "--parts", "2", "--part-size", "1MB"),
     ("codecs", "--no-such-flag"),
+    ("codecs", "--version"),
 ]
 
 

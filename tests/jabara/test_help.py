@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from jabara import _help
+from jabara import __version__, _help
 from jabara.cli import COMMANDS, _page, _parsers, main
 from tests.docs.test_pages import SITE_DOCS, USER_PAGES, commands, lines_match
 
@@ -65,11 +65,20 @@ def test_full_help_has_every_section(capsys: Capture, name: str) -> None:
     assert f"man jabara-{name}" in out
 
 
+def test_version_prints_the_version_and_exits_0(capsys: Capture) -> None:
+    assert printed(capsys, "--version") == f"jabara {__version__}\n"
+    # A command does not take it: after a command it is an unknown flag, a usage error.
+    with pytest.raises(SystemExit) as e:
+        main(["codecs", "--version"])
+    assert e.value.code == 2
+    assert "unrecognized arguments: --version" in capsys.readouterr().err
+
+
 def test_overview(capsys: Capture) -> None:
     short, full = printed(capsys, "-h"), printed(capsys, "--help")
     assert full == printed(capsys, "-H") == printed(capsys, "help")
     for out in (short, full):
-        assert out.startswith("usage: jabara [-h] COMMAND ...\n")
+        assert out.startswith("usage: jabara [-h] [--version] COMMAND ...\n")
         assert all(f"\n  {name} " in out for name in NAMES)
         assert SITE_DOCS in out
     # The quick start: a newcomer's first commands, without opening the documentation.

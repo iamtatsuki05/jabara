@@ -1,4 +1,4 @@
-% translated-from: blob 45526f69f834
+% translated-from: blob cec3d99787d6
 # 設定ファイルから実行する
 
 繰り返す実行、たとえばスイープの全チェックポイントの圧縮は、オプションをファイルに書いておくと、確認も共有もしやすい。オプションを持つコマンドはすべて `--config FILE` を受け取る。`FILE` は JSON（`.json`）、YAML（`.yaml` または `.yml`）、TOML（`.toml`）のいずれかである。コマンドラインのオプションがファイルより優先され、ファイルの値がデフォルトより優先される。
@@ -31,7 +31,7 @@ $ python make_checkpoint.py
 :language: yaml
 ```
 
-YAML の読み込みには PyYAML が必要で、`yaml` extra がこれをインストールする。クローンからは `pip install ".[yaml]"` を実行する。JSON と TOML には追加のものは要らない。Python 3.10 は TOML を `tomli` で読み、Jabara がこれをインストールする。
+YAML の読み込みには PyYAML が必要で、`yaml` extra がこれをインストールする（`pip install "jabara[yaml]"`）。JSON と TOML には追加のものは要らない。Python 3.10 は TOML を `tomli` で読み、Jabara がこれをインストールする。
 
 ## 設定を確認してから実行する
 

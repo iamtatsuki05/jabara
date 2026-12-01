@@ -965,7 +965,7 @@ def test_bench_without_zipnn_prints_one_notice_on_stderr(model: Path) -> None:
     assert done.returncode == 0
     assert done.stderr == (
         "jabara: skipped zipnn/1: codec zipnn/1 needs the zipnn package; "
-        'install the zipnn extra (add --extra zipnn to your "uv sync --no-dev" command, or run pip install ".[zipnn]")\n'
+        'install the zipnn extra: pip install "jabara[zipnn]"\n'
     )
     assert len(done.stdout.splitlines()) == 1
     names = {r.candidate for r in BenchReport.model_validate_json(done.stdout).rows}

@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypedDict
 from pydantic import BaseModel, TypeAdapter
 from tap import Positional, Tap
 
-from jabara import _codec_list, _config, _help, _man
+from jabara import __version__, _codec_list, _config, _help, _man
 from jabara.assign import Assigner
 from jabara.bench import BenchReport, BenchRow, candidates_for, compare
 from jabara.codecs import codec_ids
@@ -895,6 +895,10 @@ class Overview(_Parser):
     # namespace with the arguments of every command, so `main` parses with the command's own class instead.
 
     def arguments(self) -> None:
+        # argparse prints the version and exits 0 as soon as it meets the option, before it asks for a command.
+        ArgumentParser.add_argument(
+            self, "--version", action="version", version=f"jabara {__version__}", help="print the version and exit"
+        )
         self.add_subparsers(dest="command", required=True, metavar="COMMAND")
         for name, command in COMMANDS.items():
             self.add_subparser(name, command, help=(inspect.getdoc(command) or "").split("\n")[0])
@@ -937,7 +941,7 @@ def main(argv: list[str] | None = None) -> None:
     if "--" in argv:
         parser.error("'--' is not accepted; write a path that starts with '-' as ./-name")
     if not isinstance(parser, _Command):
-        parser.parse_args(argv)  # exits with status 2: the first argument is no command
+        parser.parse_args(argv)  # exits: 0 for --version, else 2, as the first argument is no command
         raise SystemExit(2)
     args = argv[1:]
     if isinstance(parser, _Configured):

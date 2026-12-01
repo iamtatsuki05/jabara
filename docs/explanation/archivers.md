@@ -19,7 +19,7 @@ On the 12 checkpoints of the four fine-tuning runs described in {doc}`use-cases`
 
 ## Where the general-purpose tools are the better choice
 
-- None of them needs a Python package, and `tar` and `gzip` come with most Unix-like systems. Jabara is not on PyPI yet.
+- None of them needs a Python package, and `tar` and `gzip` come with most Unix-like systems. Jabara needs Python 3.10 or newer and its packages.
 - They take any file. `jabara compress` takes the files of the formats in {doc}`../reference/formats`, and in a directory only the file names listed there. It leaves the other files of a checkpoint directory, such as `trainer_state.json`, as they are, so Jabara is not a backup tool.
 - Their formats have published specifications: RFC 1952 for `gzip`, RFC 8878 for Zstandard, and the APPNOTE of PKWARE for `zip`. Jabara's archive format is at version 1 (see {doc}`../reference/archive-format`).
 - They run outside the training loop. A save with Jabara inside the loop takes longer than a plain save (see {doc}`use-cases`), and a framework cannot memory-map an archive.

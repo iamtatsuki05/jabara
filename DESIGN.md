@@ -161,7 +161,7 @@ Index:
 ```json
 {
   "format": 1,
-  "writer": "jabara 0.2.0",
+  "writer": "jabara 0.2.1",
   "tensors": [
     {
       "name": "state/0/exp_avg", "dtype": "float32", "shape": [1024, 1024], "role": "adam_m",
