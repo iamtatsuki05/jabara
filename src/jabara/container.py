@@ -398,8 +398,10 @@ def _decode_one(codec: Codec, meta: TensorMeta, ref_all: memoryview | None, wher
     i, (lo, n), (payload, _, _) = item
     try:
         out = codec.decode(memoryview(payload), meta, n, _ref(ref_all, lo, n))
-    except (MissingBaseError, MissingDependencyError):  # the caller's setup, not a damaged archive
+    except MissingBaseError:
         raise
+    except MissingDependencyError as e:  # the caller's setup, not a damaged archive
+        raise MissingDependencyError(f"{where} chunk {i}: {e}") from e
     except Exception as e:
         raise ChecksumError(f"{where} chunk {i}: decode failed ({e})") from e
     return _checked_result(codec, out, f"{where} chunk {i}")  # outside the try: a codec bug is not corruption
