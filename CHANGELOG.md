@@ -7,7 +7,7 @@ Each version is a [GitHub release](https://github.com/iamtatsuki05/jabara/releas
 
 ### Changed
 
-- `write_archive` checks `Codec.dtypes` of the codec that codes each tensor and raises `UnsupportedDtypeError` before any chunk is coded, so a codec of your own that narrows `dtypes` is never handed another dtype, even when it has no check of its own. One case behaves differently: a tensor with no items sent to a codec that does not take its dtype is refused like any other tensor. Before, it was stored, for example an empty `int8` tensor as `quant8-linear/1`.
+- `write_archive` checks `Codec.dtypes` of the codec that the choice names for each tensor (after the delta fallback) and raises `UnsupportedDtypeError` before any chunk is coded, so such a codec of your own is not handed another dtype even without a check of its own. The inner codec of a delta codec is still checked only by its own `encode`. Two cases behave differently. A tensor with no items sent to a codec that does not take its dtype is refused like any other tensor; before, it was stored, for example an empty `int8` tensor as `quant8-linear/1`. A tensor sent to a lossy codec that does not take its dtype, without `allow_lossy`, raises `UnsupportedDtypeError`; before, it raised `LossyNotAllowedError`.
 
 ### Fixed
 
