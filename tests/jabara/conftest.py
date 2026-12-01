@@ -52,6 +52,13 @@ def special_floats(dtype: str) -> bytes:
     return float_bytes(dtype, [float("nan"), float("inf"), float("-inf"), -0.0, 0.0, tiny, -tiny, 1.0, -1.5])
 
 
+def require_zipnn() -> None:
+    """Skip on Windows, where zipnn has no wheel and CI installs everything else. Elsewhere it is in the dev group, so
+    a zipnn that does not import fails the test instead of skipping it."""
+    if sys.platform == "win32":
+        pytest.importorskip("zipnn")
+
+
 @pytest.fixture
 def no_zipnn(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make `import zipnn` raise ImportError, even if an earlier test already imported it."""

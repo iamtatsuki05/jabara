@@ -22,6 +22,7 @@ from jabara.cli import Listing, _row_line, main
 from jabara.container import Archive
 from jabara.schemas import WeightsSchema
 from jabara.torch import save_state
+from tests.jabara.conftest import require_zipnn
 from tests.jabara.statecmp import assert_same_state
 from tests.jabara.test_files import write_metadata_named_data_offsets, write_safetensors_file
 from tests.jabara.test_torch import stepped
@@ -998,7 +999,7 @@ def test_bench_with_zipnn_prints_nothing_on_stderr(model: Path) -> None:
 
 @pytest.fixture
 def zipnn_archive(tmp_path: Path) -> Path:
-    pytest.importorskip("zipnn")
+    require_zipnn()
     path = tmp_path / "z.pt.jbr"
     save_state(
         {"weight": torch.randn(8, 8)},

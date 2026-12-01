@@ -23,7 +23,7 @@ from jabara.bench import WARMUP_PASSES, BenchReport, BenchRow, candidates_for, c
 from jabara.codecs import Codec, register_codec
 from jabara.errors import MissingBaseError, MissingDependencyError
 from jabara.types import TensorMeta, TensorRecord
-from tests.jabara.conftest import make_record
+from tests.jabara.conftest import make_record, require_zipnn
 from tests.jabara.threadcodecs import ThreadsInside
 
 
@@ -169,7 +169,7 @@ def test_lossy_candidate_error_is_recomputed() -> None:
 
 
 def test_quant_candidates_report_their_error() -> None:
-    pytest.importorskip("zipnn")
+    require_zipnn()
     recs = [make_record("w", "float32", (400,), seed=4, role="weight")]
     rows = compare(recs, {"q": uniform("quant8-linear/1"), "z": uniform("zipnn/1")}).rows
     q, z = rows
@@ -576,7 +576,7 @@ def test_default_candidates_skip_a_codec_whose_package_is_missing() -> None:
 
 
 def test_rows_and_environment_record_what_reproduces_them() -> None:
-    pytest.importorskip("zipnn")
+    require_zipnn()
     by_role = RoleAssigner(
         {"adam_m": CodecChoice(codec_id="zstd/1", params={"level": 9})},
         default=UniformAssigner(CodecChoice(codec_id="zipnn/1")),

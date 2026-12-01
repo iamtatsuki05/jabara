@@ -22,7 +22,7 @@ from jabara.codecs.zipnn import ZIPNN_DTYPES, ZipNNCodec
 from jabara.container import Archive, write_archive
 from jabara.errors import MissingDependencyError, UnsupportedDtypeError
 from jabara.types import DTYPE_ITEMSIZE, TensorMeta
-from tests.jabara.conftest import make_record, special_floats
+from tests.jabara.conftest import make_record, require_zipnn, special_floats
 
 T = TypeVar("T")
 PLAIN = ["raw/1", "zstd/1", "bytegroup-zstd/1", "zipnn/1"]
@@ -51,7 +51,7 @@ def accepts(codec_id: str, dtype: str) -> bool:
 
 def round_trip(codec_id: str, dtype: str, data: bytes) -> None:
     if codec_id == "zipnn/1":
-        pytest.importorskip("zipnn")
+        require_zipnn()
     meta = TensorMeta(name="t", dtype=dtype, shape=(len(data) // DTYPE_ITEMSIZE[dtype],))
     codec = get_codec(codec_id)
     payload = codec.encode(memoryview(data), meta)
@@ -83,7 +83,7 @@ def test_zipnn_rejects_other_dtypes(dtype: str) -> None:
 @pytest.mark.parametrize("threads", [1, 4])
 @pytest.mark.parametrize("dtype", sorted(ZIPNN_DTYPES))
 def test_zipnn_writes_neither_the_callers_buffer_nor_the_payload(dtype: str, threads: int) -> None:
-    pytest.importorskip("zipnn")
+    require_zipnn()
     # zipnn writes into float32 and bfloat16 input, even read-only input; zipnn/1 hands it float16 input as it is.
     rec = make_record("t", dtype, (600_001,), seed=1)  # several of zipnn's 256 KiB blocks
     data = bytes(rec.data) + special_floats(dtype)
