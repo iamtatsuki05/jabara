@@ -325,11 +325,14 @@ def write_parts(
     """Write the archive in the file `src` (`total` bytes, index CRC-32 `index_crc`) as parts that end at `cuts`, the
     first at `first` and the others beside it, and return their paths. Every part is written and synced under a
     temporary name first. Then the existing parts after the first that `replacing` lists (those of the archive being
-    replaced) are renamed aside, the new parts after the first are renamed into place, and the first part last. A
-    failure in that sequence puts the old parts back and removes the new ones, so the old archive is readable again;
-    only a kill between the renames can leave it unreadable, with its parts under `*.tmp` names beside it. A part
-    after the first that exists and is not in `replacing` is not overwritten (`FileExistsError`, before anything is
-    written)."""
+    replaced) are renamed aside, the new parts after the first are renamed into place, and the first part last, which
+    commits. After an exception or an interrupt at any step, the file at `first` decides, by device and inode: the new
+    first part, and the old parts are deleted; the old one, and the old parts are put back and the new ones removed,
+    so the old archive is as it was and the call can run again. Only a kill, a second error or interrupt inside that
+    cleanup, or a file system with no inode numbers (cleanup then touches nothing) can leave new parts under their
+    names, temporary files, or the old parts under `*.old.<hex>.tmp` names beside them (DESIGN.md, "Split
+    archives"). A part after the first that exists and is not in `replacing` is not overwritten (`FileExistsError`,
+    before anything is written)."""
     edges = [0, *cuts, total]
     count = len(edges) - 1
     paths = [part_path(first, n) for n in range(1, count + 1)]
@@ -350,27 +353,40 @@ def write_parts(
 
 
 def _install(temps: Sequence[Path], paths: Sequence[Path], replaced: Sequence[Path]) -> None:
-    aside = {p: Path(f"{p}.{secrets.token_hex(4)}.tmp") for p in replaced}
-    placed: list[Path] = []
+    # `.old.` tells an old part set aside from a new part's temporary file, for someone recovering after a kill.
+    aside = {p: Path(f"{p}.old.{secrets.token_hex(4)}.tmp") for p in replaced}
+    ours = [_identity(tmp) for tmp in temps]
+    done = False
     try:
         for p, moved in aside.items():
             os.replace(p, moved)  # noqa: PTH105 - as _durable.replace renames
         for tmp, path in [*zip(temps[1:], paths[1:], strict=True), (temps[0], paths[0])]:
             _durable.replace(tmp, path)
-            placed.append(path)
-    except BaseException:
-        if paths[0] not in placed:  # the first part is the commit: before it, put the old parts back
-            for path in placed:
-                path.unlink(missing_ok=True)
+        done = True
+    finally:
+        # When the loop was cut short the disk decides, not how far it got: a rename has happened when a directory
+        # sync after it fails or an interrupt lands before the call returns. The first part is the commit.
+        if done or (ours[0] is not None and _identity(paths[0]) == ours[0]):
+            for moved in aside.values():
+                moved.unlink(missing_ok=True)
+        elif None not in ours:  # put the old parts back first, so the old archive is readable soonest
             for p, moved in aside.items():
                 if moved.exists():
                     os.replace(moved, p)  # noqa: PTH105
-        else:  # the new set is in place; the old parts are no longer needed
-            for moved in aside.values():
-                moved.unlink(missing_ok=True)
-        raise
-    for moved in aside.values():
-        moved.unlink(missing_ok=True)
+            for path, mine in zip(paths[1:], ours[1:], strict=True):
+                if _identity(path) == mine:
+                    path.unlink()
+        # Otherwise the file system gives no inode numbers: touch nothing, as after a kill.
+
+
+def _identity(path: Path) -> tuple[int, int] | None:
+    """The device and inode of the file at `path`, which a rename keeps; None when there is no file or the file
+    system gives no inode number (0)."""
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return None
+    return (st.st_dev, st.st_ino) if st.st_ino else None
 
 
 def _copy_range(source: BinaryIO, out: BinaryIO, lo: int, hi: int) -> int:

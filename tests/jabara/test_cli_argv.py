@@ -13,6 +13,8 @@ flag dropped on every spelling, say) passes here; the tests in test_cli.py pin e
 from __future__ import annotations
 
 import contextlib
+import functools
+import inspect
 import io
 import random
 import shutil
@@ -171,6 +173,16 @@ def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return root
 
 
+@pytest.fixture
+def cached_class_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each `main` call builds its parsers, and Tap reads the source of every parser class with `inspect.getsource`.
+    Before Python 3.13 that parses the whole module for each class, which made a case ten times slower on 3.10 than on
+    3.13. The source does not change during a case, so the parsers built are the same."""
+    getsource = inspect.getsource
+    cached = functools.cache(getsource)
+    monkeypatch.setattr(inspect, "getsource", lambda obj: cached(obj) if isinstance(obj, type) else getsource(obj))
+
+
 def invoke(root: Path, argv: list[str], monkeypatch: pytest.MonkeyPatch) -> tuple[int, str]:
     """Run `argv` in `root`; return the exit code and standard output."""
     monkeypatch.chdir(root)
@@ -214,6 +226,7 @@ def test_reading_matches_the_documented_examples() -> None:
 
 
 @pytest.mark.parametrize("seed", range(12))
+@pytest.mark.usefixtures("cached_class_source")
 def test_a_mutated_command_line_does_what_it_reads_as_or_nothing(
     template: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seed: int
 ) -> None:

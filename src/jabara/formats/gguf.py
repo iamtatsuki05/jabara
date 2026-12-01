@@ -13,6 +13,7 @@ import mmap
 import struct
 from collections.abc import Iterable
 from pathlib import Path
+from typing import BinaryIO
 
 from pydantic import JsonValue
 
@@ -159,6 +160,6 @@ class Gguf(CheckpointFormat):
         return Split(*splice.cut(path, raw, spans))
 
     def join(
-        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: Path, *, exact: bool
+        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
     ) -> None:
         splice.join(source, remainder, tensors, out, exact=exact)

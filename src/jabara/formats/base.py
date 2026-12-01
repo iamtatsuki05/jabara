@@ -5,7 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from pathlib import Path
-from typing import ClassVar, NamedTuple
+from typing import BinaryIO, ClassVar, NamedTuple
 
 from pydantic import JsonValue
 
@@ -35,7 +35,9 @@ class CheckpointFormat(ABC):
     `frameworks`, implements `split` and `join`, and is registered with `@register_format`.
 
     `join(split(path))` must rebuild the file byte for byte when the tensors come back bit for bit. `split` only
-    reads: it never runs code that the file holds.
+    reads: it never runs code that the file holds. It takes a pickle apart from its opcodes without running it; the only
+    unpickler it may call is PyTorch's restricted one, `torch.load(weights_only=True)`, and only under torch 2.6 or
+    later on a file that starts with a zip header.
 
     A format may take a name pattern that another format takes too, such as `*.ckpt`, if one of the two overrides
     `claims`. For a file of such a name, the registry asks the formats that override it, in the order they were
@@ -64,8 +66,12 @@ class CheckpointFormat(ABC):
 
     @abstractmethod
     def join(
-        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: Path, *, exact: bool
+        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
     ) -> None:
-        """Write the file at `out` from `source`, `remainder`, and the bytes of each record in the order `split`
-        returned them. `exact` is true when every tensor came back bit for bit, so the file must come back byte for
-        byte; a format that can check that does. Raises `ArchiveFormatError` for a `source` it cannot use."""
+        """Write the file to `out`, an empty file open for writing, from `source`, `remainder`, and the bytes of each
+        record in the order `split` returned them. `exact` is true when every tensor came back bit for bit, so the file
+        must come back byte for byte; a format that can check that does. When `exact` is true, `join` writes from the
+        start to the end without seeking or reading, so `out` may be a sink that keeps only a checksum: `compress_file`
+        checks the restore that way before it deletes the original. When it is false, `out` is also readable and
+        seekable. Raises `ArchiveFormatError` for a `source` it cannot use; the message does not name the file, which
+        the caller does."""

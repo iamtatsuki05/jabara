@@ -1,4 +1,4 @@
-% translated-from: blob 5130932dcca1
+% translated-from: blob fd8e8466c160
 # PyTorch Lightning で Jabara を使う
 
 `JabaraCheckpointIO` を使うと、Lightning の `Trainer` のチェックポイントを Jabara のアーカイブとして保存し、そこから学習を再開できる。Jabara は `lightning` extra 付きでインストールする（{doc}`../getting-started/installation` を参照）。
@@ -55,7 +55,7 @@ with Archive.open("checkpoints/epoch=1-step=8.ckpt") as archive:
 
 `state_dict` の下にあるテンソルは、役割が `weight` になる。残りは `OptimizerSchema` に従う。AdamW の一次モーメントと二次モーメントは `adam_m` と `adam_v` で、名前が未知のテンソルは `other` である。ここでの `other` のテンソルは、`ModelCheckpoint` が保持している `kth_value` である。どのテンソルも、dtype、形状、ビットは変わらない。
 
-テンソルでない値は、すべて単純な JSON の値か、それらの dict、list、tuple でなければならない。それ以外の値があると、保存は `UnsupportedStateError` を発生させる。このエラーは、チェックポイント内の場所を示す。このプラグインは pickle を使わない。`storage_options` には対応しておらず、渡すと `save_checkpoint` が `TypeError` を発生させる。
+テンソルでない値は、すべて単純な JSON の値か、それらの dict、list、tuple でなければならない。それ以外の値があると、保存は `UnsupportedStateError` を発生させる。このエラーは、チェックポイント内の場所を示す。このプラグインが書くアーカイブには pickle が入らない。`storage_options` には対応しておらず、渡すと `save_checkpoint` が `TypeError` を発生させる。
 
 ## 再開
 
@@ -71,7 +71,7 @@ print(resumed.current_epoch, resumed.global_step)
 3 12
 ```
 
-`load_checkpoint` は、保存した辞書を、どのテンソルもビット単位で同一のまま返す。`map_location` には、`None`、文字列、`torch.device` を指定できる。`TorchCheckpointIO` が受け付ける dict や callable を指定すると、`ValueError` が発生する。このプラグインは unpickle を行わないので、`weights_only` を無視する。
+`load_checkpoint` は、保存した辞書を、どのテンソルもビット単位で同一のまま返す。`map_location` には、`None`、文字列、`torch.device` を指定できる。`TorchCheckpointIO` が受け付ける dict や callable を指定すると、`ValueError` が発生する。このプラグインは `weights_only` を無視する。プラグインが書いたアーカイブには pickle が入っておらず、torch のファイルのアーカイブは常に `weights_only=True` で読むからである。
 
 ## アーカイブを読めるもの
 

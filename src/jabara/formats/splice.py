@@ -13,11 +13,10 @@ import os
 import zlib
 from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import NamedTuple
+from typing import BinaryIO, NamedTuple
 
 from pydantic import BaseModel, JsonValue, NonNegativeInt, ValidationError
 
-from jabara import _durable
 from jabara.container import MAGIC
 from jabara.errors import ArchiveFormatError
 from jabara.types import DTYPE_ITEMSIZE, FLOAT_DTYPES, Role, TensorMeta, TensorRecord
@@ -124,45 +123,47 @@ def _in_order(source: Source) -> bool:
     )
 
 
-def join(source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: Path, *, exact: bool) -> None:
-    """Write the file at `out` from what `cut` returned. With `exact`, check the whole file's CRC-32; without, write
-    the new CRC-32 of each tensor and each checksummed range where the file records it."""
+def join(
+    source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
+) -> None:
+    """Write the file to `out` from what `cut` returned, as `CheckpointFormat.join` does. With `exact`, check the
+    whole file's CRC-32; without, write the new CRC-32 of each tensor and each checksummed range where the file
+    records it."""
     try:
         parsed = Source.model_validate(source)
     except ValidationError as e:
-        raise ArchiveFormatError(f"{out}: the archive's source is malformed ({e})") from e
+        raise ArchiveFormatError(f"the archive's source is malformed ({e})") from e
     if parsed.size != len(remainder) + sum(n for _, n, _ in parsed.storages) or not _in_order(parsed):
-        raise ArchiveFormatError(f"{out}: the archive's source does not fit the stored bytes")
-    with _durable.writing(out) as tmp, tmp.open("w+b") as f:
-        written = taken = running = 0
-        patches = []
-        pending = iter(tensors)
-        for start, length, crc_at in parsed.storages:
-            head = remainder[taken : taken + start - written]
-            data = next(pending, None)
-            if data is None or len(data) != length:
-                raise ArchiveFormatError(f"{out}: a stored tensor does not fit its place in the file")
-            for part in (head, data):
-                f.write(part)
-                running = zlib.crc32(part, running)
-            taken, written = taken + len(head), start + length
-            patches += [(at, zlib.crc32(data)) for at in crc_at]
-        tail = remainder[taken:]
-        f.write(tail)
-        running = zlib.crc32(tail, running)
-        if next(pending, None) is not None:
-            raise ArchiveFormatError(f"{out}: the archive holds more tensors than the file has places for")
-        if exact:
-            if running != parsed.crc32:
-                raise ArchiveFormatError(f"{out}: the rebuilt file does not match the CRC-32 of the original")
-            return
-        # Lossy tensors changed some bytes; the checksums the file keeps must follow them.
-        for start, length, crc_at in parsed.members:
-            f.seek(start)
-            value = 0
-            for _ in range(0, length, _READ):
-                value = zlib.crc32(f.read(min(_READ, start + length - f.tell())), value)
-            patches += [(at, value) for at in crc_at]
-        for at, value in patches:
-            f.seek(at)
-            f.write(value.to_bytes(_U32, "little"))
+        raise ArchiveFormatError("the archive's source does not fit the stored bytes")
+    written = taken = running = 0
+    patches = []
+    pending = iter(tensors)
+    for start, length, crc_at in parsed.storages:
+        head = remainder[taken : taken + start - written]
+        data = next(pending, None)
+        if data is None or len(data) != length:
+            raise ArchiveFormatError("a stored tensor does not fit its place in the file")
+        for part in (head, data):
+            out.write(part)
+            running = zlib.crc32(part, running)
+        taken, written = taken + len(head), start + length
+        patches += [(at, zlib.crc32(data)) for at in crc_at]
+    tail = remainder[taken:]
+    out.write(tail)
+    running = zlib.crc32(tail, running)
+    if next(pending, None) is not None:
+        raise ArchiveFormatError("the archive holds more tensors than the file has places for")
+    if exact:
+        if running != parsed.crc32:
+            raise ArchiveFormatError("the rebuilt file does not match the CRC-32 of the original")
+        return
+    # Lossy tensors changed some bytes; the checksums the file keeps must follow them.
+    for start, length, crc_at in parsed.members:
+        out.seek(start)
+        value = 0
+        for _ in range(0, length, _READ):
+            value = zlib.crc32(out.read(min(_READ, start + length - out.tell())), value)
+        patches += [(at, value) for at in crc_at]
+    for at, value in patches:
+        out.seek(at)
+        out.write(value.to_bytes(_U32, "little"))

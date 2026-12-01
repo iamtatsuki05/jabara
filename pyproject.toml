@@ -42,9 +42,9 @@ dependencies = [
 jabara = "jabara.cli:main"
 
 [project.optional-dependencies]
-torch = ["torch>=2.4"]
-hf = ["torch>=2.4", "transformers>=5.0", "accelerate>=1.0"]
-lightning = ["torch>=2.4", "lightning>=2.4"]
+torch = ["torch>=2.6"]
+hf = ["torch>=2.6", "transformers>=5.0", "accelerate>=1.0"]
+lightning = ["torch>=2.6", "lightning>=2.4"]
 zipnn = ["zipnn>=0.5,<0.6"]
 yaml = ["pyyaml>=6.0"]
 hdf5 = ["h5py>=3.10"]
@@ -63,7 +63,7 @@ dev = [
     "mypy>=1.13",
     "ruff>=0.8",
     "tox>=4.21.2",
-    "torch>=2.4",
+    "torch>=2.6",
     "safetensors>=0.4",
     "transformers>=5.0",
     "accelerate>=1.0",

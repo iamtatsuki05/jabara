@@ -13,6 +13,7 @@ from __future__ import annotations
 import mmap
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import BinaryIO
 
 from pydantic import JsonValue
 
@@ -199,6 +200,6 @@ class FlaxMsgpack(CheckpointFormat):
         return Split(*splice.cut(path, raw, reader.spans))
 
     def join(
-        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: Path, *, exact: bool
+        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
     ) -> None:
         splice.join(source, remainder, tensors, out, exact=exact)

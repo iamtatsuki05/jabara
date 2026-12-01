@@ -1,4 +1,4 @@
-% translated-from: blob cfd104994dae
+% translated-from: blob 8a8fae42035d
 # コーデック、Assigner、状態スキーマ、ファイル形式を追加する
 
 コーデック、Assigner、状態スキーマ、チェックポイントのファイル形式は、Jabara のほかの部分を変えずに追加できる。どれも抽象基底クラスのサブクラスである。コーデック、Assigner、状態スキーマの四つの例は、クローンの `examples/extend/` にある完全なスクリプトである。各スクリプトはクラスを定義し、一時ディレクトリにアーカイブを書き出し、読み込んだ内容を検査する。リポジトリのテストは、この四つをすべて実行する。ファイル形式は、組み込みの形式とそのテストで示す。
@@ -13,6 +13,7 @@
 
 - `id` は `<name>/<version>` の形式である。アーカイブはこれを保存し、読み出し側はこれでコーデックを探す。ペイロードの形式を変えたら、バージョンを変える。`register_codec` は登録済みの ID に対して `ValueError` を発生させるので、コーデックを登録するモジュールは一度だけインポートする。
 - `meta` からテンソルの dtype、形状、役割が分かるので、コーデックはこれらから方式を選べる。`data` と `payload` は `memoryview` オブジェクトで、`encode` は `bytes` を返す。
+- `dtypes` には、コーデックが符号化できる dtype を並べる。狭めなければすべての dtype になる。`write_archive` は、ほかの dtype のテンソルを、コーデックを呼ぶ前に `UnsupportedDtypeError` で拒否する。差分コーデックは内側のコーデックの dtype を検査しないので、`dtypes` を狭めるコーデックは `encode` でも `UnsupportedDtypeError` を発生させる。
 - `decode` は、`bytes`、新しい `bytearray`、または新しいバッファの上にある符号なしバイトの `memoryview`（形式 `B`、連続した 1 次元）を返す。返したバッファは呼び出し側が所有する。これ以外の型を返すと、コーデックの名前を含む `TypeError` が発生する。1 次元で形式が `B` の連続した `memoryview` でないもの、たとえば `float32` 配列の `arr.data` やストライド付きのビューを返したときも同じである。
 - 出力を `bytearray` や NumPy 配列に組み立てるコーデックは、それをコピーせずに返せる。スレッドプール上ではこの違いが大きい。チャンク全体のコピーは GIL を保持したまま行われるので、プールのスレッドはチャンクを一つずつしかコピーできないからである。
 - 可逆なコーデックでは、長さが `meta.itemsize` の倍数であるすべてのチャンク（長さ 0 のチャンクを含む）について、`decode(encode(x))` が `x` と同じバイト列を返さなければならない。`decode` は、返すべきバイト列の長さを `raw_length` として受け取る。
@@ -33,6 +34,7 @@
 - `Params` のフィールドには、すべて既定値を与える。`CodecChoice` がパラメータを省くと、既定値が使われる。
 - `CodecChoice.params` は JSON オブジェクトで、`CodecChoice` 自体はこれを検査しない。`write_archive` が選択からテンソルごとにコーデックを作るときに、`Params` モデルがオブジェクトを検査する。未知の名前や型の違う値があると、`pydantic.ValidationError` が発生する。スクリプトは、保存と読み込みの往復を確かめたあとで、この二つを試す。
 - アーカイブのインデックスには、テンソルごとの全パラメータが既定値を補った形で保存されるので、読み出し側はインデックスだけからコーデックを作れる。スクリプトは `archive.index_by_name` から `params` を読む。
+- `Archive.open` は保存されたパラメータを `Params` で検査し、受け付けられないアーカイブを `ArchiveFormatError` で拒否する。フィールドの名前を変える、削る、型を変えるときは、`id` のバージョンも変える。そうすれば、古い `Params` で書いたアーカイブは古いコーデックで開ける。
 - クラス本体の `params: Params` は、`self.params` の型を型チェッカに伝えるだけである。
 
 ## Assigner を追加する
@@ -72,6 +74,6 @@ Assigner は、各テンソルの `CodecChoice` を選ぶ。`Assigner` のサブ
 - `kind` はアーカイブのインデックスに保存され、`decompress_file` はそれで形式を見つける。そのため、一度決めたら変えないこと。登録済みの kind を登録すると、`register_format` は `ValueError` を発生させる。ほかの形式が取る名前のパターンを登録したときも同じだが、二つのどちらかが `claims` をオーバーライドしていれば登録できる。複数の形式が名前を取るファイルについて、`claims(head)` はその先頭 128 バイトを受け取り、そのファイルがこの形式のものかを返す。MindSpore の形式は protocol buffer で始まる `.ckpt` を自分のものとし、zip の `.ckpt` は `torch-zip` が取る。
 - `names` は、単独で指定されたファイルの `fnmatch` パターンである。`in_directory` は、`compress_dir` と `jabara compress DIR` がチェックポイントのディレクトリから取るファイルのパターンである。スケジューラの状態のように、チェックポイントがテンソルと並べて保存するファイルは含めないこと。ディレクトリはチェックポイントではなくデータとして `.npy` ファイルを持つこともあるので、`Npy` は何も挙げない。
 - `split` は、各テンソルがファイルのどこにあるかを `Span` として求め、それを `jabara.formats.splice.cut` に渡す。`cut` は、レコード、アーカイブのインデックスに保存する `source`、ファイルのそれ以外のバイト列である `remainder` を返す。Jabara は remainder をもう一つのテンソル `(remainder)` として常に可逆に保存する。`join` はそれらを `splice.join` に渡し、`splice.join` がファイルを書き戻す。形式が `Split` を自分で組み立ててもよい。
-- `split` は、ファイルが持つコードを実行してはならない。`Npy` は、Python のリテラルであるヘッダを、コードを実行しない `ast.literal_eval` で読む。Python オブジェクトの配列は pickle なので、そのバイト列は `uint8` として保持し、オブジェクトとして読むことはない。
-- テンソルがビット単位で同一に戻るとき、`join(split(f))` は `f` をバイト単位で同一に組み立て直さなければならない。同一に戻ったかどうかは `exact` が `join` に伝える。非可逆なコーデックがどれかのテンソルを保存したときは偽になる。zip のように独自のチェックサムを持つファイルは、それを記録する位置を `cut` に渡し（`Span.crc_at`、`Checksum`）、非可逆に復元したあと `splice.join` が書き直す。インデックスがチェックサムを持つ TensorFlow のシャードのように、`join` が書き直せないチェックサムを持つファイルは、その理由を `Split.lossless_only` に入れる。`compress_file` はそのファイルに非可逆なコーデックを使わせない。
+- `split` は、ファイルが持つコードを実行してはならない。pickle は実行せずにオペコードから分解すること。形式が呼んでよい unpickler は PyTorch の制限付き unpickler である `torch.load(weights_only=True)` だけで、`TorchZip` のように、torch 2.6 以降で、zip のヘッダで始まるファイルにだけ呼ぶ。`Npy` は、Python のリテラルであるヘッダを、コードを実行しない `ast.literal_eval` で読む。Python オブジェクトの配列は pickle なので、そのバイト列は `uint8` として保持し、オブジェクトとして読むことはない。
+- テンソルがビット単位で同一に戻るとき、`join(split(f))` は `f` をバイト単位で同一に組み立て直さなければならない。同一に戻ったかどうかは `exact` が `join` に伝える。非可逆なコーデックがどれかのテンソルを保存したときは偽になる。`join` は、書き込み用に開いた空のファイル `out` にファイルを書く。`exact` が真のときは、シークも読み出しもせずに先頭から末尾まで書かなければならない。`compress_file` は、元のファイルを削除する前に、CRC-32 だけを残す書き込み先に `join` を実行して、結果を元のファイルと比べる。そのため、例外を発生させる `join` や別のバイト列を書く `join` では、元のファイルは残る。`ArchiveFormatError` はファイル名を付けずに発生させる。ファイル名は Jabara が付ける。zip のように独自のチェックサムを持つファイルは、それを記録する位置を `cut` に渡し（`Span.crc_at`、`Checksum`）、非可逆に復元したあと `splice.join` が書き直す。インデックスがチェックサムを持つ TensorFlow のシャードのように、`join` が書き直せないチェックサムを持つファイルは、その理由を `Split.lossless_only` に入れる。`compress_file` はそのファイルに非可逆なコーデックを使わせない。
 - `jabara` コマンドが知っているのは組み込みの形式だけで、{doc}`../reference/formats` に各エントリの大きさとともに一覧がある。自分のモジュールで登録した形式は、そのモジュールを import する Python のコードで、`compress_file`、`decompress_file`、`compress_dir`、`load_records` とともに使える。

@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import random
+import re
 import shutil
+import stat
+from collections.abc import Callable
 from itertools import pairwise
 from pathlib import Path
 
@@ -749,3 +753,151 @@ def test_split_on_a_directory_reports_a_torn_first_part_as_an_error(tmp_path: Pa
     made = three_parts(tmp_path)
     made[0].write_bytes(made[0].read_bytes()[:-3])
     assert "truncated or changed" in fails_in_one_line(capsys, "split", str(tmp_path), "--parts", "2")
+
+
+# --- a failure or an interrupt at every step ---
+
+
+def with_fault(action: Callable[[], object], at: int | None, exc: BaseException) -> list[str]:
+    """Run `action` and number the steps where it reaches the disk: opening a temporary file to write it, each fsync,
+    and each rename, which is two steps, before and right after it renames. Step number `at` raises `exc` instead
+    of going on. Returns the names of the steps reached, in order."""
+    steps: list[str] = []
+
+    def step(name: str) -> None:
+        steps.append(re.sub(r"\.[0-9a-f]{8}\.tmp", ".<hex>.tmp", name))
+        if len(steps) - 1 == at:
+            raise exc
+
+    fsync, replace, open_ = os.fsync, os.replace, Path.open
+
+    def opened(self: Path, mode: str = "r", buffering: int = -1, encoding: str | None = None) -> object:
+        if mode == "wb" and self.name.endswith(".tmp"):
+            step(f"write {self.name}")
+        return open_(self, mode, buffering, encoding)
+
+    def synced(fd: int) -> None:
+        step("fsync dir" if stat.S_ISDIR(os.fstat(fd).st_mode) else "fsync file")
+        fsync(fd)
+
+    def renamed(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        step(f"rename to {Path(dst).name}")
+        replace(src, dst)
+        step(f"renamed to {Path(dst).name}")
+
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(Path, "open", opened)
+        m.setattr(os, "fsync", synced)
+        m.setattr(os, "replace", renamed)
+        action()
+    return steps
+
+
+def state(directory: Path) -> dict[str, str]:
+    return {p.name: sha(p) for p in directory.iterdir()}
+
+
+def split_in_three(directory: Path) -> tuple[Path, Callable[[], object]]:
+    path = make(directory)
+    return path, lambda: split_archive(path, parts=3)
+
+
+def recompress(old: int, new: int) -> Callable[[Path], tuple[Path, Callable[[], object]]]:
+    """Replace an archive split in `old` parts by an archive of other tensors in `new` parts, as `compress` does."""
+
+    def setup(directory: Path) -> tuple[Path, Callable[[], object]]:
+        src = directory / "model.safetensors"
+        write_safetensors_file(src)
+        compress_file(src, keep=True, parts=old)
+        src.unlink()
+        other_file(directory)
+        return directory / "model.safetensors.jbr", lambda: compress_file(src, keep=True, parts=new)
+
+    return setup
+
+
+@pytest.mark.parametrize(
+    "exc", [OSError(errno.EIO, "Input/output error"), KeyboardInterrupt()], ids=["OSError", "Ctrl-C"]
+)
+@pytest.mark.parametrize(
+    "setup",
+    [split_in_three, recompress(3, 2), recompress(2, 4)],
+    ids=["split into 3", "3 parts replaced by 2", "2 parts replaced by 4"],
+)
+def test_a_failure_at_any_step_leaves_the_old_archive_or_the_new_one(
+    tmp_path: Path, setup: Callable[[Path], tuple[Path, Callable[[], object]]], exc: BaseException
+) -> None:
+    """Each step where the write reaches the disk fails in turn, with an I/O error and with Ctrl-C. Afterwards the
+    directory holds exactly the files of the old archive or exactly those of the new one (no stray part, no `.tmp`
+    file), the archive verifies, and from the old state a second run gives the new one."""
+    (ref := tmp_path / "ref").mkdir()
+    first, action = setup(ref)
+    old = state(ref)
+    steps = with_fault(action, None, exc)
+    new = state(ref)
+    tensors(first)
+    assert old != new
+    outcomes: dict[str, str] = {}
+    for at, name in enumerate(steps):
+        (directory := tmp_path / f"{at:02d}").mkdir()
+        first, action = setup(directory)
+        with pytest.raises(type(exc)):
+            with_fault(action, at, exc)
+        now = state(directory)
+        if now == old:
+            tensors(first)
+            action()
+            outcome = (
+                "old, rerun gives new" if state(directory) == new else f"old, rerun gives {sorted(state(directory))}"
+            )
+        elif now == new:
+            outcome = "new"
+        else:
+            outcome = f"neither: {sorted(now)}"
+        outcomes[f"{at:02d} {name}"] = outcome
+    assert {k: v for k, v in outcomes.items() if v not in ("old, rerun gives new", "new")} == {}
+    assert set(outcomes.values()) == {"old, rerun gives new", "new"}
+
+
+def test_a_rename_that_changes_the_inode_does_not_undo_a_finished_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Identity decides only when the renames were cut short. Where a rename gives a file another identity (here a
+    stand-in derived from the name), replacing a split archive that ran to the end keeps the new archive."""
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    compress_file(src, keep=True, parts=3)
+    src.unlink()
+    other_file(tmp_path)
+    monkeypatch.setattr(parts, "_identity", lambda path: (0, hash(os.fspath(path))) if path.exists() else None)
+    compress_file(src, parts=2)
+    assert files(tmp_path) == ["model.safetensors.jbr", "model.safetensors.jbr.002"]
+    tensors(tmp_path / "model.safetensors.jbr")
+
+
+def test_without_inode_numbers_a_failure_loses_neither_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On a file system that reports no inode number, the cleanup after a failure cannot tell which first part is on
+    disk, so it touches nothing: at every step, every file of the old archive or every file of the new one is still
+    there, under some name."""
+    real_stat = Path.stat
+
+    def no_inode(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        st = real_stat(self, follow_symlinks=follow_symlinks)
+        return os.stat_result((st.st_mode, 0, *st[2:]))
+
+    monkeypatch.setattr(Path, "stat", no_inode)
+    setup = recompress(3, 2)
+    (ref := tmp_path / "ref").mkdir()
+    _, action = setup(ref)
+    old = set(state(ref).values())
+    steps = with_fault(action, None, KeyboardInterrupt())
+    new = set(state(ref).values())
+    for at, name in enumerate(steps):
+        (directory := tmp_path / f"{at:02d}").mkdir()
+        _, action = setup(directory)
+        with pytest.raises(KeyboardInterrupt):
+            with_fault(action, at, KeyboardInterrupt())
+        now = set(state(directory).values())
+        assert old <= now or new <= now, name

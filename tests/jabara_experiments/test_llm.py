@@ -39,6 +39,8 @@ from jabara_experiments.common.results import StaleResultError, read_result, sha
 from jabara_experiments.llm import compare, isolation
 from jabara_experiments.llm.compare import (
     QUANTIZERS,
+    CastSection,
+    CheckpointComparison,
     CompareConfig,
     CompareResult,
     Section,
@@ -86,6 +88,25 @@ def compare_config(trained: TrainResult, out_dir: Path, zstd: str, repeats: int 
     return CompareConfig(
         train_result=trained.config.out_dir / "train.json", out_dir=out_dir, threads=2, repeats=repeats, zstd=zstd
     )
+
+
+@pytest.fixture
+def empty_comparisons(monkeypatch: pytest.MonkeyPatch, builtin_codecs: None) -> None:
+    """`compare_checkpoint` gives an empty comparison of the right step, for the tests of when the compare stage runs
+    and what its run key covers. What it measures is tested on `compared` and by
+    `test_compare_rows_are_exact_and_totals_add_up`; the life cycle shared by every stage, by test_stage.py."""
+
+    def empty(train: TrainResult, index: int, cfg: CompareConfig) -> CheckpointComparison:
+        return CheckpointComparison(
+            step=train.checkpoints[index].step,
+            dtypes={},
+            sections=[],
+            archive_checks=[],
+            bf16_cast=CastSection(totals=[]),
+            tar_zstd=[],
+        )
+
+    monkeypatch.setattr(compare, "compare_checkpoint", empty)
 
 
 def test_train_writes_a_complete_result(trained: TrainResult) -> None:
@@ -379,13 +400,15 @@ def test_failures_finds_a_lossless_row_that_is_not_exact(compared: CompareResult
 
 
 def test_compare_skips_the_same_run_and_reruns_a_changed_one(
-    train_config: TrainConfig, zstd_cli: str, builtin_codecs: None, tmp_path: Path
+    train_config: TrainConfig, zstd_cli: str, empty_comparisons: None, tmp_path: Path
 ) -> None:
     trained = run_train(train_config)
     cfg = compare_config(trained, tmp_path / "compare", zstd_cli, repeats=1)
     result_file = cfg.out_dir / "compare.json"
     first = run_compare(cfg)
     stamp = result_file.stat().st_mtime_ns
+    # With empty comparisons both runs fit in one second, and a key that held the time in seconds would still match.
+    time.sleep(1.05)
     assert run_compare(cfg) == first
     assert result_file.stat().st_mtime_ns == stamp
     changed = run_compare(cfg.model_copy(update={"repeats": 2}))
@@ -398,7 +421,7 @@ def test_compare_skips_the_same_run_and_reruns_a_changed_one(
 
 
 def test_compare_reruns_with_another_zstd(
-    train_config: TrainConfig, zstd_cli: str, builtin_codecs: None, tmp_path: Path
+    train_config: TrainConfig, zstd_cli: str, empty_comparisons: None, tmp_path: Path
 ) -> None:
     trained = run_train(train_config)
     cfg = compare_config(trained, tmp_path / "compare", zstd_cli, repeats=1)
@@ -437,7 +460,7 @@ def test_compare_refuses_a_checkpoint_changed_after_training(
 
 
 def test_a_result_whose_inputs_changed_is_refused_on_read(
-    train_config: TrainConfig, zstd_cli: str, builtin_codecs: None, tmp_path: Path
+    train_config: TrainConfig, zstd_cli: str, empty_comparisons: None, tmp_path: Path
 ) -> None:
     trained = run_train(train_config)
     run_compare(compare_config(trained, tmp_path, zstd_cli, repeats=1))
@@ -447,7 +470,11 @@ def test_a_result_whose_inputs_changed_is_refused_on_read(
 
 
 def test_an_interrupted_compare_leaves_no_older_result(
-    train_config: TrainConfig, zstd_cli: str, builtin_codecs: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    train_config: TrainConfig,
+    zstd_cli: str,
+    empty_comparisons: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     trained = run_train(train_config)
     cfg = compare_config(trained, tmp_path, zstd_cli, repeats=1)
@@ -476,8 +503,13 @@ def test_an_interrupted_training_leaves_no_older_result(
     assert not (train_config.out_dir / "train.json").exists()
 
 
+@pytest.mark.parametrize("trained", ["adamw"], indirect=True)  # with empty comparisons the optimizer changes nothing
 def test_a_failed_compare_replaces_the_result_with_the_failure_file(
-    trained: TrainResult, zstd_cli: str, builtin_codecs: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    trained: TrainResult,
+    zstd_cli: str,
+    empty_comparisons: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     cfg = compare_config(trained, tmp_path, zstd_cli, repeats=1)
     run_compare(cfg)

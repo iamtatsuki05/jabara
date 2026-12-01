@@ -23,7 +23,7 @@ from jabara.container import Archive
 from jabara.schemas import WeightsSchema
 from jabara.torch import save_state
 from tests.jabara.statecmp import assert_same_state
-from tests.jabara.test_files import write_safetensors_file
+from tests.jabara.test_files import write_metadata_named_data_offsets, write_safetensors_file
 from tests.jabara.test_torch import stepped
 
 Capture = pytest.CaptureFixture[str]
@@ -281,6 +281,20 @@ def test_export_weights_of_a_safetensors_archive_is_the_original(model: Path, tm
     out = tmp_path / "exported.safetensors"
     run("export-weights", f"{model}.jbr", str(out))
     assert sha(out) == digest
+
+
+def test_safetensors_with_data_offsets_in_its_metadata_comes_back_from_each_command(tmp_path: Path) -> None:
+    checkpoint = tmp_path / "checkpoint"
+    checkpoint.mkdir()
+    src = checkpoint / "model.safetensors"
+    write_metadata_named_data_offsets(src)
+    digest = sha(src)
+    run("compress", str(checkpoint))
+    run("verify", str(checkpoint))
+    run("export-weights", f"{src}.jbr", str(tmp_path / "exported.safetensors"))
+    assert sha(tmp_path / "exported.safetensors") == digest
+    run("decompress", str(checkpoint))
+    assert sha(src) == digest
 
 
 def test_export_weights_of_a_state_archive(tmp_path: Path) -> None:

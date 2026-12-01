@@ -124,9 +124,11 @@ A release is a version bump merged into `main`, in one pull request:
 
 - Set the version in `pyproject.toml` and `src/jabara/__init__.py` (`tests/test_version.py` checks that they agree), and run `uv lock`. Update the other places that quote it: the `writer` string in `DESIGN.md` and in `reference/archive-format.md` with its Japanese page (the doctest build prints it), and `web/package.json` with `web/package-lock.json`.
 - Set `DATE` in `src/jabara/_man.py` to the release date and run `uv run python scripts/gen_man_pages.py`: each manual page names the version and its date (`tests/jabara/test_man.py`).
-- Add a `## [X.Y.Z] - YYYY-MM-DD` section of short notes to `CHANGELOG.md`, and at the bottom a `[X.Y.Z]:` link that compares the new tag with the previous one. `tests/test_release_notes.py` fails while the current version has no section.
+- Update the branch from `main`, then run `python3 scripts/changelog.py`. It moves the bullets of every fragment in `changelog.d/` under `## [Unreleased]` in `CHANGELOG.md` and deletes the fragments; a malformed fragment stops it with the file and the line, and nothing is written.
+- Rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`, add short notes if the version needs them, and at the bottom a `[X.Y.Z]:` link that compares the new tag with the previous one. `tests/test_release_notes.py` fails while the current version has no section.
+- Fragments keep reaching `main` while the pull request is open. Each time you update the branch from `main`, run `python3 scripts/changelog.py` again and move the bullets it puts under the new `## [Unreleased]` into the `## [X.Y.Z]` section.
 
-On the push to `main`, `.github/workflows/release.yml` reads the version and stops if release `vX.Y.Z` exists. Otherwise it runs the test suite, writes the notes with `scripts/release_notes.py`, and creates the tag and the release `vX.Y.Z` at the merged commit, marked as the latest. The notes are, in order:
+On the push to `main`, `.github/workflows/release.yml` reads the version and stops if release `vX.Y.Z` exists. Otherwise it fails while a fragment is left in `changelog.d/` or `## [Unreleased]` holds notes, which the release notes would leave out (`python3 scripts/changelog.py --check`); a fix is a pull request that moves them into the version's section. Then it runs the test suite, writes the notes with `scripts/release_notes.py`, and creates the tag and the release `vX.Y.Z` at the merged commit, marked as the latest. The notes are, in order:
 
 - the version's `CHANGELOG.md` section
 - every pull request merged since the previous tag as "Title (#N) by @author", grouped by the labels `enhancement`, `bug`, `documentation`, and `dependencies` (one "Changes" list when no pull request has one)

@@ -1,4 +1,4 @@
-% translated-from: blob 72a53075d0cb
+% translated-from: blob 65054b722279
 # 素の PyTorch のループで状態を保存して読み込む
 
 `save_state` と `load_state` は、自分で書いた学習ループのモデルとオプティマイザ状態を保存し、読み込む。Jabara は `torch` extra 付きでインストールする（{doc}`../getting-started/installation` を参照）。最初の保存と読み込みの例は、{doc}`../getting-started/tutorial` にある。
@@ -40,7 +40,7 @@ optimizer.load_state_dict(load_state("optimizer.jbr"))
 
 ## 拒否されるもの
 
-それ以外のものを渡すと、状態の中での場所を示すエラーが発生する。Jabara は pickle にフォールバックしないので、読み込みでアーカイブに名前が書かれたクラスをインポートすることはない。
+それ以外のものを渡すと、状態の中での場所を示すエラーが発生する。Jabara は pickle にフォールバックしないので、`save_state` が書いたアーカイブを読み込むときに、アーカイブに名前が書かれたクラスをインポートすることはない。torch のファイルのアーカイブは、PyTorch の制限付き unpickler である `torch.load(weights_only=True)` で読む。
 
 ```{testcode}
 import collections

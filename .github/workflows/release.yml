@@ -45,6 +45,13 @@ jobs:
             exit 1
           fi
 
+      # Only for a version without a release: on other pushes, fragments of pull requests wait in changelog.d/ for
+      # the next release. Fails while a fragment or a note under "## [Unreleased]" would be missing from the notes of
+      # this version, and failing here skips the tests and the release.
+      - name: Check that the changelog notes are in the version's section
+        if: steps.check.outputs.missing == 'true'
+        run: python3 scripts/changelog.py --check
+
   # Runs only when a release is due, so an ordinary push to main does not run the suite a second time (pages.yml
   # runs it too).
   tests:

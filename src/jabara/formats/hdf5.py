@@ -14,7 +14,7 @@ import io
 import mmap
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import numpy as np
 from pydantic import JsonValue
@@ -127,7 +127,7 @@ class Hdf5(CheckpointFormat):
         return Split(*splice.cut(path, raw, _dataset_spans(path, 0, bad)))
 
     def join(
-        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: Path, *, exact: bool
+        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
     ) -> None:
         splice.join(source, remainder, tensors, out, exact=exact)
 
@@ -155,6 +155,6 @@ class Keras(CheckpointFormat):
         return Split(*splice.cut(path, raw, spans, [Checksum(weights.start, weights.end, weights.crc_at)]))
 
     def join(
-        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: Path, *, exact: bool
+        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
     ) -> None:
         splice.join(source, remainder, tensors, out, exact=exact)
