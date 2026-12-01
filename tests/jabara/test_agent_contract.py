@@ -184,7 +184,7 @@ def documented_statuses() -> set[int]:
 
 
 def test_the_cases_cover_every_documented_status() -> None:
-    assert documented_statuses() == {0, 1, 2}
+    assert documented_statuses() == {0, 1, 2, 141}  # 141: test_a_closed_pipe_ends_the_command_quietly_with_status_141
 
 
 @pytest.mark.parametrize("args", SUCCEEDS, ids=" ".join)

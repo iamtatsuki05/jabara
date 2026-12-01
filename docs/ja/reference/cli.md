@@ -1,4 +1,4 @@
-% translated-from: blob ed2853a8f3bd
+% translated-from: blob 97d85f374903
 # コマンドライン
 
 `jabara` コマンドは、チェックポイントの圧縮、復元、一覧表示、検証、分割、結合、比較を行う。`PATH` は、チェックポイントのファイルまたはディレクトリである。下のコマンドごとの節は、引数パーサから生成している。
@@ -49,6 +49,8 @@
 
 サイズはファイルのサイズではなくテンソルのバイト数である。`<raw>` はテンソルのバイト数、`<stored>` は符号化したチャンクのバイト数を数える。パーセントは `100 * stored / raw` を小数第 1 位まで表したもので、`raw` が 0 のときは `empty` になる。
 
+`<path>` は、プラットフォームの区切り文字で出力する。Linux と macOS では `ckpt/model.safetensors.jbr`、Windows では `ckpt\model.safetensors.jbr` になる。このドキュメントの例は `/` で示す。
+
 - `compress` は、アーカイブごとに一行を出力する。`<path>: <raw> -> <stored> bytes (<p>% of original)`。
 - `decompress` は、復元した各ファイルのパスを出力する。
 - `--recursive` を付けた `compress` と `decompress` は、チェックポイントごとに通常の行を出力し、続けて `<dir>: <n> archives, <raw> -> <stored> bytes (<p>% of original)` を出力する。最後に `total: <k> checkpoints, <s> skipped, <raw> -> <stored> bytes (<p>% of original)` を出力する。`<k>` は見つけたチェックポイントすべて、`<s>` は飛ばしたものの数である。`decompress` のサイズは、復元する前にアーカイブから取る。
@@ -95,5 +97,6 @@
 | 0 | コマンドが成功した、またはヘルプかバージョンを出力した。 |
 | 1 | コマンドが `JabaraError`、`OSError`、`ValueError` を発生させた。`jabara` は `jabara: <message>` の一行を標準エラー出力に出力する。 |
 | 2 | 使い方のエラー。`jabara` は使い方の行とエラーの一行を標準エラー出力に出力し、コマンドは実行しない。設定ファイルが不正なときは、使い方の行は出さず、`jabara: <file>: <message>` の一行を出力する。 |
+| 141 | コマンドが終わる前に標準出力が閉じられた。`head` にパイプでつないだときなどである。コマンドはその時点で止まり、メッセージも含めて何も出力しない。141 は、SIGPIPE シグナルで終了したプログラムについてシェルが報告する値で、`jabara` はどのプラットフォームでもこの値で終了する。 |
 
 それ以外の例外は捕捉されず、Python のトレースバックを出力してコマンドが終了する。
