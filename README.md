@@ -64,6 +64,8 @@ optimizer.load_state_dict(load_state("optimizer.jbr"))
 
 The [tutorial](https://jabara.iamtatsuki05.com/docs/getting-started/tutorial.html) explains both examples. Every command that has options also reads them from a JSON, YAML, or TOML file with `--config FILE`; see [Run from a config file](https://jabara.iamtatsuki05.com/docs/how-to/run-from-a-config-file.html).
 
+An archive can also be written as several files, parts of at most a given size (`jabara compress --part-size 2GiB`) or a given number of parts (`--parts 4`). Every command reads the parts as one archive, and `jabara join` gives back the archive byte for byte; see [Split an archive into parts and join it back](https://jabara.iamtatsuki05.com/docs/how-to/split-archives.html).
+
 ## Codecs
 
 | Codec | Type | Needs a base |

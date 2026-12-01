@@ -21,7 +21,7 @@ from pydantic import TypeAdapter
 
 from jabara.bench import BenchReport
 from jabara.cli import COMMANDS, Listing
-from jabara.files import compress_file
+from jabara.files import compress_file, split_archive
 from jabara.formats.safetensors import write_safetensors
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,7 +41,8 @@ def write_checkpoint(directory: Path) -> None:
 @pytest.fixture(scope="module")
 def workspace(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """`ckpt/` uncompressed, `arch/` holding its archive alone, `bad/` an archive with one flipped byte, and `mixed/`
-    a good archive that sorts before a bad one."""
+    a good archive that sorts before a bad one, `split/` the archive in two parts, and `torn/` the same with the second
+    part gone."""
     root = tmp_path_factory.mktemp("agent")
     write_checkpoint(root / "ckpt")
     (root / "arch").mkdir()
@@ -55,6 +56,11 @@ def workspace(tmp_path_factory: pytest.TempPathFactory) -> Path:
     (root / "mixed").mkdir()
     shutil.copy(archive, root / "mixed" / "a.safetensors.jbr")
     (root / "mixed" / "b.safetensors.jbr").write_bytes(bytes(data))
+    for name in ("split", "torn"):
+        (root / name).mkdir()
+        shutil.copy(archive, root / name / archive.name)
+        split_archive(root / name / archive.name, parts=2)
+    (root / "torn" / f"{archive.name}.002").unlink()
     return root
 
 
@@ -96,6 +102,12 @@ SUCCEEDS = [
     ("ls", "arch"),
     ("ls", "--json", "arch"),
     ("verify", "arch"),
+    ("verify", "split"),
+    ("ls", "split"),
+    ("decompress", "--keep", "split"),
+    ("compress", "--parts", "2", "--keep", "ckpt"),
+    ("split", "arch/model.safetensors.jbr", "--parts", "2"),
+    ("join", "split/model.safetensors.jbr"),
     ("export-weights", "arch/model.safetensors.jbr", "weights.safetensors"),
     ("bench", "--repeats", "1", "--candidates", "raw/1", "ckpt"),
     ("bench", "--json", "--repeats", "1", "--candidates", "raw/1", "ckpt"),
@@ -111,6 +123,11 @@ FAILS = [
     ("ls", "ckpt"),
     ("verify", "bad"),
     ("verify", "ckpt/model.safetensors"),
+    ("verify", "torn"),
+    ("join", "torn/model.safetensors.jbr"),
+    ("join", "arch/model.safetensors.jbr"),
+    ("split", "split/model.safetensors.jbr", "--parts", "2"),
+    ("split", "arch/model.safetensors.jbr", "--parts", "9"),
     ("export-weights", "arch/model.safetensors.jbr", "ckpt/model.safetensors"),
     ("bench", "missing"),
     ("bench", "--candidates", "no-such-codec/1", "ckpt"),
@@ -121,6 +138,9 @@ USAGE = [
     ("compress", ""),
     ("compress", "--no-such-flag", "ckpt"),
     ("verify", "--threads", "0", "arch"),
+    ("split", "arch"),
+    ("split", "arch", "--parts", "1"),
+    ("compress", "ckpt", "--parts", "2", "--part-size", "1MB"),
     ("codecs", "--no-such-flag"),
 ]
 
@@ -194,6 +214,9 @@ def test_the_error_messages_the_skill_quotes_are_what_the_cli_prints(workspace: 
         (("compress", str(both)), "holds both model.safetensors and model.safetensors.jbr; remove one"),
         (("compress", "arch"), "no checkpoint files to compress"),
         (("ls", str(tmp_path / "empty")), "no *.jbr archives"),
+        (("verify", "torn"), "part 2 of 2 is missing"),
+        (("join", "arch/model.safetensors.jbr"), "is not split"),
+        (("split", "split/model.safetensors.jbr", "--parts", "2"), "is already split; join it first"),
     ]
     text = skill_text()
     for args, message in cases:

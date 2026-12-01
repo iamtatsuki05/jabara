@@ -28,6 +28,8 @@ NO_SETTINGS = {
     "recursive": False,
     "dry_run": False,
     "delta": None,
+    "part_size": None,
+    "parts": None,
 }
 
 

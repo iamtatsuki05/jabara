@@ -53,6 +53,7 @@ This page is generated from the docstrings and signatures in `src/jabara`. The m
 
 ```{eval-rst}
 .. automodule:: jabara.files
+.. automodule:: jabara.parts
 .. automodule:: jabara.formats.base
 .. automodule:: jabara.formats.registry
 .. automodule:: jabara.formats.safetensors

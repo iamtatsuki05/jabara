@@ -1,4 +1,4 @@
-% translated-from: blob e2e8ef145370
+% translated-from: blob 117db23b7b07
 # アーカイブ形式
 
 アーカイブは一つのファイルで、名前は慣例として `<original name>.jbr` とする。書き出し側は先頭から末尾まで一度で書き出し、読み出し側は末尾から読み始める。このページが説明するのはバージョン 1 で、これが唯一のバージョンである。
@@ -108,3 +108,27 @@ with Archive.open("w.jbr") as archive:
 - `write_archive` には、ジェネレータのように、レコードを一つずつ作るイテラブルを渡せる。`write_archive` は各レコードのバイト列をコピーせずにそのまま読む。`threads` が 2 以上のときは、前のレコードのチャンクを符号化している間に次のレコードを取り出す。そのため、レコードのバイト列は `write_archive` が戻るまで変更してはならず、ジェネレータはレコードごとに新しいバッファを作る必要がある。一つのバッファを書き換えて使い回すジェネレータは検出されない。その場合、アーカイブには誤ったバイト列が入るが、エラーは発生しない。
 - `write_archive` は、ファイルを作る前に、書いても読み出せない `skeleton` や `source` を拒否する。たとえば、読み出し側のパーサが受け付ける深さを超えて入れ子になった JSON がそうである。
 - 非可逆なテンソルについて、書き出し側はすべてのチャンクを一度復号し、入力と比較して、その結果を `max_abs_err` に記録する。誤差が有限でなければ `ValueError` を発生させる。
+
+## 分割したアーカイブ
+
+アーカイブは、中身を変えずに、部品と呼ぶ複数のファイルに分けて置ける。部品に切って結合し直すと、同じバイト列が戻る。アーカイブの `format` は 1 か 2 のままで、1 つのファイルは従来どおりに置かれるので、これまでに書いたアーカイブもそのまま読める。部品のファイルの先頭は `MAGIC` ではなく部品自身のヘッダなので、部品を知らない読み出し側は、マジックナンバーの誤りとして `ArchiveFormatError` を上げ、読み誤ることはない。
+
+```text
+part file     PART_MAGIC  8 bytes   b"JABARAP\x01"
+              number      4 bytes   this part, from 1
+              count       4 bytes   how many parts the archive has
+              total       8 bytes   the size of the whole archive
+              index crc   4 bytes   CRC-32 of the archive's index, the one a delta archive records
+              start       8 bytes   where this part's bytes begin in the whole archive
+              length      8 bytes   how many bytes this part holds
+              data crc    4 bytes   CRC-32 of this part's data
+              header crc  4 bytes   CRC-32 of the 48 bytes above
+              data        length    bytes start to start + length of the whole archive
+```
+
+整数はすべて符号なしのリトルエンディアンである。ヘッダは 52 バイトで、部品のデータを `number` の順に並べてつなげたものがアーカイブである。
+
+- 最初の部品はアーカイブのパスを持ち、第 *n* 部品はそのパスに `.` と、3 桁以上で書いた *n* を付けたパスを持つ（`model.safetensors.jbr.002`）。
+- 切る位置は、チャンクの終わり、インデックスの始まり、ファイルの終わりのいずれかのオフセットである（`Archive.boundaries`）。そのため、チャンク、インデックス、トレーラは分割されず、インデックスのオフセットは部品のものではなく、アーカイブ全体のものである。部品は 1 バイト以上を持ち、アーカイブの部品は 100,000 個までである。
+- 最初の部品に対する `Archive.open` は、チャンクを読む前に、すべての部品を検査する。各ヘッダの CRC-32、`count`、`total`、`index crc` が一致していること、`number` がファイルの位置と合っていること、`start` が前の部品の終わりに続くこと、データの合計が `total` になること、各ファイルが `52 + length` バイトであることである。そうでなければ `ArchiveFormatError` を上げる。結合したバイト列から読んだインデックスが、記録された CRC-32 を持たないときも同じである。そのあとのチャンクの検査は、1 つのファイルの場合と同じである。
+- `jabara.files.split_archive` は、すべての部品を一時的な名前で書き、最初の部品以外をリネームしてから最初の部品をリネームする。そのため、部品の組がそろうまで、最初の部品のパスには元のアーカイブが残る。`join_archive` は、コピーしながら各部品のデータを `data crc` と照らして検査し（`Archive.open` は検査しない。読み出しではチャンクの CRC が守る）、アーカイブ全体を一時的な名前で書き、最初の部品の上にリネームしてから、残りを削除する。

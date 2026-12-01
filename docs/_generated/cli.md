@@ -3,28 +3,30 @@
 ### `jabara compress`
 
 ```text
-jabara compress [-h] [--threads N] [--base BASE] [--recursive] [--keep] [--dry-run] [--delta MODE] [--config FILE] [--show-config] PATH
+jabara compress [-h] [--threads N] [--base BASE] [--recursive] [--keep] [--dry-run] [--delta MODE] [--part-size SIZE] [--parts N] [--config FILE] [--show-config] PATH
 ```
 
-Compress a checkpoint file, or the files it recognizes in a checkpoint directory.
+Compress a checkpoint file, or the files of a checkpoint directory.
 
 With --base BASE (an archive of an earlier checkpoint, or the directory of one), float tensors are stored as
 differences from the tensors of the same name in it. With --recursive, PATH holds several checkpoint directories
 (checkpoint-100, checkpoint-200, ...): each is compressed in turn as a directory is, the first failure stops the
 run, --delta first codes every checkpoint but the first against the first, and --delta previous codes each
-against the one before it, a chain that restores in order. --dry-run lists what would be compressed and changes
-nothing.
+against the one before it, a chain that restores in order. With --part-size SIZE or --parts N, each archive is
+written as several files, as split does. --dry-run lists what would be compressed and changes nothing.
 
 | Argument | Description |
 | --- | --- |
 | `-h, -H, --help` | print the short (-h) or the full help and exit |
-| `PATH` | a file, a checkpoint directory, or with --recursive their parent [path] |
+| `PATH` | a file, a directory, or with --recursive a parent [path] |
 | `--threads N` | worker threads (default: up to 8) [positive integer] |
-| `--base BASE` | an archive of an earlier checkpoint, or its directory [path] |
-| `--recursive` | take every checkpoint directory in PATH, one level down (also --recursive=true or --recursive=false) |
+| `--base BASE` | an earlier archive, or its directory [path] |
+| `--recursive` | take each checkpoint directory in PATH (also --recursive=true or --recursive=false) |
 | `--keep` | keep the input files (also --keep=true or --keep=false) |
-| `--dry-run` | print what would be compressed, with its size on disk, and change nothing (also --dry-run=true or --dry-run=false) |
-| `--delta MODE` | with --recursive: first or previous, the checkpoint each one is coded against |
+| `--dry-run` | list what would be compressed, change nothing (also --dry-run=true or --dry-run=false) |
+| `--delta MODE` | with --recursive: base on the first or the previous |
+| `--part-size SIZE` | parts of at most SIZE, such as 500MiB or 2GB [size] |
+| `--parts N` | N parts of about the same size [positive integer] |
 | `--config FILE` | read options from a .json, .yaml, .yml, or .toml file [path] |
 | `--show-config` | print the settings to be used, as JSON, and exit |
 
@@ -90,6 +92,44 @@ the archives of the other checkpoints that it names, and a failure does not stop
 | `--threads N` | worker threads (default: up to 8) [positive integer] |
 | `--base BASE` | the base archive of a delta archive, or its directory [path] |
 | `--recursive` | take every checkpoint directory in PATH, one level down (also --recursive=true or --recursive=false) |
+| `--config FILE` | read options from a .json, .yaml, .yml, or .toml file [path] |
+| `--show-config` | print the settings to be used, as JSON, and exit |
+
+### `jabara split`
+
+```text
+jabara split [-h] [--part-size SIZE] [--parts N] [--config FILE] [--show-config] PATH
+```
+
+Cut an archive, or every archive in a directory, into parts of at most a given size or into a given number.
+
+The archive is not encoded again: its bytes are cut between chunks and each part gets a small header, so join
+gives the archive back byte for byte. Give --part-size SIZE or --parts N.
+
+| Argument | Description |
+| --- | --- |
+| `-h, -H, --help` | print the short (-h) or the full help and exit |
+| `PATH` | an archive or a directory [path] |
+| `--part-size SIZE` | parts of at most SIZE, such as 500MiB or 2GB [size] |
+| `--parts N` | N parts of about the same size [positive integer] |
+| `--config FILE` | read options from a .json, .yaml, .yml, or .toml file [path] |
+| `--show-config` | print the settings to be used, as JSON, and exit |
+
+### `jabara join`
+
+```text
+jabara join [-h] [--config FILE] [--show-config] PATH
+```
+
+Join the parts of a split archive, or of every split archive in a directory, into one archive.
+
+PATH is the first part, the .jbr file; the other parts sit beside it. The parts are checked first, and a part that
+is missing, out of order, damaged, or from another archive stops the command before it changes a file.
+
+| Argument | Description |
+| --- | --- |
+| `-h, -H, --help` | print the short (-h) or the full help and exit |
+| `PATH` | the first part of a split archive, or a directory [path] |
 | `--config FILE` | read options from a .json, .yaml, .yml, or .toml file [path] |
 | `--show-config` | print the settings to be used, as JSON, and exit |
 

@@ -9,10 +9,12 @@ No command prompts or reads standard input, and every command writes to standard
 
 | Command | Writes | Deletes | Standard output |
 | --- | --- | --- | --- |
-| `compress PATH [--keep] [--threads N] [--base BASE] [--recursive] [--dry-run] [--delta MODE] [--config FILE] [--show-config]` | `<file>.jbr` next to each input (nothing with `--dry-run`) | the inputs, after every archive is verified, unless `--keep` | `<archive>: <raw> -> <stored> bytes (<p>% of original)` per archive; `--dry-run`: `<path>: would compress, <n> bytes on disk` per file |
+| `compress PATH [--keep] [--threads N] [--base BASE] [--recursive] [--dry-run] [--delta MODE] [--part-size SIZE] [--parts N] [--config FILE] [--show-config]` | `<file>.jbr` next to each input, with `<file>.jbr.002`, ... beside it for `--part-size` or `--parts` (nothing with `--dry-run`) | the inputs, after every archive is verified, unless `--keep` | `<archive>: <raw> -> <stored> bytes (<p>% of original)` per archive; `--dry-run`: `<path>: would compress, <n> bytes on disk` per file |
 | `decompress PATH [--keep] [--threads N] [--base BASE] [--recursive] [--config FILE] [--show-config]` | the original file names | the archives, after every file is restored, unless `--keep` | the restored path, one per line |
 | `verify PATH [--threads N] [--base BASE] [--recursive] [--config FILE] [--show-config]` | nothing | nothing | `ok <archive>` per archive |
 | `ls PATH [--json] [--recursive] [--config FILE] [--show-config]` | nothing | nothing | one summary line per archive, then one line per tensor; `--json`: see below |
+| `split PATH [--part-size SIZE] [--parts N] [--config FILE] [--show-config]` | the parts `<archive>.002`, ... beside the archive, and the first part in place of the archive | nothing | `<archive>: <n> parts` per archive |
+| `join PATH [--config FILE] [--show-config]` | the whole archive, in place of the first part | the other parts | `<archive>: joined <n> parts` per archive |
 | `export-weights ARCHIVE OUT [--config FILE] [--show-config]` | `OUT`, which must not exist | nothing | nothing |
 | `bench PATH [--json] [--base BASE] [--repeats N] [--threads N] [--candidates a,b,c] [--config FILE] [--show-config]` | nothing (in memory) | nothing | a header line and one line per codec and role; `--json`: one line |
 | `codecs [ID] [--long] [--json] [--config FILE] [--show-config]` | nothing | nothing | one codec id per line; `--long`, `--json`, or an `ID`: what each codec is, its properties, and references |
@@ -108,6 +110,19 @@ a = torch.load("original/optimizer.pt", weights_only=True)
 b = torch.load("restored/optimizer.pt", weights_only=True)
 torch.testing.assert_close(b, a, rtol=0, atol=0, equal_nan=True)  # nested dicts and lists, dtype and shape included
 ```
+
+## Split archives
+
+`compress --part-size SIZE` or `--parts N`, and `jabara split`, write an archive as several files: the first keeps
+the archive's name (`model.safetensors.jbr`) and the others are beside it (`model.safetensors.jbr.002`, `.003`, ...).
+`SIZE` is a whole number and a unit: `KB`, `MB`, `GB`, `TB` count 1000s, `KiB`, `MiB`, `GiB`, `TiB` count 1024s, no unit
+counts bytes. Cuts fall between chunks. `ls`, `verify`, `decompress`, `--base`, and `Archive.open` take the first part
+(or the directory) and read the set as one archive; `decompress` deletes every part unless `--keep`; `join` gives back
+the single file byte for byte. A part that is missing, out of place, truncated, or from another archive makes the
+command exit 1 with one line such as `jabara: <dir>/model.safetensors.jbr.002: part 2 of 2 is missing`, and nothing
+changes. `split` of a split archive exits 1 with `is already split; join it first`, and `join` of a single file with
+`is not split`, when you name the file (on a directory they print `skipped` lines). Copy, move, or delete the set as a whole: the `.jbr` file and every `.jbr.NNN` beside it. A `.jbr.NNN` file
+that has no first part beside it is the rest of a set whose first part is gone; keep it and ask the user.
 
 ## Delta archives
 

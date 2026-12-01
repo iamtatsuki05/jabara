@@ -19,8 +19,7 @@ options also reads them from a JSON, YAML, or TOML file: 'jabara COMMAND
 .SH COMMANDS
 .TP
 \fBjabara compress\fR
-Compress a checkpoint file, or the files it recognizes in a checkpoint
-directory.
+Compress a checkpoint file, or the files of a checkpoint directory.
 See \fBjabara\-compress\fR(1).
 .TP
 \fBjabara decompress\fR
@@ -35,6 +34,16 @@ See \fBjabara\-ls\fR(1).
 Decode every chunk of an archive, or of every archive in a directory, and
 check its checksum.
 See \fBjabara\-verify\fR(1).
+.TP
+\fBjabara split\fR
+Cut an archive, or every archive in a directory, into parts of at most a given
+size or into a given number.
+See \fBjabara\-split\fR(1).
+.TP
+\fBjabara join\fR
+Join the parts of a split archive, or of every split archive in a directory,
+into one archive.
+See \fBjabara\-join\fR(1).
 .TP
 \fBjabara export\-weights\fR
 Write the weight tensors of ARCHIVE as a safetensors file.

@@ -26,6 +26,7 @@ Jabara needs Python 3.10 or newer. It is not on PyPI yet, so install it from a c
 - [Delta checkpoints](https://jabara.iamtatsuki05.com/docs/how-to/delta-checkpoints.html): store a checkpoint as the difference against an earlier one, or against the one before it
 - [Lossy codecs](https://jabara.iamtatsuki05.com/docs/how-to/lossy.html): opt in to a lossy codec and read the recorded error
 - [Export weights](https://jabara.iamtatsuki05.com/docs/how-to/export-weights.html): write the weights of an archive as a safetensors file
+- [Split archives](https://jabara.iamtatsuki05.com/docs/how-to/split-archives.html): cut an archive into parts of at most a given size or into a given number of parts, join them back byte for byte, and read a split archive directly
 - [Run from a config file](https://jabara.iamtatsuki05.com/docs/how-to/run-from-a-config-file.html): read the options of a command from a JSON, YAML, or TOML file
 - [Compare codecs](https://jabara.iamtatsuki05.com/docs/how-to/compare-codecs.html): run codecs on your own checkpoint with `jabara bench` and read the report
 - [Use Jabara from an AI agent](https://jabara.iamtatsuki05.com/docs/how-to/use-from-an-agent.html): install the agent skill in Claude Code, Codex, GitHub Copilot, Gemini CLI, Cursor, and other agents, and what the command guarantees to an agent: no prompts, exit statuses, `-h`/`-H`/`jabara help COMMAND`, JSON output, which commands delete files

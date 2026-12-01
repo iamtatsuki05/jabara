@@ -31,6 +31,7 @@ from jabara.errors import (
     LossyNotAllowedError,
     MissingBaseError,
 )
+from jabara.parts import PART_MAGIC, PartsFile
 from jabara.types import TensorMeta, TensorRecord, as_memoryview
 
 #: The first 8 bytes of every archive.
@@ -795,11 +796,23 @@ class Archive:
     `TensorEntry`.
     """
 
-    def __init__(self, path: str, f: BinaryIO, index: ArchiveIndex, index_crc: int, bases: list[Archive]) -> None:
+    def __init__(
+        self,
+        path: str,
+        f: BinaryIO | PartsFile,
+        index: ArchiveIndex,
+        index_crc: int,
+        bases: list[Archive],
+        *,
+        index_start: int,
+        size: int,
+    ) -> None:
         self.path = path
         self.index = index
         self.index_crc = index_crc
         self._f = f
+        self._index_start = index_start
+        self._size = size
         self._lock = threading.Lock()
         self._bases = bases
         self.index_by_name: dict[str, TensorEntry] = {t.name: t for t in index.tensors}
@@ -814,17 +827,24 @@ class Archive:
         is checked before any chunk is read. `base` may hold more archives than the index names.
         """
         p = os.fspath(path)
-        f = Path(p).open("rb")  # noqa: SIM115 - the handle lives as long as the Archive
+        f: BinaryIO | PartsFile = Path(p).open("rb")  # noqa: SIM115 - the handle lives as long as the Archive
         try:
-            index, crc = cls._parse(p, f)
-            return cls(p, f, index, crc, _matched_bases(p, index.base_refs(), _bases(base)))
+            if f.read(len(PART_MAGIC)) == PART_MAGIC:  # the first file of an archive that is split into parts
+                f.close()
+                f = PartsFile(p)
+            index, crc, index_start, size = cls._parse(p, f)
+            if isinstance(f, PartsFile):
+                f.check_index(crc)
+            bases = _matched_bases(p, index.base_refs(), _bases(base))
+            return cls(p, f, index, crc, bases, index_start=index_start, size=size)
         except BaseException:
             f.close()
             raise
 
     @staticmethod
-    def _parse(p: str, f: BinaryIO) -> tuple[ArchiveIndex, int]:
-        size = os.fstat(f.fileno()).st_size
+    def _parse(p: str, f: BinaryIO | PartsFile) -> tuple[ArchiveIndex, int, int, int]:
+        size = f.seek(0, os.SEEK_END)
+        f.seek(0)
         if size < len(MAGIC) + _TRAILER:
             raise ArchiveFormatError(f"{p}: file too short to be a Jabara archive")
         if f.read(len(MAGIC)) != MAGIC:
@@ -854,7 +874,7 @@ class Archive:
                     f"{p}: tensor {name!r} has a chunk outside the data area or overlapping another"
                 )
             end = offset + length
-        return index, crc
+        return index, crc, index_start, size
 
     def __enter__(self) -> Self:
         return self
@@ -876,6 +896,12 @@ class Archive:
         """Return the `TensorMeta` of `name`. Raises `KeyError` if there is no such tensor."""
         t = self._entry(name)
         return TensorMeta(name=t.name, dtype=t.dtype, shape=t.shape, role=t.role)
+
+    def boundaries(self) -> list[int]:
+        """The offsets at which the file can be cut without cutting a chunk, the index, or the trailer, in order: 0, the
+        end of every chunk, the start of the index, and the size of the file."""
+        ends = {c.offset + c.length for t in self.index.tensors for c in t.chunks}
+        return sorted({0, self._index_start, self._size, *ends})
 
     def chunk_lengths(self, name: str) -> list[int]:
         """Return the raw length of each chunk of `name`. Raises `KeyError` if there is no such tensor."""

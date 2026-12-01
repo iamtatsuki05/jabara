@@ -89,12 +89,12 @@ Status 1 has many causes: a file that does not exist, a checksum mismatch, a mis
 
 `compress`, `decompress`, `verify`, and `ls` take `--recursive` for a parent of checkpoint directories, such as a Trainer's `output_dir`. Before a recursive compress, run `jabara compress --dry-run --recursive PATH`: it lists the checkpoints in order and the files, and changes nothing. See {doc}`compress-many-runs` and {doc}`delta-checkpoints`.
 
-Only two commands delete files, and only after every output is written and verified:
+Only two commands delete the files they read, and only after every output is written and verified:
 
 - `compress` deletes the checkpoint files it compressed.
 - `decompress` deletes the archives it restored.
 
-`--keep` keeps them. No other command deletes or overwrites a file.
+`--keep` keeps them. `split` and `join` rewrite the one archive that they are given: `split` replaces it with its parts, and `join` replaces the first part with the whole archive and then deletes the other parts. They write the new files first and replace the first part last, so a failure leaves the archive as it was. No other command deletes or overwrites a file.
 
 ## Documentation for agents
 

@@ -46,6 +46,8 @@ $ jabara compress --config config-compress.toml --show-config
     "delta": null,
     "dry_run": false,
     "keep": true,
+    "part_size": null,
+    "parts": null,
     "path": "checkpoint-1000",
     "recursive": false,
     "threads": 2
@@ -82,6 +84,8 @@ $ jabara compress --config config-compress.toml --threads 4 --keep=false --show-
     "delta": null,
     "dry_run": false,
     "keep": false,
+    "part_size": null,
+    "parts": null,
     "path": "checkpoint-1000",
     "recursive": false,
     "threads": 4
