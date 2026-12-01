@@ -33,7 +33,7 @@ written as several files, as split does. --dry-run lists what would be compresse
 ### `jabara decompress`
 
 ```text
-jabara decompress [-h] [--threads N] [--base BASE] [--recursive] [--keep] [--config FILE] [--show-config] PATH
+jabara decompress [-h] [--threads N] [--jobs N] [--base BASE] [--recursive] [--keep] [--config FILE] [--show-config] PATH
 ```
 
 Restore the original file from an archive, or every archive in a directory.
@@ -48,6 +48,7 @@ its base is not restored before that sibling.
 | `-h, -H, --help` | print the short (-h) or the full help and exit |
 | `PATH` | an archive, a checkpoint directory, or with --recursive their parent [path] |
 | `--threads N` | worker threads (default: up to 8) [positive integer] |
+| `--jobs N` | archives restored at once (uses more memory) [positive integer, default 1] |
 | `--base BASE` | an archive of an earlier checkpoint, or its directory [path] |
 | `--recursive` | take every checkpoint directory in PATH, one level down (also --recursive=true or --recursive=false) |
 | `--keep` | keep the input files (also --keep=true or --keep=false) |

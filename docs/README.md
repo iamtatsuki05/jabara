@@ -18,6 +18,7 @@ how-to/
     pytorch-lightning.md
     pytorch-loop.md
     compress-many-runs.md
+    restore-many-files.md
     choose-codecs.md
     delta-checkpoints.md
     lossy.md

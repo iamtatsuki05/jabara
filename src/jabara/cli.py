@@ -495,6 +495,7 @@ class Decompress(_Archives):
 
     path: Positional[PathArg]
     threads: PositiveInt | None = None
+    jobs: PositiveInt = PositiveInt(1)
     base: PathArg | None = None
     recursive: bool = False
     keep: bool = False
@@ -504,6 +505,7 @@ class Decompress(_Archives):
             "path", metavar="PATH", help="an archive, a checkpoint directory, or with --recursive their parent"
         )
         self.add_argument("--threads", metavar="N", help="worker threads (default: up to 8)")
+        self.add_argument("--jobs", metavar="N", help="archives restored at once (uses more memory)")
         self.add_argument("--base", metavar="BASE", help="an archive of an earlier checkpoint, or its directory")
         self.switch("recursive", "take every checkpoint directory in PATH, one level down")
         self.switch("keep", "keep the input files")
@@ -519,7 +521,7 @@ class Decompress(_Archives):
             _refuse_pairs([(a.with_suffix(""), a) for a in archives])
             if not self.keep:
                 refuse_to_orphan(p, archives)
-            outs = decompress_dir(p, keep=self.keep, threads=self.threads, base=self.base)
+            outs = decompress_dir(p, keep=self.keep, threads=self.threads, base=self.base, jobs=self.jobs)
         else:
             if not self.keep and p.suffix == SUFFIX:
                 refuse_to_orphan(p.parent, [p])
@@ -543,7 +545,7 @@ class Decompress(_Archives):
             if not archives:
                 return None
             raw, stored = scan.sizes(d)
-            for out in decompress_dir(d, keep=self.keep, threads=self.threads, base=bases[d]):
+            for out in decompress_dir(d, keep=self.keep, threads=self.threads, base=bases[d], jobs=self.jobs):
                 print(out)
             return len(archives), raw, stored
 

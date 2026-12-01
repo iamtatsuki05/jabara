@@ -167,6 +167,11 @@ TEXTS: dict[str, _Text] = {
             file that exists. On a directory it restores every *.jbr file in it, all or nothing. It deletes each
             archive, every part of a split one, unless --keep is given.
 
+            --jobs N restores N archives of a directory at the same time, which is faster for many files and uses
+            more memory, about N files' worth. --threads stays the total: each archive gets THREADS / N of them
+            (at least one, and N is at most the number of archives). If a file fails, the error is the one the first failing archive in name order gives, as
+            with --jobs 1.
+
             It prints the path of each restored file.
         """,
         examples="""

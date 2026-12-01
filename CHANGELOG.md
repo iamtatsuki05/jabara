@@ -24,6 +24,7 @@ Each version is a [GitHub release](https://github.com/iamtatsuki05/jabara/releas
 - The live demo lets a visitor write a codec in the page and run it beside the built-in ones, with the library's own check of the round trip, and it says which device computed the result. The results viewer shows the machine and software of each report, and the reports carry keys for them and positional large errors.
 - The documentation is set in the fonts of the project page, and the front page, guides, reference, explanation pages, and READMEs are tighter. The README files link the deployed documentation site, and the demo screenshot is retaken in the site's look.
 - Tests: the browser tests run in Firefox and WebKit as well as Chromium, and a checkpoint whose weights are split over several safetensors files is covered.
+- `jabara decompress --jobs N` restores `N` archives of a directory at the same time, and `decompress_dir(path, jobs=N)` is the Python side. The default 1 restores them one after another, as before. It is faster for a directory of many files and holds about `N` files in memory at once; `--threads` stays the total, shared among the archives. The restored bytes, the messages, and the all-or-nothing behaviour do not change, and a failure reports the error of the first failing archive in name order, as one at a time does. `--jobs` is also a key of `--config`. A how-to page, "Restore many files at once", has an illustrative measurement of the time and the memory.
 
 ## [0.1.0] - 2026-11-30
 

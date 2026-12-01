@@ -68,7 +68,7 @@ Sizes are tensor bytes, not file sizes: `<raw>` counts the bytes of the tensors,
 3. Every other argument that starts with `-` must be a flag of the command. It is never a path or a value. Write a path that starts with `-` as `./-name`. An unknown flag, a misspelled flag, a prefix of a flag (`--kee`), and a flag of another command are usage errors.
 4. Every other argument is a string. Nothing is read as a Python literal, so `run#2`, `123`, `a,b`, and `True` are paths. An empty path, such as the one an unset `"$CKPT"` gives, is a usage error. A missing positional argument or a surplus one is a usage error.
 5. `--keep`, `--json`, `--recursive`, and `--dry-run` are switches. `--keep`, `--keep=true`, and `--keep=false` are accepted, and any other value, such as `--keep=0`, is a usage error. A switch takes no separate value, so in `--keep false` the word `false` is a surplus argument.
-6. `--threads`, `--repeats`, and `--parts` take a positive integer in ASCII digits, as `--threads 2` or `--threads=2`. `--part-size` takes digits and a unit, such as `500MiB`. `--parts` and `--part-size` cannot be combined, `split` needs one of them, and `--parts` is 2 or more. `--candidates` takes one codec id, or several separated by commas. A flag given twice takes the last value.
+6. `--threads`, `--jobs`, `--repeats`, and `--parts` take a positive integer in ASCII digits, as `--threads 2` or `--threads=2`. `--part-size` takes digits and a unit, such as `500MiB`. `--parts` and `--part-size` cannot be combined, `split` needs one of them, and `--parts` is 2 or more. `--candidates` takes one codec id, or several separated by commas. A flag given twice takes the last value.
 
 ## Configuration files
 
