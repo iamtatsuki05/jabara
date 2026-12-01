@@ -8,7 +8,7 @@ By default, every tensor is restored bit for bit, and every read checks a CRC-32
 
 What you can do:
 
-- **Take many file formats through one registry.** `jabara compress` reads safetensors, `torch.save` files (without unpickling them), NumPy, GGUF, and Keras and HDF5 files, and a lossless archive restores each file byte for byte. A new format is one `CheckpointFormat` subclass plus the code that finds the tensor bytes in the file, and the built-in format modules are 118 to 290 lines each ({doc}`reference/formats`).
+- **Take many file formats through one registry.** `jabara compress` reads safetensors, `torch.save` files (without unpickling them), NumPy, GGUF, Keras and HDF5, ONNX, TensorFlow and MindSpore checkpoints, and Core ML weight files, and a lossless archive restores each file byte for byte. A new format is one `CheckpointFormat` subclass plus the code that finds the tensor bytes in the file, and the built-in format modules are 86 to 290 lines each ({doc}`reference/formats`).
 - **Split an archive by size or by count, and join it back.** `--part-size 2GB` or `--parts 4` cuts each archive, and `jabara split` and `jabara join` change an archive that exists without encoding it again ({doc}`how-to/split-archives`).
 - **Handle a whole run.** `--recursive` takes every checkpoint directory of a run, and `compress --dry-run` lists what it would do before it changes anything ({doc}`how-to/compress-many-runs`).
 - **Store deltas.** `--delta first` codes each later checkpoint against the first one and `--delta previous` against the one before it, which saves only a few points more and restores slower. `--base` takes a directory too, and `jabara.hf.attach(trainer, delta="first")` saves deltas from a `Trainer` ({doc}`how-to/delta-checkpoints`).

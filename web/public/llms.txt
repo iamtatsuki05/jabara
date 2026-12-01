@@ -8,7 +8,7 @@ Jabara needs Python 3.10 or newer. It is not on PyPI yet, so install it from a c
 
 What you can do, each with a how-to or reference page below:
 
-- Read many checkpoint file formats through a registry: safetensors, `torch.save` files (without unpickling them), NumPy, GGUF, and Keras and HDF5. A lossless archive restores each file byte for byte, and a new format is one `CheckpointFormat` subclass.
+- Read many checkpoint file formats through a registry: safetensors, `torch.save` files (without unpickling them), NumPy, GGUF, Keras and HDF5, ONNX, TensorFlow and MindSpore checkpoints, and Core ML weight files. A lossless archive restores each file byte for byte, and a new format is one `CheckpointFormat` subclass.
 - Split an archive by size or by count and join it back: `compress --part-size`, `compress --parts`, `jabara split`, `jabara join`.
 - Compress a whole run with `--recursive` and `compress --dry-run`, and store deltas with `--delta first` or `--delta previous`, `--base` as a directory, or `jabara.hf.attach(trainer, delta="first")`. `previous` saves only a few points more than `first` and restores slower.
 - Read the options of a command from a JSON, YAML, or TOML file with `--config FILE`, and print them with `--show-config`.
@@ -48,7 +48,7 @@ What you can do, each with a how-to or reference page below:
 - [Scope](https://jabara.iamtatsuki05.com/docs/explanation/scope.html): what Jabara does not do
 - [Command line](https://jabara.iamtatsuki05.com/docs/reference/cli.html): every `jabara` command and its arguments
 - [Built-in codecs](https://jabara.iamtatsuki05.com/docs/reference/codecs.html): every codec, its dtypes, parameters, and error bounds
-- [Checkpoint file formats](https://jabara.iamtatsuki05.com/docs/reference/formats.html): the file formats that `jabara compress` takes (safetensors, torch.save files of several frameworks, NumPy, GGUF, Keras and HDF5), restored byte for byte, and the formats it does not take with the reason
+- [Checkpoint file formats](https://jabara.iamtatsuki05.com/docs/reference/formats.html): the file formats that `jabara compress` takes (safetensors, torch.save files of several frameworks, NumPy, GGUF, Keras and HDF5, ONNX, TensorFlow, MindSpore, Core ML), restored byte for byte, and the formats it does not take with the reason
 - [Archive format](https://jabara.iamtatsuki05.com/docs/reference/archive-format.html): the `.jbr` file layout and its JSON index
 - [JSON schemas](https://jabara.iamtatsuki05.com/docs/reference/schemas.html): the schemas of the archive index and the comparison report
 - [Python API](https://jabara.iamtatsuki05.com/docs/reference/api.html): the modules, generated from the docstrings

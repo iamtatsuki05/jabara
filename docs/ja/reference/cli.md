@@ -1,4 +1,4 @@
-% translated-from: blob ee3b7d17405e
+% translated-from: blob e4bec3b73eaa
 # コマンドライン
 
 `jabara` コマンドは、チェックポイントの圧縮、復元、一覧表示、検証、分割、結合、比較を行う。`PATH` は、チェックポイントのファイルまたはディレクトリである。下のコマンドごとの節は、引数パーサから生成している。
@@ -10,7 +10,7 @@
 
 ## ファイルとディレクトリ
 
-- ファイルに対する `compress` が対象にするのは `*.safetensors`、`*.pt`、`*.pth`、`*.bin`、`*.ckpt`、`*.npy`、`*.npz`、`*.gguf`、`*.h5`、`*.hdf5`、`*.keras` で、隣に `<name>.jbr` を書く。ディレクトリに対しては、名前が `*.safetensors`、`optimizer.pt`、`optimizer.bin`、`pytorch_model*.bin`、`*.ckpt`、`mp_rank_*_model_states.pt`、`*_optim_states.pt`、`model_optim_rng.pt` の通常のファイルを、再帰せずに対象にし、ほかのファイルには触れない。これらのファイルを書くフレームワークは {doc}`formats` にある。アーカイブが可逆なら、`decompress` は各ファイルをバイト単位で同一に書き戻す。`model-00001-of-00002.safetensors` のように分割したモデルのファイルは、それぞれ一つのアーカイブになり、`model.safetensors.index.json` はそのまま残る。どれもないディレクトリはエラーになる。
+- ファイルに対する `compress` が対象にするのは `*.safetensors`、`*.pt`、`*.pth`、`*.bin`、`*.ckpt`、`*.npy`、`*.npz`、`*.gguf`、`*.h5`、`*.hdf5`、`*.keras`、`*.onnx`、`*.onnx.data`、`*.onnx_data`、`*.data-?????-of-?????`、`weight.bin` で、隣に `<name>.jbr` を書く。ディレクトリに対しては、名前が `*.safetensors`、`optimizer.pt`、`optimizer.bin`、`pytorch_model*.bin`、`*.ckpt`、`mp_rank_*_model_states.pt`、`*_optim_states.pt`、`model_optim_rng.pt`、`*.data-?????-of-?????` の通常のファイルを、再帰せずに対象にし、ほかのファイルには触れない。これらのファイルを書くフレームワークは {doc}`formats` にある。アーカイブが可逆なら、`decompress` は各ファイルをバイト単位で同一に書き戻す。`model-00001-of-00002.safetensors` のように分割したモデルのファイルは、それぞれ一つのアーカイブになり、`model.safetensors.index.json` はそのまま残る。どれもないディレクトリはエラーになる。
 - ファイルに対する `decompress` が対象にするのは `*.jbr` で、接尾辞を除いた名前で書き出す。既存のファイルへの上書きは拒否する。ディレクトリに対しては、すべての `*.jbr` ファイルを復元する。
 - `compress` と `decompress` は、何かを変更する前に、隣に自身のアーカイブがあるファイル（`model.safetensors` と `model.safetensors.jbr`）を拒否する。先にどちらか一方を削除すること。
 - ディレクトリに対する `compress` と `decompress` は、すべてが成功するか、何も変わらないかのどちらかである。まずすべての出力を書いて検証し、`--keep` を渡さない限り、そのあとで入力を削除する。一つのファイルでも失敗すると、書き出した出力を削除し、入力はすべて元の場所に残る。

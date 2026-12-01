@@ -19,7 +19,7 @@ import textwrap
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from jabara.formats import directory_patterns, formats
+from jabara.formats import directory_patterns, file_patterns
 
 DOCS_URL = "https://jabara.iamtatsuki05.com/docs/"
 CLI_URL = f"{DOCS_URL}reference/cli.html"
@@ -107,7 +107,7 @@ class _Text:
 _SIZES = """Sizes count tensor bytes, not file bytes: RAW is the bytes of the tensors and STORED the bytes of their
     encoded chunks, and P is 100 * STORED / RAW with one decimal ('empty' when RAW is 0). The bytes of a torch file
     around its tensors count as one more tensor, '(remainder)', so its RAW is the file's size."""
-_FILES = ", ".join(n for f in formats() for n in f.names)
+_FILES = ", ".join(file_patterns())
 _IN_DIRECTORY = ", ".join(directory_patterns())
 
 # The examples are commands of the documentation pages with the output those pages show, which
