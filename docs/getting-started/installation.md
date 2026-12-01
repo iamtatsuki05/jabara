@@ -18,7 +18,7 @@ $ uv add "jabara[torch]"
 
 On Windows, run `.venv\Scripts\activate` in place of the `source` line. Later pages assume that the environment is active. With uv, you can instead start each command with `uv run`.
 
-The tests pass on Linux with Python 3.10 to 3.14 and on macOS (Apple silicon) with Python 3.13. On Windows they run with Python 3.13, and some fail: `jabara compress` without `--keep` and `jabara split` stop with an error because they delete or replace a file that they still hold open.
+The tests run on Linux with Python 3.10 to 3.14, and on macOS (Apple silicon) and Windows with Python 3.13. On Windows some fail: `jabara compress` without `--keep` and `jabara split` stop with an error because they delete or replace a file that they still hold open.
 
 The core depends on `numpy`, `zstandard`, and `pydantic`. It does not import torch and needs no GPU.
 

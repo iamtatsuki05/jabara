@@ -1,4 +1,4 @@
-% translated-from: blob 935628497813
+% translated-from: blob 929d1b919e5d
 # インストール
 
 Jabara には Python 3.10 以降が必要である。[PyPI](https://pypi.org/project/jabara/) から仮想環境にインストールする。オペレーティングシステムや Homebrew が管理する Python では、仮想環境の外で `pip install` を実行すると `externally-managed-environment` で止まる。
@@ -19,7 +19,7 @@ $ uv add "jabara[torch]"
 
 Windows では、`source` の行の代わりに `.venv\Scripts\activate` を実行する。以降のページは、環境が有効になっているものとして書いている。uv では、有効にする代わりに、各コマンドの先頭に `uv run` を付けてもよい。
 
-テストは、Linux の Python 3.10 から 3.14 と、macOS（Apple シリコン）の Python 3.13 で通っている。Windows では Python 3.13 で実行しているが、一部が失敗する。`--keep` なしの `jabara compress` と `jabara split` は、まだ開いているファイルを削除または置き換えようとするため、エラーで止まる。
+テストは、Linux の Python 3.10 から 3.14 と、macOS（Apple シリコン）と Windows の Python 3.13 で実行している。Windows では一部が失敗する。`--keep` なしの `jabara compress` と `jabara split` は、まだ開いているファイルを削除または置き換えようとするため、エラーで止まる。
 
 コアが依存するのは `numpy`、`zstandard`、`pydantic` である。torch はインポートせず、GPU も要らない。
 
