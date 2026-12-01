@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+import contextlib
+import json
 import os
 import re
-from collections.abc import Callable
+import subprocess
+import sys
+import warnings
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Literal
 
@@ -12,6 +17,7 @@ import pytest
 import torch
 from lightning.pytorch.callbacks import ModelCheckpoint, StochasticWeightAveraging, WeightAveraging
 from lightning.pytorch.plugins.io import TorchCheckpointIO
+from lightning.pytorch.strategies import ModelParallelStrategy
 from torch.utils.data import DataLoader, TensorDataset
 
 from jabara.container import Archive
@@ -233,6 +239,213 @@ def test_remove_checkpoint_deletes_the_files_lightning_rotates_out(tmp_path: Pat
     trainer.fit(Logged(), loader())
     assert sorted(p.name for p in tmp_path.glob("*.ckpt")) == [Path(callback.best_model_path).name]
     assert len(callback.best_k_models) == 1
+
+
+DIRECTORY_WARNING = (
+    "JabaraCheckpointIO removed a checkpoint directory, as Lightning's TorchCheckpointIO does. The training strategy "
+    "saved it with its own code, not through the plugin, so its checkpoints are not compressed. See 'Strategies' in "
+    "Jabara's PyTorch Lightning guide"
+)
+
+
+def make_checkpoint_path(root: Path, kind: str) -> str | Path:
+    """`root/x.ckpt` as `kind`, beside a file `t` and a directory `d` that links may point to. A `cwd-*` kind keeps
+    `x.ckpt` a file and names `root` itself, which is then the current directory.
+    """
+    root.mkdir()
+    (root / "t").write_bytes(b"t")
+    (root / "d").mkdir()
+    (root / "d" / "meta.pt").write_bytes(b"m")
+    path = root / "x.ckpt"
+    if kind == "file" or kind.startswith("cwd-"):
+        path.write_bytes(b"x")
+    elif kind == "directory":
+        path.mkdir()
+        (path / "meta.pt").write_bytes(b"m")
+    elif kind.startswith("link-to-"):
+        path.symlink_to({"link-to-file": "t", "link-to-directory": "d", "link-to-nothing": "gone"}[kind])
+    return {"cwd-empty": "", "cwd-dot": ".", "cwd-absolute": str(root.resolve())}.get(kind, path)
+
+
+def tree(root: Path) -> list[tuple[str, str]]:
+    entries = []
+    for parent, dirs, files in os.walk(root):
+        for name in dirs + files:
+            path = Path(parent, name)
+            kind = "link" if path.is_symlink() else "dir" if path.is_dir() else "file"
+            entries.append((str(path.relative_to(root)), kind))
+    return sorted(entries)
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "file",
+        "directory",
+        "link-to-file",
+        "link-to-directory",
+        "link-to-nothing",
+        "missing",
+        "cwd-empty",
+        "cwd-dot",
+        "cwd-absolute",
+    ],
+)
+def test_remove_checkpoint_leaves_what_torch_checkpoint_io_leaves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Strategies that save a checkpoint as a directory with their own code (DeepSpeed, sharded FSDP,
+    `ModelParallelStrategy`) still hand it to the plugin's `remove_checkpoint` when `ModelCheckpoint` rotates it out.
+    Only a real directory, which the plugin cannot have written, is reported. The current directory is refused with
+    `ValueError` and left whole, as `TorchCheckpointIO` leaves it.
+    """
+    left = {}
+    for name, io in (("torch", TorchCheckpointIO()), ("jabara", JabaraCheckpointIO())):
+        path = make_checkpoint_path(tmp_path / name, kind)
+        # A cwd-* case deletes the current directory unless it is refused, so make it one this test owns.
+        monkeypatch.chdir(tmp_path / name)
+        refused = (
+            pytest.raises(ValueError, match="current working directory")
+            if kind.startswith("cwd-")
+            else contextlib.nullcontext()
+        )
+        with warnings.catch_warnings(record=True) as caught, refused:
+            warnings.simplefilter("always")
+            io.remove_checkpoint(path)
+        left[name] = tree(tmp_path / name)
+        if name == "jabara":
+            assert [str(w.message) for w in caught if "not compressed" in str(w.message)] == (
+                [DIRECTORY_WARNING] if kind == "directory" else []
+            )
+    assert left["jabara"] == left["torch"]
+    expected = {"link-to-nothing": "link", "cwd-empty": "file", "cwd-dot": "file", "cwd-absolute": "file"}.get(kind)
+    assert dict(left["jabara"]).get("x.ckpt") == expected
+
+
+@pytest.mark.parametrize("name", ["~/x.ckpt", "file:x.ckpt"])
+def test_remove_checkpoint_removes_the_archive_that_save_wrote_and_nothing_else(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """`save_checkpoint` reads `~` and `file:` as plain characters of a path under the current directory, as a logger's
+    unexpanded `save_dir="~/logs"` reaches it. `TorchCheckpointIO` would delete `$HOME/x.ckpt` or `./x.ckpt` instead.
+    """
+    (tmp_path / "home").mkdir()
+    (tmp_path / "work").mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.chdir(tmp_path / "work")
+    for unrelated in (tmp_path / "home" / "x.ckpt", tmp_path / "work" / "x.ckpt"):
+        unrelated.write_bytes(b"not an archive")
+    io = JabaraCheckpointIO()
+    io.save_checkpoint(checkpoint_with(), name)
+    assert (tmp_path / "work" / name).is_file()
+    io.remove_checkpoint(name)
+    assert not (tmp_path / "work" / name).exists()
+    assert (
+        (tmp_path / "home" / "x.ckpt").read_bytes() == (tmp_path / "work" / "x.ckpt").read_bytes() == b"not an archive"
+    )
+
+
+class Unsharded(Regressor):
+    def configure_model(self) -> None:
+        """`ModelParallelStrategy` requires this hook. A model left whole still gets a sharded checkpoint directory."""
+
+
+@pytest.fixture
+def process_group() -> Iterator[None]:
+    """`ModelParallelStrategy` starts a one-process gloo group and sets `MASTER_PORT`; undo both."""
+    environ = dict(os.environ)
+    yield
+    if torch.distributed.is_initialized():
+        torch.distributed.destroy_process_group()
+    os.environ.clear()
+    os.environ.update(environ)
+
+
+@pytest.mark.usefixtures("process_group")
+def test_directory_checkpoints_of_a_strategy_rotate_out_with_a_warning(tmp_path: Path) -> None:
+    trainer = L.Trainer(
+        max_epochs=3,
+        accelerator="cpu",
+        devices=1,
+        strategy=ModelParallelStrategy(),
+        logger=False,
+        enable_progress_bar=False,
+        enable_model_summary=False,
+        callbacks=[ModelCheckpoint(dirpath=tmp_path, save_top_k=1, monitor="step", mode="max")],
+        plugins=[JabaraCheckpointIO()],
+    )
+    with pytest.warns(UserWarning, match=re.escape(DIRECTORY_WARNING)):
+        trainer.fit(Unsharded(), loader())
+    assert [p.name for p in tmp_path.iterdir()] == ["epoch=2-step=12.ckpt"]
+    # The strategy's own torch.save, not an archive: the plugin never saw this checkpoint.
+    assert torch.load(tmp_path / "epoch=2-step=12.ckpt" / "meta.pt", weights_only=True)["global_step"] == 12
+
+
+@pytest.mark.usefixtures("process_group")
+def test_full_checkpoint_of_model_parallel_is_an_archive_that_resume_cannot_read(tmp_path: Path) -> None:
+    """With `save_distributed_checkpoint=False` the save goes through the plugin, but the strategy loads the file
+    with `torch.load` itself.
+    """
+
+    class Sharded(Regressor):
+        def configure_model(self) -> None:
+            from torch.distributed.fsdp import fully_shard
+
+            assert self.device_mesh is not None
+            fully_shard(self.net, mesh=self.device_mesh["data_parallel"])
+
+    def trainer(epochs: int) -> L.Trainer:
+        return L.Trainer(
+            max_epochs=epochs,
+            accelerator="cpu",
+            devices=1,
+            strategy=ModelParallelStrategy(save_distributed_checkpoint=False),
+            logger=False,
+            enable_progress_bar=False,
+            enable_model_summary=False,
+            default_root_dir=tmp_path,
+            plugins=[JabaraCheckpointIO()],
+        )
+
+    trainer(1).fit(Sharded(), loader())
+    (path,) = tmp_path.rglob("*.ckpt")
+    with Archive.open(path) as archive:
+        archive.verify()
+    # torch.load(path, mmap=True), which the strategy calls, refuses a file that is not a torch zip.
+    with pytest.raises(RuntimeError, match="mmap can only be used with files saved with"):
+        trainer(2).fit(Sharded(), loader(), ckpt_path=str(path))
+
+
+def run_ddp(out: Path, epochs: int, ckpt_path: Path | None = None) -> list[dict[str, Any]]:
+    """Run `lightning_ddp.py` on two CPU processes and return the events it prints."""
+    env = {**os.environ, "MASTER_ADDR": "127.0.0.1", "OMP_NUM_THREADS": "1"}
+    # gloo's default interface fails to accept connections on macOS.
+    env["GLOO_SOCKET_IFNAME"] = "lo0" if sys.platform == "darwin" else "lo"
+    command = [sys.executable, str(Path(__file__).with_name("lightning_ddp.py")), str(out), str(epochs)]
+    done = subprocess.run(
+        [*command, *([] if ckpt_path is None else [str(ckpt_path)])],
+        cwd=out.parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=600,
+        check=False,
+    )
+    assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-4000:]
+    return [json.loads(line) for line in done.stdout.splitlines() if line.startswith("{")]
+
+
+def test_ddp_saves_and_removes_on_rank_zero_and_resumes_on_every_rank(tmp_path: Path) -> None:
+    full = run_ddp(tmp_path / "full", 4)
+    calls = [e for e in full if "call" in e]
+    assert {(e["call"], e["rank"]) for e in calls} == {("save", 0), ("remove", 0)}
+    assert sorted(p.name for p in (tmp_path / "full" / "top").iterdir()) == ["epoch=3-step=8.ckpt"]
+
+    resumed = run_ddp(tmp_path / "resumed", 4, tmp_path / "full" / "all" / "epoch=1-step=4.ckpt")
+    assert sorted((e["call"], e["rank"]) for e in resumed if e.get("call") == "load") == [("load", 0), ("load", 1)]
+    ends = [(e["global_step"], e["params"]) for e in [*full, *resumed] if "params" in e]
+    assert len(ends) == 4
+    assert len(set(ends)) == 1  # both ranks of both runs end at the same step with the same parameter bytes
 
 
 def checkpoint_with(**extra: object) -> dict[str, Any]:

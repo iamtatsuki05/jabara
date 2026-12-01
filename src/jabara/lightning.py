@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import os
+import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from fsspec.core import split_protocol
-from lightning.pytorch.plugins.io import CheckpointIO
+from lightning.pytorch.plugins.io import CheckpointIO, TorchCheckpointIO
 
 from jabara.assign import Assigner
 from jabara.container import _check_threads
@@ -17,6 +18,13 @@ from jabara.types import Role
 
 if TYPE_CHECKING:
     import torch
+
+# No path in the text, so Python's default filter shows it once per run rather than at every rotation.
+_DIRECTORY_REMOVED = (
+    "JabaraCheckpointIO removed a checkpoint directory, as Lightning's TorchCheckpointIO does. The training strategy "
+    "saved it with its own code, not through the plugin, so its checkpoints are not compressed. See 'Strategies' in "
+    "Jabara's PyTorch Lightning guide"
+)
 
 
 class _CheckpointSchema(OptimizerSchema):
@@ -93,7 +101,17 @@ class JabaraCheckpointIO(CheckpointIO):
         return cast("dict[str, Any]", state)
 
     def remove_checkpoint(self, path: str | os.PathLike[str]) -> None:
-        """Delete the file at `path` if it exists."""
+        """Delete what is at `path` with `TorchCheckpointIO.remove_checkpoint`: a file or a link (not its target), or a
+        directory with its contents. Nothing happens if `path` does not exist or is a link to nothing, and the current
+        directory raises `ValueError`. `path` names what `save_checkpoint` would write: a relative path is under the
+        current directory, with no `~` expansion and no `file:` prefix stripped.
+
+        A directory warns once it is deleted: strategies that save a checkpoint as a directory (DeepSpeed, sharded FSDP,
+        `ModelParallelStrategy`) write it without this plugin, so it is not an archive, and `ModelCheckpoint` hands it
+        here when it rotates it out. This is the first call in which the plugin can see such a checkpoint.
+        """
         local = Path(_local(path))
-        if os.path.exists(local):
-            local.unlink()
+        directory = local.is_dir() and not local.is_symlink()
+        TorchCheckpointIO().remove_checkpoint(os.fspath(local.absolute()))
+        if directory:
+            warnings.warn(_DIRECTORY_REMOVED, UserWarning, stacklevel=2)
