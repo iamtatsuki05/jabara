@@ -1,4 +1,4 @@
-% translated-from: blob 16861f09bf65
+% translated-from: blob 5c2eca86974b
 # コマンドライン
 
 `jabara` コマンドは、チェックポイントの圧縮、復元、一覧表示、検証、分割、結合、比較を行う。`PATH` は、チェックポイントのファイルまたはディレクトリである。下のコマンドごとの節は、引数パーサから生成している。
@@ -17,6 +17,7 @@
   - チェックポイントのファイルがすべてリンクであるディレクトリは、それらの行のあとにエラーになり、終了ステータスは 1 である。メッセージは `jabara: <dir>: no checkpoint files to compress, only links to them, which compress leaves alone` である。`--recursive` で、サブディレクトリにリンクしたファイルしかない親ディレクトリは `jabara: <parent>: no checkpoint directories to compress, only directories of links to checkpoint files, which compress leaves alone` になる。`decompress` で、アーカイブがすべてリンクであるディレクトリは `jabara: <dir>: no archives to restore, only links to them, which decompress leaves alone` になる。
   - リンクしたファイルを単独で指定すると、`jabara: <path>: is a symbolic link; compress and decompress leave such a file alone` の 1 行を出力して拒否し、終了ステータス 1 で終わる。
   - リンクの先のデータを圧縮または復元するには、リンク先のファイルかそのコピーを指定する。`ls`、`verify`、`bench`、`--base` はリンクをたどって読む。
+  - リンクした差分アーカイブは残るので、そのベースは引き続き必要である。`--keep` がなければ、`decompress` はそのようなリンクが参照するアーカイブの削除を拒否する。メッセージは、下にある兄弟ディレクトリの差分アーカイブの場合と同じである。
 - Linux と macOS では、アーカイブは置き換えるファイルのパーミッションビットを受け継ぎ（分割したアーカイブではすべての部品）、`decompress` は復元するファイルにアーカイブのビットを与える。`gzip` と同じである。所有者だけが読めるチェックポイントは、コマンドの実行中もそのまま所有者だけが読める。一時ファイルは、ビットを与えるまで所有者だけが読める。`split` と `join` は、変更するアーカイブのビットを保つ。FAT や SMB のマウントのように、モードの変更を拒否するファイルシステムでは、ファイルはそのファイルシステムが示すモードになり、メッセージは出ない。
 - `compress` と `decompress` は、何かを変更する前に、隣に自身のアーカイブがあるファイル（`model.safetensors` と `model.safetensors.jbr`）を拒否する。先にどちらか一方を削除すること。
 - ディレクトリに対する `compress` と `decompress` は、すべてが成功するか、何も変わらないかのどちらかである。まずすべての出力を書いて検証し、`--keep` を渡さない限り、そのあとで入力を削除する。一つのファイルでも失敗すると、書き出した出力を削除し、入力はすべて元の場所に残る。
