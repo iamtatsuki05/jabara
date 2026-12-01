@@ -185,9 +185,9 @@ jobs:
   # The core tests (those of test-core) on the oldest Python, with each direct dependency, extra and dev-group entry at
   # the lowest release that pyproject.toml and the other requirements together allow, and the newest releases of
   # everything else. A floor that the code has outgrown fails here. The log lists the versions; where one is above its
-  # floor, another requirement raised it. uv sync cannot resolve this: uv locks every group at once, and the integrations group names
-  # protobuf and scikit-learn without a lower bound, whose lowest releases do not build. uv pip compile reads only the
-  # groups it is given.
+  # floor, another requirement raised it. uv sync cannot resolve this: uv locks every group at once, and the
+  # integrations group names protobuf and scikit-learn without a lower bound, whose lowest releases do not build.
+  # uv pip reads only the groups it is given.
   test-lowest:
     if: inputs.python
     runs-on: ubuntu-latest
@@ -210,13 +210,14 @@ jobs:
           version: "0.13.10"
           enable-cache: true
 
+      # Installed from pyproject.toml, not from a compiled requirements file, so that uv reads [tool.uv.sources]: a
+      # requirements file pins torch==X+cpu but forgets the index it comes from.
       - name: Install the lowest direct dependencies
         run: |
-          uv pip compile pyproject.toml --all-extras --group dev --resolution lowest-direct --python-version 3.10 \
-            -o "$RUNNER_TEMP/lowest.txt"
           uv venv --python 3.10
-          uv pip sync "$RUNNER_TEMP/lowest.txt"
+          uv pip install -r pyproject.toml --all-extras --group dev --resolution lowest-direct
           uv pip install --no-deps -e .
+          uv pip list
 
       - name: Run tests
         run: uv run --no-sync tox -e py -- --ignore=tests/jabara_experiments --ignore=tests/integrations
