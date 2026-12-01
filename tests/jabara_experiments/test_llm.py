@@ -91,7 +91,7 @@ def compare_config(trained: TrainResult, out_dir: Path, zstd: str, repeats: int 
 
 
 @pytest.fixture
-def empty_comparisons(monkeypatch: pytest.MonkeyPatch) -> None:
+def empty_comparisons(monkeypatch: pytest.MonkeyPatch, builtin_codecs: None) -> None:
     """`compare_checkpoint` gives an empty comparison of the right step, for the tests of when the compare stage runs
     and what its run key covers. What it measures is tested on `compared` and by
     `test_compare_rows_are_exact_and_totals_add_up`; the life cycle shared by every stage, by test_stage.py."""
@@ -407,6 +407,8 @@ def test_compare_skips_the_same_run_and_reruns_a_changed_one(
     result_file = cfg.out_dir / "compare.json"
     first = run_compare(cfg)
     stamp = result_file.stat().st_mtime_ns
+    # With empty comparisons both runs fit in one second, and a key that held the time in seconds would still match.
+    time.sleep(1.05)
     assert run_compare(cfg) == first
     assert result_file.stat().st_mtime_ns == stamp
     changed = run_compare(cfg.model_copy(update={"repeats": 2}))
