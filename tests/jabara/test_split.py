@@ -793,6 +793,10 @@ def with_fault(action: Callable[[], object], at: int | None, exc: BaseException)
     return steps
 
 
+def state(directory: Path) -> dict[str, str]:
+    return {p.name: sha(p) for p in directory.iterdir()}
+
+
 def split_in_three(directory: Path) -> tuple[Path, Callable[[], object]]:
     path = make(directory)
     return path, lambda: split_archive(path, parts=3)
@@ -826,10 +830,6 @@ def test_a_failure_at_any_step_leaves_the_old_archive_or_the_new_one(
     """Each step where the write reaches the disk fails in turn, with an I/O error and with Ctrl-C. Afterwards the
     directory holds exactly the files of the old archive or exactly those of the new one (no stray part, no `.tmp`
     file), the archive verifies, and from the old state a second run gives the new one."""
-
-    def state(directory: Path) -> dict[str, str]:
-        return {p.name: sha(p) for p in directory.iterdir()}
-
     (ref := tmp_path / "ref").mkdir()
     first, action = setup(ref)
     old = state(ref)
@@ -857,3 +857,41 @@ def test_a_failure_at_any_step_leaves_the_old_archive_or_the_new_one(
         outcomes[f"{at:02d} {name}"] = outcome
     assert {k: v for k, v in outcomes.items() if v not in ("old, rerun gives new", "new")} == {}
     assert set(outcomes.values()) == {"old, rerun gives new", "new"}
+
+
+def test_a_rename_that_changes_the_inode_does_not_undo_a_finished_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Identity decides only when the renames were cut short. Where a rename gives a file another identity (here a
+    stand-in derived from the name), replacing a split archive that ran to the end keeps the new archive."""
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    compress_file(src, keep=True, parts=3)
+    src.unlink()
+    other_file(tmp_path)
+    monkeypatch.setattr(parts, "_identity", lambda path: (0, hash(os.fspath(path))) if path.exists() else None)
+    compress_file(src, parts=2)
+    assert files(tmp_path) == ["model.safetensors.jbr", "model.safetensors.jbr.002"]
+    tensors(tmp_path / "model.safetensors.jbr")
+
+
+def test_without_inode_numbers_a_failure_loses_neither_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On a file system that reports no inode number, the cleanup after a failure cannot tell which first part is on
+    disk, so it touches nothing: at every step, every file of the old archive or every file of the new one is still
+    there, under some name."""
+    monkeypatch.setattr(parts, "_identity", lambda path: None)
+    setup = recompress(3, 2)
+    (ref := tmp_path / "ref").mkdir()
+    _, action = setup(ref)
+    old = set(state(ref).values())
+    steps = with_fault(action, None, KeyboardInterrupt())
+    new = set(state(ref).values())
+    for at, name in enumerate(steps):
+        (directory := tmp_path / f"{at:02d}").mkdir()
+        _, action = setup(directory)
+        with pytest.raises(KeyboardInterrupt):
+            with_fault(action, at, KeyboardInterrupt())
+        now = set(state(directory).values())
+        assert old <= now or new <= now, name
