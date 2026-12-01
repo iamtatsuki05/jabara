@@ -184,9 +184,14 @@ def _layout(path: Path, raw: mmap.mmap) -> tuple[list[_Storage], list[str]]:
     return storages, [key for key, _, _ in ids]
 
 
-def old_torch(version: str) -> str | None:
-    """Why Jabara does not call `torch.load` under torch `version`, or None when it may."""
-    if tuple(int(n) for n in version.split(".")[:2]) >= (2, 6):
+def _old_torch(version: str) -> str | None:
+    """Why Jabara does not call `torch.load` under torch `version`, or None when it may. A pre-release of 2.6 is
+    older than 2.6, as it is for the `torch>=2.6` of the extras."""
+    from torch.torch_version import TorchVersion
+
+    # TorchVersion defines its comparisons at run time, so mypy sees str's. Against a str it falls back to comparing
+    # text when `version` is not PEP 440 ('unknown' >= '2.6'); against a tuple it raises TypeError instead.
+    if TorchVersion(version) >= (2, 6):  # type: ignore[operator]
         return None
     return f"torch {version} is older than 2.6, and its torch.load(weights_only=True) can run code (CVE-2025-32434)"
 
@@ -201,8 +206,8 @@ def _names_and_roles(path: Path, sizes: dict[str, int]) -> dict[str, tuple[str, 
         import torch
     except ImportError as e:
         raise RuntimeError("torch is not installed") from e
-    if reason := old_torch(torch.__version__):
-        raise RuntimeError(reason)
+    if reason := _old_torch(torch.__version__):
+        raise RuntimeError(f"{reason}; install torch 2.6 or later to keep the names and roles of its tensors")
     if not starts_as_zip(path):
         raise RuntimeError("it does not start with a zip header, so it is not handed to torch.load")
 

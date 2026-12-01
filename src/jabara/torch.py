@@ -18,7 +18,7 @@ from jabara.assign import Assigner
 from jabara.container import Archive, ArchiveInfo, write_archive
 from jabara.errors import ArchiveFormatError, UnsupportedDtypeError, UnsupportedStateError
 from jabara.formats._zip import starts_as_zip
-from jabara.formats.torch_zip import TorchZip, old_torch
+from jabara.formats.torch_zip import TorchZip, _old_torch
 from jabara.schemas import OptimizerSchema, StateSchema
 from jabara.skeleton import flatten, unflatten
 from jabara.types import DTYPE_ITEMSIZE, TensorMeta, TensorRecord
@@ -143,7 +143,7 @@ def _load_torch_zip(archive: Archive, device: torch.device, threads: int | None)
 
     from jabara.files import restore  # noqa: PLC0415 - jabara.files imports this module
 
-    if reason := old_torch(torch.__version__):
+    if reason := _old_torch(torch.__version__):
         raise ArchiveFormatError(f"{archive.path}: {reason}; install torch 2.6 or later to read the torch file in it")
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "state.pt"
