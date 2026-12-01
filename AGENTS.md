@@ -62,7 +62,9 @@ Pages and generated files:
 
 - One reviewable change per pull request, from a branch off `main`. Titles and commits are `type(scope): subject`
   or `type: subject`, in English, imperative.
-- Add a line under `## [Unreleased]` in `CHANGELOG.md` for a change users can see. Do not bump the version: a version
-  bump merged into `main` creates a release (`docs/README.md`, "Releasing").
+- For a change users can see, add one fragment to `changelog.d/`, named after the branch (`bugfix/split-rollback`
+  writes `changelog.d/split-rollback.md`), and leave `CHANGELOG.md` alone: a release folds the fragments into it.
+  [changelog.d/README.md](changelog.d/README.md) gives the form, and `tests/test_changelog.py` checks it. Do not bump
+  the version: a version bump merged into `main` creates a release (`docs/README.md`, "Releasing").
 - The repository is public. Do not put local absolute paths, host names, e-mail addresses, or tokens in commits,
   pull requests, or files.
