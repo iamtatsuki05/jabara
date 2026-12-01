@@ -15,6 +15,7 @@ import mmap
 import re
 from collections.abc import Iterable, Iterator
 from pathlib import Path
+from typing import BinaryIO
 
 from pydantic import JsonValue
 
@@ -187,6 +188,6 @@ class TensorFlow(CheckpointFormat):
         return Split(*splice.cut(path, raw, spans), lossless_only=_LOSSLESS_ONLY)
 
     def join(
-        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: Path, *, exact: bool
+        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
     ) -> None:
         splice.join(source, remainder, tensors, out, exact=exact)

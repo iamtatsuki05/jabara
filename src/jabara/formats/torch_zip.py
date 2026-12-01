@@ -21,7 +21,7 @@ import zipfile
 from collections.abc import Callable, Iterable
 from math import prod
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, BinaryIO, NamedTuple
 
 from pydantic import JsonValue
 
@@ -285,6 +285,6 @@ class TorchZip(CheckpointFormat):
         return Split(records, source, remainder)
 
     def join(
-        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: Path, *, exact: bool
+        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
     ) -> None:
         splice.join(source, remainder, tensors, out, exact=exact)

@@ -54,6 +54,6 @@ class Npy(CheckpointFormat):
         return Split(*splice.cut(path, raw, [span]))
 
     def join(
-        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: Path, *, exact: bool
+        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
     ) -> None:
         splice.join(source, remainder, tensors, out, exact=exact)

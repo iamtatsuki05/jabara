@@ -119,7 +119,7 @@ def test_a_file_its_format_cannot_rebuild_is_kept_and_gets_no_archive(
     src = tmp_path / "weights.broken"
     src.write_bytes(torch.linspace(-1, 1, 64).numpy().tobytes())
     before = src.read_bytes()
-    with pytest.raises(ArchiveFormatError, match="weights.broken"):
+    with pytest.raises(ArchiveFormatError, match=r"weights\.broken"):
         compress_file(src, assign=LOSSY if lossy else None, allow_lossy=lossy)
     assert src.read_bytes() == before
     assert [p.name for p in tmp_path.iterdir()] == ["weights.broken"]
@@ -132,7 +132,7 @@ def test_a_directory_with_a_file_its_format_cannot_rebuild_is_left_as_it_was(
     write_safetensors_file(tmp_path / "model.safetensors")  # compressed first, by name
     (tmp_path / "weights.broken").write_bytes(torch.linspace(-1, 1, 64).numpy().tobytes())
     before = {p.name: sha(p) for p in tmp_path.iterdir()}
-    with pytest.raises(ArchiveFormatError, match="weights.broken"):
+    with pytest.raises(ArchiveFormatError, match=r"weights\.broken"):
         compress_dir(tmp_path)
     assert {p.name: sha(p) for p in tmp_path.iterdir()} == before
 
