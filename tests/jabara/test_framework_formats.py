@@ -295,6 +295,15 @@ def test_a_core_ml_weight_file_comes_back_byte_for_byte(tmp_path: Path) -> None:
     )
 
 
+def test_a_core_ml_bfloat16_blob_keeps_its_dtype(tmp_path: Path) -> None:
+    path = tmp_path / "weight.bin"
+    (offset,) = ff.coreml_weights(path, [np.arange(128, dtype=np.uint8)])
+    raw = bytearray(path.read_bytes())
+    raw[offset + 4 : offset + 8] = (5).to_bytes(4, "little")  # the record's data type: bfloat16
+    path.write_bytes(bytes(raw))
+    assert round_trip(path) == ("coreml-weights", {f"blob/{offset}": ("bfloat16", (64,), "weight")})
+
+
 def test_a_weight_bin_goes_to_the_format_whose_file_it_is(tmp_path: Path) -> None:
     (tmp_path / "coreml").mkdir()
     (tmp_path / "torch").mkdir()
@@ -405,6 +414,14 @@ def test_two_tensors_of_one_name_among_many_are_refused(tmp_path: Path) -> None:
     ff.onnx_model(path, [*tensors, ff.field(8, b"z") + ff.field(9, b""), ff.field(8, b"z") + ff.field(9, b"")])
     with pytest.raises(ArchiveFormatError, match="two tensors are named 'z'"):
         compress_file(path)
+
+
+def test_a_tensor_of_many_dimensions_comes_back(tmp_path: Path) -> None:
+    path = tmp_path / "model.onnx"
+    shape = (32, 16) + (1,) * 98  # more than NumPy's 64
+    dims = b"".join(ff.field(1, d) for d in shape)
+    ff.onnx_model(path, [dims + ff.field(2, 1) + ff.field(8, b"w") + ff.field(9, W.tobytes())])
+    assert round_trip(path) == ("onnx", {"w": ("float32", shape, "weight")})
 
 
 def test_a_tensor_with_too_many_dimensions_is_refused(tmp_path: Path) -> None:
