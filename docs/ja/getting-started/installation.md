@@ -1,4 +1,4 @@
-% translated-from: blob 553ea78da5e1
+% translated-from: blob 1d27b074dc79
 # インストール
 
 Jabara には Python 3.10 以降が必要である。[PyPI](https://pypi.org/project/jabara/) から仮想環境にインストールする。オペレーティングシステムや Homebrew が管理する Python では、仮想環境の外で `pip install` を実行すると `externally-managed-environment` で止まる。
@@ -44,6 +44,8 @@ Windows では、`source` の行の代わりに `.venv\Scripts\activate` を実�
 | `hdf5` | `h5py` | HDF5 のファイル（`*.h5`、`*.hdf5`、Keras の `*.weights.h5`）と Keras の `*.keras` ファイルに対する `jabara compress` と `jabara bench`。この extra がないと、終了ステータス 1 で終了し、extra の名前を示す |
 
 `torch`、`hf`、`lightning` の extra は、torch 2.6 以降を必要とする。2.5.1 までの torch では、Jabara が torch のファイルに対して呼ぶ `torch.load(weights_only=True)` が、ファイルに含まれるコードを実行しうるからである（CVE-2025-32434）。ほかのパッケージが入れた古い torch のもとでは、Jabara はこれを呼ばない。torch のファイルのテンソルの役割は `other` になり、`load_state` は torch のファイルのアーカイブを拒否する。
+
+`lightning` extra は、torch 2.10 以降を必要とする。2.9 までの torch では、`StochasticWeightAveraging` の状態が関数（torch の `SWALR` のアニーリング関数）を含み、アーカイブはこれを保存できない。そのため、これを使う学習では、最初の保存で `JabaraCheckpointIO` が `UnsupportedStateError` を発生させる。
 
 `zipnn` extra は Windows にはインストールできない。zipnn は Windows 用の wheel を公開しておらず、そのソースは Microsoft の C コンパイラではビルドできない。
 

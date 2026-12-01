@@ -44,6 +44,8 @@ Each optional feature needs its extra. Name it in brackets after the package nam
 
 The `torch`, `hf`, and `lightning` extras require torch 2.6 or later. Up to 2.5.1, `torch.load(weights_only=True)`, which Jabara calls on a torch file, can run code that the file holds (CVE-2025-32434). Under an older torch that another package installed, Jabara does not call it: the tensors of a torch file get the role `other`, and `load_state` refuses the archive of one.
 
+The `lightning` extra requires torch 2.10 or later. Up to 2.9, the state of `StochasticWeightAveraging` holds a function (the annealing function of torch's `SWALR`), which an archive cannot store, so `JabaraCheckpointIO` raises `UnsupportedStateError` at the first save of a run that uses it.
+
 The `zipnn` extra does not install on Windows: zipnn publishes no wheel for Windows, and its source does not build with the Microsoft C compiler.
 
 ## Check the installation
