@@ -34,7 +34,7 @@ from jabara.errors import (
     UnknownCodecError,
     UnsupportedDtypeError,
 )
-from jabara.parts import PART_MAGIC, PartsFile
+from jabara.parts import PART_MAGIC, PartsFile, part_path
 from jabara.types import TensorMeta, TensorRecord, as_memoryview
 
 #: The first 8 bytes of every archive.
@@ -699,8 +699,11 @@ def _check_base_chain(path: str | os.PathLike[str], bases: Sequence[Archive]) ->
     """Check that an archive written at `path` against `bases` leaves every archive behind them readable. The walk
     reaches each of `bases`, the bases each was opened with, and so on, each archive once. Raises
     `BaseMismatchError` for a delta archive among them that was opened without its own base, which decoding it
-    needs, and `ValueError` when `path` is the file of one of them (compared by device and inode, so neither a
-    symlink nor another spelling of the path gets past it): the new archive would replace a base it needs.
+    needs, and `ValueError` when `path` is the file of one of them, or of any part of one that is split: the new
+    archive would replace a base it needs. Files are compared by device and inode, so neither a symlink nor another
+    spelling of the path gets past it. A first part is compared through the base's open file; a later part is found
+    by its name beside the path the base was opened with, so a base opened by a relative path is checked against
+    the current directory, as it is read.
     """
     target = Path(path).stat() if os.path.exists(path) else None
     stack, seen = list(bases), set()
@@ -714,8 +717,14 @@ def _check_base_chain(path: str | os.PathLike[str], bases: Sequence[Archive]) ->
             raise BaseMismatchError(
                 f"{b.path}: a delta archive is a base only when it was opened with its own base, which decoding it needs"
             )
-        if target is not None and os.path.samestat(target, os.fstat(b._f.fileno())):  # noqa: SLF001 - Archive and write_archive share this module
+        f = b._f  # noqa: SLF001 - Archive and write_archive share this module
+        if target is not None and os.path.samestat(target, os.fstat(f.fileno())):
             raise ValueError(f"{path}: is the base archive {b.path}; the new archive would replace the base it needs")
+        others = [part_path(f.path, n) for n in range(2, f.count + 1)] if isinstance(f, PartsFile) else []
+        if target is not None and any(os.path.exists(p) and os.path.samestat(target, p.stat()) for p in others):
+            raise ValueError(
+                f"{path}: is a part of the base archive {b.path}; the new archive would replace the base it needs"
+            )
         stack.extend(b._bases)  # noqa: SLF001 - Archive and write_archive share this module
 
 

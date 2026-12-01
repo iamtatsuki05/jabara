@@ -1,16 +1,20 @@
-"""`write_archive` never replaces an archive that its base archives need: a base, or any archive behind it."""
+"""`write_archive`, `compress_file` and `compress_dir` never replace an archive that their base archives need: a base,
+any archive behind it, or any part of one that is split."""
 
 from __future__ import annotations
 
 import contextlib
 import hashlib
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
 import pytest
+from safetensors.numpy import save_file
 
 from jabara.container import Archive, write_archive
 from jabara.errors import BaseMismatchError
+from jabara.files import compress_dir, compress_file, open_bases, split_archive
 from jabara.types import TensorMeta, TensorRecord
 from tests.jabara.conftest import make_record
 from tests.jabara.test_delta_archive import delta, perturbed
@@ -131,3 +135,62 @@ def test_bases_that_share_a_base_are_walked_once(tmp_path: Path) -> None:
         write_archive(other, shared_base_records(depth), base=opened[-1])
     with Archive.open(other) as archive:
         assert archive.read("b") == shared_base_records(depth)[1].data
+
+
+def test_every_part_of_a_split_base_is_refused(tmp_path: Path) -> None:
+    a0, a1 = tmp_path / "0.jbr", tmp_path / "1.jbr"
+    write_archive(a0, RECORDS, chunk_size=100)
+    parts = split_archive(a0, parts=3)
+    with Archive.open(a0) as base:
+        write_archive(a1, [perturbed(r, 1) for r in RECORDS], assign=delta("xor-delta/1"), base=base)
+    before = {p: digest(p) for p in [*parts, a1]}
+    with Archive.open(a0) as base, Archive.open(a1, base=base) as link:
+        for target in parts:
+            for bases in (base, link):
+                with pytest.raises(ValueError, match="would replace the base it needs"):
+                    write_archive(target, RECORDS, base=bases)
+    assert {p: digest(p) for p in [*parts, a1]} == before
+    with Archive.open(a0) as base, Archive.open(a1, base=base) as link:
+        link.verify()
+
+
+def safetensors_step(path: Path, step: int) -> None:
+    rng = np.random.default_rng(0)
+    w, b = rng.standard_normal((64, 32), dtype=np.float32), rng.standard_normal(64, dtype=np.float32)
+    save_file({"w": w + np.float32(step * 1e-3), "b": b}, str(path))
+
+
+def run_with_a_delta_below(tmp_path: Path, names: Sequence[str]) -> tuple[Path, Path]:
+    """`run` holds full archives of the files `names`, each beside its original, and `run/sub` holds a delta of the
+    last of them, so `run`'s archive of that file is behind `run/sub` in the chain."""
+    run = tmp_path / "run"
+    (run / "sub").mkdir(parents=True)
+    for name in names:
+        safetensors_step(run / name, 0)
+        compress_file(run / name, keep=True)
+    safetensors_step(run / "sub" / names[-1], 1)
+    compress_file(run / "sub" / names[-1], base=run)
+    return run, run / "sub"
+
+
+def tree(directory: Path) -> dict[str, str]:
+    return {str(p.relative_to(directory)): digest(p) for p in sorted(directory.rglob("*")) if p.is_file()}
+
+
+def test_compress_file_refuses_to_write_over_an_archive_behind_its_base(tmp_path: Path) -> None:
+    run, sub = run_with_a_delta_below(tmp_path, ["model.safetensors"])
+    before = tree(run)
+    with pytest.raises(ValueError, match="would replace the base it needs"):
+        compress_file(run / "model.safetensors", base=sub)
+    assert tree(run) == before
+    with open_bases(sub) as (archive,):
+        archive.verify()
+
+
+def test_compress_dir_refuses_before_it_replaces_any_archive(tmp_path: Path) -> None:
+    # The first file in name order is no base, so only the check before the first file keeps its archive.
+    run, sub = run_with_a_delta_below(tmp_path, ["a.safetensors", "model.safetensors"])
+    before = tree(run)
+    with pytest.raises(ValueError, match="would replace the base it needs"):
+        compress_dir(run, base=sub)
+    assert tree(run) == before

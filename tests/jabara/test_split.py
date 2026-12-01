@@ -802,8 +802,9 @@ def split_in_three(directory: Path) -> tuple[Path, Callable[[], object]]:
     return path, lambda: split_archive(path, parts=3)
 
 
-def recompress(old: int, new: int) -> Callable[[Path], tuple[Path, Callable[[], object]]]:
-    """Replace an archive split in `old` parts by an archive of other tensors in `new` parts, as `compress` does."""
+def recompress(old: int, new: int | None) -> Callable[[Path], tuple[Path, Callable[[], object]]]:
+    """Replace an archive split in `old` parts by an archive of other tensors in `new` parts, or in one file for None,
+    as `compress` does."""
 
     def setup(directory: Path) -> tuple[Path, Callable[[], object]]:
         src = directory / "model.safetensors"
@@ -821,8 +822,8 @@ def recompress(old: int, new: int) -> Callable[[Path], tuple[Path, Callable[[], 
 )
 @pytest.mark.parametrize(
     "setup",
-    [split_in_three, recompress(3, 2), recompress(2, 4)],
-    ids=["split into 3", "3 parts replaced by 2", "2 parts replaced by 4"],
+    [split_in_three, recompress(3, 2), recompress(2, 4), recompress(3, None)],
+    ids=["split into 3", "3 parts replaced by 2", "2 parts replaced by 4", "3 parts replaced by one file"],
 )
 def test_a_failure_at_any_step_leaves_the_old_archive_or_the_new_one(
     tmp_path: Path, setup: Callable[[Path], tuple[Path, Callable[[], object]]], exc: BaseException
