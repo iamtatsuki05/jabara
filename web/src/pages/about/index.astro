@@ -287,10 +287,10 @@ const bibtex = `@misc{okada2026jabara,
             back byte for byte.
           </li>
           <li>
-            It does not check a <code>zipnn/1</code> chunk before <code>zipnn</code> decodes it. Decode a
-            <code>zipnn/1</code> archive only when it comes from a writer you trust: <code>zipnn</code> decodes in
-            native code that trusts the lengths in the payload, so a damaged or crafted chunk can end the process before
-            Jabara checks its CRC-32.
+            It does not check a <code>zipnn/1</code> chunk before <code>zipnn</code> decodes it.
+            Decode a <code>zipnn/1</code> archive only when it comes from a writer you trust:
+            <code>zipnn</code> decodes in native code that trusts the lengths in the payload, so a damaged or crafted
+            chunk can end the process before Jabara checks its CRC-32.
           </li>
           <li>
             The codec interface codes one tensor at a time. A method that codes several tensors together, such as one
