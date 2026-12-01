@@ -4,14 +4,16 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 import pytest
+from pydantic import BaseModel
 
 from jabara.assign import CodecChoice
+from jabara.codecs import Codec, register_codec
 from jabara.container import Archive, write_archive
-from jabara.errors import ArchiveFormatError, UnknownCodecError
+from jabara.errors import ArchiveFormatError, MissingDependencyError, UnknownCodecError
 from jabara.types import TensorMeta, TensorRecord
 from tests.jabara.conftest import Fixed, make_record
 from tests.jabara.test_container import rewrite_index
@@ -79,3 +81,42 @@ def test_an_index_that_agrees_with_its_codec_opens(tmp_path: Path, codec_id: str
         (stats,) = archive.stats()
         assert stats.lossless is (codec_id == "zstd/1")
         archive.verify()
+
+
+@register_codec
+class NeedsPackage(Codec):
+    """Builds only while its package is installed, as a codec of another project may."""
+
+    id = "test-needs-package/1"
+    lossless = True
+    installed: ClassVar[bool] = True
+
+    def __init__(self, params: BaseModel | None = None) -> None:
+        if not NeedsPackage.installed:
+            raise MissingDependencyError(f"{self.id} needs a package that is not installed")
+        super().__init__(params)
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        return bytes(data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        return bytes(payload)
+
+
+class ByName(Fixed):
+    def choose(self, meta: TensorMeta) -> CodecChoice:
+        return CodecChoice(codec_id=NeedsPackage.id) if meta.name == "p" else self.choice
+
+
+def test_a_codec_whose_package_is_missing_still_opens_and_fails_on_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "a.jbr"
+    records = [make_record("p", "float32", (4,), seed=1), make_record("plain", "float32", (4,), seed=2)]
+    write_archive(path, records, assign=ByName(CodecChoice(codec_id="zstd/1")))
+    monkeypatch.setattr(NeedsPackage, "installed", False)
+    with Archive.open(path) as archive:
+        assert [s.codec for s in archive.stats()] == [NeedsPackage.id, "zstd/1"]
+        assert archive.read("plain") == bytes(records[1].data)
+        with pytest.raises(MissingDependencyError, match="not installed"):
+            archive.read("p")
