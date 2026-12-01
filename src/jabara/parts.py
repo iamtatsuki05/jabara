@@ -325,11 +325,12 @@ def write_parts(
     """Write the archive in the file `src` (`total` bytes, index CRC-32 `index_crc`) as parts that end at `cuts`, the
     first at `first` and the others beside it, and return their paths. Every part is written and synced under a
     temporary name first. Then the existing parts after the first that `replacing` lists (those of the archive being
-    replaced) are renamed aside, the new parts after the first are renamed into place, and the first part last. A
-    failure in that sequence puts the old parts back and removes the new ones, so the old archive is readable again;
-    only a kill between the renames can leave it unreadable, with its parts under `*.tmp` names beside it. A part
-    after the first that exists and is not in `replacing` is not overwritten (`FileExistsError`, before anything is
-    written)."""
+    replaced) are renamed aside, the new parts after the first are renamed into place, and the first part last, which
+    commits. After an exception or an interrupt at any step, the file at `first` decides: the new first part, and the
+    old parts are deleted; the old one, and the new parts are removed and the old ones put back, so the old archive is
+    as it was and the call can run again. Only a kill between the renames can leave new parts under their names or
+    the old parts under `*.tmp` names beside them (DESIGN.md, "Split archives"). A part after the first that exists
+    and is not in `replacing` is not overwritten (`FileExistsError`, before anything is written)."""
     edges = [0, *cuts, total]
     count = len(edges) - 1
     paths = [part_path(first, n) for n in range(1, count + 1)]

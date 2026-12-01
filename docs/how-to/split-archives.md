@@ -84,7 +84,7 @@ A damaged byte inside a part is found as it is for a single file: the part heade
 
 `compress` codes the whole archive before it cuts it, because the cut points are known only then. A size that is too small, or a `--parts` that is larger than the archive allows, is reported after the encoding, and the source stays. At its peak, `compress` with parts and `split` hold the archive and its parts at the same time, and `join` holds the parts and the joined file, so plan for about twice the size of the archive on disk.
 
-When `compress` replaces an archive that is already split, it moves the old parts aside, puts the new ones in place with the first part last, and puts the old parts back if a rename fails. Only a kill between those renames can leave the old archive without its parts, which are then the files that end in `.tmp` beside it.
+`split`, and `compress` with parts, put the new parts in place by renaming them, the first part last. When `compress` replaces an archive that is already split, it first moves the old parts aside. If a step fails or you press Ctrl-C, Jabara looks at the first part on disk. If it is the new one, the new archive is complete and the old parts are deleted. If it is not, the new parts are deleted and the old ones put back, so the archive is as it was and you can run the command again. A process that is killed, or a power loss, during those renames gets no such cleanup. `split` then leaves the archive as it was, but with some new parts beside it, and the next `split` stops at the first of them until you delete them. `compress` can leave a split archive without its parts, which are then the files that end in `.tmp` beside it, and the source file is still in place.
 
 ## Delta archives
 
