@@ -34,6 +34,7 @@ how-to/hugging-face-trainer
 how-to/pytorch-lightning
 how-to/pytorch-loop
 how-to/compress-many-runs
+how-to/restore-many-files
 how-to/choose-codecs
 how-to/delta-checkpoints
 how-to/lossy

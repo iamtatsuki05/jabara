@@ -52,6 +52,8 @@ limit. Every command reads the set through the first part, the `.jbr` file.
 
 - `jabara decompress DIR` restores every archive of `DIR`, all or nothing, and then deletes the archives unless you
   pass `--keep`. Pass `--keep` when other archives may use these as a base (rule 1); without `--keep`, the command refuses when a sibling checkpoint's delta archive needs them. For a parent, use `decompress --recursive`.
+  `--jobs N` restores `N` archives at once: faster for many files, and memory grows with `N`, so leave it at the default 1 unless
+  the user asks or the machine has memory to spare; `--threads` stays the total.
 - Without restoring by hand: a Hugging Face `Trainer` with `jabara.hf.attach(trainer)` before `trainer.train(...)`;
   PyTorch Lightning with `plugins=[jabara.lightning.JabaraCheckpointIO()]`; a plain loop with
   `jabara.torch.load_state(path)`, which reads the archive of a `.pt` file (such as `optimizer.pt.jbr`) or one that

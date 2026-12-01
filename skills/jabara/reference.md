@@ -10,7 +10,7 @@ No command prompts or reads standard input, and every command writes to standard
 | Command | Writes | Deletes | Standard output |
 | --- | --- | --- | --- |
 | `compress PATH [--keep] [--threads N] [--base BASE] [--recursive] [--dry-run] [--delta MODE] [--part-size SIZE] [--parts N] [--config FILE] [--show-config]` | `<file>.jbr` next to each input, with `<file>.jbr.002`, ... beside it for `--part-size` or `--parts` (nothing with `--dry-run`) | the inputs, after every archive is verified, unless `--keep` | `<archive>: <raw> -> <stored> bytes (<p>% of original)` per archive; `--dry-run`: `<path>: would compress, <n> bytes on disk` per file |
-| `decompress PATH [--keep] [--threads N] [--base BASE] [--recursive] [--config FILE] [--show-config]` | the original file names | the archives, after every file is restored, unless `--keep` | the restored path, one per line |
+| `decompress PATH [--keep] [--threads N] [--jobs N] [--base BASE] [--recursive] [--config FILE] [--show-config]` | the original file names | the archives, after every file is restored, unless `--keep` | the restored path, one per line |
 | `verify PATH [--threads N] [--base BASE] [--recursive] [--config FILE] [--show-config]` | nothing | nothing | `ok <archive>` per archive |
 | `ls PATH [--json] [--recursive] [--config FILE] [--show-config]` | nothing | nothing | one summary line per archive, then one line per tensor; `--json`: see below |
 | `split PATH [--part-size SIZE] [--parts N] [--config FILE] [--show-config]` | the parts `<archive>.002`, ... beside the archive, and the first part in place of the archive | nothing | `<archive>: <n> parts` per archive |

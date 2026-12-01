@@ -30,6 +30,7 @@ What you can do, each with a how-to or reference page below:
 - [PyTorch Lightning](https://jabara.iamtatsuki05.com/docs/how-to/pytorch-lightning.html): store Lightning checkpoints as archives with `JabaraCheckpointIO`
 - [Plain PyTorch loop](https://jabara.iamtatsuki05.com/docs/how-to/pytorch-loop.html): `save_state` and `load_state` in your own loop
 - [Many runs](https://jabara.iamtatsuki05.com/docs/how-to/compress-many-runs.html): compress and verify the checkpoints of every run of a sweep, and measure a delta against another run
+- [Restore many files at once](https://jabara.iamtatsuki05.com/docs/how-to/restore-many-files.html): restore several archives of a directory at the same time with --jobs N, what stays the same, and the memory it costs, with one illustrative measurement
 - [Choose codecs per role](https://jabara.iamtatsuki05.com/docs/how-to/choose-codecs.html): give the weights and each kind of optimizer state their own codec
 - [Delta checkpoints](https://jabara.iamtatsuki05.com/docs/how-to/delta-checkpoints.html): store a checkpoint as the difference against an earlier one, or against the one before it
 - [Lossy codecs](https://jabara.iamtatsuki05.com/docs/how-to/lossy.html): opt in to a lossy codec and read the recorded error

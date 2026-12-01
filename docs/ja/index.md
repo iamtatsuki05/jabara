@@ -1,4 +1,4 @@
-% translated-from: blob bd5264410d71
+% translated-from: blob ce5bbfd8151f
 # Jabara
 
 Jabara は、学習のチェックポイントに含まれるモデルの重みとオプティマイザ状態を圧縮する。可逆圧縮、以前のチェックポイントとの差分、量子化はどれも一つのコーデックインタフェースを実装しているので、どのコーデックも同じ方法で使い、比較し、追加できる。
@@ -39,6 +39,7 @@ how-to/hugging-face-trainer
 how-to/pytorch-lightning
 how-to/pytorch-loop
 how-to/compress-many-runs
+how-to/restore-many-files
 how-to/choose-codecs
 how-to/delta-checkpoints
 how-to/lossy

@@ -6,6 +6,7 @@ import json
 import os
 import re
 from collections.abc import Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from typing import NamedTuple
@@ -13,7 +14,7 @@ from typing import NamedTuple
 from jabara import _durable
 from jabara import parts as _parts
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, UniformAssigner
-from jabara.container import MAGIC, Archive, ArchiveInfo, BaseRef, write_archive
+from jabara.container import MAGIC, Archive, ArchiveInfo, BaseRef, _thread_count, write_archive
 from jabara.errors import ArchiveFormatError, BaseMismatchError, JabaraError, UnsupportedDtypeError
 from jabara.formats import CheckpointFormat, format_in_directory, format_of_file, format_of_kind, formats
 from jabara.formats.safetensors import _DTYPES, write_safetensors
@@ -624,21 +625,32 @@ def decompress_dir(
     keep: bool = False,
     threads: int | None = None,
     base: str | os.PathLike[str] | Sequence[str | os.PathLike[str]] | None = None,
+    jobs: int = 1,
 ) -> list[Path]:
     """Restore every `*.jbr` file in the directory, in name order, and return the restored paths. Delta archives need
     `base`, as `decompress_file` does.
 
+    With `jobs` above 1, that many archives are restored at the same time, each from its own open archive, so the
+    memory in use grows with `jobs`. The results are the same as with `jobs=1`. `threads` stays the budget of the
+    whole call: each archive gets `threads // jobs` of them (at least 1), with `jobs` capped at the number of archives,
+    so about `threads` threads work in total, and `jobs` above `threads` adds one thread per extra archive. If an archive fails, the archives not yet started
+    are skipped, and the error raised is the one of the first failing archive in name order, as with `jobs=1`.
+
     All or nothing, like `compress_dir`: every file is restored and checked first, and the archives are deleted (unless
     `keep`) only once all are. A failure deletes the files this call restored and re-raises; every archive stays.
     """
+    if jobs < 1:
+        raise ValueError(f"jobs must be at least 1, got {jobs}")
     archives = _archive_files(Path(path))
-    restored: list[Path] = []
+    # decompress_file refuses an existing file, which is then not this call's to delete
+    restored = [out for out in (p.with_suffix("") for p in archives) if not out.exists()]
     try:
-        for p in archives:
-            out = p.with_suffix("")
-            if not out.exists():  # decompress_file refuses an existing file, which is then not this call's to delete
-                restored.append(out)
-            decompress_file(p, keep=True, threads=threads, base=base)
+        if jobs == 1 or not archives:
+            for p in archives:
+                decompress_file(p, keep=True, threads=threads, base=base)
+        else:
+            at_once = min(jobs, len(archives))  # a job without an archive would only take threads from the others
+            _restore_together(archives, at_once, _thread_count(threads) // at_once or 1, base)
     except BaseException:
         for out in restored:
             out.unlink(missing_ok=True)
@@ -647,6 +659,38 @@ def decompress_dir(
         for p in archives:
             _parts.remove(p)
     return [p.with_suffix("") for p in archives]
+
+
+def _restore_together(
+    archives: list[Path],
+    jobs: int,
+    threads: int,
+    base: str | os.PathLike[str] | Sequence[str | os.PathLike[str]] | None,
+) -> None:
+    """Restore `archives` on `jobs` threads and return when every one is done, or raise the error of the first that
+    failed in the order given. Tasks start in that order, so every archive before the first failure has started and
+    runs to the end; after a failure, the ones that have not started are skipped."""
+    first_failure = len(archives)  # the lowest index that failed; only archives after it are skipped
+
+    def one(i: int) -> None:
+        nonlocal first_failure
+        if first_failure < i:
+            return
+        try:
+            decompress_file(archives[i], keep=True, threads=threads, base=base)
+        except BaseException:
+            first_failure = min(first_failure, i)
+            raise
+
+    # The pool's exit waits for every running restore, so no file is written once the caller deletes the outputs.
+    with ThreadPoolExecutor(jobs) as pool:
+        futures = [pool.submit(one, i) for i in range(len(archives))]
+        try:
+            for f in futures:
+                f.result()
+        except BaseException:
+            first_failure = 0
+            raise
 
 
 def export_weights(archive_path: str | os.PathLike[str], out: str | os.PathLike[str]) -> None:

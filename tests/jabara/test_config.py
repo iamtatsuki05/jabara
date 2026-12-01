@@ -104,6 +104,14 @@ def test_command_line_overrides_the_file(tmp_path: Path, capsys: Capture) -> Non
     assert shown["settings"]["threads"] == 7
 
 
+def test_jobs_is_a_key_of_decompress_and_the_command_line_wins(tmp_path: Path, capsys: Capture) -> None:
+    config = dump(tmp_path / "c.toml", {"path": "ckpt", "jobs": 4})
+    assert effective(capsys, "decompress", "--config", str(config))["settings"]["jobs"] == 4
+    assert effective(capsys, "decompress", "--config", str(config), "--jobs", "2")["settings"]["jobs"] == 2
+    assert effective(capsys, "decompress", "ckpt")["settings"]["jobs"] == 1
+    assert "jobs" in usage_error(capsys, "decompress", "--config", str(dump(tmp_path / "z.json", {"jobs": 0})), "x")
+
+
 def test_command_line_positionals_fill_from_the_left(tmp_path: Path, capsys: Capture) -> None:
     config = dump(tmp_path / "c.yaml", {"archive": "a.jbr", "out": "o.safetensors"})
     both = effective(capsys, "export-weights", "--config", str(config))
