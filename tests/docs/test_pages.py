@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import doctest
 import json
+import os
 import pkgutil
 import re
 import shlex
@@ -102,7 +103,12 @@ def json_line_matches(shown: str, actual: list[str]) -> bool:
 def output_matches(shown: list[str], actual: list[str]) -> bool:
     if len(shown) == 1 and shown[0].startswith("{"):
         return json_line_matches(shown[0], actual)
-    return lines_match(shown, actual)
+    return lines_match(shown, with_slashes(actual))
+
+
+def with_slashes(actual: list[str]) -> list[str]:
+    """The command prints paths with the platform's separator (docs/reference/cli.md, "Output"); the pages show "/"."""
+    return actual if os.sep == "/" else [line.replace(os.sep, "/") for line in actual]
 
 
 def test_ellipsis_matches_within_one_line_only() -> None:
@@ -124,7 +130,7 @@ def test_json_line_is_checked_by_its_top_level_keys() -> None:
 
 
 def name(page: Path) -> str:
-    return str(page.relative_to(ROOT))
+    return page.relative_to(ROOT).as_posix()
 
 
 @pytest.mark.parametrize("page", PAGES + READMES, ids=name)
@@ -235,7 +241,7 @@ def test_page_list_matches_the_toctrees_and_the_files() -> None:
     bodies = re.findall(r"^`{3,}\{toctree\}[^\n]*\n(.*?)^`{3,}", index, re.MULTILINE | re.DOTALL)
     in_toctrees = [e for body in bodies for e in body.splitlines() if e.strip() and not e.startswith(":")]
     on_disk = sorted(
-        str(p.relative_to(DOCS).with_suffix("")) for p in PAGES if p.name not in ("index.md", "README.md")
+        p.relative_to(DOCS).with_suffix("").as_posix() for p in PAGES if p.name not in ("index.md", "README.md")
     )
     assert sorted(pages[1:]) == on_disk
     assert sorted(in_toctrees) == on_disk

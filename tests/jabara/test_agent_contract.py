@@ -288,15 +288,15 @@ def test_the_codec_ids_in_the_reference_are_the_registered_ones(workspace: Path)
 def test_verify_of_a_directory_reports_the_archives_before_the_failure(workspace: Path) -> None:
     # The one documented exception to "status 1 leaves stdout empty".
     done = jabara("verify", "mixed", cwd=workspace)
-    assert (done.returncode, done.stdout) == (1, "ok mixed/a.safetensors.jbr\n")
-    assert done.stderr.startswith("jabara: mixed/b.safetensors.jbr: ")
+    assert (done.returncode, done.stdout) == (1, f"ok {Path('mixed', 'a.safetensors.jbr')}\n")
+    assert done.stderr.startswith(f"jabara: {Path('mixed', 'b.safetensors.jbr')}: ")
     assert len(done.stderr.splitlines()) == 1
 
 
 def test_json_outputs_parse_as_their_models(workspace: Path) -> None:
     listing = jabara("ls", "--json", "arch", cwd=workspace)
     [item] = TypeAdapter(list[Listing]).validate_json(listing.stdout)
-    assert item.path == "arch/model.safetensors.jbr"
+    assert item.path == str(Path("arch", "model.safetensors.jbr"))
     assert [t.meta.name for t in item.tensors] == ["w"]
 
     # The published schema (docs/reference/schemas.md) is BenchReport.model_json_schema(); test_reference pins it.

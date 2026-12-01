@@ -513,7 +513,7 @@ def test_a_count_flag_must_be_a_positive_integer(capsys: Capture, argv: list[str
 
 def tree(root: Path) -> dict[str, str]:
     """Every path under `root`, mapped to the SHA-256 of its bytes, or to "dir"."""
-    return {str(p.relative_to(root)): "dir" if p.is_dir() else sha(p) for p in sorted(root.rglob("*"))}
+    return {p.relative_to(root).as_posix(): "dir" if p.is_dir() else sha(p) for p in sorted(root.rglob("*"))}
 
 
 @pytest.fixture
@@ -785,7 +785,7 @@ def test_json_accepts_true_and_false(ckpt: Path, capsys: Capture) -> None:
     run("ls", "ckpt", "--json=true")
     assert LISTINGS.validate_json(capsys.readouterr().out)
     run("ls", "ckpt", "--json=false")
-    assert capsys.readouterr().out.startswith("ckpt/model.safetensors.jbr: 4 tensors, ")
+    assert capsys.readouterr().out.startswith(f"{Path('ckpt', 'model.safetensors.jbr')}: 4 tensors, ")
 
 
 # --- bench ---
