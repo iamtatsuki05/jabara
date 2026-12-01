@@ -109,6 +109,25 @@ const samples = [
       </div>
     </section>
 
+    <section class="section tight" aria-labelledby="h-can">
+      <div class="container section-head">
+        <div>
+          <h2 id="h-can">What you can do</h2>
+        </div>
+        <div>
+          <ul>
+            <li><strong>Take many file formats through one registry.</strong> <code>jabara compress</code> reads safetensors, <code>torch.save</code> files (without unpickling them), NumPy, GGUF, and Keras and HDF5 files, and a lossless archive restores each file byte for byte. A new format is one <code>CheckpointFormat</code> subclass, and each built-in one is 20 to 50 lines (<NewTabLink href="./docs/reference/formats.html">Checkpoint file formats</NewTabLink>).</li>
+            <li><strong>Split an archive by size or by count, and join it back.</strong> <code>--part-size 2GB</code> or <code>--parts 4</code> cuts each archive, and <code>jabara split</code> and <code>jabara join</code> change an archive that exists without encoding it again (<NewTabLink href="./docs/how-to/split-archives.html">Split an archive into parts and join it back</NewTabLink>).</li>
+            <li><strong>Handle a whole run.</strong> <code>--recursive</code> takes every checkpoint directory of a run, and <code>compress --dry-run</code> lists what it would do before it changes anything (<NewTabLink href="./docs/how-to/compress-many-runs.html">Compress the checkpoints of many runs</NewTabLink>).</li>
+            <li><strong>Store deltas.</strong> <code>--delta first</code> codes each later checkpoint against the first one and <code>--delta previous</code> against the one before it, which saves only a few points more and restores slower. <code>--base</code> takes a directory too, and <code>jabara.hf.attach(trainer, delta="first")</code> saves deltas from a <code>Trainer</code> (<NewTabLink href="./docs/how-to/delta-checkpoints.html">Delta checkpoints</NewTabLink>).</li>
+            <li><strong>Read options from a file.</strong> <code>--config FILE</code> takes JSON, YAML, or TOML, and <code>--show-config</code> prints the settings without running the command (<NewTabLink href="./docs/how-to/run-from-a-config-file.html">Run from a config file</NewTabLink>).</li>
+            <li><strong>Find your way in the command.</strong> <code>-h</code> and <code>-H</code> print the short and the full help, <code>jabara man COMMAND</code> shows the manual page, and <code>jabara codecs --long</code> lists each codec with the works it builds on (<NewTabLink href="./docs/reference/cli.html">Command line</NewTabLink>).</li>
+            <li><strong>Hand it to an agent.</strong> The repository ships an agent skill for Claude Code, Codex CLI, GitHub Copilot CLI, Cursor, and Gemini CLI, an <code>AGENTS.md</code>, and a test of the command's contract (<NewTabLink href="./docs/how-to/use-from-an-agent.html">Use Jabara from an AI agent</NewTabLink>).</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
     <section class="section" aria-labelledby="h-extend">
       <div class="container section-head">
         <div>

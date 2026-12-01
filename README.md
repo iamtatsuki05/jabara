@@ -15,6 +15,16 @@ Jabara compresses training checkpoints: model weights and optimizer state. Lossl
 
 Jabara is for checkpoints that you keep and read back later: the checkpoints of seed and hyperparameter sweeps, intermediate checkpoints kept for analysis, and runs that resume after an interruption or that someone else resumes. Saves and loads take longer than without Jabara, and a framework cannot memory-map an archive, so it is not a format to serve a model from. [Who Jabara is for](https://jabara.iamtatsuki05.com/docs/explanation/use-cases.html) gives the measured sizes and costs, and [Compress the checkpoints of many runs](https://jabara.iamtatsuki05.com/docs/how-to/compress-many-runs.html) shows the commands for a finished sweep. [Jabara and general-purpose archivers](https://jabara.iamtatsuki05.com/docs/explanation/archivers.html) compares it with `tar`, `zip`, `gzip`, and `zstd`.
 
+## What you can do
+
+- **Take many file formats through one registry.** `jabara compress` reads safetensors, `torch.save` files (without unpickling them), NumPy, GGUF, and Keras and HDF5 files, and a lossless archive restores each file byte for byte. A new format is one `CheckpointFormat` subclass, and each built-in one is 20 to 50 lines ([Checkpoint file formats](https://jabara.iamtatsuki05.com/docs/reference/formats.html)).
+- **Split an archive by size or by count, and join it back.** `--part-size 2GB` or `--parts 4` cuts each archive, and `jabara split` and `jabara join` change an archive that exists without encoding it again ([Split an archive into parts and join it back](https://jabara.iamtatsuki05.com/docs/how-to/split-archives.html)).
+- **Handle a whole run.** `--recursive` takes every checkpoint directory of a run, and `compress --dry-run` lists what it would do before it changes anything ([Compress the checkpoints of many runs](https://jabara.iamtatsuki05.com/docs/how-to/compress-many-runs.html)).
+- **Store deltas.** `--delta first` codes each later checkpoint against the first one and `--delta previous` against the one before it, which saves only a few points more and restores slower. `--base` takes a directory too, and `jabara.hf.attach(trainer, delta="first")` saves deltas from a `Trainer` ([Delta checkpoints](https://jabara.iamtatsuki05.com/docs/how-to/delta-checkpoints.html)).
+- **Read options from a file.** `--config FILE` takes JSON, YAML, or TOML, and `--show-config` prints the settings without running the command ([Run from a config file](https://jabara.iamtatsuki05.com/docs/how-to/run-from-a-config-file.html)).
+- **Find your way in the command.** `-h` and `-H` print the short and the full help, `jabara man COMMAND` shows the manual page, and `jabara codecs --long` lists each codec with the works it builds on ([Command-line reference](https://jabara.iamtatsuki05.com/docs/reference/cli.html)).
+- **Hand it to an agent.** The repository ships an agent skill for Claude Code, Codex CLI, GitHub Copilot CLI, Cursor, and Gemini CLI, an `AGENTS.md`, and a test of the command's contract ([Use Jabara from an AI agent](https://jabara.iamtatsuki05.com/docs/how-to/use-from-an-agent.html)).
+
 ## Install
 
 Jabara needs Python 3.10 or newer and is not on PyPI yet. Install it from a clone into a virtual environment:

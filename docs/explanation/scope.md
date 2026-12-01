@@ -14,4 +14,4 @@ Jabara is a library for storing checkpoints and for comparing ways to store them
 
 ## What it keeps replaceable
 
-The codec, the assigner, the state schema, the checkpoint file format, and the framework adapter can each change without touching the rest (see {doc}`../how-to/extend`).
+The codec, the assigner, the state schema, the checkpoint file format, and the framework adapter can each change without touching the rest (see {doc}`../how-to/extend`). The file formats are a registry, and a new one is one `CheckpointFormat` subclass. {doc}`../reference/formats` lists the built-in ones and the formats Jabara does not take.

@@ -53,7 +53,7 @@ const bibtex = `@misc{okada2026jabara,
           Transformers, Accelerate, PyTorch Lightning, DeepSpeed, and Megatron-LM, NumPy <code>.npy</code> and <code>.npz</code>,
           GGUF, and Keras <code>.keras</code> and HDF5 files. Each format is one class that cuts the tensors out of the
           file and puts them back, so a lossless archive restores the file byte for byte, and a new format is one more
-          class. The <NewTabLink href="../docs/reference/formats.html">formats reference</NewTabLink> lists them, with
+          class. Each built-in format class is 20 to 50 lines. The <NewTabLink href="../docs/reference/formats.html">formats reference</NewTabLink> lists them, with
           the formats that Jabara does not take and why.
         </p>
         <p>
@@ -66,6 +66,15 @@ const bibtex = `@misc{okada2026jabara,
           archive with a lossy codec requires <code>allow_lossy=True</code>, and the archive then records the largest
           error that the codec introduced.
         </p>
+        <p>Beyond compressing one directory:</p>
+        <ul>
+          <li><strong>Split and join.</strong> <code>--part-size 2GB</code> or <code>--parts 4</code> writes each archive as several files, and <code>jabara join</code> gives back the archive byte for byte (<NewTabLink href="../docs/how-to/split-archives.html">Split an archive into parts and join it back</NewTabLink>).</li>
+          <li><strong>Whole runs.</strong> <code>--recursive</code> takes every checkpoint directory of a run, and <code>compress --dry-run</code> lists what it would do first (<NewTabLink href="../docs/how-to/compress-many-runs.html">Compress the checkpoints of many runs</NewTabLink>).</li>
+          <li><strong>Deltas.</strong> <code>--delta first</code> or <code>--delta previous</code> stores later checkpoints against the first or the previous one; <code>previous</code> saves only a few points more and restores slower. <code>--base</code> takes a directory too, and <code>jabara.hf.attach(trainer, delta="first")</code> saves deltas from a <code>Trainer</code> (<NewTabLink href="../docs/how-to/delta-checkpoints.html">Delta checkpoints</NewTabLink>).</li>
+          <li><strong>Config files.</strong> <code>--config FILE</code> takes JSON, YAML, or TOML, and <code>--show-config</code> prints the settings without running the command (<NewTabLink href="../docs/how-to/run-from-a-config-file.html">Run from a config file</NewTabLink>).</li>
+          <li><strong>Help in the command.</strong> <code>-h</code> and <code>-H</code> print the short and the full help, <code>jabara man COMMAND</code> shows the manual page, and <code>jabara codecs --long</code> lists each codec with the works it builds on (<NewTabLink href="../docs/reference/cli.html">Command line</NewTabLink>).</li>
+          <li><strong>Agents.</strong> The repository ships an agent skill for Claude Code, Codex CLI, GitHub Copilot CLI, Cursor, and Gemini CLI, an <code>AGENTS.md</code>, and a test of the command's contract (<NewTabLink href="../docs/how-to/use-from-an-agent.html">Use Jabara from an AI agent</NewTabLink>).</li>
+        </ul>
       </div>
     </section>
 
@@ -82,6 +91,7 @@ const bibtex = `@misc{okada2026jabara,
           <li>Long runs on preemptible or time-limited machines, which save often and resume from the archives with every tensor bit for bit.</li>
           <li>Intermediate checkpoints kept for analysis, such as probing or picking the best step afterwards, which get back the exact tensors.</li>
           <li>Runs that someone else resumes, which a release of the weights alone does not allow.</li>
+          <li>Scripts and AI coding agents, which run the command without prompts and read its JSON output.</li>
         </ul>
         <p>
           It is not a format to serve a model from. A framework cannot memory-map an archive, so Jabara decodes it before the framework reads it, and saves and loads take longer than without Jabara. <NewTabLink href="../docs/explanation/use-cases.html">Who Jabara is for</NewTabLink> gives the measured sizes and costs, and <NewTabLink href="../docs/explanation/archivers.html">Jabara and general-purpose archivers</NewTabLink> compares it with <code>tar</code>, <code>zip</code>, <code>gzip</code>, and <code>zstd</code>.
