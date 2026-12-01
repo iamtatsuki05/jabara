@@ -20,7 +20,7 @@ from pydantic import BaseModel, JsonValue, NonNegativeInt, ValidationError
 from jabara import _durable
 from jabara.container import MAGIC
 from jabara.errors import ArchiveFormatError
-from jabara.types import TensorMeta, TensorRecord
+from jabara.types import DTYPE_ITEMSIZE, FLOAT_DTYPES, Role, TensorMeta, TensorRecord
 
 _U32 = 4
 _READ = 1 << 24  # bytes read at a time to checksum a member again
@@ -53,6 +53,17 @@ class Source(BaseModel, frozen=True, extra="ignore"):
     storages: list[tuple[NonNegativeInt, NonNegativeInt, list[NonNegativeInt]]]
     #: Per range with a CRC-32 of its own: offset, length, and where the file records it.
     members: list[tuple[NonNegativeInt, NonNegativeInt, list[NonNegativeInt]]] = []
+
+
+def tensor_meta(name: str, dtype: str | None, shape: Sequence[int], size: int, role: Role) -> TensorMeta:
+    """The tensor of `size` bytes that a file says has `dtype` and `shape`: with them and `role` (`other` unless it
+    is a float tensor) when they fit its bytes, else as `uint8` bytes with role `other`, kept as they are."""
+    count = 1
+    for n in shape:
+        count *= n
+    if dtype is None or any(n < 0 for n in shape) or DTYPE_ITEMSIZE[dtype] * count != size:
+        return TensorMeta(name=name, dtype="uint8", shape=(size,), role="other")
+    return TensorMeta(name=name, dtype=dtype, shape=tuple(shape), role=role if dtype in FLOAT_DTYPES else "other")
 
 
 def open_map(path: Path, what: str) -> mmap.mmap:

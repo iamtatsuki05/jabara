@@ -287,9 +287,10 @@ def test_a_directory_takes_the_framework_files_and_leaves_the_rest(tmp_path: Pat
 
 
 def test_a_file_name_no_format_takes_is_refused(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match=r"weights\.onnx: not a checkpoint file Jabara recognizes \(.+\)") as e:
-        format_of_file(tmp_path / "weights.onnx")
-    assert all(p in str(e.value) for p in ("*.safetensors", "*.pt", "*.npz", "*.gguf", "*.keras"))
+    with pytest.raises(ValueError, match=r"weights\.pdparams: not a checkpoint file Jabara recognizes \(.+\)") as e:
+        format_of_file(tmp_path / "weights.pdparams")
+    assert all(p in str(e.value) for p in ("*.safetensors", "*.pt", "*.npz", "*.gguf", "*.keras", "*.onnx"))
+    assert str(e.value).count("*.ckpt") == 1  # two formats take it
 
 
 def test_a_kind_is_registered_once() -> None:
@@ -299,6 +300,24 @@ def test_a_kind_is_registered_once() -> None:
         class Again(CheckpointFormat):
             kind = "torch-zip"
             names = ("*.again",)
+            in_directory = ()
+            frameworks = ()
+
+            def split(self, path: Path) -> Split:
+                raise NotImplementedError
+
+            def join(self, *args: object, **kwargs: object) -> None:
+                raise NotImplementedError
+
+
+def test_a_name_pattern_is_shared_only_with_a_format_that_tells_its_files_apart() -> None:
+    # MindSpore tells its .ckpt files apart by their first bytes, and torch-zip does not; neither does this one.
+    with pytest.raises(ValueError, match=r"\*\.ckpt already belongs to 'torch-zip'"):
+
+        @register_format
+        class Plain(CheckpointFormat):
+            kind = "plain"
+            names = ("*.ckpt",)
             in_directory = ()
             frameworks = ()
 

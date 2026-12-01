@@ -62,6 +62,10 @@ This page is generated from the docstrings and signatures in `src/jabara`. The m
 .. automodule:: jabara.formats.npy
 .. automodule:: jabara.formats.gguf
 .. automodule:: jabara.formats.hdf5
+.. automodule:: jabara.formats.onnx
+.. automodule:: jabara.formats.mindspore
+.. automodule:: jabara.formats.tensorflow
+.. automodule:: jabara.formats.coreml
 ```
 
 ## Comparison

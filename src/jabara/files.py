@@ -15,8 +15,14 @@ from jabara import _durable
 from jabara import parts as _parts
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, UniformAssigner
 from jabara.container import MAGIC, Archive, ArchiveInfo, BaseRef, _thread_count, write_archive
-from jabara.errors import ArchiveFormatError, BaseMismatchError, JabaraError, UnsupportedDtypeError
-from jabara.formats import CheckpointFormat, format_in_directory, format_of_file, format_of_kind, formats
+from jabara.errors import (
+    ArchiveFormatError,
+    BaseMismatchError,
+    JabaraError,
+    LossyNotAllowedError,
+    UnsupportedDtypeError,
+)
+from jabara.formats import CheckpointFormat, file_patterns, format_in_directory, format_of_file, format_of_kind
 from jabara.formats.safetensors import _DTYPES, write_safetensors
 from jabara.torch import load_state
 from jabara.types import TensorMeta, TensorRecord
@@ -249,9 +255,20 @@ def compress_file(
             assign = _KeepRemainder(assign)
         old = _parts.continuation_paths(out)  # of an archive that this one replaces
         with _durable.scratch(out) as tmp:
-            info = write_archive(
-                tmp, records, source=source, assign=assign, threads=threads, allow_lossy=allow_lossy, base=bases
-            )
+            try:
+                info = write_archive(
+                    tmp,
+                    records,
+                    source=source,
+                    assign=assign,
+                    threads=threads,
+                    allow_lossy=allow_lossy and not split.lossless_only,
+                    base=bases,
+                )
+            except LossyNotAllowedError as e:
+                if not (allow_lossy and split.lossless_only):
+                    raise
+                raise LossyNotAllowedError(f"{src}: {split.lossless_only}; {e}") from e
             with Archive.open(tmp, base=bases) as archive:
                 archive.verify(threads=threads)
                 bounds, index_crc = archive.boundaries(), archive.index_crc
@@ -731,8 +748,9 @@ def _file_records(p: Path, threads: int | None) -> list[TensorRecord]:
     try:
         fmt = format_of_file(p)
     except ValueError:
-        patterns = ", ".join(n for f in formats() for n in f.names)
-        raise ValueError(f"{p}: not a checkpoint file Jabara recognizes (*{SUFFIX}, {patterns})") from None
+        raise ValueError(
+            f"{p}: not a checkpoint file Jabara recognizes (*{SUFFIX}, {', '.join(file_patterns())})"
+        ) from None
     return fmt.split(p).records
 
 

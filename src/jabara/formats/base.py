@@ -11,6 +11,9 @@ from pydantic import JsonValue
 
 from jabara.types import TensorRecord
 
+#: How many bytes of a file `CheckpointFormat.claims` sees.
+HEAD = 128
+
 
 class Split(NamedTuple):
     """A checkpoint file taken apart: its tensors, and what restores the file around them."""
@@ -22,6 +25,9 @@ class Split(NamedTuple):
     #: The bytes of the file that are not tensor data, if the format keeps any. The archive stores them as one more
     #: tensor of dtype `uint8` and role `other`, so a codec compresses them too.
     remainder: bytes = b""
+    #: Why only a lossless archive gives back a file its framework reads, such as a checksum of the tensors that the
+    #: file keeps where `join` cannot rewrite it; empty when a lossy codec may store the tensors.
+    lossless_only: str = ""
 
 
 class CheckpointFormat(ABC):
@@ -30,6 +36,10 @@ class CheckpointFormat(ABC):
 
     `join(split(path))` must rebuild the file byte for byte when the tensors come back bit for bit. `split` only
     reads: it never runs code that the file holds.
+
+    A format may take a name pattern that another format takes too, such as `*.ckpt`, if one of the two overrides
+    `claims`. For a file of such a name, the registry asks the formats that override it, in the order they were
+    registered, and gives the file to the format that does not when none claims it.
     """
 
     #: Recorded in the archive index as `source["kind"]`; a reader finds the format by it, so it never changes.
@@ -40,6 +50,13 @@ class CheckpointFormat(ABC):
     in_directory: ClassVar[tuple[str, ...]]
     #: (framework, file names) pairs for the formats reference page.
     frameworks: ClassVar[tuple[tuple[str, str], ...]]
+
+    def claims(self, head: bytes) -> bool:
+        """Whether a file that begins with `head` (its first `HEAD` bytes, fewer in a shorter file) is one of this
+        format's. Asked only when several formats take the file's name; a format that does not override it takes
+        what the others do not claim, and reports what is wrong with a file that is not its own either."""
+        del head
+        return True
 
     @abstractmethod
     def split(self, path: Path) -> Split:

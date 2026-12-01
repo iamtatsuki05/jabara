@@ -2,35 +2,43 @@
 
 | Framework | Files | Format | Status |
 | --- | --- | --- | --- |
+| Core ML (an ML program's .mlpackage) | Data/com.apple.CoreML/weights/weight.bin | `coreml-weights` | supported |
 | llama.cpp, and the tools that convert models for it | *.gguf | `gguf` | supported |
 | Keras 3 (save_weights), legacy Keras, h5py | *.weights.h5, *.h5, *.hdf5 | `hdf5` | supported |
 | Keras 3 (model.save) | *.keras | `keras` | supported |
+| MindSpore (save_checkpoint) | *.ckpt | `mindspore` | supported |
 | NumPy | *.npy | `npy` | supported |
 | NumPy (np.savez), MLX (mx.savez) | *.npz | `npz` | supported |
+| ONNX (onnx.save, torch.onnx.export) | *.onnx | `onnx` | supported |
+| ONNX, external data (onnx.save_model(save_as_external_data=True)) | *.onnx.data, *.onnx_data | `onnx-data` | supported |
 | Hugging Face Transformers, Accelerate, PEFT, Diffusers, MLX | *.safetensors | `safetensors` | supported |
+| TensorFlow (tf.train.Checkpoint, Saver, a SavedModel's variables) | *.data-?????-of-?????, with *.index | `tensorflow` | supported |
 | Hugging Face Transformers | optimizer.pt, pytorch_model*.bin | `torch-zip` | supported |
 | Accelerate | optimizer.bin, pytorch_model*.bin | `torch-zip` | supported |
 | PyTorch Lightning | *.ckpt | `torch-zip` | supported |
 | DeepSpeed | mp_rank_*_model_states.pt, *_optim_states.pt | `torch-zip` | supported |
 | Megatron-LM (torch format) | model_optim_rng.pt | `torch-zip` | supported |
 | PyTorch | *.pt, *.pth, *.bin, named on their own | `torch-zip` | supported |
-| TensorFlow (tf.train.Checkpoint) | *.index, *.data-*-of-* | none | not supported: the index is a table of protocol buffers that only TensorFlow's reader parses |
 | JAX: Orbax, TensorStore | a directory of zarr or OCDBT files | none | not supported: each array is split into chunks, usually compressed, over many files |
 | PaddlePaddle | *.pdparams, *.pdopt | none | not supported: a plain pickle, whose arrays are found only by running it |
-| MindSpore | *.ckpt | none | not supported: protocol buffers of MindSpore's own schema |
-| ONNX | *.onnx | none | not supported: a protocol buffer that holds the graph; its tensors need a protobuf parser |
-| Core ML | *.mlmodel, *.mlpackage | none | not supported: a protocol buffer specification with its own weight file |
-| TensorRT | *.engine, *.plan | none | not supported: an engine built for one GPU and TensorRT version, in a private layout |
+| ONNX, external data under another name | a file the model names, other than <model>.onnx.data or <model>.onnx_data | none | not supported: only the model says where its tensors sit, and Jabara finds the model by the data file's name |
+| Core ML (neural network) | *.mlmodel | none | not supported: the weights sit inside the specification's many layer messages, which only Core ML's schema tells apart |
+| TensorRT | *.engine, *.plan | none | not supported: an engine serialized for one GPU model and TensorRT version, in a layout that NVIDIA does not publish |
 | PyTorch Distributed Checkpoint | *.distcp, .metadata | none | not supported: one zip per tensor written back to back, and a .metadata file that only pickle.load reads |
 | NumPy (np.savez_compressed) | *.npz with compressed members | none | not supported: deflating a member again gives the original bytes only with the same zlib build |
 | PyTorch before 1.6 | *.pt, *.pth | none | not supported: a plain pickle, which Jabara does not run |
 
 | Format | Class | Class lines | Module lines |
 | --- | --- | --- | --- |
+| `coreml-weights` | {py:class}`jabara.formats.coreml.CoreMl` | 37 | 62 |
 | `gguf` | {py:class}`jabara.formats.gguf.Gguf` | 18 | 142 |
 | `hdf5` | {py:class}`jabara.formats.hdf5.Hdf5` | 16 | 126 |
 | `keras` | {py:class}`jabara.formats.hdf5.Keras` | 21 | 126 |
+| `mindspore` | {py:class}`jabara.formats.mindspore.MindSpore` | 37 | 105 |
 | `npy` | {py:class}`jabara.formats.npy.Npy` | 17 | 94 |
 | `npz` | {py:class}`jabara.formats.npy.Npz` | 23 | 94 |
+| `onnx` | {py:class}`jabara.formats.onnx.Onnx` | 21 | 141 |
+| `onnx-data` | {py:class}`jabara.formats.onnx.OnnxData` | 38 | 141 |
 | `safetensors` | {py:class}`jabara.formats.safetensors.Safetensors` | 26 | 136 |
+| `tensorflow` | {py:class}`jabara.formats.tensorflow.TensorFlow` | 29 | 168 |
 | `torch-zip` | {py:class}`jabara.formats.torch_zip.TorchZip` | 48 | 260 |
