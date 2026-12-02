@@ -136,10 +136,16 @@ def join(
 ) -> None:
     """Write the file to `out` from what `cut` returned, as `CheckpointFormat.join` does. With `exact`, check the
     whole file's CRC-32; without, write the new CRC-32 of each tensor and each checksummed range where the file
-    records it."""
+    records it. `source` holds only the keys `cut` returned: a key besides them raises `ArchiveFormatError`, so a
+    format that keeps keys of its own next to `cut`'s takes them out before it calls `join`."""
     try:
         parsed = Source.model_validate(source)
     except ValidationError as e:
+        if extra := [str(err["loc"][0]) for err in e.errors() if err["type"] == "extra_forbidden"]:
+            raise ArchiveFormatError(
+                f"the archive's source has keys this version of Jabara does not read "
+                f"({', '.join(map(repr, extra))}); a newer Jabara may have written it"
+            ) from e
         raise ArchiveFormatError(f"the archive's source is malformed ({e})") from e
     if parsed.size != len(remainder) + sum(n for _, n, _ in parsed.storages) or not _in_order(parsed):
         raise ArchiveFormatError("the archive's source does not fit the stored bytes")
