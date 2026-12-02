@@ -1056,3 +1056,56 @@ def test_the_error_of_a_lossy_row_is_the_largest_over_all_chunks() -> None:
     (row,) = compare(recs, {"q": uniform("quant8-linear/1")}, threads=2).rows
     assert errors[0] != errors[1]
     assert row.max_abs_err == max(errors)
+
+
+# An item in the first chunk past its first block of `bench._ERROR_BLOCK_ITEMS` (2**18) items.
+LATE_ITEM = 3 * (1 << 18) + 5
+
+
+class WrongInTheLastByte(Codec):
+    """Claims to be lossy; decoding flips the low bit of the last byte of the last, partial chunk."""
+
+    id = "test-wrong-last-byte/1"
+    lossless = False
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        return bytes(data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        out = bytearray(payload)
+        if raw_length < CHUNK_SIZE:
+            out[-1] ^= 1
+        return bytes(out)
+
+
+class WrongInALateBlock(Codec):
+    """Claims to be lossy; decoding adds 1.0 to `LATE_ITEM` of the first, full chunk."""
+
+    id = "test-wrong-late-block/1"
+    lossless = False
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        return bytes(data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        out = np.frombuffer(payload, "<f4").copy()
+        if raw_length == CHUNK_SIZE:
+            out[LATE_ITEM] += 1.0
+        return bytes(out.data)
+
+
+@pytest.mark.parametrize("codec", [WrongInTheLastByte, WrongInALateBlock])
+def test_a_wrong_item_anywhere_is_judged(codec: type[Codec], monkeypatch: pytest.MonkeyPatch) -> None:
+    # Judging only the first chunk, only the first block of a chunk, or only the last chunk misses one of these.
+    monkeypatch.setitem(registry._CODECS, codec.id, codec)
+    (rec,) = two_chunks()
+    x = np.frombuffer(as_memoryview(rec.data), "<f4").astype(np.float64)
+    if codec is WrongInTheLastByte:
+        bits = np.frombuffer(as_memoryview(rec.data), "<u4").copy()
+        bits[-1] ^= np.uint32(1 << 24)
+        expected = abs(float(bits[-1:].view("<f4")[0]) - x[-1])
+    else:
+        expected = abs(float(np.float32(x[LATE_ITEM] + 1.0)) - x[LATE_ITEM])
+    (row,) = compare([rec], {"c": uniform(codec.id)}, threads=1).rows
+    assert not row.bit_exact
+    assert row.max_abs_err == expected > 0
