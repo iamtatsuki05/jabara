@@ -348,7 +348,7 @@ def test_skeleton_or_source_too_deep_to_read_back_is_refused_at_write(tmp_path: 
             yield r
 
     options: dict[str, Any] = {field: nested(depth)}
-    with pytest.raises(ValueError, match="skeleton or source"):
+    with pytest.raises(ValueError, match="skeleton or source is too deeply nested or otherwise cannot be written on this platform"):
         write_archive(tmp_path / "a.jbr", tensors(), **options)
     assert seen == []  # refused before any tensor is coded
     assert list(tmp_path.iterdir()) == []
