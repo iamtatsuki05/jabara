@@ -26,7 +26,7 @@ def test_trainer_guide_quotes_the_deepspeed_and_fsdp_refusals() -> None:
     # The parsed constants, so that a message the source splits over lines counts as one string.
     strings = {n.value for n in ast.walk(ast.parse(HF.read_text(encoding="utf-8"))) if isinstance(n, ast.Constant)}
     quoted = re.findall(r"`(jabara\.hf does not support [^`]+)`", page)
-    assert len(quoted) == 2
+    assert len(quoted) == 3
     for message in quoted:
         assert message in strings
 
