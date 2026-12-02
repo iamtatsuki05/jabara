@@ -8,7 +8,7 @@ from types import ModuleType
 
 import pytest
 
-from jabara.codecs import Codec, codec_ids, get_codec
+from jabara.codecs import Codec, get_codec
 from jabara.errors import UnsupportedDtypeError
 from jabara.types import DTYPE_ITEMSIZE, TensorMeta
 from tests.jabara.conftest import require_zipnn
@@ -24,7 +24,7 @@ def _generator() -> ModuleType:
 GEN = _generator()
 # Taken at import, before any test runs: tests/examples registers an example codec in the same process.
 GENERATED: dict[str, str] = GEN.generate()
-BUILT_IN = codec_ids()
+BUILT_IN = GEN.builtin_codec_ids()
 
 
 @pytest.mark.parametrize("name", sorted(GENERATED))

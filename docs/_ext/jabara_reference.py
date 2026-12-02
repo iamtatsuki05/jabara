@@ -1,7 +1,7 @@
 """Generate the reference fragments under docs/_generated/ from the code, so the reference cannot drift from it.
 
 - `cli.md`: every `jabara` command, its synopsis and arguments, read from the argparse parser.
-- `codecs.md`: every registered codec, with its flags, the dtypes it accepts (found by coding a chunk of each dtype),
+- `codecs.md`: every built-in codec (not one that a test or a user registered), with its flags, the dtypes it accepts (found by coding a chunk of each dtype),
   its parameters and their defaults (from its `Params` model), and its docstring.
 - `formats.md`: every registered checkpoint file format, the frameworks and file names it covers, and the size of
   its module in non-blank lines.
@@ -69,14 +69,19 @@ def _params(codec: Codec) -> list[tuple[str, str]]:
     return [(name, json.dumps(field.default)) for name, field in type(codec).Params.model_fields.items()]
 
 
+def builtin_codec_ids() -> list[str]:
+    """The ids of the codecs that ship in jabara.codecs, not those a test or a user registered."""
+    return [i for i in codec_ids() if type(get_codec(i)).__module__.startswith("jabara.codecs.")]
+
+
 def codecs_markdown() -> str:
-    """A table of the registered codecs, then one section per codec with its docstring."""
+    """A table of the built-in codecs, then one section per codec with its docstring."""
     out = [
         HEADER,
         "| Codec | Type | Needs a base | Dtypes | Parameters and defaults |",
         "| --- | --- | --- | --- | --- |",
     ]
-    codecs = [get_codec(i) for i in codec_ids()]
+    codecs = [get_codec(i) for i in builtin_codec_ids()]
     for codec in codecs:
         params = ", ".join(f"`{name} = {default}`" for name, default in _params(codec)) or "none"
         accepted = [d for d in DTYPE_ITEMSIZE if d in codec.dtypes]
