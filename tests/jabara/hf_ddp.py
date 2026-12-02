@@ -128,7 +128,6 @@ def main() -> None:
         use_cpu=True,
         disable_tqdm=True,
         ddp_backend="gloo",
-        ddp_timeout=120,  # a hang fails the test in minutes, not after the default half hour
     )
     trainer = Trainer(model=model, args=args, train_dataset=data, eval_dataset=data[:8])
     wrap_loaders(trainer, options)

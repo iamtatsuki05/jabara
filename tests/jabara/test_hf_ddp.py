@@ -9,7 +9,6 @@ import shutil
 import socket
 import subprocess
 import sys
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -21,18 +20,24 @@ from jabara.files import SUFFIX
 from tests.jabara.test_hf import ORIGINALS
 
 SCRIPT = Path(__file__).with_name("hf_ddp.py")
+# torchrun's static rendezvous builds its TCPStore without reading USE_LIBUV, and the Windows wheels have no libuv:
+# every launch stops with "DistStoreError: use_libuv was requested but PyTorch was built without libuv support", also
+# with USE_LIBUV=0 (measured in CI). The in-process tests of jabara.hf in test_hf.py still run on Windows.
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="torchrun cannot start on Windows: no libuv in torch")
 # Before 5.18 the Trainer loads optimizer.pt with map_location=args.device when there is more than one process, which
 # on CPU is "cpu:0", and torch refuses it ("don't know how to restore data location ... (tagged with cpu:0)"): a
 # 2-process CPU run cannot resume even without Jabara. Only the steps that need a resume to finish are skipped.
 CPU_RESUME = tuple(int(n) for n in transformers.__version__.split(".")[:2]) >= (5, 18)
 NO_CPU_RESUME = "transformers before 5.18 cannot resume a run of more than one CPU process, even without Jabara"
+# A launch took 4 to 11 s on the Linux CI runners and up to 13 s on a loaded laptop. The processes keep the default
+# ddp_timeout (1800 s), so a process that hangs keeps its launch running past this bound, and the test fails.
+LAUNCH_SECONDS = 90
 
 
 @dataclass
 class Launch:
     returncode: int
     events: list[dict[str, Any]]
-    seconds: float
     output: str
 
     def ends(self) -> set[tuple[int, str]]:
@@ -54,9 +59,6 @@ def launch(out: Path, *args: str) -> Launch:
     # gloo's default interface fails to accept connections on macOS. Windows has no interface named lo.
     if sys.platform != "win32":
         env["GLOO_SOCKET_IFNAME"] = "lo0" if sys.platform == "darwin" else "lo"
-    else:
-        # torchrun's TCPStore asks for libuv, which the Windows wheels lack; torch's own error names this setting.
-        env["USE_LIBUV"] = "0"
     command = [
         sys.executable,
         "-m",
@@ -68,10 +70,21 @@ def launch(out: Path, *args: str) -> Launch:
         str(out),
         *args,
     ]
-    start = time.monotonic()
-    done = subprocess.run(command, cwd=out.parent, env=env, capture_output=True, text=True, timeout=600, check=False)
-    events = [json.loads(line) for line in done.stdout.splitlines() if line.startswith('{"rank"')]
-    return Launch(done.returncode, events, time.monotonic() - start, done.stdout[-2000:] + done.stderr[-4000:])
+    with subprocess.Popen(
+        command, cwd=out.parent, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    ) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=LAUNCH_SECONDS)
+        except subprocess.TimeoutExpired:
+            # SIGTERM, not SIGKILL: torchrun starts each process in a session of its own and stops them only itself.
+            process.terminate()
+            try:
+                process.communicate(timeout=60)
+            except subprocess.TimeoutExpired:
+                process.kill()
+            pytest.fail(f"the launch did not end within {LAUNCH_SECONDS} s: a process hangs")
+    events = [json.loads(line) for line in stdout.splitlines() if line.startswith('{"rank"')]
+    return Launch(process.returncode, events, stdout[-2000:] + stderr[-4000:])
 
 
 def files(directory: Path) -> dict[str, str]:
@@ -141,7 +154,6 @@ def test_without_the_barriers_the_late_process_loses_its_files(full: Full, tmp_p
     run, _ = resume_from(full, tmp_path, "--late-rank=1", "--late-seconds=20", "--no-barriers")
     assert run.returncode != 0
     assert run.errors()[1] == f"ValueError: Can't find a valid checkpoint at {tmp_path / 'resumed' / 'checkpoint-4'}"
-    assert run.seconds < 300
 
 
 def test_delta_checkpoints_of_two_processes_keep_their_base_and_resume(tmp_path: Path) -> None:
@@ -166,7 +178,6 @@ def test_a_process_that_dies_while_loading_leaves_a_checkpoint_the_next_resume_r
 ) -> None:
     run, checkpoint = resume_from(full, tmp_path, "--exit-rank=1")
     assert run.returncode != 0
-    assert run.seconds < 300
     # The owner either deleted what it restored (its barrier failed when the peer went away) or was stopped by the
     # launcher first, leaving restored originals beside their archives. Both are states a resume reads.
     names = {p.name for p in checkpoint.iterdir()}
@@ -192,7 +203,6 @@ def test_a_damaged_archive_stops_every_process_with_the_owners_error(full: Full,
     before = files(checkpoint)
     run = launch(out, "--resume", str(checkpoint), "--ignore-sigterm")
     assert run.returncode != 0
-    assert run.seconds < 300  # neither process waits for the other until ddp_timeout
     errors = run.errors()
     assert errors[0].startswith("ChecksumError"), run.output
     assert errors[1].startswith("JabaraError"), run.output
@@ -203,7 +213,6 @@ def test_a_damaged_archive_stops_every_process_with_the_owners_error(full: Full,
 def test_a_loader_failing_on_one_process_does_not_hang_the_other(full: Full, tmp_path: Path) -> None:
     run, checkpoint = resume_from(full, tmp_path, "--fail-rank=1")
     assert run.returncode != 0
-    assert run.seconds < 300
     assert run.errors()[1] == "RuntimeError: injected loader failure", run.output
     # Both processes passed the second barrier, so the owner deleted what it restored, unless the launcher stopped it
     # first; either way every archive is there and nothing else was left but originals.

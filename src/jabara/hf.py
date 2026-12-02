@@ -279,9 +279,9 @@ def attach(
     _check_delta(delta, trainer.args)
     # The flags Trainer.__init__ derives from the accelerator's plugins (and, for XLA, from args.fsdp_config).
     # The adapter handles the top level of a checkpoint directory only. DeepSpeed's state is in a global_step* folder
-    # (deepspeed_load_checkpoint looks for one). FSDP's optimizer state is optimizer.bin, which compress_dir takes but
-    # _OPTIMIZER does not restore, so the Trainer would skip it without an error, or a torch.distributed.checkpoint
-    # folder.
+    # (deepspeed_load_checkpoint looks for one). FSDP saves its optimizer state as optimizer.bin or as a
+    # torch.distributed.checkpoint folder, and _OPTIMIZER restores neither. compress_dir takes optimizer.bin, so the
+    # Trainer would then skip the optimizer state without an error.
     if trainer.is_deepspeed_enabled:
         raise ValueError(
             "jabara.hf does not support DeepSpeed: it keeps the model and optimizer state in a global_step* folder "
@@ -294,13 +294,15 @@ def attach(
         )
     if trainer.is_fsdp_xla_enabled:
         raise ValueError("jabara.hf does not support FSDP on XLA")
-    # The processes must hold the same model, so that the owner's files hold every process's state. The flag exists in
-    # newer transformers only (5.24 has it, 5.10 does not); without it, a model sharded at load shows in get_tp_size.
-    sharded_at_load = getattr(trainer, "is_distributed_loading_by_transformers", False)
-    if trainer.get_tp_size() * trainer.get_cp_size() * trainer.get_sp_size() > 1 or sharded_at_load:
+    # The processes must hold the same model, so that the owner's files hold every process's state. A model that
+    # transformers splits at load (DistributedConfig) shows as is_distributed_loading_by_transformers in 5.24 and as
+    # model.device_mesh in 5.10 (distributed/utils.py, distribute_model); neither exists in the other version.
+    split_at_load = getattr(trainer, "is_distributed_loading_by_transformers", False)
+    split_at_load = split_at_load or getattr(trainer.model, "device_mesh", None) is not None
+    if trainer.get_tp_size() * trainer.get_cp_size() * trainer.get_sp_size() > 1 or split_at_load:
         raise ValueError(
-            "jabara.hf does not support tensor, context, or sequence parallelism: its processes hold different "
-            "parts of the model, and only one process compresses and restores"
+            "jabara.hf does not support a model split over its processes (tensor, context, or sequence parallelism, "
+            "or a distributed_config): only one process compresses and restores"
         )
     detach(trainer)
     save_checkpoint = trainer._save_checkpoint  # noqa: SLF001 - the hooks this adapter wraps (module docstring)
