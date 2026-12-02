@@ -1188,8 +1188,11 @@ def test_archive_differs_restores_the_archive(tmp_path: Path) -> None:
     compress_file(src, keep=True, assign=lossy, allow_lossy=True)
     found = archive_differs(src, archive)
     assert found is not None
-    assert found.side == "archive"
-    assert found.reason.endswith(" is stored lossy, so the archive cannot give the file back")
+    # Its index records the CRC-32s of the lossy bytes, so the file cannot be compared with what was compressed.
+    assert found.side == "unchecked"
+    assert found.reason.endswith(
+        f" is stored lossy, so the archive cannot give the file back, and {src} cannot be compared with a lossy archive"
+    )
 
 
 def test_compress_dir_publishes_no_way_to_leave_files_out() -> None:

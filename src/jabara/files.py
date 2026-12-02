@@ -25,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import warnings
 import zlib
 from collections.abc import Collection, Iterable, Iterator, Sequence
@@ -40,8 +41,11 @@ from jabara import container as _container
 from jabara import parts as _parts
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, UniformAssigner
 from jabara.container import (
+    _TRAILER,
     MAGIC,
+    MAGIC_END,
     Archive,
+    ArchiveIndex,
     ArchiveInfo,
     BaseRef,
     _check_base_chain,
@@ -57,6 +61,7 @@ from jabara.errors import (
     JabaraError,
     LinkLeftAloneWarning,
     LossyNotAllowedError,
+    MissingDependencyError,
     UnsupportedDtypeError,
 )
 from jabara.formats import (
@@ -69,7 +74,7 @@ from jabara.formats import (
 )
 from jabara.formats.safetensors import _DTYPES, write_safetensors
 from jabara.torch import load_state
-from jabara.types import TensorMeta, TensorRecord
+from jabara.types import TensorMeta, TensorRecord, as_memoryview
 
 if TYPE_CHECKING:
     from _typeshed import ReadableBuffer
@@ -394,11 +399,19 @@ class Mismatch(BaseModel, frozen=True, extra="forbid"):
     """Why an archive does not give a file back (`archive_differs`), and which side is at fault."""
 
     #: `file`: the archive restores, but not to the bytes the file holds now, so the file changed after it was
-    #: compressed and the archive holds the earlier content. `archive`: the archive gives no file back, being damaged,
-    #: a link, or stored lossy. `base`: the base archives of a delta archive are missing or not the ones it was
-    #: written against, or a file given as one is not an archive at all. `damaged-base`: a base archive that it records
-    #: is there but damaged, so the archive cannot be checked; the reason is that base's own error.
-    side: Literal["file", "archive", "base", "damaged-base"]
+    #: compressed and the archive holds the earlier content. The next four are for an archive that gives no file back
+    #: (damaged, a link, or stored lossy), and say what the file is; their reason is the archive's, then the file's.
+    #: `archive`: the file is what was compressed: it matches the CRC-32 of every chunk and the `source` that the
+    #: archive's index records, so removing the archive loses nothing. `both`: the file is not what was compressed: it
+    #: differs from what the index records, or its format refuses it although the index records a file of that kind.
+    #: `unchecked`: the file cannot be compared with what was compressed: the index cannot be read, the archive is
+    #: lossy, or the index records a file of another kind (or none), so the file may never have been compressed.
+    #: `missing-dependency`: the file cannot be examined here, because its format needs a package that is not
+    #: installed, which the reason names. `base`: the base archives of a delta archive are missing or not the ones it
+    #: was written against, or a file given as one is not an archive at all or a later part of a split one.
+    #: `damaged-base`: a base archive that it records is there but damaged, so the archive cannot be checked; the
+    #: reason is that base's own error.
+    side: Literal["file", "archive", "both", "unchecked", "missing-dependency", "base", "damaged-base"]
     #: What differs or failed, in a few words.
     reason: str
 
@@ -414,15 +427,19 @@ def archive_differs(
     `compress_file` checks before it deletes an original: the archive, opened with `base` as `decompress_file` opens
     it, is restored into a sink that keeps only the size and CRC-32, decoding and checking every chunk, and both equal
     those of `src`. A linked archive does not count, since `decompress` leaves it alone, and neither does one stored
-    lossy, a damaged one, or a delta archive whose base `base` does not hold."""
+    lossy, a damaged one, or a delta archive whose base `base` does not hold. When the archive gives no file back,
+    `src` is taken apart by its format, as `compress_file` would, and compared with what the archive's index records,
+    to tell whether it is what was compressed; that reads all of `src` once and only the index of the archive."""
     src, archive = Path(src), Path(archive)
     if reason := _linked(archive):
-        return Mismatch(side="archive", reason=f"the archive {reason}, which decompress leaves alone")
+        return _no_file_back(src, archive, f"the archive {reason}, which decompress leaves alone")
     sink = _Crc32()
     with ExitStack() as stack:
         try:
             bases = stack.enter_context(open_bases(base))
         except ArchiveFormatError as e:
+            if later := _later_part(base, archive):
+                return Mismatch(side="base", reason=later)
             # A file that does not even start as an archive is not the base, rather than a damaged one.
             return Mismatch(side="base" if _not_an_archive(base) else "damaged-base", reason=_one_line(e))
         except (JabaraError, OSError, ValueError) as e:
@@ -435,9 +452,8 @@ def archive_differs(
             if missing := next((r for r in a.index.base_refs() if r.index_crc not in given), None):
                 return Mismatch(side="base", reason=missing_base(missing))
             if lossy := next((t.name for t in a.index.tensors if t.max_abs_err is not None), None):
-                return Mismatch(
-                    side="archive",
-                    reason=f"tensor {lossy!r} is stored lossy, so the archive cannot give the file back",
+                return _no_file_back(
+                    src, archive, f"tensor {lossy!r} is stored lossy, so the archive cannot give the file back"
                 )
             _rebuild(a, sink, name=src, threads=threads)
         except BaseMismatchError as e:
@@ -446,7 +462,7 @@ def archive_differs(
             # A delta archive also reads its bases' chunks: a damaged base is the base's fault, not the archive's.
             if damage := _first_damage(used):
                 return Mismatch(side="damaged-base", reason=damage)
-            return Mismatch(side="archive", reason=_one_line(e))
+            return _no_file_back(src, archive, _one_line(e))
     size, crc = _size_and_crc(src)
     if (sink.size, sink.crc) != (size, crc):
         return Mismatch(
@@ -459,6 +475,107 @@ def archive_differs(
 
 def _one_line(e: BaseException) -> str:
     return " ".join(str(e).split())
+
+
+def _no_file_back(src: Path, archive: Path, reason: str) -> Mismatch:
+    """What `src` is beside `archive`, which gives no file back for `reason`: `src` is taken apart by its format, as
+    `compress_file` takes it apart, and compared with what the archive's index records (`Mismatch.side`)."""
+    try:
+        with Archive.open(archive) as a:  # without its bases: the index names them, and no chunk is read
+            index: ArchiveIndex | None = a.index
+    except (JabaraError, OSError, ValueError):
+        index = None
+    kind = _read_source(index.source).kind if index is not None else None
+    fmt: CheckpointFormat | None = None
+    try:
+        fmt = format_of_file(src)
+        with warnings.catch_warnings():  # a warning about the file's roles would only precede the refusal
+            warnings.simplefilter("ignore")
+            split = fmt.split(src)
+    except MissingDependencyError as e:
+        return Mismatch(side="missing-dependency", reason=f"{reason}, and {src}: {_one_line(e)}")
+    except (JabaraError, OSError, ValueError) as e:
+        # Compress took apart a file of the kind the index records, so a refusal of that kind means the file changed.
+        changed = fmt is not None and kind == fmt.kind
+        return Mismatch(side="both" if changed else "unchecked", reason=f"{reason}, and {_one_line(e)}")
+    try:
+        if index is None:
+            why = f"without its index {src} cannot be compared with what was compressed"
+            return Mismatch(side="unchecked", reason=f"{reason}, and {why}")
+        if kind != fmt.kind:
+            why = f"the archive holds a file of kind {kind!r}, not the {fmt.kind!r} file {src}"
+            return Mismatch(side="unchecked", reason=f"{reason}, and {why}")
+        if any(t.max_abs_err is not None for t in index.tensors):
+            return Mismatch(side="unchecked", reason=f"{reason}, and {src} cannot be compared with a lossy archive")
+        # Another layout (a torch file read without torch names its storages otherwise) leaves nothing to compare.
+        layout = {n: (r.meta.dtype, tuple(r.meta.shape)) for n, r in _records(split).items()}
+        if layout != {t.name: (t.dtype, tuple(t.shape)) for t in index.tensors}:
+            why = f"{src} is taken apart into other tensors than the archive records, so it cannot be compared"
+            return Mismatch(side="unchecked", reason=f"{reason}, and {why}")
+        if differs := _differs(fmt.kind, split, index):
+            return Mismatch(side="both", reason=f"{reason}, and {src} is not what was compressed: {differs}")
+        return Mismatch(side="archive", reason=reason)
+    finally:
+        del split  # its records map the file, and Windows refuses to delete a mapped file
+
+
+def _records(split: Split) -> dict[str, TensorRecord]:
+    """The tensors of a file that `split` took apart by name, its remainder among them, as `compress_file` stores them."""
+    records = {r.meta.name: r for r in split.records}
+    if split.remainder:
+        meta = TensorMeta(name=REMAINDER, dtype="uint8", shape=(len(split.remainder),), role="other")
+        records[REMAINDER] = TensorRecord(meta, split.remainder)
+    return records
+
+
+def _differs(kind: str, split: Split, index: ArchiveIndex) -> str | None:
+    """What of the file that `split` took apart differs from what `index`, the index of a lossless archive of a
+    `kind` file with the same tensors (names, dtypes, shapes), records, in a few words; None when nothing does. The
+    CRC-32 of every chunk is that of the bytes it restores, and `source` with the remainder covers the bytes outside
+    the tensors, so together they cover the file."""
+    records = _records(split)
+    for t in index.tensors:
+        data, at = as_memoryview(records[t.name].data), 0
+        for c in t.chunks:
+            if zlib.crc32(data[at : at + c.raw_length]) != c.crc32:
+                return "it differs outside its tensors" if t.name == REMAINDER else f"tensor {t.name!r} differs"
+            at += c.raw_length
+    if index.source != _make_source(kind, split.source, REMAINDER if split.remainder else None):
+        return "it differs outside its tensors"
+    return None
+
+
+def _later_part(base: str | os.PathLike[str] | Sequence[str | os.PathLike[str]] | None, archive: Path) -> str | None:
+    """Which file that `base` names is a later part of a split archive, rather than its first part, which is what a
+    base names; None when none is. The first part is named only when it is beside that part, of the same set, and the
+    base that `archive` records: anything else would name a file that may not be the base."""
+    items = [base] if isinstance(base, (str, os.PathLike)) else list(base or [])
+    for p in map(Path, items):
+        if p.is_dir():
+            continue
+        try:
+            part = _parts._read_part(p)  # noqa: SLF001 - package-internal: the header says which part a file is
+        except (OSError, ArchiveFormatError):
+            continue
+        if part.number != 1:
+            first = _first_part_beside(p, part, archive)
+            which = f"{first} beside it, the base this archive was written against" if first else "the .jbr file"
+            return f"{p} is part {part.number} of {part.count} of a split archive, and a split base is given by its first part, {which}"
+    return None
+
+
+def _first_part_beside(p: Path, part: _parts._Part, archive: Path) -> str | None:
+    """The name of the first part of the set that `p`, its later part `part`, belongs to, when that first part is
+    beside it under the name the parts take (`parts.part_path`) and `archive` records it as a base; None otherwise."""
+    first = p.with_suffix("")
+    try:
+        head = _parts._read_part(first)  # noqa: SLF001 - package-internal: the header says which part a file is
+        recorded = {r.index_crc for r in _index_of(archive).refs}
+    except (OSError, JabaraError):
+        return None
+    same = (head.number, head.count, head.index_crc) == (1, part.count, part.index_crc)
+    ours = same and head.index_crc in recorded and _parts.part_path(first, part.number) == p
+    return first.name if ours else None
 
 
 def _first_damage(archives: Iterable[Archive]) -> str | None:
@@ -661,6 +778,27 @@ def _index_of(archive: Path) -> _Index:
         )
 
 
+def _recorded_crc(archive: Path) -> int | None:
+    """The index CRC-32 that `archive` records, read without reading its index: from the header of its first part
+    when it is split, else from its trailer. None when that is not there to read either."""
+    try:
+        if _parts.is_split(archive):
+            return _parts._read_part(archive).index_crc  # noqa: SLF001 - package-internal: every part records it
+        with archive.open("rb") as f:
+            size = f.seek(0, os.SEEK_END)
+            if size < len(MAGIC) + _TRAILER:
+                return None
+            f.seek(size - _TRAILER)
+            tail = f.read(_TRAILER)
+    except (OSError, ArchiveFormatError):
+        return None
+    # The trailer is the index length (8 bytes), the index CRC-32 (4), and the end magic, as `Archive.open` reads it.
+    if tail[12:] != MAGIC_END:
+        return None
+    crc: int = struct.unpack("<QI", tail[:12])[1]
+    return crc
+
+
 def _names(paths: Sequence[Path], like: Path) -> str:
     # The scan reads absolute paths; a path the caller gave relative stays relative in the message.
     shown = ", ".join(str(p if like.is_absolute() else os.path.relpath(p)) for p in paths[:3])
@@ -737,7 +875,8 @@ class ParentScan:
 
     A base is found by the file name and index CRC-32 that the delta archive records, among the archives of the
     other directories. An archive whose index cannot be read names no base and is nobody's; reading it fails where
-    it is used.
+    it is used. Such an archive still records the index CRC-32 of its index, so `damaged_bases` can tell that a base
+    is there but damaged.
     """
 
     def __init__(self, dirs: Sequence[Path]) -> None:
@@ -745,10 +884,13 @@ class ParentScan:
         self._archives = {d: _archive_files(d) for d in self.dirs}
         self._index: dict[Path, _Index] = {}
         self._by_key: dict[tuple[str, int], list[Path]] = {}
+        self._unreadable: dict[tuple[str, int], list[Path]] = {}
         for a in (a for found in self._archives.values() for a in found):
             try:
                 index = _index_of(a)
             except (JabaraError, OSError):
+                if (crc := _recorded_crc(a)) is not None:
+                    self._unreadable.setdefault((a.name, crc), []).append(a)
                 continue
             self._index[a] = index
             self._by_key.setdefault((a.name, index.crc), []).append(a)
@@ -788,6 +930,16 @@ class ParentScan:
             else:
                 found.append(hit)
         return found, missing
+
+    def damaged_bases(self, archive: Path) -> list[Path]:
+        """The archives of the other directories, among those whose index cannot be read, that are the recorded bases
+        `resolve` finds missing for `archive`: same file name, and the index CRC-32 that their trailer, or the header
+        of their first part, records."""
+        found = []
+        for ref in self.resolve(archive)[1]:
+            others = [b for b in self._unreadable.get((ref.name, ref.index_crc), []) if b.parent != archive.parent]
+            found += others[:1]
+        return found
 
     def chain(self, archive: Path) -> tuple[list[Path], tuple[Path, BaseRef] | None]:
         """The archives that `archive` needs, its bases and theirs in turn, nearest first, and the first base that no
@@ -1033,7 +1185,10 @@ def _restore_together(
 
 
 def export_weights(archive_path: str | os.PathLike[str], out: str | os.PathLike[str]) -> None:
-    """Write the tensors with the role `weight` as a safetensors file."""
+    """Write the tensors with the role `weight` as a safetensors file. An archive of a safetensors file gives that
+    file back, restored as `decompress_file` restores it, so on POSIX it gets the permission bits of the archive. Any
+    other archive gives a new file, which keeps the bits of a file at `out` that it replaces and otherwise gets the
+    mode that `open` gives (DESIGN.md, "File modes")."""
     out = Path(out)
     with Archive.open(archive_path) as archive:
         if _read_source(archive.index.source).kind == "safetensors":

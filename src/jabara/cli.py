@@ -224,12 +224,29 @@ def _held(
             continue
         if why := archive_differs(original, archive, base=base_of(archive), threads=threads):
             both = f"{original.parent}: holds both {original.name} and {archive.name}"
-            # Advise only what cannot lose the one good copy: the archive goes only when it gives nothing back.
+            # Advise only what cannot lose the one good copy: the archive goes only when it gives nothing back and
+            # the file is proven to be what was compressed.
             if why.side == "file":
                 raise ValueError(
                     f"{both}, and {original.name} is not what was compressed: {why.reason}; the archive still holds "
                     "what was compressed, so delete neither until you have compared them (copy the archive to an "
                     "empty directory and run jabara decompress there)"
+                )
+            if why.side == "unchecked":
+                raise ValueError(
+                    f"{both}, and the archive does not give that file back, nor can the file be compared with what "
+                    f"was compressed: {why.reason}; delete neither until you have checked the file another way: "
+                    "removing the archive would leave it as the only copy"
+                )
+            if why.side == "missing-dependency":
+                raise ValueError(
+                    f"{both}, and the archive does not give that file back, and the file cannot be examined here: "
+                    f"{why.reason}; install that package and run again; delete neither until then"
+                )
+            if why.side == "both":
+                raise ValueError(
+                    f"{both}, and neither gives the checkpoint back: {why.reason}; delete neither, and get the "
+                    "checkpoint from another copy"
                 )
             if why.side == "damaged-base":
                 raise ValueError(
@@ -245,8 +262,8 @@ def _held(
                 )
                 raise ValueError(f"{both}, and the archive cannot be checked without its base: {why.reason}; {advice}")
             raise ValueError(
-                f"{both}, and the archive does not give that file back: {why.reason}; remove the archive to compress "
-                "the file again"
+                f"{both}, and the archive does not give that file back: {why.reason}; the file is what was compressed, "
+                "so remove the archive to compress the file again"
             )
         held.append(original)
     return held
@@ -570,7 +587,8 @@ class Compress(_Archives):
                 found,
                 keep=self.keep,
                 threads=self.threads,
-                base_of=lambda a: scan.resolve(a)[0] if scan else None,
+                # A base whose index cannot be read is still given, so that it is blamed as damaged, not missing.
+                base_of=lambda a: [*scan.resolve(a)[0], *scan.damaged_bases(a)] if scan else None,
                 recursive=True,
             )
             for d, found in targets.items()
