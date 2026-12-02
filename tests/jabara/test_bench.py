@@ -10,6 +10,7 @@ import threading
 import time
 import tracemalloc
 import types
+import warnings
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from importlib.metadata import version
@@ -18,12 +19,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 from pydantic import BaseModel, ValidationError
+from safetensors.numpy import save_file
 
 from jabara import bench
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, RoleAssigner, UniformAssigner
 from jabara.bench import WARMUP_PASSES, BenchReport, BenchRow, candidates_for, compare
-from jabara.codecs import Codec, register_codec
-from jabara.errors import MissingBaseError, MissingDependencyError
+from jabara.cli import main
+from jabara.codecs import Codec, register_codec, registry
+from jabara.errors import MissingBaseError, MissingDependencyError, UnsupportedDtypeError
 from jabara.types import TensorMeta, TensorRecord
 from tests.jabara.conftest import make_record, require_zipnn
 from tests.jabara.threadcodecs import ThreadsInside
@@ -813,17 +816,78 @@ def test_a_loaded_package_without_metadata_does_not_end_the_comparison(monkeypat
     assert "zipnn" not in report.environment.optional_packages
 
 
-def test_a_candidate_that_does_not_take_a_dtype_is_left_out_of_that_role_only() -> None:
-    # zipnn/1 takes no float64, and the default candidates apply it to every float tensor.
-    recs = [*tensors(), make_record("v", "float64", (300,), seed=6, role="adam_v")]
-    cands = {"zipnn/1": uniform("zipnn/1"), "zstd/1": uniform("zstd/1")}
-    with pytest.warns(UserWarning, match=r"skipped candidate 'zipnn/1' on role 'adam_v': tensor 'v': .* float64"):
-        report = compare(recs, cands)
+class Float32Only(Codec):
+    """Lossless identity that takes float32 only, as `zipnn/1` takes no float64; registered by `float32_only`."""
+
+    id = "test-float32-only/1"
+    lossless = True
+    dtypes = frozenset({"float32"})
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        return bytes(data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        return bytes(payload)
+
+
+@pytest.fixture
+def float32_only(monkeypatch: pytest.MonkeyPatch) -> str:
+    monkeypatch.setitem(registry._CODECS, Float32Only.id, Float32Only)
+    return Float32Only.id
+
+
+def with_float64() -> list[TensorRecord]:
+    return [
+        make_record("w", "float32", (700,), seed=1, role="weight"),
+        make_record("m", "float32", (500,), seed=3, role="adam_m"),
+        make_record("v", "float64", (300,), seed=6, role="adam_v"),
+    ]
+
+
+def test_a_candidate_that_does_not_take_a_dtype_is_left_out_of_that_role_only(float32_only: str) -> None:
+    cands = {"f32": uniform(float32_only), "zstd": uniform("zstd/1")}
+    with pytest.warns(UserWarning, match=r"skipped candidate 'f32' on role 'adam_v': tensor 'v': .* float64"):
+        report = compare(with_float64(), cands)
     assert [(r.candidate, r.role) for r in report.rows] == [
-        ("zipnn/1", "weight"),
-        ("zipnn/1", "adam_m"),
-        ("zstd/1", "weight"),
-        ("zstd/1", "adam_m"),
-        ("zstd/1", "adam_v"),
+        ("f32", "weight"),
+        ("f32", "adam_m"),
+        ("zstd", "weight"),
+        ("zstd", "adam_m"),
+        ("zstd", "adam_v"),
     ]
     assert all(r.bit_exact for r in report.rows)
+
+
+def test_a_role_that_every_candidate_refuses_has_no_row_and_a_warning_per_candidate(float32_only: str) -> None:
+    cands = {"a": uniform(float32_only), "b": uniform(float32_only)}
+    with pytest.warns(UserWarning, match="skipped candidate") as caught:
+        report = compare(with_float64(), cands)
+    assert [str(w.message).split(":")[0] for w in caught] == [
+        "compare skipped candidate 'a' on role 'adam_v'",
+        "compare skipped candidate 'b' on role 'adam_v'",
+    ]
+    assert {r.role for r in report.rows} == {"weight", "adam_m"}
+
+
+def test_a_candidate_that_takes_no_role_is_an_error(float32_only: str) -> None:
+    only_float64 = [r for r in with_float64() if r.meta.dtype == "float64"]
+    with pytest.raises(UnsupportedDtypeError, match=r"^candidate 'f32' takes no tensor: tensor 'v': .* float64"):
+        compare(only_float64, {"f32": uniform(float32_only), "zstd": uniform("zstd/1")})
+
+
+def test_the_command_fails_with_one_line_on_a_named_codec_that_takes_no_tensor(
+    tmp_path: Path, float32_only: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "model.safetensors"
+    save_file({"b.weight": np.zeros(16, dtype="<f8")}, str(path))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # a warning besides the error line would fail here
+        with pytest.raises(SystemExit) as exit_:
+            main(["bench", str(path), "--repeats", "1", "--candidates", float32_only])
+    assert exit_.value.code == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == (
+        f"jabara: candidate '{float32_only}' takes no tensor: tensor 'b.weight': codec {float32_only} does not take "
+        "dtype float64; it takes float32\n"
+    )
