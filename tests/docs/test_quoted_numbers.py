@@ -1,0 +1,151 @@
+"""Numbers that the pages quote from the code or the CI workflow, computed from there.
+
+Each pattern holds the sentence around its number, so a page that drops or rewords the sentence fails here as well
+as one that quotes a stale number. Whitespace is collapsed first, so where a line wraps does not matter.
+"""
+
+from __future__ import annotations
+
+import inspect
+import re
+from pathlib import Path
+
+import pytest
+import yaml
+
+from jabara.container import CHUNK_SIZE
+from jabara.formats import formats
+from jabara.parts import HEADER_SIZE
+from tests.scripts import load_script
+
+ROOT = Path(__file__).resolve().parents[2]
+WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
+PLATFORM = {"ubuntu": "Linux", "macos": "macOS", "windows": "Windows"}
+
+
+def _quoted(path: str, pattern: str) -> list[tuple[str, ...]]:
+    text = " ".join((ROOT / path).read_text(encoding="utf-8").split())
+    found = [m.groups() for m in re.finditer(pattern, text)]
+    assert found, f"{path} no longer has a sentence that matches {pattern!r}"
+    return found
+
+
+def _format_module_lines() -> tuple[int, int]:
+    """The shortest and the longest module of a registered format, in lines, as `wc -l` counts them."""
+    modules = {inspect.getsourcefile(type(f)) for f in formats()}
+    counts = [len(Path(m).read_text(encoding="utf-8").splitlines()) for m in modules if m]
+    return min(counts), max(counts)
+
+
+FORMAT_LINES = {
+    "README.md": r"the built-in format modules are (\d+) to (\d+) lines each",
+    "docs/index.md": r"the built-in format modules are (\d+) to (\d+) lines each",
+    "web/src/pages/index.astro": r"the built-in format modules are (\d+) to (\d+) lines each",
+    "README_JA.md": r"組み込みの形式のモジュールは、それぞれ (\d+) 行から (\d+) 行である",
+    "docs/ja/index.md": r"組み込みの形式のモジュールは、それぞれ (\d+) 行から (\d+) 行である",
+}
+
+
+@pytest.mark.parametrize("path", sorted(FORMAT_LINES))
+def test_the_quoted_size_of_the_format_modules_is_the_code(path: str) -> None:
+    lowest, highest = _format_module_lines()
+    assert {(int(a), int(b)) for a, b in _quoted(path, FORMAT_LINES[path])} == {(lowest, highest)}
+
+
+# The about page counts the codecs in words: "eight built-in codecs", and the four of its figure are half of them.
+CODEC_COUNT = [
+    ("web/src/pages/about/index.astro", r"(\w+) built-in codecs", 1),
+    ("web/src/pages/about/index.astro", r"The (\w+) codecs shown are half of the built-in ones", 2),
+]
+
+
+@pytest.mark.parametrize(("path", "pattern", "times"), CODEC_COUNT)
+def test_the_quoted_number_of_built_in_codecs_is_the_registry(path: str, pattern: str, times: int) -> None:
+    built_in = load_script(ROOT / "docs" / "_ext" / "jabara_reference.py").builtin_codec_ids()
+    assert {WORDS[word] * times for (word,) in _quoted(path, pattern)} == {len(built_in)}
+
+
+CHUNK_MIB = [
+    ("docs/how-to/split-archives.md", r"The chunk size, (\d+) MiB, is in this unit"),
+    ("docs/how-to/split-archives.md", r"A tensor is one chunk when it is smaller than (\d+) MiB"),
+    ("docs/ja/how-to/split-archives.md", r"チャンクサイズの (\d+) MiB もこの単位である"),
+    ("docs/ja/how-to/split-archives.md", r"テンソルは (\d+) MiB より小さければ 1 チャンク"),
+    ("docs/reference/archive-format.md", r"The default is (\d+) MiB \(`CHUNK_SIZE`\)"),
+    ("docs/ja/reference/archive-format.md", r"既定値は (\d+) MiB（`CHUNK_SIZE`）"),
+    ("web/src/pages/about/index.astro", r"(?i)chunks of (\d+) MiB, each with a CRC-32"),
+    ("web/src/pages/about/index.astro", r"splits each tensor into chunks of (\d+) MiB by default"),
+]
+
+
+@pytest.mark.parametrize(("path", "pattern"), CHUNK_MIB)
+def test_the_quoted_chunk_size_is_the_code(path: str, pattern: str) -> None:
+    assert CHUNK_SIZE % (1 << 20) == 0
+    assert {int(n) for (n,) in _quoted(path, pattern)} == {CHUNK_SIZE >> 20}
+
+
+PART_HEADER = [
+    ("docs/reference/cli.md", r"A part, its (\d+)-byte header included, is at most `SIZE`"),
+    ("docs/ja/reference/cli.md", r"1 つの部品は、(\d+) バイトのヘッダを含めて `SIZE` バイト以下である"),
+    ("docs/how-to/split-archives.md", r"at most 2,000,000,000 bytes with its (\d+)-byte header"),
+    ("docs/ja/how-to/split-archives.md", r"(\d+) バイトのヘッダを含めて 2,000,000,000 バイト以下である"),
+    ("docs/reference/archive-format.md", r"The header is (\d+) bytes, and the parts' data"),
+    ("docs/ja/reference/archive-format.md", r"ヘッダは (\d+) バイトで、部品のデータ"),
+    # The help is the source of `jabara compress --help`, the generated reference, and the manual pages.
+    ("src/jabara/_help.py", r"every part, its (\d+)-byte header included, is at most SIZE bytes"),
+]
+
+
+@pytest.mark.parametrize(("path", "pattern"), PART_HEADER)
+def test_the_quoted_part_header_size_is_the_code(path: str, pattern: str) -> None:
+    assert {int(n) for (n,) in _quoted(path, pattern)} == {HEADER_SIZE}
+
+
+def _tested() -> dict[str, set[tuple[int, int]]]:
+    """The Python versions that the test jobs of the CI workflow run, by platform."""
+    jobs = yaml.safe_load((ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8"))["jobs"]
+    entries = [("ubuntu", v) for v in jobs["test-uv"]["strategy"]["matrix"]["python-version"]]
+    assert jobs["test-uv"]["runs-on"] == "ubuntu-latest"
+    entries += [
+        (e["os"].removesuffix("-latest"), e["python-version"])
+        for e in jobs["test-core"]["strategy"]["matrix"]["include"]
+    ]
+    tested: dict[str, set[tuple[int, int]]] = {}
+    for os_name, version in entries:
+        major, minor = version.split(".")
+        tested.setdefault(PLATFORM[os_name], set()).add((int(major), int(minor)))
+    return tested
+
+
+INSTALLATION = {
+    "docs/getting-started/installation.md": (
+        r"The library's tests run on Linux with Python 3\.(\d+) to 3\.(\d+), and on macOS \(Apple silicon\) and "
+        r"Windows with Python 3\.(\d+)\. A change is merged only when they pass on all (three)\."
+    ),
+    "docs/ja/getting-started/installation.md": (
+        r"ライブラリのテストは、Linux の Python 3\.(\d+) から 3\.(\d+) と、macOS（Apple シリコン）と Windows の "
+        r"Python 3\.(\d+) で実行しており、変更は (3) つすべてでテストが通ったときだけマージされる"
+    ),
+}
+
+
+@pytest.mark.parametrize("path", sorted(INSTALLATION))
+def test_the_installation_page_names_the_tested_pythons_and_platforms(path: str) -> None:
+    tested = _tested()
+    [(low, high, other, count)] = _quoted(path, INSTALLATION[path])
+    assert tested["Linux"] == {(3, minor) for minor in range(int(low), int(high) + 1)}
+    assert tested["macOS"] == tested["Windows"] == {(3, int(other))}
+    assert len(tested) == (int(count) if count.isdigit() else WORDS[count])
+
+
+FRONT_PAGES = {
+    "README.md": r"its tests run on ([\w, ]+)\.",
+    "README_JA.md": r"テストは ([\w、]+) で実行している",
+    "web/public/llms.txt": r"its tests run on ([\w, ]+)\.",
+    "web/src/pages/index.astro": r"its tests run on ([\w, ]+)\.",
+}
+
+
+@pytest.mark.parametrize("path", sorted(FRONT_PAGES))
+def test_the_front_pages_name_the_tested_platforms(path: str) -> None:
+    for (names,) in _quoted(path, FRONT_PAGES[path]):
+        assert set(re.split(r",? and |, |、", names)) == set(_tested())
