@@ -15,7 +15,17 @@ from safetensors.torch import load_file, save_file
 
 from jabara.cli import main
 from jabara.container import Archive
-from jabara.files import SUFFIX, ParentScan, checkpoint_dirs, compress_dir, compress_file, open_bases
+from jabara.errors import JabaraError
+from jabara.files import (
+    SUFFIX,
+    Mismatch,
+    ParentScan,
+    archive_differs,
+    checkpoint_dirs,
+    compress_dir,
+    compress_file,
+    open_bases,
+)
 from tests.jabara.test_directory_base import checkpoint, raw_state
 from tests.jabara.test_files import write_safetensors_file
 
@@ -451,6 +461,8 @@ BASE_ADVICE = {
     True: "compress that checkpoint on its own with --base, or put the checkpoint that holds its base back in the parent",
 }
 DAMAGED_BASE = "the archive cannot be checked until an intact copy of that base is back in its place; delete neither"
+NEITHER = "and neither gives the checkpoint back: "
+KEEP_BOTH = "delete neither, and get the checkpoint from another copy"
 
 
 def keep_run_stopped_at(parent: Path, stop: int, *flags: str, capsys: Capture) -> list[Path]:
@@ -647,6 +659,56 @@ def _parts_of(archive: Path) -> None:
 
 
 @pytest.mark.parametrize("change", ["truncated", "empty"])
+@pytest.mark.parametrize("name", [SHARD, "optimizer.pt"])
+@pytest.mark.parametrize("recursive", [False, True], ids=["directory", "--recursive"])
+def test_a_keep_rerun_deletes_neither_when_the_file_is_damaged_too(
+    tmp_path: Path, capsys: Capture, change: str, name: str, recursive: bool
+) -> None:
+    # A crash during a save can leave the original cut short or empty, and the archive beside it can be damaged too:
+    # removing the archive, as for a damaged archive beside a good file, would leave a broken file as the only copy.
+    parent = tmp_path / "run"
+    (d,) = make(parent, ["checkpoint-1"])
+    run(capsys, "compress", str(d), "--keep")
+    original, archive = d / name, d / f"{name}{SUFFIX}"
+    raw = bytearray(archive.read_bytes())
+    raw[chunk_at(archive) + 1] ^= 0x01
+    archive.write_bytes(raw)
+    original.write_bytes(original.read_bytes()[: original.stat().st_size // 2] if change == "truncated" else b"")
+    target = [str(parent), "--recursive"] if recursive else [str(d)]
+    for extra in ([], ["--dry-run"]):
+        why = refused(capsys, tmp_path, original, *target, *extra, middle=NEITHER, advice=KEEP_BOTH)
+        assert re.fullmatch(re.escape(f"{archive}: tensor ") + r".+, and " + re.escape(f"{original}: ") + ".+", why)
+    assert archive_differs(original, archive) == Mismatch(side="both", reason=why)
+    # Deleting neither keeps what can still be read: the archive gives back every tensor but the damaged one.
+    with Archive.open(archive) as a:
+        readable = 0
+        for t in a.names():
+            try:
+                a.read(t)
+            except JabaraError:
+                continue
+            readable += 1
+        assert 0 < readable < len(a.names())
+
+
+def test_a_keep_rerun_names_a_later_part_given_as_the_base(tmp_path: Path, capsys: Capture) -> None:
+    first, later = make(tmp_path / "run", ["checkpoint-1", "checkpoint-2"])
+    run(capsys, "compress", str(first), "--keep", "--parts", "2")
+    base = first / f"{SHARD}{SUFFIX}"
+    run(capsys, "compress", str(later), "--keep", "--base", str(base))
+    part = base.with_name(f"{base.name}.002")
+    pair = later / min(p.name for p in later.glob("*.safetensors"))
+    why = refused(capsys, tmp_path, pair, str(later), "--base", str(part), middle=NO_BASE[0], advice=NO_BASE[1])
+    assert why == (
+        f"{part} is part 2 of 2 of a split archive, not its first part, {base.name}, which is the one to give as the base"
+    )
+    # Following the advice: with the first part as the base, the archives give the files back and the rerun skips.
+    assert run(capsys, "compress", str(later), "--keep", "--base", str(base)) == [
+        f"{later}: skipped, already compressed"
+    ]
+
+
+@pytest.mark.parametrize("change", ["truncated", "empty"])
 def test_a_keep_rerun_says_a_changed_file_is_not_what_its_intact_archive_holds(
     tmp_path: Path, capsys: Capture, change: str
 ) -> None:
@@ -730,8 +792,9 @@ def test_a_keep_rerun_blames_a_damaged_archive_that_has_no_base_even_beside_a_da
     assert why.startswith(f"{later / SHARD}{SUFFIX}: tensor "), why
 
 
+@pytest.mark.parametrize("damage", ["chunk", "index"])
 def test_a_keep_rerun_names_the_damaged_base_among_the_checkpoints_of_a_parent(
-    tmp_path: Path, capsys: Capture
+    tmp_path: Path, capsys: Capture, damage: str
 ) -> None:
     parent = tmp_path / "run"
     first, later = make(parent, ["checkpoint-1", "checkpoint-2"])
@@ -740,12 +803,12 @@ def test_a_keep_rerun_names_the_damaged_base_among_the_checkpoints_of_a_parent(
         f.unlink()  # checkpoint-1 holds only its archives, so the rerun checks checkpoint-2 alone
     base = first / f"{SHARD}{SUFFIX}"
     raw = bytearray(base.read_bytes())
-    raw[chunk_at(base) + 1] ^= 0x01
+    raw[chunk_at(base) + 1 if damage == "chunk" else len(raw) - 60] ^= 0x01
     base.write_bytes(raw)
     why = refused(
         capsys, tmp_path, later / SHARD, str(parent), "--recursive", middle=BASE_DAMAGED[0], advice=BASE_DAMAGED[1]
     )
-    assert why.startswith(f"{base}: tensor "), why
+    assert why.startswith(f"{base}: tensor ") if damage == "chunk" else why == f"{base}: index checksum mismatch", why
 
 
 @pytest.mark.parametrize("recursive", [False, True], ids=["directory", "--recursive"])
