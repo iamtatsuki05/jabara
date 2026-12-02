@@ -1,4 +1,4 @@
-% translated-from: blob ef0e4b30d3f4
+% translated-from: blob 330554eb853a
 # インストール
 
 Jabara には Python 3.10 以降が必要である。[PyPI](https://pypi.org/project/jabara/) から仮想環境にインストールする。オペレーティングシステムや Homebrew が管理する Python では、仮想環境の外で `pip install` を実行すると `externally-managed-environment` で止まる。
@@ -21,9 +21,10 @@ Windows では、`source` の行の代わりに `.venv\Scripts\activate` を実�
 
 ライブラリのテストは、Linux の Python 3.10 から 3.14 と、macOS（Apple シリコン）と Windows の Python 3.13 で実行しており、変更は 3 つすべてでテストが通ったときだけマージされる。Windows では次の点が異なる。
 
-- `zipnn` extra はインストールできない（後述）ので、`zipnn/1` コーデックは使えない。ほかの環境でこのコーデックを使って書いたアーカイブも `jabara ls` では一覧できるが、そのアーカイブに対するほかのコマンドは、extra の名前を示して終了ステータス 1 で終了する。
+- `zipnn` extra はインストールできない（後述）ので、`zipnn/1` コーデックは使えない。ほかの環境でこのコーデックを使って書いたアーカイブも、一覧、分割、結合はできる。復号するコマンド（`verify`、`decompress`、`export-weights`、`bench`）は、extra の名前を示して終了ステータス 1 で終了する。
 - コマンドが出力するパスの区切りは、このドキュメントが示す `/` ではなく `\` になる。
-- Windows では、別のプログラムが開いているファイルを置き換えることも削除することもできない。そのとき `compress`、`decompress`、`split`、`join` は、`[WinError 5] Access is denied` や `[WinError 32] The process cannot access the file because it is being used by another process` のようなシステムのメッセージを示して、終了ステータス 1 で終了する。置き換えるはずだったファイルは元のまま残る。新しいファイルを置いた後で削除するはずだったファイルは、その隣に残る。`--keep` なしの `compress` の元のファイル、`--keep` なしの `decompress` のアーカイブ、`join` の後の部品がこれに当たる。そのプログラムを閉じてからコマンドをもう一度実行するか、残ったファイルを自分で削除する。
+- Windows では、別のプログラムが開いているファイルを置き換えることも削除することもできない。そのとき `compress`、`decompress`、`split`、`join` は、`[WinError 5] Access is denied` や `[WinError 32] The process cannot access the file because it is being used by another process` のようなシステムのメッセージを示して、終了ステータス 1 で終了する。ファイルを置き換えられなかったときは、そのファイルは元のまま残る。そのプログラムを閉じてから、コマンドをもう一度実行する。新しいファイルを置いた後で古いファイルを削除できなかったとき（`--keep` なしの `compress` の元のファイル、`--keep` なしの `decompress` のアーカイブ、`join` の後の部品）は、新しいファイルはそろっており、アーカイブに `jabara verify` を実行すれば確かめられる。残ったファイルは、そのプログラムが閉じた後で自分で削除する。コマンドをもう一度実行すると、残ったファイルのところで止まる。
+- Windows はディレクトリをディスクに同期できない。Jabara はファイルの中身を同期してからリネームで所定の場所に置くが、電源が落ちると、コマンドが終えたリネームがディスクに届いておらず、古いファイルのほうが残っていることがある。
 - `save_state` と `write_archive` は、Windows では 97 段より深いスケルトン（`save_state` が記録する入れ子の構造）を拒否する。Linux と macOS では約 200 段まで受け付ける。ほかの環境でより深いスケルトンを書いたアーカイブも、Windows で開ける。モデルやオプティマイザの状態の入れ子は、これよりずっと浅い。
 - シンボリックリンクを使うテストは、Windows では管理者権限で実行している。
 
