@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 import yaml
 
-from jabara.container import CHUNK_SIZE, write_archive
+from jabara.container import CHUNK_SIZE, MAX_CHAIN, write_archive
 from jabara.formats import formats
 from jabara.parts import HEADER_SIZE
 from jabara.types import TensorMeta, TensorRecord
@@ -96,6 +96,8 @@ PART_HEADER = [
     ("docs/ja/how-to/split-archives.md", r"(\d+) バイトのヘッダを含めて 2,000,000,000 バイト以下である"),
     ("docs/reference/archive-format.md", r"The header is (\d+) bytes, and the parts' data"),
     ("docs/ja/reference/archive-format.md", r"ヘッダは (\d+) バイトで、部品のデータ"),
+    ("docs/reference/archive-format.md", r"each file is `(\d+) \+ length` bytes"),
+    ("docs/ja/reference/archive-format.md", r"各ファイルが `(\d+) \+ length` バイトである"),
     # The help is the source of `jabara compress --help`, the generated reference, and the manual pages.
     ("src/jabara/_help.py", r"every part, its (\d+)-byte header included, is at most SIZE bytes"),
 ]
@@ -104,6 +106,40 @@ PART_HEADER = [
 @pytest.mark.parametrize(("path", "pattern"), PART_HEADER)
 def test_the_quoted_part_header_size_is_the_code(path: str, pattern: str) -> None:
     assert {int(n) for (n,) in _quoted(path, pattern)} == {HEADER_SIZE}
+
+
+# The layout lists the header's fields, the last a CRC-32 of the bytes before it.
+HEADER_CRC = ["docs/reference/archive-format.md", "docs/ja/reference/archive-format.md", "DESIGN.md"]
+
+
+@pytest.mark.parametrize("path", HEADER_CRC)
+def test_the_quoted_span_of_the_part_header_crc_is_the_code(path: str) -> None:
+    assert {int(n) for (n,) in _quoted(path, r"header crc 4 bytes CRC-32 of the (\d+) bytes above")} == {
+        HEADER_SIZE - 4
+    }
+
+
+# How many archives may stand behind one, and so how many a chain holds.
+CHAIN = [
+    (
+        "docs/how-to/delta-checkpoints.md",
+        r"at most (\d+) archives behind it \(`jabara\.container\.MAX_CHAIN`\), so a chain holds at most (\d+) checkpoints",
+    ),
+    (
+        "docs/ja/how-to/delta-checkpoints.md",
+        r"(\d+) 個まで（`jabara\.container\.MAX_CHAIN`）なので、一つの連鎖に入るチェックポイントは (\d+) 個まで",
+    ),
+    ("docs/reference/archive-format.md", r"Jabara writes at most (\d+) archives behind one, (\d+) in a chain"),
+    (
+        "docs/ja/reference/archive-format.md",
+        r"一つのアーカイブの先にあるアーカイブが (\d+) 個まで、連鎖全体で (\d+) 個までの連鎖である",
+    ),
+]
+
+
+@pytest.mark.parametrize(("path", "pattern"), CHAIN)
+def test_the_quoted_chain_limit_is_the_code(path: str, pattern: str) -> None:
+    assert {(int(a), int(b)) for a, b in _quoted(path, pattern)} == {(MAX_CHAIN, MAX_CHAIN + 1)}
 
 
 def _tested() -> dict[str, set[tuple[int, int]]]:
