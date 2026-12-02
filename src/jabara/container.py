@@ -435,7 +435,7 @@ def _decode_one(codec: Codec, meta: TensorMeta, ref_all: _RefAll, where: str, it
     ref = _ref(ref_all, lo, n)  # outside the try: an error in the base chunk names the base
     try:
         out = codec.decode(memoryview(payload), meta, n, ref)
-    except (MissingBaseError, RecursionError):  # a chain too long for the stack is not a damaged chunk (_within_stack)
+    except (MissingBaseError, RecursionError):  # running out of stack is not a damaged chunk (see _within_stack)
         raise
     except MissingDependencyError as e:  # the caller's setup, not a damaged archive
         raise MissingDependencyError(f"{where} chunk {i}: {e}") from e
@@ -666,8 +666,7 @@ def write_archive(
     `path`, synced to stable storage, and renamed at the end. Raises `LossyNotAllowedError` for a lossy codec
     unless `allow_lossy`, `MissingBaseError` for a delta tensor with no base match and no fallback,
     `BaseMismatchError` if a base, or an archive behind one, is a delta archive opened without its own base, if
-    more than `MAX_CHAIN` archives would stand behind the new one, counting every base given, or if decoding the
-    bases runs out of Python stack (as `Archive.read`), and `ValueError` for a `path` that is a base archive itself or an archive behind one (see `_check_base_chain`),
+    more than `MAX_CHAIN` archives would stand behind the new one, counting every base given, and `ValueError` for a `path` that is a base archive itself or an archive behind one (see `_check_base_chain`),
     a duplicate tensor name, a wrong data length, a lossy decode of the wrong length, a `max_abs_err` that is not
     finite, a `skeleton` or `source` that cannot be stored in an archive, such as JSON nested too deeply, `threads`
     below 1, or `chunk_size` above `MAX_CHUNK_SIZE`. Raises `UnsupportedDtypeError` for a tensor whose dtype is not in
@@ -683,12 +682,7 @@ def write_archive(
     bases = _bases(base)
     _check_base_chain(final, bases)
     entries: list[TensorEntry] = []
-    with (
-        _within_stack(final, bases),
-        _Workers(n_threads) as workers,
-        _durable.writing(final) as tmp,
-        tmp.open("wb") as f,
-    ):
+    with _Workers(n_threads) as workers, _durable.writing(final) as tmp, tmp.open("wb") as f:
         f.write(MAGIC)
         tasks = _write_tasks(tensors, assign, bases, chunk_size, workers, allow_lossy=allow_lossy)
         # Payloads arrive in tensor and chunk order, whichever chunk finished first, so the layout is fixed.
@@ -759,12 +753,13 @@ def _behind(bases: Sequence[Archive]) -> int:
 
 @contextmanager
 def _within_stack(path: str, bases: Sequence[Archive]) -> Iterator[None]:
-    """Report a decode that ran out of Python stack as the long chain of bases that made it deep. Only a chain
-    recurses in proportion to its length; without a base the error is left as it is."""
+    """Report a decode that ran out of Python stack as the long chain of bases that made it deep, when the chain is
+    longer than Jabara writes: only such a chain, which an earlier version wrote, recurses that far by itself. Any
+    other `RecursionError` (a caller deep in its own stack, a codec that recurses) is left as it is."""
     try:
         yield
     except RecursionError:
-        if not bases:
+        if _behind(bases) <= MAX_CHAIN:
             raise
         raise BaseMismatchError(
             f"{path}: the chain of {_behind(bases)} archives behind it is too long to read at this depth of the "
@@ -1058,9 +1053,9 @@ class Archive:
     def read(self, name: str, *, threads: int | None = None) -> bytes:
         """Return the raw little-endian bytes of `name`, checked against the chunk checksums. Raises `ChecksumError`
         on a mismatch, `MissingBaseError` for a delta tensor when no base was given, `BaseMismatchError` when the
-        base lacks a tensor of the same name, dtype, and shape, or when the chain of archives behind this one is too
-        long to decode within Python's recursion limit (only a chain longer than `MAX_CHAIN` that an earlier version
-        wrote can be), `MissingDependencyError` when the codec's package is not installed, and `KeyError` for an
+        base lacks a tensor of the same name, dtype, and shape, or when a chain of more than `MAX_CHAIN` archives
+        behind this one, which an earlier version wrote, is too long to decode within Python's recursion limit,
+        `MissingDependencyError` when the codec's package is not installed, and `KeyError` for an
         unknown name.
         """
         self._codec(self._entry(name))
