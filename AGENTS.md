@@ -20,6 +20,12 @@ $ uv run tox -e lint                             # every linter on every path th
 The full suite (`uv run tox -e py`) runs `pytest -n auto` and loads the machine heavily. Leave it to CI unless the
 change touches shared code such as `jabara.container`. Set `OMP_NUM_THREADS=2` for runs that import torch or numpy.
 
+On a pull request, CI runs the tests of `tests/jabara_experiments` under Python 3.13 alone; the library tests still
+run under 3.10 there. The run on `main` after a merge, the weekly run and a release run the experiment tests under 3.10
+as well. A break of the experiment code under 3.10 alone therefore shows after the merge, and GitHub notifies only the
+person who started that run: whoever merged, or, for the weekly run, whoever last edited its schedule in
+`.github/workflows/ci.yml`. Check the Actions tab after a merge that touches `src/jabara_experiments/`.
+
 Pages and generated files:
 
 - `uv run python docs/_ext/jabara_reference.py` rewrites `docs/_generated/` (the command help, the codec table, the
