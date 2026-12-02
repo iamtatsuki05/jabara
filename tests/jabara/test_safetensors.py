@@ -7,6 +7,7 @@ import pytest
 from safetensors.numpy import load_file, save_file
 
 from jabara.cli import main
+from jabara.container import Archive
 from jabara.errors import ArchiveFormatError
 from jabara.formats.safetensors import read_safetensors, write_safetensors
 
@@ -101,6 +102,9 @@ def test_dtype_without_a_jabara_type_round_trips_through_the_command(
 
     main(["compress", str(ckpt)])
     assert sorted(p.name for p in ckpt.iterdir()) == ["model.safetensors.jbr", "plain.safetensors.jbr"]
+    with Archive.open(ckpt / "model.safetensors.jbr") as archive:
+        w = archive.meta("w")
+    assert (w.dtype, w.shape, w.role) == ("uint8", (nbytes,), "other")
     main(["decompress", str(ckpt)])
     capsys.readouterr()
     assert {p.name: p.read_bytes() for p in ckpt.iterdir()} == before
@@ -133,7 +137,7 @@ def test_dtype_outside_the_specification_is_refused_as_such(tmp_path: Path) -> N
     ("dtype", "shape", "offsets"),
     [
         pytest.param("F8_E4M3", [4], [0, 3], id="fp8-size-does-not-match-shape"),
-        pytest.param("F4", [3], [0, 2], id="f4-elements-end-inside-a-byte"),
+        pytest.param("F4", [3], [0, 2], id="f4-size-does-not-match-shape"),
         pytest.param("F6_E2M3", [4], [0, 4], id="f6-size-does-not-match-shape"),
     ],
 )
@@ -144,6 +148,14 @@ def test_dtype_without_a_jabara_type_still_checks_its_size(
     header = json.dumps({"x": {"dtype": dtype, "shape": shape, "data_offsets": offsets}}).encode()
     write_raw(p, header, bytes(offsets[1]))
     with pytest.raises(ArchiveFormatError, match=r"bad\.safetensors"):
+        read_safetensors(p)
+
+
+def test_elements_that_end_inside_a_byte_are_refused(tmp_path: Path) -> None:
+    p = tmp_path / "bad.safetensors"
+    # 3 elements of 4 bits are 12 bits: the reference parser refuses them (MisalignedSlice), whole bytes or not.
+    write_raw(p, json.dumps({"x": {"dtype": "F4", "shape": [3], "data_offsets": [0, 1]}}).encode(), bytes(1))
+    with pytest.raises(ArchiveFormatError, match="end inside a byte"):
         read_safetensors(p)
 
 
