@@ -31,9 +31,7 @@ def test_the_script_still_writes_the_committed_archive(tmp_path: Path, name: str
         require_zipnn()
     elif sys.platform == "win32":
         # write_archive's check builds the index from Python objects, which pydantic-core stops at 97 levels there.
-        with pytest.raises(
-            ValueError, match="skeleton or source is too deeply nested or otherwise cannot be written on this platform"
-        ):
+        with pytest.raises(ValueError, match="skeleton or source cannot be stored in an archive"):
             MAKE.WRITERS[name](tmp_path / name)
         return
     MAKE.WRITERS[name](tmp_path / name)
