@@ -208,16 +208,12 @@ def split_archive(
     size = _part_size(part_size, parts)
     if _parts.is_split(first):
         raise ValueError(f"{first}: is already split; join it first")
-    mode = _durable.bits(first)
     with Archive.open(first) as archive:
         bounds, index_crc = archive.boundaries(), archive.index_crc
     cuts = _parts.plan_cuts(bounds, part_size=size, parts=parts)
     if not cuts:
         return [first]
-    written = _parts.write_parts(first, first, cuts, total=bounds[-1], index_crc=index_crc)
-    for p in written:  # 0o600 until here
-        _durable.sync_bits(p, mode)
-    return written
+    return _parts.write_parts(first, first, cuts, total=bounds[-1], index_crc=index_crc, mode=_durable.bits(first))
 
 
 def join_archive(path: str | os.PathLike[str]) -> Path:
@@ -312,16 +308,10 @@ def compress_file(
                 bounds, index_crc = archive.boundaries(), archive.index_crc
             cuts = _parts.plan_cuts(bounds, part_size=size, parts=parts) if (size or parts) else []
             if cuts:
-                placed = _parts.write_parts(tmp, out, cuts, total=bounds[-1], index_crc=index_crc, replacing=old)
-            elif mode & 0o200:  # the sync before the rename needs the owner's write bit, and then covers the bits
-                _durable.set_bits(tmp, mode)
-                _parts._install([tmp], [out], [p for p in old if p.exists()])  # noqa: SLF001 - package-internal: write_parts installs the same way
-                placed = []
+                _parts.write_parts(tmp, out, cuts, total=bounds[-1], index_crc=index_crc, mode=mode, replacing=old)
             else:
-                _parts._install([tmp], [out], [p for p in old if p.exists()])  # noqa: SLF001
-                placed = [out]
-        for p in placed:  # 0o600 until here, as every temporary file is; synced before the source goes
-            _durable.sync_bits(p, mode)
+                _durable.set_bits(tmp, mode)  # before the rename, whose sync covers the bits
+                _parts._install([tmp], [out], [p for p in old if p.exists()])  # noqa: SLF001 - package-internal: write_parts installs the same way
     # The records are views of a map of the file, and Windows refuses to delete a file that is mapped.
     del split, records
     if not keep:
