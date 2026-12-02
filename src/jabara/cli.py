@@ -10,7 +10,7 @@ import os
 import sys
 import warnings
 from argparse import SUPPRESS, Action, ArgumentParser, ArgumentTypeError
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, TextIO, TypedDict, TypeVar
 
@@ -198,25 +198,27 @@ def _refuse_pairs(pairs: list[tuple[Path, Path]]) -> None:
             raise ValueError(f"{original.parent}: holds both {original.name} and {archive.name}; remove one")
 
 
-def _left_to_compress(targets: list[Path], *, keep: bool) -> list[Path]:
-    """`targets`, or none when `keep` is set and each sits beside an archive that holds it bit for bit: a run with
-    --keep leaves both, so its rerun has nothing to do there. A file beside an archive is refused before anything
-    changes: always without `keep`, and with it when the archive does not hold the file."""
+def _held(
+    targets: list[Path], *, keep: bool, threads: int | None, base_of: Callable[[Path], Sequence[Path] | str | None]
+) -> list[Path]:
+    """The files of `targets` beside an archive that gives them back (`archive_differs`, with the base `base_of`
+    names for that archive): a run with --keep leaves both, so its rerun leaves them as they are. Any other file
+    beside an archive is refused before anything changes, and without `keep` every one is."""
     pairs = [(t, t.with_name(t.name + SUFFIX)) for t in targets]
     if not keep:
         _refuse_pairs(pairs)
-        return targets
-    held = 0
+        return []
+    held = []
     for original, archive in pairs:
-        if not archive.exists():
+        if not (archive.exists() or archive.is_symlink()):
             continue
-        if why := archive_differs(original, archive):
+        if why := archive_differs(original, archive, base=base_of(archive), threads=threads):
             raise ValueError(
-                f"{original.parent}: holds both {original.name} and {archive.name}, and the archive does not hold "
-                f"that file: {why}; remove one"
+                f"{original.parent}: holds both {original.name} and {archive.name}, and the archive does not give "
+                f"that file back: {why}; remove the archive to compress the file again"
             )
-        held += 1
-    return [] if held == len(targets) else targets
+        held.append(original)
+    return held
 
 
 def _compress_targets(path: Path) -> list[Path]:
@@ -490,7 +492,8 @@ class Compress(_Archives):
             raise ValueError(
                 f"{p}: no checkpoint files to compress ({', '.join(directory_patterns())}){_recursive_hint(p)}"
             )
-        if not (targets := _left_to_compress(targets, keep=self.keep)):
+        held = _held(targets, keep=self.keep, threads=self.threads, base_of=lambda _: self.base)
+        if not (targets := [t for t in targets if t not in held]):
             if p.is_dir() and not self.dry_run:
                 _links_left_alone(p)
             print(f"{p}: skipped, already compressed")
@@ -506,7 +509,7 @@ class Compress(_Archives):
             print(f"total: {_count(len(targets), 'file')}, {sum(sizes)} bytes on disk")
             return
         infos = (
-            compress_dir(p, keep=self.keep, threads=self.threads, base=self.base, **self._layout())
+            compress_dir(p, keep=self.keep, threads=self.threads, base=self.base, leave=held, **self._layout())
             if p.is_dir()
             else [compress_file(p, keep=self.keep, threads=self.threads, base=self.base, **self._layout())]
         )
@@ -530,7 +533,14 @@ class Compress(_Archives):
             )
         if not dirs:
             raise _no_checkpoint_dirs(root)
-        targets = {d: _left_to_compress(found, keep=self.keep) for d, found in targets.items()}
+        scan = ParentScan(dirs) if self.keep else None
+        held = {
+            d: _held(
+                found, keep=self.keep, threads=self.threads, base_of=lambda a: scan.resolve(a)[0] if scan else None
+            )
+            for d, found in targets.items()
+        }
+        targets = {d: [t for t in found if t not in held[d]] for d, found in targets.items()}
         first = dirs[0] if self.delta is not None else None
         if first is not None:
             for a in _archives_in(first):
@@ -553,7 +563,9 @@ class Compress(_Archives):
             if not targets[d]:
                 _links_left_alone(d)
                 return None
-            infos = compress_dir(d, keep=self.keep, threads=self.threads, base=base_of(d), **self._layout())
+            infos = compress_dir(
+                d, keep=self.keep, threads=self.threads, base=base_of(d), leave=held[d], **self._layout()
+            )
             for info in infos:
                 _report(info)
             return len(infos), sum(i.raw_bytes for i in infos), sum(i.stored_bytes for i in infos)

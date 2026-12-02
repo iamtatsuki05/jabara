@@ -1090,7 +1090,7 @@ def test_load_records_still_reads_a_linked_checkpoint_file(tmp_path: Path) -> No
     assert "model.safetensors/w" in {r.meta.name for r in load_records(snapshot)}
 
 
-def test_archive_differs_compares_without_decoding(tmp_path: Path) -> None:
+def test_archive_differs_restores_the_archive(tmp_path: Path) -> None:
     src = tmp_path / "model.safetensors"
     write_safetensors_file(src)
     archive = Path(compress_file(src, keep=True).path)
@@ -1098,8 +1098,19 @@ def test_archive_differs_compares_without_decoding(tmp_path: Path) -> None:
     tensors = load_file(src)
     tensors["w"][3, 4] += 1
     save_file(tensors, str(src), metadata={"format": "pt"})
-    assert archive_differs(src, archive) == "tensor 'w' differs"
-    write_safetensors_file(src)
+    assert re.fullmatch(
+        r"it restores \d+ bytes with CRC-32 \w{8}, not the \d+ bytes with CRC-32 \w{8} of the file",
+        str(archive_differs(src, archive)),
+    )
+    # A delta archive restores only with its base, and the reason names the base.
+    other = tmp_path / "other" / "model.safetensors"
+    other.parent.mkdir()
+    shutil.copyfile(src, other)
+    delta = Path(compress_file(other, keep=True, base=archive).path)
+    assert archive_differs(other, delta, base=archive) is None
+    with Archive.open(archive) as a:
+        crc = a.index_crc
+    assert archive_differs(other, delta) == f"base {archive.name} (index crc {crc}) is missing or changed"
     lossy = UniformAssigner(CodecChoice(codec_id="quant8-linear/1"))
     compress_file(src, keep=True, assign=lossy, allow_lossy=True)
     assert str(archive_differs(src, archive)).endswith(" is stored lossy, so the archive cannot give the file back")

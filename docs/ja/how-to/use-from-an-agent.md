@@ -1,4 +1,4 @@
-% translated-from: blob 41e2a9c52456
+% translated-from: blob 35c03141dee2
 # AI エージェントから Jabara を使う
 
 コーディングエージェントは、`jabara` をスクリプトと同じように実行する。端末を使わず、出力と終了ステータスを読む。このページでは、Claude Code、Codex、GitHub Copilot、Gemini CLI、Cursor、そのほか Agent Skills の形式を読むエージェントに Jabara のスキルを渡す方法、コマンドを実行するプログラムに対してコマンドが保証すること、エージェントによる作業の例を示す。
@@ -133,4 +133,4 @@ ok checkpoint-1000/optimizer.pt.jbr
 
 どちらのアーカイブにも `ok` が出たので、エージェントは `checkpoint-1000/model.safetensors` と `checkpoint-1000/optimizer.pt` をファイル名を指定して削除する。`trainer_state.json` には一度も触れていない。`--keep` を付けずに `jabara compress checkpoint-1000` を実行していれば、コマンド自身がアーカイブを検証してから元のファイルを削除していた。
 
-同じディレクトリでもう一度 `jabara compress --keep checkpoint-1000` を実行しても、何も変わらない。元のファイルが残っている間は、それを読んでアーカイブが保持していることを確かめ、`checkpoint-1000: skipped, already compressed` を出力して終了ステータス 0 で終わる。元のファイルを削除した後は、終了ステータス 1 で終わり、`jabara: checkpoint-1000: no *.safetensors files or optimizer.pt to compress` を出力する。圧縮した後で元のファイルが変わっていれば、`jabara: checkpoint-1000: holds both model.safetensors and model.safetensors.jbr, and the archive does not hold that file: ...; remove one` を出力して拒否する。これらの読み方はスキルがエージェントに伝える。
+同じディレクトリでもう一度 `jabara compress --keep checkpoint-1000` を実行しても、何も変わらない。元のファイルが残っている間は、アーカイブを復元して元のファイルに戻ることを確かめ、`checkpoint-1000: skipped, already compressed` を出力して終了ステータス 0 で終わる。元のファイルを削除した後は、終了ステータス 1 で終わり、`jabara: checkpoint-1000: no *.safetensors files or optimizer.pt to compress` を出力する。圧縮した後で元のファイルが変わっていたり、アーカイブが壊れていたりすれば、`jabara: checkpoint-1000: holds both model.safetensors and model.safetensors.jbr, and the archive does not give that file back: ...; remove the archive to compress the file again` を出力して拒否する。これらの読み方はスキルがエージェントに伝える。

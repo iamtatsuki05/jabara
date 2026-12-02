@@ -39,7 +39,7 @@ from jabara.formats import (
 )
 from jabara.formats.safetensors import _DTYPES, write_safetensors
 from jabara.torch import load_state
-from jabara.types import TensorMeta, TensorRecord, as_memoryview
+from jabara.types import TensorMeta, TensorRecord
 
 if TYPE_CHECKING:
     from _typeshed import ReadableBuffer
@@ -365,43 +365,39 @@ def _check_restore(
         )
 
 
-def archive_differs(src: str | os.PathLike[str], archive: str | os.PathLike[str]) -> str | None:
-    """None when the archive at `archive` restores the file `src` bit for bit, else what differs, in a few words.
-
-    Reads the archive's index, not its chunks, and all of `src`: the format takes `src` apart as `compress_file`
-    does, the archive must record the same `source`, and each chunk of each tensor the CRC-32 of the same bytes. A
-    lossy tensor restores other bytes, so its archive differs. A delta archive needs no base for this."""
-    src = Path(src)
-    fmt = check_source(src)
-    with Archive.open(archive) as a:
-        index = a.index
-    kind = index.source.get("kind") if isinstance(index.source, dict) else None
-    if kind != fmt.kind:
-        return f"the archive holds a file of kind {kind!r}, not {fmt.kind!r}"
-    split = fmt.split(src)
-    records = {r.meta.name: r for r in split.records}
-    source = {"kind": fmt.kind, **split.source}
-    if split.remainder:
-        meta = TensorMeta(name=REMAINDER, dtype="uint8", shape=(len(split.remainder),), role="other")
-        records[REMAINDER] = TensorRecord(meta, memoryview(split.remainder))
-        source["remainder"] = REMAINDER
-    if missing := sorted(records.keys() - {t.name for t in index.tensors}):
-        return f"tensor {missing[0]!r} is not in the archive"
-    for t in index.tensors:
-        if t.name not in records:
-            return f"the archive holds tensor {t.name!r}, which the file does not"
-        if t.max_abs_err is not None:
-            return f"tensor {t.name!r} is stored lossy, so the archive cannot give the file back"
-        what = "the file differs outside its tensors" if t.name == REMAINDER else f"tensor {t.name!r} differs"
-        record, at = records[t.name], 0
-        if (t.dtype, t.shape) != (record.meta.dtype, record.meta.shape):
-            return what
-        data = as_memoryview(record.data)
-        for c in t.chunks:
-            if zlib.crc32(data[at : at + c.raw_length]) != c.crc32:
-                return what
-            at += c.raw_length
-    return None if index.source == source else "the file differs outside its tensors"
+def archive_differs(
+    src: str | os.PathLike[str],
+    archive: str | os.PathLike[str],
+    *,
+    base: str | os.PathLike[str] | Sequence[str | os.PathLike[str]] | None = None,
+    threads: int | None = None,
+) -> str | None:
+    """None when the archive at `archive` gives the file `src` back, else why not, in a few words. Gives back means
+    what `compress_file` checks before it deletes an original: the archive, opened with `base` as `decompress_file`
+    opens it, is restored into a sink that keeps only the size and CRC-32, decoding and checking every chunk, and both
+    equal those of `src`. A linked archive does not count, since `decompress` leaves it alone, and neither does one
+    stored lossy, a damaged one, or a delta archive whose base `base` does not hold."""
+    src, archive = Path(src), Path(archive)
+    if reason := _linked(archive):
+        return f"the archive {reason}, which decompress leaves alone"
+    sink = _Crc32()
+    try:
+        with open_bases(base) as bases, Archive.open(archive, base=bases) as a:
+            given = {b.index_crc for b in bases}
+            if missing := next((r for r in a.index.base_refs() if r.index_crc not in given), None):
+                return missing_base(missing)
+            if lossy := next((t.name for t in a.index.tensors if t.max_abs_err is not None), None):
+                return f"tensor {lossy!r} is stored lossy, so the archive cannot give the file back"
+            _rebuild(a, sink, name=src, threads=threads)
+    except (JabaraError, OSError, ValueError) as e:
+        return " ".join(str(e).split())
+    size, crc = _size_and_crc(src)
+    if (sink.size, sink.crc) != (size, crc):
+        return (
+            f"it restores {sink.size} bytes with CRC-32 {sink.crc:08x}, not the {size} bytes with CRC-32 {crc:08x} "
+            "of the file"
+        )
+    return None
 
 
 def _format_of(archive: Archive) -> tuple[CheckpointFormat, dict[str, JsonValue]]:
@@ -774,13 +770,15 @@ def compress_dir(
     base: str | os.PathLike[str] | None = None,
     part_size: int | str | None = None,
     parts: int | None = None,
+    leave: Collection[str | os.PathLike[str]] = (),
 ) -> list[ArchiveInfo]:
     """Compress each file in the directory that a format takes there (`*.safetensors`, `optimizer.pt`, and the others
     that `jabara.formats` lists), in name order, and return one
     `ArchiveInfo` per file. Other files stay. With `base`, the directory of an earlier compressed checkpoint (or one
     archive of it), each file is delta-coded as `compress_file` codes it: every tensor against the tensor of the same
     name in any archive of the base, so the two checkpoints may split their tensors over files differently.
-    With `part_size` or `parts`, each archive is cut into parts, as `compress_file` does.
+    With `part_size` or `parts`, each archive is cut into parts, as `compress_file` does. The files of the directory
+    named in `leave` are left as they are, their archives too: neither compressed nor deleted.
 
     All or nothing, so the directory stays loadable without Jabara when anything fails: every archive is
     written and verified next to its original first, and the originals are deleted (unless `keep`) only once
@@ -790,7 +788,8 @@ def compress_dir(
     if base is not None and Path(base).is_dir() and Path(base).samefile(path):
         raise ValueError(f"{base}: is the directory being compressed; a base must be an earlier checkpoint")
     _part_size(part_size, parts)  # before any file is touched
-    sources = skip_links(checkpoint_files(path, links=True))
+    left = {Path(p).name for p in leave}
+    sources = [p for p in skip_links(checkpoint_files(path, links=True)) if p.name not in left]
     infos: list[ArchiveInfo] = []
     written: list[Path] = []
     try:
