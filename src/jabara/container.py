@@ -636,7 +636,9 @@ def _check_reads_back(skeleton: JsonValue, source: JsonValue) -> None:
         ArchiveIndex.model_validate_json(probe.model_dump_json())
     except ValueError as e:
         reason = e.errors()[0]["msg"] if isinstance(e, ValidationError) else str(e)
-        raise ValueError(f"skeleton or source cannot be stored in an archive that reads back: {reason}") from e
+        raise ValueError(
+            f"skeleton or source is too deeply nested or otherwise cannot be written on this platform: {reason}"
+        ) from e
 
 
 def write_archive(
