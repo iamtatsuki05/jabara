@@ -1,4 +1,4 @@
-% translated-from: blob dbec4ae28d37
+% translated-from: blob 68b9ca29df7a
 # インストール
 
 Jabara には Python 3.10 以降が必要である。[PyPI](https://pypi.org/project/jabara/) から仮想環境にインストールする。オペレーティングシステムや Homebrew が管理する Python では、仮想環境の外で `pip install` を実行すると `externally-managed-environment` で止まる。
@@ -19,14 +19,13 @@ $ uv add "jabara[torch]"
 
 Windows では、`source` の行の代わりに `.venv\Scripts\activate` を実行する。以降のページは、環境が有効になっているものとして書いている。uv では、有効にする代わりに、各コマンドの先頭に `uv run` を付けてもよい。
 
-ライブラリのテストは、Linux の Python 3.10 から 3.14 と、macOS（Apple シリコン）の Python 3.13 で実行しており、変更はテストが通ったときだけマージされる。Windows の Python 3.13 でも実行しているが、Windows では一部のテストが失敗したままでも変更がマージされうる。Windows では次のものが失敗する。
+ライブラリのテストは、Linux の Python 3.10 から 3.14 と、macOS（Apple シリコン）と Windows の Python 3.13 で実行しており、変更は 3 つすべてでテストが通ったときだけマージされる。Windows では次の点が異なる。
 
-- `--keep` なしの `jabara compress` は、アーカイブを書いた後、`[WinError 32]` を示して終了ステータス 1 で終了する。まだ開いている入力を削除しようとするためである。`keep=False` の `compress_file` と `compress_dir` も、同じ理由で `PermissionError` を発生させる。`--keep` を付ければ `jabara compress` は動く。
-- `jabara split` と、`--part-size` または `--parts` を付けた `jabara compress` は、パートでアーカイブを置き換えるときに、`[WinError 5]` を示して終了ステータス 1 で終了する。
+- `zipnn` extra はインストールできない（後述）ので、`zipnn/1` コーデックは使えない。ほかの環境でこのコーデックを使って書いたアーカイブも `jabara ls` では一覧できるが、そのアーカイブに対するほかのコマンドは、extra の名前を示して終了ステータス 1 で終了する。
 - コマンドが出力するパスの区切りは、このドキュメントが示す `/` ではなく `\` になる。
-- 出力を読むプログラムがパイプを閉じていると、`jabara --help` はトレースバックを出力し、終了ステータス 120 で終了する。
-
-多くのテストは、ほかのコマンドを確かめる前に `--keep` なしでファイルを圧縮する。そのため Windows では、ほかのコマンドのテストが Linux や macOS より少ない。
+- Windows では、別のプログラムが開いているファイルを置き換えることも削除することもできない。そのとき `compress`、`decompress`、`split`、`join` は、`[WinError 5] Access is denied` や `[WinError 32] The process cannot access the file because it is being used by another process` のようなシステムのメッセージを示して、終了ステータス 1 で終了する。置き換えるはずだったファイルは元のまま残る。新しいファイルを置いた後で削除するはずだったファイルは、その隣に残る。`--keep` なしの `compress` の元のファイル、`--keep` なしの `decompress` のアーカイブ、`join` の後の部品がこれに当たる。そのプログラムを閉じてからコマンドをもう一度実行するか、残ったファイルを自分で削除する。
+- スケルトン（`save_state` が記録する入れ子の構造）が 98 段より深いアーカイブは、Windows では開けない。Windows では読み込み側が検証できる段数が少ないためで、Linux と macOS では約 200 段まで開ける。Jabara 自身が書くスケルトンは、これよりずっと浅い。
+- シンボリックリンクを使うテストは、Windows では管理者権限で実行している。
 
 コアが依存するのは `numpy`、`zstandard`、`pydantic` である。torch はインポートせず、GPU も要らない。
 
