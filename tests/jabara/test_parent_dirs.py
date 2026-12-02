@@ -450,6 +450,7 @@ BASE_ADVICE = {
     False: "pass --base with the archives it was written against",
     True: "compress that checkpoint on its own with --base, or put the checkpoint that holds its base back in the parent",
 }
+DAMAGED_BASE = "the archive cannot be checked until an intact copy of that base is back in its place; delete neither"
 
 
 def keep_run_stopped_at(parent: Path, stop: int, *flags: str, capsys: Capture) -> list[Path]:
@@ -669,26 +670,32 @@ def test_a_keep_rerun_says_a_changed_file_is_not_what_its_intact_archive_holds(
     assert all(ln.startswith("ok ") for ln in run(capsys, "verify", str(d)))
 
 
-@pytest.mark.parametrize("given", ["no base", "a damaged base"])
+@pytest.mark.parametrize("given", ["no base", "a damaged base", "a file that is not an archive"])
 def test_a_keep_rerun_blames_the_base_not_the_archive(tmp_path: Path, capsys: Capture, given: str) -> None:
     first, later = make(tmp_path / "run", ["checkpoint-1", "checkpoint-2"])
     run(capsys, "compress", str(first), "--keep")
     run(capsys, "compress", str(later), "--keep", "--base", str(first))
     pair = later / min(p.name for p in later.glob("*.safetensors"))
-    flags = [] if given == "no base" else ["--base", str(junk := tmp_path / "junk.jbr")]
-    if given == "a damaged base":
-        junk.write_bytes(b"junk\n")
-    why = refused(
-        capsys,
-        tmp_path,
-        pair,
-        str(later),
-        *flags,
-        middle="and the archive cannot be checked without its base: ",
-        advice=BASE_ADVICE[False],
-    )
-    assert ("is missing or changed" in why) if given == "no base" else str(junk) in why
-    # With its base, the archive gives the file back and the rerun skips it.
+    base = first / f"{pair.name}{SUFFIX}"
+    good = base.read_bytes()
+    if given == "no base":
+        flags, culprit = [], ""
+        middle, advice = "and the archive cannot be checked without its base: ", BASE_ADVICE[False]
+    else:
+        middle, advice = "and its base is damaged: ", DAMAGED_BASE
+        if given == "a damaged base":
+            flags, culprit = ["--base", str(first)], str(base)
+            raw = bytearray(good)
+            raw[chunk_at(base) + 1] ^= 0x01
+            base.write_bytes(raw)
+        else:
+            junk = tmp_path / "junk.jbr"
+            junk.write_bytes(b"junk\n")
+            flags, culprit = ["--base", str(junk)], str(junk)
+    why = refused(capsys, tmp_path, pair, str(later), *flags, middle=middle, advice=advice)
+    assert ("is missing or changed" in why) if given == "no base" else culprit in why
+    # With an intact base, the archive gives the file back and the rerun skips it.
+    base.write_bytes(good)
     assert run(capsys, "compress", str(later), "--keep", "--base", str(first)) == [
         f"{later}: skipped, already compressed"
     ]
