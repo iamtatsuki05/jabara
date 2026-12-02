@@ -27,3 +27,11 @@ def test_the_browser_image_holds_the_playwright_that_the_web_app_locks() -> None
     tagged = re.findall(r"image: mcr\.microsoft\.com/playwright:v([0-9.]+)-[a-z]+@", workflow)
     assert len(locked) == 1
     assert tagged == list(locked)
+
+
+def test_only_a_pull_request_cancels_its_superseded_ci_run() -> None:
+    # Runs on main, scheduled runs and the runs that pages.yml calls each get a group of their own and finish.
+    workflow = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+    assert "format('ci-pr-{0}', github.event.pull_request.number)" in workflow
+    assert "|| format('ci-run-{0}', github.run_id) }}" in workflow
+    assert "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n" in workflow
