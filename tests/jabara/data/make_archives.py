@@ -1,5 +1,5 @@
-"""Write the archives of this directory that need what Windows lacks: `zipnn.pt.jbr`, coded with `zipnn/1` (zipnn has
-no Windows wheel), and `deep-skeleton.jbr`, whose skeleton is deeper than pydantic-core reads on Windows. Run on Linux
+"""Write the archives of this directory that Windows cannot write: `zipnn.pt.jbr`, coded with `zipnn/1` (zipnn has no
+Windows wheel), and `deep-skeleton.jbr`, whose skeleton is deeper than `write_archive` accepts on Windows. Run on Linux
 or macOS with zipnn installed: `python tests/jabara/data/make_archives.py`. `test_data_archives.py` checks that this
 script still writes them."""
 
@@ -16,8 +16,10 @@ from jabara.container import write_archive
 from jabara.types import TensorMeta, TensorRecord
 
 HERE = Path(__file__).parent
-#: Deeper than the 98 levels that pydantic-core validates on Windows, within the 199 it reads elsewhere.
+#: Deeper than the 97 levels that `write_archive` accepts on Windows, within the 199 it accepts elsewhere.
 DEEP = 150
+#: The zipnn that wrote `zipnn.pt.jbr`; another release may code the same tensor into other bytes.
+ZIPNN_VERSION = "0.5.4"
 
 
 def nested(depth: int) -> JsonValue:

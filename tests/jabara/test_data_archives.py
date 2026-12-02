@@ -5,12 +5,12 @@ from __future__ import annotations
 
 import struct
 import sys
+from importlib.metadata import version
 from pathlib import Path
 
 import pytest
 
 from jabara.container import Archive
-from jabara.errors import ArchiveFormatError
 from tests.jabara.conftest import require_zipnn
 from tests.scripts import load_script
 
@@ -29,19 +29,27 @@ def data_area(path: Path) -> bytes:
 def test_the_script_still_writes_the_committed_archive(tmp_path: Path, name: str) -> None:
     if name == "zipnn.pt.jbr":
         require_zipnn()
+    elif sys.platform == "win32":
+        pytest.skip("write_archive refuses a skeleton deeper than 97 levels on Windows")
     MAKE.WRITERS[name](tmp_path / name)
-    assert data_area(tmp_path / name) == data_area(DATA / name)
     with Archive.open(tmp_path / name) as fresh, Archive.open(DATA / name) as committed:
-        # The writer field names the Jabara version, which a release changes.
-        assert fresh.index.model_dump(exclude={"writer"}) == committed.index.model_dump(exclude={"writer"})
+        assert {n: fresh.read(n) for n in fresh.names()} == {n: committed.read(n) for n in committed.names()}
+        # The writer field names the Jabara version, which a release changes; a zipnn of another release codes the
+        # same bytes into payloads of other lengths.
+        layout = {"tensors": {"__all__": {"chunks": {"__all__": {"offset", "length"}}}}}
+        fields = {"writer": True} | ({} if same_coder(name) else layout)
+        assert fresh.index.model_dump(exclude=fields) == committed.index.model_dump(exclude=fields)
+    if same_coder(name):
+        assert data_area(tmp_path / name) == data_area(DATA / name)
 
 
-def test_a_skeleton_deeper_than_windows_reads_is_an_archive_error_there() -> None:
-    """pydantic-core validates 99 levels on Windows and 255 elsewhere, so an archive written with a skeleton of 150
-    levels on Linux or macOS reads there and not on Windows."""
-    if sys.platform == "win32":
-        with pytest.raises(ArchiveFormatError, match="malformed index"):
-            Archive.open(DATA / "deep-skeleton.jbr")
-    else:
-        with Archive.open(DATA / "deep-skeleton.jbr") as archive:
-            assert archive.index.skeleton == MAKE.nested(MAKE.DEEP)
+def same_coder(name: str) -> bool:
+    return name != "zipnn.pt.jbr" or version("zipnn") == MAKE.ZIPNN_VERSION
+
+
+def test_a_skeleton_deeper_than_windows_writes_reads_everywhere() -> None:
+    """On Windows `write_archive` accepts 97 levels of skeleton, where pydantic-core's guard stops the model it builds
+    to check the index; reading the index from JSON goes deeper, so an archive written with 150 levels on Linux or macOS
+    opens there too."""
+    with Archive.open(DATA / "deep-skeleton.jbr") as archive:
+        assert archive.index.skeleton == MAKE.nested(MAKE.DEEP)
