@@ -7,3 +7,5 @@ import { resolve } from 'node:path'
  * path relative to this module would not survive bundling, so the file is read by path.
  */
 export const repositoryFile = (path: string): string => readFileSync(resolve(process.cwd(), '..', path), 'utf8')
+
+// Throwaway probe for the CI path filter; never merged.
