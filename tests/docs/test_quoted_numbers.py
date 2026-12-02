@@ -8,14 +8,17 @@ from __future__ import annotations
 
 import inspect
 import re
+import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 import yaml
 
-from jabara.container import CHUNK_SIZE
+from jabara.container import CHUNK_SIZE, write_archive
 from jabara.formats import formats
 from jabara.parts import HEADER_SIZE
+from jabara.types import TensorMeta, TensorRecord
 from tests.scripts import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,9 +43,12 @@ def _format_module_lines() -> tuple[int, int]:
 FORMAT_LINES = {
     "README.md": r"the built-in format modules are (\d+) to (\d+) lines each",
     "docs/index.md": r"the built-in format modules are (\d+) to (\d+) lines each",
+    "docs/explanation/use-cases.md": r"the built-in format modules are (\d+) to (\d+) lines each",
     "web/src/pages/index.astro": r"the built-in format modules are (\d+) to (\d+) lines each",
+    "web/src/pages/about/index.astro": r"The built-in format modules are (\d+) to (\d+) lines each",
     "README_JA.md": r"組み込みの形式のモジュールは、それぞれ (\d+) 行から (\d+) 行である",
     "docs/ja/index.md": r"組み込みの形式のモジュールは、それぞれ (\d+) 行から (\d+) 行である",
+    "docs/ja/explanation/use-cases.md": r"組み込みの形式のモジュールは、それぞれ (\d+) 行から (\d+) 行である",
 }
 
 
@@ -149,3 +155,50 @@ FRONT_PAGES = {
 def test_the_front_pages_name_the_tested_platforms(path: str) -> None:
     for (names,) in _quoted(path, FRONT_PAGES[path]):
         assert set(re.split(r",? and |, |、", names)) == set(_tested())
+
+
+# The deepest skeleton that `write_archive` accepts on Windows, and elsewhere ("about": to the nearest ten).
+SKELETON_DEPTH = {
+    "docs/getting-started/installation.md": (
+        r"refuse a skeleton \(the nested structure that `save_state` records\) more than (?P<windows>\d+) levels deep "
+        r"on Windows, about (?P<other>\d+) on Linux and macOS"
+    ),
+    "docs/ja/getting-started/installation.md": (
+        r"Windows では (?P<windows>\d+) 段より深いスケルトン（`save_state` が記録する入れ子の構造）を拒否する。"
+        r"Linux と macOS では約 (?P<other>\d+) 段まで受け付ける"
+    ),
+    "docs/reference/archive-format.md": r"about (?P<other>\d+) levels on Linux and macOS, (?P<windows>\d+) on Windows",
+    "docs/ja/reference/archive-format.md": r"Linux と macOS では約 (?P<other>\d+) 段、Windows では (?P<windows>\d+) 段である",
+}
+
+
+def _deepest_skeleton(tmp_path: Path) -> int:
+    """The deepest skeleton that `write_archive` accepts here: the limit is pydantic-core's, so it is found, not set."""
+    nested = load_script(ROOT / "tests" / "jabara" / "data" / "make_archives.py").nested
+    record = TensorRecord(TensorMeta(name="w", dtype="uint8", shape=(1,), role="other"), np.zeros(1, dtype=np.uint8))
+
+    def accepted(depth: int) -> bool:
+        try:
+            write_archive(tmp_path / f"{depth}.jbr", [record], skeleton=nested(depth))
+        except ValueError:
+            return False
+        return True
+
+    low, high = 1, 400
+    assert not accepted(high)
+    while low < high:
+        mid = (low + high + 1) // 2
+        low, high = (mid, high) if accepted(mid) else (low, mid - 1)
+    return low
+
+
+@pytest.mark.parametrize("path", sorted(SKELETON_DEPTH))
+def test_the_quoted_skeleton_depth_is_what_write_archive_accepts_here(path: str, tmp_path: Path) -> None:
+    text = " ".join((ROOT / path).read_text(encoding="utf-8").split())
+    match = re.search(SKELETON_DEPTH[path], text)
+    assert match, f"{path} no longer has a sentence that matches {SKELETON_DEPTH[path]!r}"
+    depth = _deepest_skeleton(tmp_path)
+    if sys.platform == "win32":
+        assert int(match["windows"]) == depth
+    else:
+        assert int(match["other"]) == round(depth, -1)
