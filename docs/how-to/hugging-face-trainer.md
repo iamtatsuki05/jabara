@@ -1,6 +1,6 @@
 # Use Jabara with the Hugging Face Trainer
 
-Jabara can compress every checkpoint that a Hugging Face `Trainer` saves, and the `Trainer` can resume from a compressed checkpoint. Jabara supports single-process training only. Install Jabara with the `hf` extra (see {doc}`../getting-started/installation`).
+Jabara can compress every checkpoint that a Hugging Face `Trainer` saves, and the `Trainer` can resume from a compressed checkpoint. Jabara supports one process, and distributed data-parallel training with more than one process (see "More than one process" below). Install Jabara with the `hf` extra (see {doc}`../getting-started/installation`).
 
 The examples train a tiny, randomly initialized GPT-2 on CPU. Save this file as `tiny_trainer.py` (`docs/_snippets/tiny_trainer.py` in the clone), because the examples import it. Your own script keeps its `TrainingArguments` and `Trainer`.
 
@@ -162,6 +162,21 @@ jabara.hf.attach(trainer, delta="first")
 - After an interrupted save the checkpoint holds its originals, which are no base. The next save is written in full, or against an older checkpoint, and nothing is deleted by the interrupted one.
 - Do not delete or move the first checkpoint yourself. Only `"first"` exists: a chain would keep every checkpoint, which no limit can rotate.
 
+## More than one process
+
+Distributed data-parallel training, as `torchrun` or `accelerate launch` starts it, needs no other call. Every process runs your script, so every process calls `check_arguments` and `attach`. This was tested with two processes on one machine, on CPU with the gloo backend.
+
+- The process that the `Trainer` lets write files (`args.should_save`, the process of global rank 0) compresses each checkpoint after the `Trainer` has saved it, and rotates old checkpoints, also with `delta="first"`. The other processes never write, restore, or delete an archive.
+- On resume and for `load_best_model_at_end`, every process reads the checkpoint. Process 0 restores the files, every process waits until it has, every process loads them, every process waits again, and then process 0 deletes the restored files. The output directory must therefore be on a file system that every process can read, as without Jabara.
+- While process 0 compresses a checkpoint, the other processes wait for it at the next training step. A process that waits longer than `ddp_timeout` (1800 seconds by default) stops with an error. If the `Trainer`'s save and the compression of one checkpoint together can take longer, raise `ddp_timeout` in `TrainingArguments`.
+- If process 0 cannot restore an archive, for example a damaged one, it raises that error, and every other process raises `JabaraError` saying that process 0 did not restore the file. No process loads anything.
+- If the `Trainer`'s own loading fails in one process, that process raises its error after the others have loaded, and the launcher stops the rest.
+- If a process dies while the processes load, the others wait until the launcher stops them (`torchrun` does as soon as one process fails) or until `ddp_timeout` passes. Restored files can then stay beside their archives. That is the state that an interrupted resume leaves (see "Recover from an interrupted save or resume" above), and the next resume uses those files.
+- `save_on_each_node=True` with more than one process is refused: on a file system that the nodes share, two processes would compress the same checkpoint.
+- One process that drives several GPUs through `torch.nn.DataParallel` is a single process, and works as described above.
+
+Not tested: several machines, network file systems, GPUs with the NCCL backend, a separate disk on each machine, and checkpoints large enough to approach `ddp_timeout`. On CPU, transformers releases before 5.18 cannot resume a run of more than one process, with or without Jabara: the `Trainer` loads `optimizer.pt` onto the device `cpu:0`, which torch refuses.
+
 ## Refused configurations
 
 `check_arguments` and `attach` raise `ValueError` with these messages:
@@ -170,6 +185,7 @@ jabara.hf.attach(trainer, delta="first")
 from unittest import mock
 
 from transformers import TrainingArguments
+from transformers.training_args import ParallelMode
 
 
 def refusal(args, **kwargs):
@@ -181,17 +197,21 @@ def refusal(args, **kwargs):
 
 refusal(make_arguments("o"), threads=0)
 refusal(make_arguments("o", push_to_hub=True, hub_strategy="checkpoint"))
-with mock.patch.object(TrainingArguments, "world_size", new_callable=mock.PropertyMock, return_value=2):
-    refusal(make_arguments("o"))  # a stand-in for a launch with two processes
+# Stand-ins for a launch with two processes: by torchrun, and on TPU.
+two = mock.patch.object(TrainingArguments, "world_size", new_callable=mock.PropertyMock, return_value=2)
+for mode in (ParallelMode.DISTRIBUTED, ParallelMode.TPU):
+    with two, mock.patch.object(TrainingArguments, "parallel_mode", new_callable=mock.PropertyMock, return_value=mode):
+        refusal(make_arguments("o", save_on_each_node=True))
 ```
 
 ```{testoutput}
 threads must be at least 1, got 0
 hub_strategy='checkpoint' uploads checkpoint folders in the background, which would race with compression; use 'every_save' or 'end'
-jabara.hf supports single-process training only
+jabara.hf does not support save_on_each_node with more than one process: on a file system that the nodes share, two processes would compress the same checkpoint
+jabara.hf supports more than one process only in distributed data-parallel training (torchrun or accelerate launch), not with parallel_mode='tpu'
 ```
 
-`hub_strategy='all_checkpoints'` is refused the same way. `attach` also refuses DeepSpeed and FSDP, with `jabara.hf does not support DeepSpeed: it keeps the model and optimizer state in a global_step* folder inside the checkpoint, which the adapter neither compresses nor restores` and `jabara.hf does not support FSDP: it saves the optimizer state as optimizer.bin or in a torch.distributed.checkpoint folder, which the adapter does not restore`. The adapter works on the files at the top level of a checkpoint directory only. With FSDP's full state dict, the default through the `Trainer`'s arguments, `optimizer.bin` would be compressed but not restored, and a resume would go on without the optimizer and scheduler state, without an error. FSDP on XLA is refused with `jabara.hf does not support FSDP on XLA`. Every refusal comes before `attach` changes anything.
+`hub_strategy='all_checkpoints'` is refused the same way. `attach` also refuses DeepSpeed and FSDP, with `jabara.hf does not support DeepSpeed: it keeps the model and optimizer state in a global_step* folder inside the checkpoint, which the adapter neither compresses nor restores` and `jabara.hf does not support FSDP: it saves the optimizer state as optimizer.bin or in a torch.distributed.checkpoint folder, which the adapter does not restore`. The adapter works on the files at the top level of a checkpoint directory only. With FSDP's full state dict, the default through the `Trainer`'s arguments, `optimizer.bin` would be compressed but not restored, and a resume would go on without the optimizer and scheduler state, without an error. FSDP on XLA is refused with `jabara.hf does not support FSDP on XLA`. `attach` refuses tensor, context, and sequence parallelism with `jabara.hf does not support tensor, context, or sequence parallelism: its processes hold different parts of the model, and only one process compresses and restores`. Every refusal comes before `attach` changes anything.
 
 ## Stop compressing
 

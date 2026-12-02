@@ -19,6 +19,10 @@ A resume with Jabara attached reads each state as the Trainer saved it, using an
 and leaves the directory as it found it, even when the resume itself is interrupted (DESIGN.md lists what a
 hard crash leaves). It never deletes an original beside its archive, so such an original stays until the
 Trainer saves that step again, which leaves the checkpoint compressed, or deletes it as an old checkpoint.
+
+With more than one process (distributed data-parallel training), only the process that the Trainer lets save
+compresses, restores, rotates, and deletes; every process loads between two barriers, so no process deletes a file
+that another still reads. With one process the barriers do nothing (DESIGN.md, "jabara.hf").
 """
 
 from __future__ import annotations
@@ -33,7 +37,7 @@ import os
 import re
 import shutil
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -104,6 +108,45 @@ def _restored(directory: str | None, patterns: tuple[str, ...], threads: int | N
                     errors.append(e)
             if errors:
                 raise errors[0]
+
+
+@contextmanager
+def _restored_for_every_process(
+    trainer: Trainer, directory: str | None, patterns: tuple[str, ...], threads: int | None
+) -> Iterator[None]:
+    """`_restored` for every process of a run: only the process that saves (the owner) restores and deletes; every
+    process loads between two barriers, so none deletes a file another still reads (DESIGN.md, "jabara.hf"). With
+    one process both barriers return at once."""
+    owner = trainer.args.should_save
+    with ExitStack() as restored:
+        failure: BaseException | None = None
+        if owner:
+            try:
+                restored.enter_context(_restored(directory, patterns, threads))
+            except BaseException as e:  # noqa: BLE001 - re-raised below, after the barrier the other processes wait at
+                failure = e
+        trainer.accelerator.wait_for_everyone()
+        if failure is not None:
+            raise failure
+        if not owner:
+            _check_restored(directory, patterns)
+        try:
+            yield
+        finally:
+            trainer.accelerator.wait_for_everyone()
+
+
+def _check_restored(directory: str | None, patterns: tuple[str, ...]) -> None:
+    """Raise `JabaraError` if an archive the loader needs has no original beside it: the owner failed to restore it,
+    and the Trainer would fail on a missing model or, for `optimizer.pt`, go on without the optimizer state."""
+    if directory is None or not os.path.isdir(directory):
+        return
+    missing = sorted(a.name for p in patterns for a in Path(directory).glob(p) if not a.with_suffix("").exists())
+    if missing:
+        raise JabaraError(
+            f"{directory}: process 0, which restores checkpoints for every process, did not restore "
+            f"{', '.join(missing)}; its own error says why"
+        )
 
 
 def _bases_of(archive: Path) -> list[Path] | None:
@@ -179,10 +222,11 @@ def check_arguments(args: TrainingArguments, *, threads: int | None = None) -> N
     """Raise `ValueError` for the settings `attach` refuses that `TrainingArguments` and `threads` already show.
 
     Call it before building the `Trainer`: `Trainer(...)` creates the Hub repository for `push_to_hub` before
-    `attach` can refuse the `hub_strategy`. `attach` repeats these checks, and also refuses DeepSpeed and FSDP, which
-    only the built `Trainer` reports.
+    `attach` can refuse the `hub_strategy`. `attach` repeats these checks, and also refuses DeepSpeed, FSDP, and
+    tensor, context, or sequence parallelism, which only the built `Trainer` reports.
     """
     from transformers.trainer_utils import HubStrategy
+    from transformers.training_args import ParallelMode
 
     _check_threads(threads)
     if args.push_to_hub and args.hub_strategy in (HubStrategy.CHECKPOINT, HubStrategy.ALL_CHECKPOINTS):
@@ -190,8 +234,16 @@ def check_arguments(args: TrainingArguments, *, threads: int | None = None) -> N
             f"hub_strategy={HubStrategy(args.hub_strategy).value!r} uploads checkpoint folders in the background, "
             "which would race with compression; use 'every_save' or 'end'"
         )
-    if args.world_size > 1:
-        raise ValueError("jabara.hf supports single-process training only")
+    if args.world_size > 1 and args.parallel_mode != ParallelMode.DISTRIBUTED:
+        raise ValueError(
+            "jabara.hf supports more than one process only in distributed data-parallel training (torchrun or "
+            f"accelerate launch), not with parallel_mode={args.parallel_mode.value!r}"
+        )
+    if args.world_size > 1 and args.save_on_each_node:
+        raise ValueError(
+            "jabara.hf does not support save_on_each_node with more than one process: on a file system that the "
+            "nodes share, two processes would compress the same checkpoint"
+        )
 
 
 def _check_delta(delta: str | None, args: TrainingArguments) -> None:
@@ -214,7 +266,8 @@ def attach(
 
     Compression runs synchronously at the end of each save. Attaching again replaces the earlier settings. Raises
     `ValueError`, before changing anything, for `threads` below 1, a Hub upload strategy that uploads checkpoint
-    folders, more than one process, DeepSpeed, or FSDP.
+    folders, more than one process outside distributed data-parallel training, `save_on_each_node` with more than one
+    process, tensor, context, or sequence parallelism, DeepSpeed, or FSDP.
 
     With `delta="first"` each checkpoint but the first is saved as a delta against the oldest earlier checkpoint that
     is fully compressed with full archives, and `save_total_limit` rotation keeps that base. Refused with
@@ -241,6 +294,14 @@ def attach(
         )
     if trainer.is_fsdp_xla_enabled:
         raise ValueError("jabara.hf does not support FSDP on XLA")
+    # The processes must hold the same model, so that the owner's files hold every process's state. The flag exists in
+    # newer transformers only (5.24 has it, 5.10 does not); without it, a model sharded at load shows in get_tp_size.
+    sharded_at_load = getattr(trainer, "is_distributed_loading_by_transformers", False)
+    if trainer.get_tp_size() * trainer.get_cp_size() * trainer.get_sp_size() > 1 or sharded_at_load:
+        raise ValueError(
+            "jabara.hf does not support tensor, context, or sequence parallelism: its processes hold different "
+            "parts of the model, and only one process compresses and restores"
+        )
     detach(trainer)
     save_checkpoint = trainer._save_checkpoint  # noqa: SLF001 - the hooks this adapter wraps (module docstring)
     load_from_checkpoint = trainer._load_from_checkpoint  # noqa: SLF001 - the hooks this adapter wraps (module docstring)
@@ -259,6 +320,8 @@ def attach(
         finally:
             if delta is not None:
                 trainer.args.save_total_limit = limit
+        if not trainer.args.should_save:
+            return  # the owner alone compresses and rotates; the others wait for it at the next collective
         # Joined as Trainer._save_checkpoint joins it, so the path is spelled as the Trainer spelled it.
         directory = os.path.join(run_dir, f"{PREFIX_CHECKPOINT_DIR}-{trainer.state.global_step}")  # noqa: PTH118 - see above
         with _keep_mtime(directory):
@@ -268,15 +331,15 @@ def attach(
             _rotate(run_dir, limit, Path(directory), trainer.state.best_model_checkpoint)
 
     def _load_from_checkpoint(resume_from_checkpoint: str, model: torch.nn.Module | None = None) -> None:
-        with _restored(resume_from_checkpoint, _WEIGHTS, threads):
+        with _restored_for_every_process(trainer, resume_from_checkpoint, _WEIGHTS, threads):
             load_from_checkpoint(resume_from_checkpoint, model)
 
     def _load_optimizer_and_scheduler(checkpoint: str | None) -> None:
-        with _restored(checkpoint, _OPTIMIZER, threads):
+        with _restored_for_every_process(trainer, checkpoint, _OPTIMIZER, threads):
             load_optimizer_and_scheduler(checkpoint)
 
     def _load_best_model() -> None:
-        with _restored(trainer.state.best_model_checkpoint, _WEIGHTS, threads):
+        with _restored_for_every_process(trainer, trainer.state.best_model_checkpoint, _WEIGHTS, threads):
             load_best_model()
 
     wrappers: dict[str, Callable[..., None]] = {
