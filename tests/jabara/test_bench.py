@@ -29,7 +29,7 @@ from jabara.cli import main
 from jabara.codecs import Codec, get_codec, register_codec, registry
 from jabara.container import CHUNK_SIZE
 from jabara.errors import MissingBaseError, MissingDependencyError, UnsupportedDtypeError
-from jabara.types import TensorMeta, TensorRecord
+from jabara.types import TensorMeta, TensorRecord, as_memoryview
 from tests.jabara.conftest import make_record, require_zipnn
 from tests.jabara.threadcodecs import ThreadsInside
 
@@ -1045,7 +1045,7 @@ def test_judging_an_exact_row_holds_no_more_than_the_pass_itself() -> None:
 
 def test_the_error_of_a_lossy_row_is_the_largest_over_all_chunks() -> None:
     recs = two_chunks()
-    data = memoryview(recs[0].data)
+    data = as_memoryview(recs[0].data)
     codec = get_codec("quant8-linear/1")
     errors = []
     for lo in range(0, len(data), CHUNK_SIZE):
