@@ -1,4 +1,4 @@
-% translated-from: blob 92d5cff133e8
+% translated-from: blob f6b5901fc969
 # コマンドライン
 
 `jabara` コマンドは、チェックポイントの圧縮、復元、一覧表示、検証、分割、結合、比較を行う。`PATH` は、チェックポイントのファイルまたはディレクトリである。下のコマンドごとの節は、引数パーサから生成している。
@@ -18,7 +18,7 @@
   - リンクしたファイルを `compress` に、または `--keep` なしの `decompress` に単独で指定すると、`jabara: <path>: is a symbolic link; compress and decompress leave such a file alone` の 1 行を出力して拒否し、終了ステータス 1 で終わる。
   - シンボリックリンクの先のデータを圧縮するには、リンク先のファイルかそのコピーを指定する。ハードリンクではデータのどの名前もリンクなので、コピーしか使えない。`ls`、`verify`、`bench`、`decompress --keep`、`--base` はリンクをたどって読む。
   - アーカイブのないリンクしたチェックポイントのファイルを含む `--base` のディレクトリは、compress がそのファイルのアーカイブを作れないので拒否する。メッセージは `jabara: <dir>: base directory holds <names> without an archive, and compress leaves a linked file alone; put a copy of its target in its place and compress it first` である。
-  - リンクした差分アーカイブは残るので、そのベースは引き続き必要である。`--keep` がなければ、`decompress` はそのようなリンクが参照するアーカイブの削除を拒否する。メッセージは、下にある兄弟ディレクトリの差分アーカイブの場合と同じである。`--recursive` では、どのチェックポイントも復元する前に拒否する。メッセージは `jabara: <parent>: <archives> are linked delta archives, which decompress leaves alone, written against archives that this would delete; nothing was restored; pass --keep` である。
+  - リンクした差分アーカイブは残るので、そのベースは引き続き必要である。`--keep` がなければ、`decompress` はそのようなリンクが参照するアーカイブの削除を、ディレクトリでも `--recursive` でも何かを復元する前に拒否する。メッセージは `jabara: <path>: <archives> are linked delta archives, which decompress leaves alone, written against archives that this would delete; nothing was restored; pass --keep` である。そのアーカイブへのシンボリックリンクはコピーではない。アーカイブを削除するとリンクは切れるからである。
 - Linux と macOS では、アーカイブは置き換えるファイルのパーミッションビットを受け継ぎ（分割したアーカイブではすべての部品）、`decompress` は復元するファイルにアーカイブのビットを与える。`gzip` と同じである。所有者だけが読めるチェックポイントは、コマンドの実行中もそのまま所有者だけが読める。一時ファイルは、ビットを与えるまで所有者だけが読める。`split` と `join` は、変更するアーカイブのビットを保つ。FAT や SMB のマウントのように、モードの変更を拒否するファイルシステムでは、ファイルはそのファイルシステムが示すモードになり、メッセージは出ない。
 - `compress` と `decompress` は、何かを変更する前に、隣に自身のアーカイブがあるファイル（`model.safetensors` と `model.safetensors.jbr`）を拒否する。先にどちらか一方を削除すること。
 - ディレクトリに対する `compress` と `decompress` は、すべてが成功するか、何も変わらないかのどちらかである。まずすべての出力を書いて検証し、`--keep` を渡さない限り、そのあとで入力を削除する。一つのファイルでも失敗すると、書き出した出力を削除し、入力はすべて元の場所に残る。
