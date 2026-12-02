@@ -811,3 +811,19 @@ def test_a_loaded_package_without_metadata_does_not_end_the_comparison(monkeypat
     report = compare(one_chunk(), {"raw": uniform("raw/1")})
     assert report.rows[0].bit_exact
     assert "zipnn" not in report.environment.optional_packages
+
+
+def test_a_candidate_that_does_not_take_a_dtype_is_left_out_of_that_role_only() -> None:
+    # zipnn/1 takes no float64, and the default candidates apply it to every float tensor.
+    recs = [*tensors(), make_record("v", "float64", (300,), seed=6, role="adam_v")]
+    cands = {"zipnn/1": uniform("zipnn/1"), "zstd/1": uniform("zstd/1")}
+    with pytest.warns(UserWarning, match=r"skipped candidate 'zipnn/1' on role 'adam_v': tensor 'v': .* float64"):
+        report = compare(recs, cands)
+    assert [(r.candidate, r.role) for r in report.rows] == [
+        ("zipnn/1", "weight"),
+        ("zipnn/1", "adam_m"),
+        ("zstd/1", "weight"),
+        ("zstd/1", "adam_m"),
+        ("zstd/1", "adam_v"),
+    ]
+    assert all(r.bit_exact for r in report.rows)
