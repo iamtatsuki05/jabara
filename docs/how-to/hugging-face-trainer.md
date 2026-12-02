@@ -146,7 +146,7 @@ print(sorted(n for n in os.listdir(checkpoint) if n.startswith("optimizer")))
 
 A hard crash, such as a power loss or `SIGKILL`, runs no cleanup. It can leave a `*.tmp` file, which you can delete, and an archive beside every original. A resume uses the originals. A crash during a resume can leave a restored original beside its archive. That file is complete, and a later resume uses it.
 
-While a directory holds an original beside its archive, `jabara compress` and `jabara decompress` refuse the directory. Remove one file of the pair first.
+While a directory holds an original beside its archive, `jabara decompress` and `jabara compress` without `--keep` refuse the directory. `jabara compress --keep` checks each pair instead: it leaves a pair whose archive gives the original back, and refuses any other with a line that says what it found and what to do (see {doc}`../reference/cli`). When it exits with status 0, every original beside its archive was checked against it, and deleting such an original loses nothing.
 
 ## Save checkpoints as deltas
 

@@ -133,7 +133,8 @@ beside their archives. First make sure that no `jabara` process and no training 
 Default: `bytegroup-zstd/1` for float tensors, `zstd/1` for the rest; no flag is needed. To compare, run
 `jabara bench --json DIR`: it tries every lossless codec that needs no base on the float tensors, and its `rows` hold
 one entry per codec and `role`. Per role, take the row with `bit_exact` true and the smallest `stored_bytes`, leaving
-out `zipnn/1` unless the user asked for it (rule 4). The command cannot set a codec per role; that is the Python API
+out `zipnn/1` unless the user asked for it (rule 4). A codec with no row for a role was left out there, and stderr
+says why in a `jabara: skipped ...` line; do not read a missing row as a measurement. The command cannot set a codec per role; that is the Python API
 (`RoleAssigner`, see [reference.md](reference.md)).
 
 ## More

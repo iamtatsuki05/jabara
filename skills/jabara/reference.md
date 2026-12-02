@@ -32,8 +32,8 @@ No command prompts or reads standard input, and every command writes to standard
 - On a directory, `compress` and `decompress` are all or nothing: when one file fails, the outputs of this call are
   removed and every input stays.
 - `compress` and `decompress` refuse a directory where a file sits next to its own archive, except that
-  `compress --keep` skips a file whose archive gives it back and refuses any other pair with a line that says which
-  copy is at fault, and `decompress` and `export-weights` refuse to overwrite a file. A refusal changes nothing.
+  `compress --keep` skips a file whose archive gives it back and refuses any other pair with a line that says what it
+  found and what to do (see the recovery steps in `SKILL.md`), and `decompress` and `export-weights` refuse to overwrite a file. A refusal changes nothing.
 - `compress` and `decompress` leave a symbolic link or a file with more than one hard link alone, with one
   `jabara: <path>: ...; left alone` line on stderr; a directory of links only exits 1, and a linked file named on its
   own is refused, except by `decompress --keep`. To compress such data, name the file that a symbolic link points to,

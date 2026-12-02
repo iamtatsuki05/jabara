@@ -1,4 +1,4 @@
-% translated-from: blob f490c30184ad
+% translated-from: blob 725929995596
 # 重みを標準の safetensors ファイルに書き出す
 
 Jabara のアーカイブにある重みは、チェックポイント全体を復元しなくても、どのツールでも読める safetensors ファイルに書き出せる。`jabara export-weights ARCHIVE OUT` と `jabara.files.export_weights(archive_path, out)` は、役割が `weight` のテンソルを書き出す。コマンドは、`OUT` がすでにあると書き出さず、`jabara: OUT: already exists` を出力して終了ステータス 1 で終了する。`export_weights` は、既存の `out` ファイルをエラーなしで置き換える。
@@ -13,7 +13,7 @@ $ python make_checkpoint.py
 
 ## safetensors ファイルのアーカイブを書き出す
 
-`*.safetensors` ファイルから作ったアーカイブでは、`export-weights` はアーカイブが保持しているヘッダからファイル全体を書き戻す。そのため、出力は元のファイルとバイト単位で同一になる。アーカイブはそのまま残る。`checkpoint-1000/model.safetensors.jbr` がすでにあり、そこから元のファイルが戻るときは、最初のコマンドは `checkpoint-1000/model.safetensors: skipped, already compressed` を出力し、何も変更しない。戻らないときは、どちらのコピーに問題があるかを示して拒否する。
+`*.safetensors` ファイルから作ったアーカイブでは、`export-weights` はアーカイブが保持しているヘッダからファイル全体を書き戻す。そのため、出力は元のファイルとバイト単位で同一になる。アーカイブはそのまま残る。`checkpoint-1000/model.safetensors.jbr` がすでにあり、そこから元のファイルが戻るときは、最初のコマンドは `checkpoint-1000/model.safetensors: skipped, already compressed` を出力し、何も変更しない。戻らないときは、分かったことと取るべき手順を示して拒否する（{doc}`../reference/cli` を参照）。
 
 ```console
 $ jabara compress checkpoint-1000/model.safetensors --keep

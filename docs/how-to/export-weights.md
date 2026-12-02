@@ -12,7 +12,7 @@ $ python make_checkpoint.py
 
 ## Export an archive of a safetensors file
 
-For an archive made from a `*.safetensors` file, `export-weights` writes the file back whole from the header that the archive keeps, so the output is the original file, byte for byte. The archive stays in place. If `checkpoint-1000/model.safetensors.jbr` already exists and gives the file back, the first command prints `checkpoint-1000/model.safetensors: skipped, already compressed` and changes nothing; otherwise it refuses and says which copy is at fault:
+For an archive made from a `*.safetensors` file, `export-weights` writes the file back whole from the header that the archive keeps, so the output is the original file, byte for byte. The archive stays in place. If `checkpoint-1000/model.safetensors.jbr` already exists and gives the file back, the first command prints `checkpoint-1000/model.safetensors: skipped, already compressed` and changes nothing; otherwise it refuses with a line that says what it found and what to do (see {doc}`../reference/cli`):
 
 ```console
 $ jabara compress checkpoint-1000/model.safetensors --keep
