@@ -332,7 +332,7 @@ def test_the_deepest_skeleton_that_write_archive_accepts_reads_back(tmp_path: Pa
     while low < high:
         mid = (low + high + 1) // 2
         low, high = (mid, high) if accepted(mid) else (low, mid - 1)
-    assert low >= (32 if sys.platform == "win32" else 100)  # pydantic-core allows 99 levels on Windows, 255 elsewhere
+    assert low >= (98 if sys.platform == "win32" else 100)  # pydantic-core allows 99 levels on Windows, 255 elsewhere
     with Archive.open(tmp_path / f"{low}.jbr") as ar:
         assert ar.index.skeleton == nested(low)
 
