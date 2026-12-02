@@ -115,10 +115,16 @@ beside their archives. First make sure that no `jabara` process and no training 
      the line says a file `is part <n> of <m> of a split archive`, give the first part, the `.jbr` file, instead.
    - `... and its base is damaged: ...; delete neither`: the base archive that the line names fails its own check, so
      the pair cannot be checked. Delete nothing and ask the user for an intact copy of that base.
-   - `... and the archive does not give that file back: ...; remove the archive to compress the file again`: the
-     archive is damaged, a link, or lossy. `X` is the good copy; ask the user before you delete the archive.
-   - `... and neither gives the checkpoint back: ...; delete neither, ...`: the archive is damaged and `X` cannot be
-     read either, for example cut short by a crash. Delete nothing and ask the user for another copy of the checkpoint.
+   - `... and the archive does not give that file back: ...; the file is what was compressed, so remove the archive
+     ...`: the archive is damaged or a link, and `X` matches every checksum that the archive records. `X` is the
+     good copy; ask the user before you delete the archive.
+   - `... and neither gives the checkpoint back: ...; delete neither, ...`: the archive is damaged and `X` changed or
+     cannot be read either, for example cut short by a crash. Delete nothing and ask the user for another copy of the
+     checkpoint.
+   - `... nor can the file be compared with what was compressed: ...`: nothing tells whether `X` is what was
+     compressed. Delete nothing and ask the user.
+   - `... and the file cannot be examined here: ...; install that package and run again`: tell the user which package
+     the line names; delete nothing until it is installed and the run has said more.
 3. Run the interrupted command again. `compress DIR` compresses the originals that are left and leaves existing
    archives alone.
 
