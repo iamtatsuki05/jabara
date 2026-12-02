@@ -966,3 +966,56 @@ def test_the_command_fails_in_one_line_when_no_candidate_takes_any_tensor(
         f"jabara: no candidate takes any tensor: {float32_only} on role weight: tensor 'a.weight': codec "
         f"{float32_only} does not take dtype float64; it takes float32\n"
     )
+
+
+class WarnsOnEncode(Codec):
+    """Lossless identity whose encode warns from one line on every chunk; registered by `warns_on_encode`."""
+
+    id = "test-warns-on-encode/1"
+    lossless = True
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        warnings.warn("test codec warns on encode", RuntimeWarning, stacklevel=1)
+        return bytes(data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        return bytes(payload)
+
+
+@pytest.fixture
+def warns_on_encode(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Register `WarnsOnEncode` and return a file whose one tensor it codes in 16 chunks."""
+    monkeypatch.setitem(registry._CODECS, WarnsOnEncode.id, WarnsOnEncode)
+    monkeypatch.setattr(bench, "CHUNK_SIZE", 64)
+    return one_file(tmp_path, "<f4")
+
+
+def test_the_command_leaves_a_warning_that_is_not_a_skip_to_the_filters(
+    warns_on_encode: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The default filter shows a warning from one line once, however many chunks reach that line.
+    argv = (str(warns_on_encode), "--repeats", "2", "--candidates", WarnsOnEncode.id)
+    with pytest.warns(RuntimeWarning, match="test codec warns on encode") as seen:
+        code, _, err = bench_command(capsys, *argv)
+    assert code == 0
+    assert err == ""
+    assert len([w for w in seen if issubclass(w.category, RuntimeWarning)]) == 1
+
+
+def test_the_command_raises_a_warning_turned_error_where_it_is_emitted(
+    warns_on_encode: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = (str(warns_on_encode), "--repeats", "1", "--candidates", WarnsOnEncode.id)
+    with pytest.raises(RuntimeWarning, match="test codec warns on encode") as raised:
+        bench_command(capsys, *argv, warning_filter="error")
+    assert raised.traceback[-1].name == "encode"
+
+
+def test_a_skip_counts_the_tensors_of_the_role_it_refuses(float32_only: str) -> None:
+    recs = [make_record(n, "float64", (30,), seed=i, role="adam_v") for i, n in enumerate(("v1", "v2", "v3"))]
+    cands = {"f32": uniform(float32_only), "zstd": uniform("zstd/1")}
+    with pytest.warns(CandidateSkippedWarning) as caught:
+        compare([*with_float64()[:2], *recs], cands)
+    (message,) = [str(w.message) for w in caught]
+    assert message.startswith("skipped f32 on role adam_v: tensor 'v1': ")
+    assert message.endswith(" (and 2 more tensors)")
