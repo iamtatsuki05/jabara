@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [resolver, resolver-local, dns-public, hostname-resolver]
+        variant: [sample, kickstart, nomcast, unload]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -27,24 +27,19 @@ jobs:
           enable-cache: true
       - run: uv sync --locked --python 3.13
       - name: Before any change
-        run: uv run --no-sync python probe/probe.py before diag
+        run: uv run --no-sync python probe/probe.py before quick
       - name: Apply variant
         env:
           VARIANT: ${{ matrix.variant }}
         run: |
           case "$VARIANT" in
-            resolver | resolver-local | hostname-resolver)
-              sudo mkdir -p /etc/resolver
-              for zone in in-addr.arpa ip6.arpa; do echo 'nameserver 127.0.0.1' | sudo tee /etc/resolver/$zone; done ;;
+            sample) uv run --no-sync python probe/probe.py sample sample ;;
+            kickstart) sudo launchctl kickstart -k system/com.apple.mDNSResponder ;;
+            nomcast)
+              sudo defaults write /Library/Preferences/com.apple.mDNSResponder.plist NoMulticastAdvertisements -bool YES
+              sudo launchctl kickstart -k system/com.apple.mDNSResponder ;;
+            unload) sudo launchctl bootout system/com.apple.mDNSResponder || sudo launchctl unload -w /System/Library/LaunchDaemons/com.apple.mDNSResponder.plist ;;
           esac
-          case "$VARIANT" in
-            resolver-local) echo 'nameserver 127.0.0.1' | sudo tee /etc/resolver/local ;;
-            hostname-resolver) sudo scutil --set HostName localhost ;;
-            dns-public)
-              networksetup -listallnetworkservices | tail -n +2 | while IFS= read -r service; do
-                sudo networksetup -setdnsservers "$service" 1.1.1.1 8.8.8.8 || true
-              done ;;
-          esac
-          sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder
+          sleep 2
       - name: After the change
-        run: uv run --no-sync python probe/probe.py ${{ matrix.variant }} info diag lookups launch lightning
+        run: uv run --no-sync python probe/probe.py ${{ matrix.variant }} quick launch

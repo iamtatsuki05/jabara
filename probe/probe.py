@@ -141,6 +141,24 @@ if __name__ == "__main__":
                       "dig example.com +time=5 +tries=1 | grep -E 'status|SERVER|Query time|timed out'",
                       "dscacheutil -q host -a ip_address 127.0.0.1"]:
                 sh(c)
+        elif step == "sample":
+            t = time.monotonic()
+            q = subprocess.Popen([sys.executable, "-c", LOOKUP, "gethostbyaddr", "127.0.0.1"], stdout=subprocess.PIPE, text=True)
+            time.sleep(8)
+            sh(f"sample {q.pid} 2 2>/dev/null | sed -n '/Call graph/,/Total number/p' | head -80")
+            log(f"sampled lookup -> {q.communicate()[0].strip()} [wall {time.monotonic() - t:.1f}s]")
+            sh("log show --last 50s --info --debug --predicate 'process == \"mDNSResponder\"' | tail -60")
+            sh("pgrep -lf mDNSResponder; launchctl print system/com.apple.mDNSResponder | head -15")
+        elif step == "quick":
+            name = socket.gethostname()
+            for kind, arg in [("gethostbyaddr", "127.0.0.1"), ("getfqdn", name)]:
+                t = time.monotonic()
+                try:
+                    out = subprocess.run([sys.executable, "-c", LOOKUP, kind, arg], capture_output=True, text=True,
+                                         timeout=150).stdout.strip()
+                except subprocess.TimeoutExpired:
+                    out = "TIMEOUT"
+                log(f"LOOKUP {kind}({arg}) -> {out} [wall {time.monotonic() - t:.1f}s]")
         elif step == "lookups":
             lookups()
         elif step == "launch":
