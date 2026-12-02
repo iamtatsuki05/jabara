@@ -21,6 +21,15 @@ on:
         type: boolean
         default: true
 
+# A new push to a pull request cancels the run of the commit it replaces: the account runs at most 20 jobs at once, and
+# a superseded run holds runners that other pull requests wait for. The cancelled run's ci-ok fails. Any other run, on
+# main, scheduled, or called by pages.yml or release.yml, has a group of its own and is never cancelled by this.
+concurrency:
+  group: >-
+    ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number)
+    || format('ci-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # A pull request runs the Python jobs and the web app's jobs only when it changes a path they read. Each rule below
   # matches only paths that the jobs it turns off do not read; any other path runs every job.
