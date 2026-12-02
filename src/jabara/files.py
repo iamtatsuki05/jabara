@@ -300,6 +300,8 @@ def compress_file(
                 _parts.write_parts(tmp, out, cuts, total=bounds[-1], index_crc=index_crc, replacing=old)
             else:
                 _parts._install([tmp], [out], [p for p in old if p.exists()])  # noqa: SLF001 - package-internal: write_parts installs the same way
+    # The records are views of a map of the file, and Windows refuses to delete a file that is mapped.
+    del split, records
     if not keep:
         src.unlink()
     return info.model_copy(update={"path": os.fspath(out)})
@@ -360,7 +362,7 @@ def _format_of(archive: Archive) -> tuple[CheckpointFormat, dict[str, JsonValue]
 
 
 def _exact(archive: Archive) -> bool:
-    return all(t.max_abs_err is None for t in archive.stats())
+    return all(t.max_abs_err is None for t in archive.index.tensors)
 
 
 def _join(

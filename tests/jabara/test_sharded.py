@@ -61,11 +61,12 @@ def test_restored_directory_loads_with_from_pretrained(sharded: tuple[Path, list
 
 def test_load_records_reads_every_shard_of_a_compressed_directory(sharded: tuple[Path, list[str]]) -> None:
     out, shards = sharded
-    want = load_records(out)
+    # Copied out: the records are views of a map of each file, and Windows refuses to delete a file that is mapped.
+    want = [(r.meta, bytes(r.data)) for r in load_records(out)]
     compress_dir(out)
     got = load_records(out)
     assert {r.meta.name.split("/")[0] for r in got} == set(shards)
-    assert [(r.meta, bytes(r.data)) for r in got] == [(r.meta, bytes(r.data)) for r in want]
+    assert [(r.meta, bytes(r.data)) for r in got] == want
 
 
 def test_command_line_lists_and_verifies_each_shard(
