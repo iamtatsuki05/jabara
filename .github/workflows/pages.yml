@@ -10,10 +10,11 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# One deployment at a time. A newer push waits for the running deployment instead of cancelling it half-way.
-concurrency:
-  group: pages
-  cancel-in-progress: false
+# A pull request's run tested its branch merged into main as main was then. The ruleset does not require the branch to
+# be up to date, so a squash merge can make a commit that no run has tested; this run tests it. A newer push cancels
+# the checks still running for an older one: the newer commit contains the older, and its run tests both. A failure
+# that the older commit brought in is then reported on the newer one. A deployment is never cancelled half-way: a
+# newer one waits for it.
 
 permissions:
   contents: read
@@ -21,17 +22,28 @@ permissions:
 jobs:
   ci:
     uses: ./.github/workflows/ci.yml
+    concurrency:
+      group: pages-ci-${{ github.ref }}
+      cancel-in-progress: true
     with:
       python: false
 
   tests:
     uses: ./.github/workflows/tests.yml
+    concurrency:
+      group: pages-tests-${{ github.ref }}
+      cancel-in-progress: true
     with:
       web: false
 
+  # A newer build cancels an older one still building, so an older deployment is queued before a newer one or not at
+  # all, and never replaces the newer site.
   build:
     needs: ci
     runs-on: ubuntu-latest
+    concurrency:
+      group: pages-build-${{ github.ref }}
+      cancel-in-progress: true
     defaults:
       run:
         working-directory: web
@@ -84,6 +96,9 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write

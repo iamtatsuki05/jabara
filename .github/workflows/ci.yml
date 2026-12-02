@@ -21,6 +21,15 @@ on:
         type: boolean
         default: true
 
+# A new push to a pull request cancels the run of the commit it replaces: the account runs at most 20 jobs at once, and
+# a superseded run holds runners that other pull requests wait for. The cancelled run's ci-ok fails. Any other run, on
+# main, scheduled, or called by pages.yml, has a group of its own and is never cancelled by this.
+concurrency:
+  group: >-
+    ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number)
+    || format('ci-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # A pull request runs the Python jobs and the web app's jobs only when it changes a path they read. Each rule below
   # matches only paths that the jobs it turns off do not read; any other path runs every job.
@@ -32,6 +41,7 @@ jobs:
       python: ${{ steps.paths.outputs.python }}
       experiments: ${{ steps.paths.outputs.experiments }}
       web: ${{ steps.paths.outputs.web }}
+      e2e: ${{ steps.paths.outputs.e2e }}
     steps:
       - name: Checkout repository
         if: github.event_name == 'pull_request'
@@ -52,6 +62,7 @@ jobs:
             echo "python=$run" >> "$GITHUB_OUTPUT"
             echo "experiments=$run" >> "$GITHUB_OUTPUT"
             echo "web=true" >> "$GITHUB_OUTPUT"
+            echo "e2e=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # The checkout is the merge commit, whose first parent is the base. --no-renames lists a moved file's old path.
@@ -59,19 +70,29 @@ jobs:
           python=false
           experiments=false
           web=false
+          e2e=false
           while IFS= read -r path; do
             # Read by neither the web app nor its build: the build reads web/, the library and its packaging files,
             # docs/ and the examples that docs/ includes.
             case "$path" in
               tests/* | src/jabara_experiments/* | scripts/* | config/* | data/* | skills/* | \
                 AGENTS.md | CHANGELOG.md | changelog.d/* | DESIGN.md | README_JA.md | tox.ini) ;;
-              *)
+              # The wheel that the browser tests install ships the manual pages.
+              docs/man/*)
+                web=true
+                e2e=true ;;
+              # Not read by the browser tests: the build puts docs/ and the examples it includes into llms-full.txt
+              # alone, which no browser test opens (the web and site jobs build it), and vitest reads web/tests.
+              docs/* | examples/* | web/tests/* | web/vitest.config.ts | web/README.md)
                 web=true ;;
+              *)
+                web=true
+                e2e=true ;;
             esac
             case "$path" in
-              # Read by tests/web, or Python files and settings that the linters read.
+              # Read by tests/web or tests/test_workflows.py, or Python files and settings that the linters read.
               web/index.html | web/public/data/* | web/public/demo/* | web/src/demo/*.json | web/src/*.generated.ts | \
-                web/*.py | web/*.pyi | web/*.ipynb | web/*.toml | web/*.gitignore)
+                web/package-lock.json | web/*.py | web/*.pyi | web/*.ipynb | web/*.toml | web/*.gitignore)
                 python=true ;;
               # The rest of the web app; the web, web-e2e and site jobs check it.
               web/*) ;;
@@ -87,6 +108,7 @@ jobs:
           echo "python=$python" | tee -a "$GITHUB_OUTPUT"
           echo "experiments=$experiments" | tee -a "$GITHUB_OUTPUT"
           echo "web=$web" | tee -a "$GITHUB_OUTPUT"
+          echo "e2e=$e2e" | tee -a "$GITHUB_OUTPUT"
 
   tests:
     needs: changes
@@ -95,6 +117,7 @@ jobs:
       python: ${{ needs.changes.outputs.python == 'true' }}
       experiments: ${{ needs.changes.outputs.experiments == 'true' }}
       web: ${{ needs.changes.outputs.web == 'true' }}
+      e2e: ${{ needs.changes.outputs.e2e == 'true' }}
       upgrade: ${{ github.event_name == 'schedule' || inputs.upgrade == true }}
 
   # On every event, whatever the changed paths: test-uv runs the same test only when a pull request changes a path that

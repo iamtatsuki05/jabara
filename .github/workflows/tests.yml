@@ -17,6 +17,11 @@ on:
         description: Run the web app's tests (web, web-e2e).
         type: boolean
         default: true
+      e2e:
+        description: >-
+          Run web-e2e when web runs. A pull request turns it off when it changes no path that the browser tests read.
+        type: boolean
+        default: true
       upgrade:
         description: >-
           Install the newest releases that pyproject.toml allows instead of uv.lock in test-uv, test-core and
@@ -25,9 +30,11 @@ on:
         default: false
 
 jobs:
-  # Everything but tests/jabara_experiments, which test-experiments runs.
+  # Everything but tests/jabara_experiments, which test-experiments runs. tests/integrations is a job of its own, so
+  # that the two halves run side by side: in one job, Python 3.10 took nine minutes, the longest job of a pull request.
   test-uv:
     if: inputs.python
+    name: test-uv (${{ matrix.python-version }}, ${{ matrix.part }})
     runs-on: ubuntu-latest
     # -n auto starts one worker per CPU; without a cap, torch, OpenMP and BLAS in every worker and in every process a
     # test starts would each start one thread per CPU.
@@ -39,6 +46,12 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.10", "3.13"]
+        part: [library, integrations]
+        include:
+          - part: library
+            args: --ignore=tests/jabara_experiments --ignore=tests/integrations
+          - part: integrations
+            args: tests/integrations
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -59,7 +72,7 @@ jobs:
         run: uv sync ${{ inputs.upgrade && '--upgrade' || '--locked' }} --group integrations --python ${{ matrix.python-version }}
 
       - name: Run tests
-        run: uv run tox -e py -- --ignore=tests/jabara_experiments
+        run: uv run tox -e py -- ${{ matrix.args }}
 
   # The other platforms and Python versions that pyproject.toml's classifiers name. They run the tests of test-uv
   # except tests/integrations (the frameworks' example scripts, which test-uv runs), so that they finish before test-uv.
@@ -450,10 +463,17 @@ jobs:
   # Its own job: the demo downloads Pyodide from a CDN, and a CDN outage must not fail the type-check and unit tests.
   # Every browser runs the build served at /, the one Pages deploys. Each browser is a job of its own, so they run side
   # by side.
+  # The browsers and the system packages they need come with Playwright's image, at the version that
+  # web/package-lock.json locks (tests/test_workflows.py checks it). `playwright install --with-deps` on the runner took
+  # up to 30 minutes when the Ubuntu mirror served its packages slowly. The tag names the version; the digest is pulled.
   web-e2e:
-    if: inputs.web
+    if: inputs.web && inputs.e2e
     name: web-e2e (${{ matrix.browser }})
     runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.1-resolute@sha256:dcf385f7a31aa1cbb0a7a0c97a539142bf70480b661f89f26a774ec1fe2edd1d
+      # The runner's user, who owns the workspace and the home directory: Firefox refuses to start as root there.
+      options: --user 1001
     strategy:
       fail-fast: false
       matrix:
@@ -484,9 +504,6 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
-
-      - name: Install ${{ matrix.browser }}
-        run: npx playwright install --with-deps ${{ matrix.browser }}
 
       - name: Build the site
         run: npm run build
