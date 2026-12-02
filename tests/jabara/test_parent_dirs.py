@@ -7,12 +7,16 @@ import json
 import os
 import re
 import shutil
+import sys
+import zipfile
 from pathlib import Path
 
+import numpy as np
 import pytest
 import torch
 from safetensors.torch import load_file, save_file
 
+from jabara.assign import CodecChoice, UniformAssigner
 from jabara.cli import main
 from jabara.container import Archive
 from jabara.errors import JabaraError
@@ -451,7 +455,7 @@ def test_the_refusal_to_delete_a_base_names_the_dependants_as_the_path_was_given
 
 SHARD = "model-00004-of-00004.safetensors"
 REFUSED = "and the archive does not give that file back: "
-AGAIN = "remove the archive to compress the file again"
+AGAIN = "the file is what was compressed, so remove the archive to compress the file again"
 CHANGED = (
     "the archive still holds what was compressed, so delete neither until you have compared them (copy the archive to "
     "an empty directory and run jabara decompress there)"
@@ -463,6 +467,14 @@ BASE_ADVICE = {
 DAMAGED_BASE = "the archive cannot be checked until an intact copy of that base is back in its place; delete neither"
 NEITHER = "and neither gives the checkpoint back: "
 KEEP_BOTH = "delete neither, and get the checkpoint from another copy"
+UNCHECKED = (
+    "and the archive does not give that file back, nor can the file be compared with what was compressed: ",
+    "delete neither until you have checked the file another way: removing the archive would leave it as the only copy",
+)
+NO_PACKAGE = (
+    "and the archive does not give that file back, and the file cannot be examined here: ",
+    "install that package and run again; delete neither until then",
+)
 
 
 def keep_run_stopped_at(parent: Path, stop: int, *flags: str, capsys: Capture) -> list[Path]:
@@ -658,7 +670,20 @@ def _parts_of(archive: Path) -> None:
         p.unlink()
 
 
-@pytest.mark.parametrize("change", ["truncated", "empty"])
+def change_tensor_bytes(path: Path) -> None:
+    """Change one byte of the first tensor's data, leaving the file's structure as it was."""
+    raw = bytearray(path.read_bytes())
+    if path.suffix == ".safetensors":
+        at = 8 + int.from_bytes(raw[:8], "little") + 4
+    else:  # a torch zip file, whose members are stored as they are
+        with zipfile.ZipFile(path) as z:
+            member = next(i for i in z.infolist() if "/data/" in i.filename and i.file_size > 8)
+        at = member.header_offset + 30 + len(member.filename.encode()) + len(member.extra) + 4
+    raw[at] ^= 0x55
+    path.write_bytes(raw)
+
+
+@pytest.mark.parametrize("change", ["truncated", "empty", "tensor bytes"])
 @pytest.mark.parametrize("name", [SHARD, "optimizer.pt"])
 @pytest.mark.parametrize("recursive", [False, True], ids=["directory", "--recursive"])
 def test_a_keep_rerun_deletes_neither_when_the_file_is_damaged_too(
@@ -673,11 +698,17 @@ def test_a_keep_rerun_deletes_neither_when_the_file_is_damaged_too(
     raw = bytearray(archive.read_bytes())
     raw[chunk_at(archive) + 1] ^= 0x01
     archive.write_bytes(raw)
-    original.write_bytes(original.read_bytes()[: original.stat().st_size // 2] if change == "truncated" else b"")
+    if change == "tensor bytes":
+        change_tensor_bytes(original)  # the file still reads as its format, but is not what was compressed
+    else:
+        original.write_bytes(original.read_bytes()[: original.stat().st_size // 2] if change == "truncated" else b"")
     target = [str(parent), "--recursive"] if recursive else [str(d)]
     for extra in ([], ["--dry-run"]):
         why = refused(capsys, tmp_path, original, *target, *extra, middle=NEITHER, advice=KEEP_BOTH)
-        assert re.fullmatch(re.escape(f"{archive}: tensor ") + r".+, and " + re.escape(f"{original}: ") + ".+", why)
+        file_why = re.escape(f"{original}") + (
+            r" is not what was compressed: tensor '.+' differs" if change == "tensor bytes" and name == SHARD else ".+"
+        )
+        assert re.fullmatch(re.escape(f"{archive}: tensor ") + r".+, and " + file_why, why), why
     assert archive_differs(original, archive) == Mismatch(side="both", reason=why)
     # Deleting neither keeps what can still be read: the archive gives back every tensor but the damaged one.
     with Archive.open(archive) as a:
@@ -691,17 +722,106 @@ def test_a_keep_rerun_deletes_neither_when_the_file_is_damaged_too(
         assert 0 < readable < len(a.names())
 
 
-def test_a_keep_rerun_names_a_later_part_given_as_the_base(tmp_path: Path, capsys: Capture) -> None:
-    first, later = make(tmp_path / "run", ["checkpoint-1", "checkpoint-2"])
+def damage_chunk(archive: Path) -> None:
+    raw = bytearray(archive.read_bytes())
+    raw[chunk_at(archive) + 1] ^= 0x01
+    archive.write_bytes(raw)
+
+
+@pytest.mark.parametrize(
+    "case", ["a damaged index", "a lossy archive", "a file Jabara does not take", "a torch file read without torch"]
+)
+def test_a_keep_rerun_deletes_neither_when_the_file_cannot_be_compared(
+    tmp_path: Path, capsys: Capture, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    # The file reads as its format (or is refused for what it is, not for damage), but nothing tells whether it is what
+    # was compressed: it is not called the good copy, and nothing is to be deleted until it has been checked.
+    (d,) = make(tmp_path / "run", ["checkpoint-1"])
+    original, archive = d / SHARD, d / f"{SHARD}{SUFFIX}"
+    if case == "a lossy archive":
+        compress_file(
+            original, keep=True, assign=UniformAssigner(CodecChoice(codec_id="quant8-linear/1")), allow_lossy=True
+        )
+    else:
+        run(capsys, "compress", str(original), "--keep")
+    if case == "a damaged index":
+        raw = bytearray(archive.read_bytes())
+        raw[len(raw) - 60] ^= 0x01
+        archive.write_bytes(raw)
+    elif case == "a torch file read without torch":
+        # Without torch, the format names the storages of an intact file otherwise than the archive records them.
+        original, archive = d / "optimizer.pt", d / f"optimizer.pt{SUFFIX}"
+        run(capsys, "compress", str(original), "--keep")
+        damage_chunk(archive)
+        monkeypatch.setitem(sys.modules, "torch", None)
+    elif case == "a file Jabara does not take":
+        # np.savez_compressed: compress refuses it for what it is, so the archive beside it is not of this file.
+        damage_chunk(archive)
+        original = d / "w.npz"
+        np.savez_compressed(original, a=np.zeros(10))
+        archive = Path(shutil.copyfile(archive, d / f"w.npz{SUFFIX}"))
+    why = refused(capsys, tmp_path, original, str(original), middle=UNCHECKED[0], advice=UNCHECKED[1])
+    expected = {
+        "a damaged index": re.escape(
+            f"{archive}: index checksum mismatch, and without its index {original} cannot be compared with what was "
+            "compressed"
+        ),
+        "a lossy archive": r"tensor '.+' is stored lossy, so the archive cannot give the file back, and "
+        + re.escape(f"{original} cannot be compared with a lossy archive"),
+        "a file Jabara does not take": re.escape(f"{archive}: tensor ")
+        + r".+, and "
+        + re.escape(f"{original}: ")
+        + r".*np\.savez_compressed deflates its members.*",
+        "a torch file read without torch": re.escape(f"{archive}: tensor ")
+        + r".+, and "
+        + re.escape(
+            f"{original} is taken apart into other tensors than the archive records, so it cannot be compared"
+        ),
+    }[case]
+    assert re.fullmatch(expected, why), why
+    assert archive_differs(original, archive) == Mismatch(side="unchecked", reason=why)
+
+
+def test_a_keep_rerun_says_which_package_is_missing_to_examine_the_file(
+    tmp_path: Path, capsys: Capture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (d,) = make(tmp_path / "run", ["checkpoint-1"])
+    run(capsys, "compress", str(d / SHARD), "--keep")
+    archive = d / f"{SHARD}{SUFFIX}"
+    damage_chunk(archive)
+    h5 = d / "model.weights.h5"
+    h5.write_bytes(b"not read without h5py")
+    archive = archive.rename(d / f"{h5.name}{SUFFIX}")
+    monkeypatch.setitem(sys.modules, "h5py", None)  # as when the hdf5 extra is not installed
+    why = refused(capsys, tmp_path, h5, str(h5), middle=NO_PACKAGE[0], advice=NO_PACKAGE[1])
+    assert re.fullmatch(
+        re.escape(f"{archive}: tensor ")
+        + r".+"
+        + re.escape(f", and {h5}: reading an HDF5 file needs h5py: pip install 'jabara[hdf5]'"),
+        why,
+    ), why
+
+
+@pytest.mark.parametrize("given", ["its own later part", "a later part of another archive", "a renamed later part"])
+def test_a_keep_rerun_names_a_later_part_given_as_the_base(tmp_path: Path, capsys: Capture, given: str) -> None:
+    first, later, other = make(tmp_path / "run", ["checkpoint-1", "checkpoint-2", "checkpoint-3"])
     run(capsys, "compress", str(first), "--keep", "--parts", "2")
     base = first / f"{SHARD}{SUFFIX}"
     run(capsys, "compress", str(later), "--keep", "--base", str(base))
     part = base.with_name(f"{base.name}.002")
-    pair = later / min(p.name for p in later.glob("*.safetensors"))
-    why = refused(capsys, tmp_path, pair, str(later), "--base", str(part), middle=NO_BASE[0], advice=NO_BASE[1])
-    assert why == (
-        f"{part} is part 2 of 2 of a split archive, not its first part, {base.name}, which is the one to give as the base"
-    )
+    if given == "a later part of another archive":
+        # Beside it is a first part of the same name, but of another archive: it is not the one to name.
+        run(capsys, "compress", str(other), "--keep", "--parts", "2")
+        shutil.copyfile(other / f"{SHARD}{SUFFIX}.002", tmp_path / part.name)
+        shutil.copyfile(other / f"{SHARD}{SUFFIX}", tmp_path / base.name)
+        part = tmp_path / part.name
+    elif given == "a renamed later part":
+        part = Path(shutil.copyfile(part, tmp_path / "lone.bin"))
+    pair = later / SHARD  # its archive is written against the base
+    why = refused(capsys, tmp_path, pair, str(pair), "--base", str(part), middle=NO_BASE[0], advice=NO_BASE[1])
+    own = given == "its own later part"
+    which = f"{base.name} beside it, the base this archive was written against" if own else "the .jbr file"
+    assert why == f"{part} is part 2 of 2 of a split archive, and a split base is given by its first part, {which}"
     # Following the advice: with the first part as the base, the archives give the files back and the rerun skips.
     assert run(capsys, "compress", str(later), "--keep", "--base", str(base)) == [
         f"{later}: skipped, already compressed"
