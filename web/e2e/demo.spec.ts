@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { expect, test, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { expect, test } from './cdn-fixture'
 import { tabKey } from './keyboard'
 import { expectStill, watchShifts } from './shifts'
 
@@ -282,8 +283,14 @@ function safetensors(names: string[]): Buffer {
 
 test('a preset runs right after a file that could not be read', async ({ page, browserName }) => {
   // Chromium refuses to read a file that changed on disk after it was picked; Firefox and WebKit read the new bytes,
-  // but no browser can read a picked file that is gone.
-  const spoil = (path: string) => (browserName === 'chromium' ? appendFileSync(path, Buffer.alloc(16)) : rmSync(path))
+  // but no browser can read a picked file that is gone. Chromium tells a change by the modification time alone, so an
+  // append in the same tick of the file system's clock as the write goes unnoticed: the time is moved on by hand.
+  const spoil = (path: string) => {
+    if (browserName !== 'chromium') return rmSync(path)
+    const { mtime } = statSync(path)
+    appendFileSync(path, Buffer.alloc(16))
+    utimesSync(path, mtime, new Date(mtime.getTime() + 60_000))
+  }
   await chooseOwnFile(page)
   const path = join(mkdtempSync(join(tmpdir(), 'jabara-e2e-')), 'changed.safetensors')
   writeFileSync(path, safetensors(['w']))

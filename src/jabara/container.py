@@ -7,6 +7,7 @@ __all__ = [
     "FORMAT_BASES",
     "MAGIC",
     "MAGIC_END",
+    "MAX_CHAIN",
     "MAX_CHUNK_SIZE",
     "Archive",
     "ArchiveIndex",
@@ -28,6 +29,7 @@ import zlib
 from collections import deque
 from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
 from itertools import accumulate
@@ -67,6 +69,10 @@ _TRAILER = 8 + 4 + len(MAGIC_END)  # index length, index crc, end magic
 CHUNK_SIZE = 16 << 20
 #: The largest raw chunk the format allows, in bytes (256 MiB).
 MAX_CHUNK_SIZE = 256 << 20
+#: The most archives that `write_archive` puts behind a new archive: its base, the base of that base, and so on.
+#: Decoding a delta tensor recurses once per archive behind it, and this keeps that well inside Python's default
+#: recursion limit. A longer chain that an earlier version wrote still opens and reads while the stack allows.
+MAX_CHAIN = 100
 
 if TYPE_CHECKING:
     from typing_extensions import Self
@@ -429,7 +435,7 @@ def _decode_one(codec: Codec, meta: TensorMeta, ref_all: _RefAll, where: str, it
     ref = _ref(ref_all, lo, n)  # outside the try: an error in the base chunk names the base
     try:
         out = codec.decode(memoryview(payload), meta, n, ref)
-    except MissingBaseError:
+    except (MissingBaseError, RecursionError):  # running out of stack is not a damaged chunk (see _within_stack)
         raise
     except MissingDependencyError as e:  # the caller's setup, not a damaged archive
         raise MissingDependencyError(f"{where} chunk {i}: {e}") from e
@@ -659,7 +665,8 @@ def write_archive(
     record writes an archive with wrong contents, and no error is raised. The file is written to a new temporary file next to
     `path`, synced to stable storage, and renamed at the end. Raises `LossyNotAllowedError` for a lossy codec
     unless `allow_lossy`, `MissingBaseError` for a delta tensor with no base match and no fallback,
-    `BaseMismatchError` if a base, or an archive behind one, is a delta archive opened without its own base, and `ValueError` for a `path` that is a base archive itself or an archive behind one (see `_check_base_chain`),
+    `BaseMismatchError` if a base, or an archive behind one, is a delta archive opened without its own base, if
+    more than `MAX_CHAIN` archives would stand behind the new one, counting every base given, and `ValueError` for a `path` that is a base archive itself or an archive behind one (see `_check_base_chain`),
     a duplicate tensor name, a wrong data length, a lossy decode of the wrong length, a `max_abs_err` that is not
     finite, a `skeleton` or `source` that cannot be stored in an archive, such as JSON nested too deeply, `threads`
     below 1, or `chunk_size` above `MAX_CHUNK_SIZE`. Raises `UnsupportedDtypeError` for a tensor whose dtype is not in
@@ -701,13 +708,20 @@ def write_archive(
 def _check_base_chain(path: str | os.PathLike[str], bases: Sequence[Archive]) -> None:
     """Check that an archive written at `path` against `bases` leaves every archive behind them readable. The walk
     reaches each of `bases`, the bases each was opened with, and so on, each archive once. Raises
-    `BaseMismatchError` for a delta archive among them that was opened without its own base, which decoding it
-    needs, and `ValueError` when `path` is the file of one of them, or of any part of one that is split: the new
-    archive would replace a base it needs. Files are compared by device and inode, so neither a symlink nor another
+    `BaseMismatchError` when more than `MAX_CHAIN` archives would stand behind the new one, for a delta
+    archive among them that was opened without its own base, which decoding it needs, and `ValueError` when `path`
+    is the file of one of them, or of any part of one that is split: the new archive would replace a base it needs.
+    Files are compared by device and inode, so neither a symlink nor another
     spelling of the path gets past it. A first part is compared through the base's open file; a later part is found
     by its name beside the path the base was opened with, so a base opened by a relative path is checked against
     the current directory, as it is read.
     """
+    behind = _behind(bases)
+    if behind > MAX_CHAIN:
+        raise BaseMismatchError(
+            f"{path}: would have {behind} archives behind it in its chain of bases, more than the {MAX_CHAIN} "
+            "Jabara writes; keep a long run as several chains, each starting with a full archive"
+        )
     target = Path(path).stat() if os.path.exists(path) else None
     stack, seen = list(bases), set()
     while stack:
@@ -729,6 +743,28 @@ def _check_base_chain(path: str | os.PathLike[str], bases: Sequence[Archive]) ->
                 f"{path}: is a part of the base archive {b.path}; the new archive would replace the base it needs"
             )
         stack.extend(b._bases)  # noqa: SLF001 - Archive and write_archive share this module
+
+
+def _behind(bases: Sequence[Archive]) -> int:
+    """The number of archives behind an archive that has `bases`: none without a base, otherwise one more than the
+    most behind any of them."""
+    return max((b._behind + 1 for b in bases), default=0)  # noqa: SLF001 - Archive and its writer share this module
+
+
+@contextmanager
+def _within_stack(path: str, bases: Sequence[Archive]) -> Iterator[None]:
+    """Report a decode that ran out of Python stack as the long chain of bases that made it deep, when the chain is
+    longer than Jabara writes: only such a chain, which an earlier version wrote, recurses that far by itself. Any
+    other `RecursionError` (a caller deep in its own stack, a codec that recurses) is left as it is."""
+    try:
+        yield
+    except RecursionError:
+        if _behind(bases) <= MAX_CHAIN:
+            raise
+        raise BaseMismatchError(
+            f"{path}: the chain of {_behind(bases)} archives behind it is too long to read at this depth of the "
+            f"Python stack; Jabara writes chains of at most {MAX_CHAIN} archives behind one"
+        ) from None
 
 
 _ENVELOPE = frozenset({"kind", "remainder"})
@@ -901,6 +937,7 @@ class Archive:
         self._size = size
         self._lock = threading.Lock()
         self._bases = bases
+        self._behind = _behind(bases)
         self.index_by_name: dict[str, TensorEntry] = {t.name: t for t in index.tensors}
         self._codecs = _index_codecs(path, index)
 
@@ -1016,16 +1053,18 @@ class Archive:
     def read(self, name: str, *, threads: int | None = None) -> bytes:
         """Return the raw little-endian bytes of `name`, checked against the chunk checksums. Raises `ChecksumError`
         on a mismatch, `MissingBaseError` for a delta tensor when no base was given, `BaseMismatchError` when the
-        base lacks a tensor of the same name, dtype, and shape, `MissingDependencyError` when the codec's package is
-        not installed, and `KeyError` for an unknown name.
+        base lacks a tensor of the same name, dtype, and shape, or when a chain of more than `MAX_CHAIN` archives
+        behind this one, which an earlier version wrote, is too long to decode within Python's recursion limit,
+        `MissingDependencyError` when the codec's package is not installed, and `KeyError` for an
+        unknown name.
         """
         self._codec(self._entry(name))
-        with _Workers(_thread_count(threads)) as workers:
+        with _within_stack(self.path, self._bases), _Workers(_thread_count(threads)) as workers:
             return self._read_with(name, workers)
 
     def verify(self, *, threads: int | None = None) -> None:
         """Decode every tensor and check every checksum. Raises the first error that `read` would raise."""
-        with _Workers(_thread_count(threads)) as workers:
+        with _within_stack(self.path, self._bases), _Workers(_thread_count(threads)) as workers:
             for _ in self._decoded(self.names(), workers, keep=False):
                 pass
 
@@ -1036,7 +1075,7 @@ class Archive:
         different tensors decoded together on one budget of `threads`. Raises what `read` raises, at the tensor
         where `read` would. Close the iterator when stopping early, so that its pool shuts down.
         """
-        with _Workers(_thread_count(threads)) as workers:
+        with _within_stack(self.path, self._bases), _Workers(_thread_count(threads)) as workers:
             yield from self._decoded(names, workers)
 
     def _read_with(self, name: str, workers: _Workers) -> bytes:
