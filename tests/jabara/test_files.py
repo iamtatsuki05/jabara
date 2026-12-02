@@ -31,6 +31,7 @@ from jabara.errors import (
     MissingBaseError,
 )
 from jabara.files import (
+    archive_differs,
     checkpoint_dirs,
     checkpoint_files,
     compress_dir,
@@ -1087,3 +1088,18 @@ def test_load_records_still_reads_a_linked_checkpoint_file(tmp_path: Path) -> No
     # Reading follows links: comparing two hub snapshots changes nothing on disk.
     snapshot, _, _ = linked_checkpoint(tmp_path)
     assert "model.safetensors/w" in {r.meta.name for r in load_records(snapshot)}
+
+
+def test_archive_differs_compares_without_decoding(tmp_path: Path) -> None:
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    archive = Path(compress_file(src, keep=True).path)
+    assert archive_differs(src, archive) is None
+    tensors = load_file(src)
+    tensors["w"][3, 4] += 1
+    save_file(tensors, str(src), metadata={"format": "pt"})
+    assert archive_differs(src, archive) == "tensor 'w' differs"
+    write_safetensors_file(src)
+    lossy = UniformAssigner(CodecChoice(codec_id="quant8-linear/1"))
+    compress_file(src, keep=True, assign=lossy, allow_lossy=True)
+    assert str(archive_differs(src, archive)).endswith(" is stored lossy, so the archive cannot give the file back")

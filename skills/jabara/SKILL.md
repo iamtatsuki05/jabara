@@ -106,7 +106,9 @@ beside their archives. First make sure that no `jabara` process and no training 
    `jabara compress` or `decompress`, both hold the same tensors: after `ok`, delete `X`. If the archive could be
    older than `X` (for example, a Trainer saved that step again), copy `X.jbr` to an empty directory, run
    `jabara decompress --keep` on the copy there (with the same `--base`), and compare the result with `X`; delete `X`
-   only if they match, and ask the user otherwise.
+   only if they match, and ask the user otherwise. With `--keep`, the line reads
+   `<dir>: holds both X and X.jbr, and the archive does not hold that file: <what differs>; remove one`: `X` changed
+   after it was compressed, so the archive is older. Ask the user which one to keep.
 3. Run the interrupted command again. `compress DIR` compresses the originals that are left and leaves existing
    archives alone.
 

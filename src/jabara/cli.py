@@ -25,6 +25,7 @@ from jabara.errors import JabaraError, LinkLeftAloneWarning, RolesUnknownWarning
 from jabara.files import (
     SUFFIX,
     ParentScan,
+    archive_differs,
     check_source,
     checkpoint_dirs,
     checkpoint_files,
@@ -195,6 +196,27 @@ def _refuse_pairs(pairs: list[tuple[Path, Path]]) -> None:
     for original, archive in pairs:
         if original.exists() and archive.exists():
             raise ValueError(f"{original.parent}: holds both {original.name} and {archive.name}; remove one")
+
+
+def _left_to_compress(targets: list[Path], *, keep: bool) -> list[Path]:
+    """`targets`, or none when `keep` is set and each sits beside an archive that holds it bit for bit: a run with
+    --keep leaves both, so its rerun has nothing to do there. A file beside an archive is refused before anything
+    changes: always without `keep`, and with it when the archive does not hold the file."""
+    pairs = [(t, t.with_name(t.name + SUFFIX)) for t in targets]
+    if not keep:
+        _refuse_pairs(pairs)
+        return targets
+    held = 0
+    for original, archive in pairs:
+        if not archive.exists():
+            continue
+        if why := archive_differs(original, archive):
+            raise ValueError(
+                f"{original.parent}: holds both {original.name} and {archive.name}, and the archive does not hold "
+                f"that file: {why}; remove one"
+            )
+        held += 1
+    return [] if held == len(targets) else targets
 
 
 def _compress_targets(path: Path) -> list[Path]:
@@ -468,7 +490,11 @@ class Compress(_Archives):
             raise ValueError(
                 f"{p}: no checkpoint files to compress ({', '.join(directory_patterns())}){_recursive_hint(p)}"
             )
-        _refuse_pairs([(t, t.with_name(t.name + SUFFIX)) for t in targets])
+        if not (targets := _left_to_compress(targets, keep=self.keep)):
+            if p.is_dir() and not self.dry_run:
+                _links_left_alone(p)
+            print(f"{p}: skipped, already compressed")
+            return
         if self.dry_run:
             if not p.is_dir():
                 check_source(p)
@@ -504,7 +530,7 @@ class Compress(_Archives):
             )
         if not dirs:
             raise _no_checkpoint_dirs(root)
-        _refuse_pairs([(t, t.with_name(t.name + SUFFIX)) for found in targets.values() for t in found])
+        targets = {d: _left_to_compress(found, keep=self.keep) for d, found in targets.items()}
         first = dirs[0] if self.delta is not None else None
         if first is not None:
             for a in _archives_in(first):

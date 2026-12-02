@@ -49,7 +49,7 @@ runs/seed-1/checkpoint-4: 2 archives, ... -> ... bytes (...% of original)
 total: 2 checkpoints, 0 skipped, ... -> ... bytes (...% of original)
 ```
 
-`runs/seed-0/checkpoint-2` was compressed in the previous section, so it is skipped. If the command stops, run it again: it skips the checkpoints that are done. A failure stops the run at that checkpoint. The checkpoints before it are done, and the rest stay as they were. Each checkpoint deletes its originals only after it has written and verified every archive in it. To keep the originals, for example until you have copied the archives to other storage, pass `--keep`. `--dry-run` lists the files that would be compressed and changes nothing. It checks their names, not their contents: a file that the real run cannot read is listed too, and then fails its whole checkpoint.
+`runs/seed-0/checkpoint-2` was compressed in the previous section, so it is skipped. If the command stops, run it again: it skips the checkpoints that are done. A failure stops the run at that checkpoint. The checkpoints before it are done, and the rest stay as they were. Each checkpoint deletes its originals only after it has written and verified every archive in it. To keep the originals, for example until you have copied the archives to other storage, pass `--keep`. A rerun with `--keep` skips each checkpoint whose originals all sit beside archives that hold them. To check that, it reads every kept original in full, so delete the originals once the archives are safe. `--dry-run` lists the files that would be compressed and changes nothing. It checks their names, not their contents: a file that the real run cannot read is listed too, and then fails its whole checkpoint.
 
 ## Check the archives
 

@@ -39,7 +39,7 @@ from jabara.formats import (
 )
 from jabara.formats.safetensors import _DTYPES, write_safetensors
 from jabara.torch import load_state
-from jabara.types import TensorMeta, TensorRecord
+from jabara.types import TensorMeta, TensorRecord, as_memoryview
 
 if TYPE_CHECKING:
     from _typeshed import ReadableBuffer
@@ -363,6 +363,45 @@ def _check_restore(
             f"{src}: its archive restores {sink.size} bytes with CRC-32 {sink.crc:08x}, "
             f"not the {original[0]} bytes with CRC-32 {original[1]:08x} of the file"
         )
+
+
+def archive_differs(src: str | os.PathLike[str], archive: str | os.PathLike[str]) -> str | None:
+    """None when the archive at `archive` restores the file `src` bit for bit, else what differs, in a few words.
+
+    Reads the archive's index, not its chunks, and all of `src`: the format takes `src` apart as `compress_file`
+    does, the archive must record the same `source`, and each chunk of each tensor the CRC-32 of the same bytes. A
+    lossy tensor restores other bytes, so its archive differs. A delta archive needs no base for this."""
+    src = Path(src)
+    fmt = check_source(src)
+    with Archive.open(archive) as a:
+        index = a.index
+    kind = index.source.get("kind") if isinstance(index.source, dict) else None
+    if kind != fmt.kind:
+        return f"the archive holds a file of kind {kind!r}, not {fmt.kind!r}"
+    split = fmt.split(src)
+    records = {r.meta.name: r for r in split.records}
+    source = {"kind": fmt.kind, **split.source}
+    if split.remainder:
+        meta = TensorMeta(name=REMAINDER, dtype="uint8", shape=(len(split.remainder),), role="other")
+        records[REMAINDER] = TensorRecord(meta, memoryview(split.remainder))
+        source["remainder"] = REMAINDER
+    if missing := sorted(records.keys() - {t.name for t in index.tensors}):
+        return f"tensor {missing[0]!r} is not in the archive"
+    for t in index.tensors:
+        if t.name not in records:
+            return f"the archive holds tensor {t.name!r}, which the file does not"
+        if t.max_abs_err is not None:
+            return f"tensor {t.name!r} is stored lossy, so the archive cannot give the file back"
+        what = "the file differs outside its tensors" if t.name == REMAINDER else f"tensor {t.name!r} differs"
+        record, at = records[t.name], 0
+        if (t.dtype, t.shape) != (record.meta.dtype, record.meta.shape):
+            return what
+        data = as_memoryview(record.data)
+        for c in t.chunks:
+            if zlib.crc32(data[at : at + c.raw_length]) != c.crc32:
+                return what
+            at += c.raw_length
+    return None if index.source == source else "the file differs outside its tensors"
 
 
 def _format_of(archive: Archive) -> tuple[CheckpointFormat, dict[str, JsonValue]]:

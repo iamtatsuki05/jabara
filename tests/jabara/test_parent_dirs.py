@@ -466,7 +466,9 @@ def test_a_keep_run_resumes_after_a_stop_and_deletes_nothing(
     lines = out.splitlines()
     assert err == ""
     assert lines[0] == f"{dirs[0]}: skipped, already compressed"
-    assert [ln.split(": ")[0] for ln in lines if re.fullmatch(r".+: \d+ archives, .+", ln)] == [str(d) for d in dirs[1:]]
+    assert [ln.split(": ")[0] for ln in lines if re.fullmatch(r".+: \d+ archives, .+", ln)] == [
+        str(d) for d in dirs[1:]
+    ]
     assert re.fullmatch(r"total: 3 checkpoints, 1 skipped, \d+ -> \d+ bytes \(.+\)", lines[-1])
     after = snapshot(parent)
     # Nothing deleted, and checkpoint-1, archives included, is as it was: skipped, not written again.
@@ -515,7 +517,7 @@ def test_a_keep_rerun_refuses_a_file_that_its_archive_does_not_hold(
     tensors = load_file(shard)
     metadata = {"format": "pt"}
     if change == "tensor":
-        name = sorted(tensors)[0]
+        name = min(tensors)
         tensors[name] = tensors[name] + 1
     else:
         metadata["note"] = "changed"
@@ -523,7 +525,7 @@ def test_a_keep_rerun_refuses_a_file_that_its_archive_does_not_hold(
     before = snapshot(parent)
     flags = ["--dry-run"] if dry_run else []
     _, err = fails(capsys, "compress", str(parent), "--recursive", "--keep", *flags)
-    what = f"tensor {sorted(tensors)[0]!r} differs" if change == "tensor" else "the file differs outside its tensors"
+    what = f"tensor {min(tensors)!r} differs" if change == "tensor" else "the file differs outside its tensors"
     assert err == (
         f"jabara: {first}: holds both {SHARD} and {SHARD}{SUFFIX}, and the archive does not hold that file: "
         f"{what}; remove one\n"
