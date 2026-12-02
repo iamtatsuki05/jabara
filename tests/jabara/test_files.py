@@ -494,6 +494,72 @@ def test_crafted_source_raises_archive_format_error_and_keeps_the_archive(tmp_pa
     assert [p.name for p in tmp_path.iterdir()] == ["model.safetensors.jbr"]
 
 
+def test_spliced_source_with_a_key_join_does_not_know_raises_archive_format_error(tmp_path: Path) -> None:
+    torch.save({"w": torch.arange(6, dtype=torch.float32)}, tmp_path / "model.pt")
+    compress_file(tmp_path / "model.pt")
+    archive = tmp_path / "model.pt.jbr"
+    with Archive.open(archive) as a:
+        source, records = a.index.source, [TensorRecord(a.meta(n), a.read(n)) for n in a.names()]
+    assert isinstance(source, dict)
+    archive.unlink()
+    write_archive(archive, records, source={**source, "holes": [[0, 4]]})
+    with pytest.raises(ArchiveFormatError) as raised:
+        decompress_file(archive)
+    assert "the archive's source has keys this version of Jabara does not read ('holes')" in str(raised.value)
+    assert "a newer Jabara may have written it" in str(raised.value)
+    assert "pydantic" not in str(raised.value)
+    assert [p.name for p in tmp_path.iterdir()] == ["model.pt.jbr"]
+
+
+def test_the_source_keeps_its_keys_in_the_order_every_release_wrote(tmp_path: Path) -> None:
+    torch.save({"w": torch.arange(6, dtype=torch.float32)}, tmp_path / "model.pt")
+    write_safetensors_file(tmp_path / "model.safetensors")
+    orders = {}
+    for name in ("model.pt", "model.safetensors"):
+        compress_file(tmp_path / name)
+        with Archive.open(tmp_path / f"{name}.jbr") as a:
+            assert isinstance(a.index.source, dict)
+            orders[name] = list(a.index.source)  # the order of the index JSON, which the parser keeps
+    assert orders == {
+        "model.pt": ["kind", "size", "crc32", "storages", "members", "remainder"],
+        "model.safetensors": ["kind", "header"],
+    }
+
+
+class ReservedKey(CheckpointFormat):
+    """Takes a `*.reserved` file as one byte tensor, with a `source` that uses the key `key`."""
+
+    kind = "test-reserved-key"
+    names = ("*.reserved",)
+    in_directory = ()
+    frameworks = ()
+
+    def __init__(self, key: str) -> None:
+        self.key = key
+
+    def split(self, path: Path) -> Split:
+        data = path.read_bytes()
+        meta = TensorMeta(name="t", dtype="uint8", shape=(len(data),), role="other")
+        return Split([TensorRecord(meta, data)], {self.key: "x"})
+
+    def join(
+        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
+    ) -> None:
+        out.writelines(tensors)
+
+
+@pytest.mark.parametrize("key", ["kind", "remainder"])
+def test_a_format_whose_source_uses_a_key_of_the_envelope_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    monkeypatch.setitem(registry._FORMATS, ReservedKey.kind, ReservedKey(key))
+    src = tmp_path / "data.reserved"
+    src.write_bytes(bytes(range(16)))
+    with pytest.raises(ValueError, match=f"^format 'test-reserved-key': its source uses the reserved key '{key}'$"):
+        compress_file(src)
+    assert [p.name for p in tmp_path.iterdir()] == ["data.reserved"]
+
+
 def test_garbage_archive_raises_archive_format_error(tmp_path: Path) -> None:
     archive = tmp_path / "x.pt.jbr"
     archive.write_bytes(b"not an archive at all, but longer than a header" * 4)

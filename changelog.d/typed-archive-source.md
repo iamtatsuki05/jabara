@@ -1,0 +1,4 @@
+### Changed
+
+- `decompress`, `load_state` and `archive_differs` refuse an archive of a format with a remainder (every built-in format but `safetensors`) whose `source` holds a key the format does not know, with an `ArchiveFormatError` that names the keys and says a newer Jabara may have written the archive, instead of ignoring the keys. No release of Jabara writes such a key, so every archive it wrote reads as before.
+- `CheckpointFormat.join` receives `source` without `kind` and `remainder`, and `splice.join` refuses keys that `splice.cut` did not return. A format registered outside Jabara whose `join` reads those two keys, or whose `split` adds keys of its own to `cut`'s, has to change; the latter takes its own keys out before it calls `splice.join`, which also keeps the archives it wrote before restorable.

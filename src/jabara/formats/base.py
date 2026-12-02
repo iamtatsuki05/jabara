@@ -74,10 +74,10 @@ class CheckpointFormat(ABC):
     def join(
         self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
     ) -> None:
-        """Write the file to `out`, an empty file open for writing, from `source`, `remainder`, and the bytes of each
-        record in the order `split` returned them. `exact` is true when every tensor came back bit for bit, so the file
-        must come back byte for byte; a format that can check that does. When `exact` is true, `join` writes from the
-        start to the end without seeking or reading, so `out` may be a sink that keeps only a checksum: `compress_file`
-        checks the restore that way before it deletes the original. When it is false, `out` is also readable and
-        seekable. Raises `ArchiveFormatError` for a `source` it cannot use; the message does not name the file, which
-        the caller does."""
+        """Write the file to `out`, an empty file open for writing, from `source` (as `split` returned it, without the
+        `kind` and `remainder` that the archive index adds), `remainder`, and the bytes of each record in the order
+        `split` returned them. `exact` is true when every tensor came back bit for bit, so the file must come back byte
+        for byte; a format that can check that does. When `exact` is true, `join` writes from the start to the end
+        without seeking or reading, so `out` may be a sink that keeps only a checksum: `compress_file` checks the
+        restore that way before it deletes the original. When it is false, `out` is also readable and seekable. Raises
+        `ArchiveFormatError` for a `source` it cannot use; the message does not name the file, which the caller does."""

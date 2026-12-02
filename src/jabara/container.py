@@ -33,7 +33,7 @@ from functools import partial
 from itertools import accumulate
 from pathlib import Path
 from types import TracebackType
-from typing import TYPE_CHECKING, Annotated, Any, BinaryIO, Generic, Literal, TypeAlias, TypeVar
+from typing import TYPE_CHECKING, Annotated, Any, BinaryIO, Generic, Literal, NamedTuple, TypeAlias, TypeVar
 
 import numpy as np
 from pydantic import BaseModel, Field, JsonValue, NonNegativeInt, ValidationError, model_validator
@@ -730,6 +730,46 @@ def _check_base_chain(path: str | os.PathLike[str], bases: Sequence[Archive]) ->
         stack.extend(b._bases)  # noqa: SLF001 - Archive and write_archive share this module
 
 
+_ENVELOPE = frozenset({"kind", "remainder"})
+
+
+class _Source(NamedTuple):
+    """`ArchiveIndex.source` as Jabara's writers lay it out: a `kind`, the format's own keys, and the name of the tensor
+    that holds the file's remainder. A value that is not an object has none of them."""
+
+    #: As stored, so that a message can quote it; None when absent.
+    kind: JsonValue
+    #: None when absent or not a string.
+    remainder: str | None
+    #: What the format's `split` returned, which its `join` takes back.
+    fields: dict[str, JsonValue]
+
+
+def _read_source(source: JsonValue) -> _Source:
+    if not isinstance(source, dict):
+        return _Source(None, None, {})
+    remainder = source.get("remainder")
+    return _Source(
+        source.get("kind"),
+        remainder if isinstance(remainder, str) else None,
+        {k: v for k, v in source.items() if k not in _ENVELOPE},
+    )
+
+
+def _make_source(
+    kind: str, fields: dict[str, JsonValue] | None = None, remainder: str | None = None
+) -> dict[str, JsonValue]:
+    """The `source` to store, with its keys in the order every release has written them. Raises `ValueError` when
+    `fields` uses a key of the envelope."""
+    fields = fields or {}
+    if reserved := _ENVELOPE & fields.keys():
+        raise ValueError(f"format {kind!r}: its source uses the reserved key {min(reserved)!r}")
+    source: dict[str, JsonValue] = {"kind": kind, **fields}
+    if remainder is not None:
+        source["remainder"] = remainder
+    return source
+
+
 def _index(entries: list[TensorEntry], skeleton: JsonValue, source: JsonValue, used: list[Archive]) -> ArchiveIndex:
     """`used` holds the base archives that some tensor refers to, in the order the writer was given them. One of them
     is written as format 1, which 0.1.0 reads; several need format 2."""
@@ -739,7 +779,7 @@ def _index(entries: list[TensorEntry], skeleton: JsonValue, source: JsonValue, u
         writer=f"jabara {__version__}",
         tensors=entries,
         skeleton=skeleton,
-        source=source if source is not None else {"kind": "tensors"},
+        source=source if source is not None else _make_source("tensors"),
         base=refs if len(refs) > 1 else (refs[0] if refs else None),
     )
 

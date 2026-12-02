@@ -38,7 +38,18 @@ from pydantic import BaseModel, JsonValue
 from jabara import _durable
 from jabara import parts as _parts
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, UniformAssigner
-from jabara.container import MAGIC, Archive, ArchiveInfo, BaseRef, _check_base_chain, _thread_count, write_archive
+from jabara.container import (
+    MAGIC,
+    Archive,
+    ArchiveInfo,
+    BaseRef,
+    _check_base_chain,
+    _make_source,
+    _read_source,
+    _Source,
+    _thread_count,
+    write_archive,
+)
 from jabara.errors import (
     ArchiveFormatError,
     BaseMismatchError,
@@ -170,11 +181,6 @@ class _Chain:
         return next((a for a in found if a.name == ref.name), found[0])
 
 
-def _kind(archive: Archive) -> object:
-    source = archive.index.source
-    return source.get("kind") if isinstance(source, dict) else None
-
-
 def check_source(src: Path) -> CheckpointFormat:
     """The format of `src`, a file `compress_file` takes. Raises `FileNotFoundError` or `ValueError` otherwise."""
     _refuse_linked(src)
@@ -294,15 +300,13 @@ def compress_file(
         # write_archive runs this walk on its temporary file, not on `out`.
         _check_base_chain(out, bases)
         split = fmt.split(src)
-        if reserved := {"kind", "remainder"} & set(split.source):
-            raise ValueError(f"format {fmt.kind!r}: its source uses the reserved key {min(reserved)!r}")
-        records, source = split.records, {"kind": fmt.kind, **split.source}
+        source = _make_source(fmt.kind, split.source, REMAINDER if split.remainder else None)
+        records = split.records
         if split.remainder:
             if any(r.meta.name == REMAINDER for r in records):
                 raise ArchiveFormatError(f"{src}: a tensor is named {REMAINDER!r}, the name of the file's remainder")
             meta = TensorMeta(name=REMAINDER, dtype="uint8", shape=(len(split.remainder),), role="other")
             records = [*records, TensorRecord(meta, split.remainder)]
-            source["remainder"] = REMAINDER
             assign = _KeepRemainder(assign)
         original = _size_and_crc(src)
         old = _parts.continuation_paths(out)  # of an archive that this one replaces
@@ -375,7 +379,7 @@ def _check_restore(
     else:
         archive.verify(threads=threads)
         fmt, source = _format_of(archive)
-        _join(fmt, source, split.remainder, (bytes(r.data) for r in split.records), sink, exact=True, name=src)
+        _join(fmt, source.fields, split.remainder, (bytes(r.data) for r in split.records), sink, exact=True, name=src)
     if (sink.size, sink.crc) != original:
         raise ArchiveFormatError(
             f"{src}: its archive restores {sink.size} bytes with CRC-32 {sink.crc:08x}, "
@@ -454,10 +458,10 @@ def _any_damaged(archives: Iterable[Archive]) -> bool:
     return False
 
 
-def _format_of(archive: Archive) -> tuple[CheckpointFormat, dict[str, JsonValue]]:
-    source = archive.index.source
-    fmt = format_of_kind(source.get("kind") if isinstance(source, dict) else None)
-    if fmt is None or not isinstance(source, dict):
+def _format_of(archive: Archive) -> tuple[CheckpointFormat, _Source]:
+    source = _read_source(archive.index.source)
+    fmt = format_of_kind(source.kind)
+    if fmt is None:
         raise ArchiveFormatError(f"{archive.path}: not an archive of a file in a registered format")
     return fmt, source
 
@@ -486,15 +490,14 @@ def _rebuild(archive: Archive, out: BinaryIO, *, name: Path, threads: int | None
     """Write the file that `archive` was made from to `out`, an empty file open for writing (`CheckpointFormat.join`).
     `name` is the file that errors of the format name."""
     fmt, source = _format_of(archive)
-    remainder_name = source.get("remainder")
-    names = [n for n in archive.names() if n != remainder_name]
+    names = [n for n in archive.names() if n != source.remainder]
     remainder = b""
-    if isinstance(remainder_name, str):
-        with closing(archive._read_many([remainder_name], threads=threads)) as decoded:  # noqa: SLF001 - package-internal: Archive keeps its batched read out of the public API
+    if source.remainder is not None:
+        with closing(archive._read_many([source.remainder], threads=threads)) as decoded:  # noqa: SLF001 - package-internal: Archive keeps its batched read out of the public API
             remainder = b"".join(next(decoded)[1])
     with closing(archive._read_many(names, threads=threads)) as decoded:  # noqa: SLF001 - package-internal: Archive keeps its batched read out of the public API
         tensors = (b"".join(parts) for _, parts in decoded)
-        _join(fmt, source, remainder, tensors, out, exact=_exact(archive), name=name)
+        _join(fmt, source.fields, remainder, tensors, out, exact=_exact(archive), name=name)
 
 
 def restore(archive: Archive, out: Path, *, threads: int | None = None) -> None:
@@ -522,7 +525,7 @@ def decompress_file(
     if out.exists():
         raise FileExistsError(f"{out}: already exists")
     with open_bases(base) as bases, Archive.open(src, base=bases) as archive:
-        kind = _kind(archive)
+        kind = _read_source(archive.index.source).kind
         if format_of_kind(kind) is not None:
             restore(archive, out, threads=threads)
         elif kind == "torch":  # an archive that 0.1.0 wrote from a torch file through save_state
@@ -1004,7 +1007,7 @@ def export_weights(archive_path: str | os.PathLike[str], out: str | os.PathLike[
     """Write the tensors with the role `weight` as a safetensors file."""
     out = Path(out)
     with Archive.open(archive_path) as archive:
-        if _kind(archive) == "safetensors":
+        if _read_source(archive.index.source).kind == "safetensors":
             restore(archive, out)
             return
         names = [n for n in archive.names() if archive.meta(n).role == "weight"]
@@ -1030,8 +1033,7 @@ def export_weights(archive_path: str | os.PathLike[str], out: str | os.PathLike[
 def _file_records(p: Path, threads: int | None) -> list[TensorRecord]:
     if p.suffix == SUFFIX:
         with Archive.open(p) as archive:
-            source = archive.index.source
-            skip = source.get("remainder") if isinstance(source, dict) else None
+            skip = _read_source(archive.index.source).remainder
             names = [n for n in archive.names() if n != skip]
             with closing(archive._read_many(names, threads=threads)) as decoded:  # noqa: SLF001 - package-internal: Archive keeps its batched read out of the public API
                 return [TensorRecord(archive.meta(n), b"".join(parts)) for n, parts in decoded]
