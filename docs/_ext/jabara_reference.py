@@ -1,8 +1,9 @@
 """Generate the reference fragments under docs/_generated/ from the code, so the reference cannot drift from it.
 
 - `cli.md`: every `jabara` command, its synopsis and arguments, read from the argparse parser.
-- `codecs.md`: every built-in codec (not one that a test or a user registered), with its flags, the dtypes it accepts (found by coding a chunk of each dtype),
-  its parameters and their defaults (from its `Params` model), and its docstring.
+- `codecs.md`: every built-in codec (not one that a test or a user registered), with its flags, the dtypes it
+  accepts (found by coding a chunk of each dtype), its parameters and their defaults (from its `Params` model), and
+  its docstring.
 - `formats.md`: every registered checkpoint file format, the frameworks and file names it covers, and the size of
   its module in non-blank lines.
 - `archive-index.schema.json` and `bench-report.schema.json`: `model_json_schema()` of the pydantic models.
