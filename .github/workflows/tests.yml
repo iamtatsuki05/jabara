@@ -512,3 +512,15 @@ jobs:
 
       - name: Run the demo in ${{ matrix.browser }}
         run: npx playwright test --project=${{ matrix.browser }}
+
+      # A failed test leaves the page as it stood when it failed or timed out (error-context.md and a screenshot), the
+      # only record of which step the demo was on. The test decides the job: a failed upload does not change it.
+      - name: Upload what Playwright kept of the failed tests
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-results-${{ matrix.browser }}
+          path: web/test-results
+          retention-days: 7
+          if-no-files-found: ignore
