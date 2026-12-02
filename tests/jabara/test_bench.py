@@ -12,7 +12,6 @@ import tracemalloc
 import types
 import warnings
 import zlib
-from concurrent.futures import ThreadPoolExecutor
 from importlib.metadata import version
 from pathlib import Path
 from typing import Literal
@@ -27,7 +26,7 @@ from jabara.assign import Assigner, CodecChoice, DefaultAssigner, RoleAssigner, 
 from jabara.bench import WARMUP_PASSES, BenchReport, BenchRow, CandidateSkippedWarning, candidates_for, compare
 from jabara.cli import main
 from jabara.codecs import Codec, get_codec, register_codec, registry
-from jabara.container import CHUNK_SIZE
+from jabara.container import CHUNK_SIZE, _Workers
 from jabara.errors import MissingBaseError, MissingDependencyError, UnsupportedDtypeError
 from jabara.types import TensorMeta, TensorRecord, as_memoryview
 from tests.jabara.conftest import make_record, require_zipnn
@@ -408,8 +407,8 @@ def test_every_thread_spins_busy_at_the_same_time_and_without_holding_the_gil(mo
     interval = sys.getswitchinterval()
     sys.setswitchinterval(20 * seconds)
     try:
-        with ThreadPoolExecutor(2) as pool:
-            bench._load_threads(pool)
+        with _Workers(2) as workers:
+            bench._load_threads(workers)
     finally:
         sys.setswitchinterval(interval)
     assert len(spans) == 3
