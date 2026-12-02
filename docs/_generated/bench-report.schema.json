@@ -2,7 +2,7 @@
   "$defs": {
     "BenchEnvironment": {
       "additionalProperties": false,
-      "description": "Where and how the numbers were taken. `load_average_1m` is read once, before the first candidate runs.\n`cpu_model` is the processor name the OS reports (`None` where it reports none). `optional_packages` holds the\nversions of the optional packages a codec can load (`zipnn`, `torch`) that are loaded when the run ends.",
+      "description": "Where and how the numbers were taken. `load_average_1m` is read once, before the first candidate runs.\n`cpu_model` is the processor name the OS reports (`None` where it reports none). `optional_packages` holds the\nversions of the optional packages a codec can load (`zipnn`, `torch`) that are loaded when the run ends and have\npackage metadata.",
       "properties": {
         "chunk_size": {
           "title": "Chunk Size",

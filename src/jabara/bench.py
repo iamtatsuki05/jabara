@@ -28,10 +28,12 @@ from collections import Counter, defaultdict
 from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Literal, NamedTuple, TypeVar
 
+import numpy as np
+import zstandard
 from pydantic import BaseModel, JsonValue, model_validator
 
 from jabara import __version__
@@ -85,7 +87,8 @@ class CodecUse(BaseModel, frozen=True, extra="forbid"):
 class BenchEnvironment(BaseModel, frozen=True, extra="forbid"):
     """Where and how the numbers were taken. `load_average_1m` is read once, before the first candidate runs.
     `cpu_model` is the processor name the OS reports (`None` where it reports none). `optional_packages` holds the
-    versions of the optional packages a codec can load (`zipnn`, `torch`) that are loaded when the run ends.
+    versions of the optional packages a codec can load (`zipnn`, `torch`) that are loaded when the run ends and have
+    package metadata.
     """
 
     #: The version of Jabara.
@@ -116,7 +119,7 @@ class BenchEnvironment(BaseModel, frozen=True, extra="forbid"):
     numpy: str
     #: The version of zstandard.
     zstandard: str
-    #: The versions of the optional packages loaded when the run ends.
+    #: The versions of the optional packages loaded when the run ends that have package metadata.
     optional_packages: dict[str, str]
 
 
@@ -351,6 +354,17 @@ def _params_json(codec: Codec) -> str:
     return json.dumps(codec.params.model_dump(mode="json"), sort_keys=True)
 
 
+def _loaded_versions(names: Sequence[str]) -> dict[str, str]:
+    """The version of each package of `names` that is loaded. A loaded module without package metadata (put in
+    `sys.modules` by hand, or installed without it) is left out: the report must not end a comparison."""
+    found = {}
+    for name in names:
+        if sys.modules.get(name) is not None:
+            with suppress(PackageNotFoundError):
+                found[name] = version(name)
+    return found
+
+
 def _cpu_model() -> str | None:
     system = platform.system()
     try:
@@ -554,8 +568,8 @@ def compare(
         warmup_passes=WARMUP_PASSES,
         spin_seconds=SPIN_SECONDS,
         chunk_size=CHUNK_SIZE,
-        numpy=version("numpy"),
-        zstandard=version("zstandard"),
-        optional_packages={p: version(p) for p in OPTIONAL_PACKAGES if sys.modules.get(p) is not None},
+        numpy=np.__version__,
+        zstandard=zstandard.__version__,
+        optional_packages=_loaded_versions(OPTIONAL_PACKAGES),
     )
     return BenchReport(bench=1, environment=env, rows=rows)
