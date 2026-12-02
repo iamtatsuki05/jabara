@@ -19,7 +19,7 @@ import numpy as np
 import pytest
 import torch
 
-from jabara.assign import CodecChoice, RoleAssigner
+from jabara.assign import Assigner, CodecChoice, RoleAssigner, UniformAssigner
 from jabara.container import Archive
 from jabara.errors import ArchiveFormatError, RolesUnknownWarning
 from jabara.files import REMAINDER, SUFFIX, compress_dir, compress_file, decompress_file, load_records
@@ -264,23 +264,30 @@ def moments() -> dict[str, object]:
     return {"state": {0: {"step": torch.tensor(3.0), "exp_avg": m, "exp_avg_sq": m * 2}}, "param_groups": []}
 
 
-def test_a_big_endian_torch_file_is_never_read_as_little_endian(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "assign",
+    [QUANT, UniformAssigner(CodecChoice(codec_id="quant8-linear/1"))],
+    ids=["by-role", "by-dtype"],
+)
+def test_a_big_endian_torch_file_is_never_read_as_little_endian(tmp_path: Path, assign: Assigner) -> None:
     path = tmp_path / "optimizer.pt"
     state = moments()
     big_endian(path, state)
     assert_same_state(torch.load(path, weights_only=True), state)
     before = sha(path)
-    compress_file(path, assign=QUANT, allow_lossy=True)
+    compress_file(path, assign=assign, allow_lossy=True)
     with Archive.open(path.with_name(path.name + SUFFIX)) as archive:
         assert all(t.max_abs_err is None for t in archive.stats())
+        assert {archive.meta(n).dtype for n in archive.names()} == {"uint8"}
     decompress_file(path.with_name(path.name + SUFFIX))
     assert sha(path) == before
     assert_same_state(torch.load(path, weights_only=True), state)
 
 
-def test_a_torch_file_of_an_unknown_byte_order_is_refused(tmp_path: Path) -> None:
+@pytest.mark.parametrize("byteorder", [b"middle", b"big" * 100_000], ids=["unknown", "long"])
+def test_a_torch_file_of_an_unknown_byte_order_is_refused(tmp_path: Path, byteorder: bytes) -> None:
     path = tmp_path / "optimizer.pt"
-    big_endian(path, moments(), byteorder=b"middle")
+    big_endian(path, moments(), byteorder=byteorder)
     before = sha(path)
     with pytest.raises(ArchiveFormatError, match="byte order"):
         compress_file(path)

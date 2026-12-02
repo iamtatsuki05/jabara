@@ -52,6 +52,20 @@ def test_a_big_endian_ndarray_is_refused_not_read_as_little_endian(tmp_path: Pat
     assert not (tmp_path / "x.jbr").exists()
 
 
+def test_a_big_endian_memoryview_is_refused_not_read_as_little_endian(tmp_path: Path) -> None:
+    meta = TensorMeta(name="x", dtype="float32", shape=(3,))
+    view = memoryview(np.array([1, 2, 3], dtype=">f4"))
+    with pytest.raises(ValueError, match="little-endian"):
+        write_archive(tmp_path / "x.jbr", [TensorRecord(meta, view)])
+    assert not (tmp_path / "x.jbr").exists()
+
+
+def test_the_refusal_of_a_mixed_byte_order_names_the_big_endian_field() -> None:
+    data = np.zeros(2, dtype=[("a", "<f4"), ("b", ">f4")])
+    with pytest.raises(ValueError, match="'>f4'"):
+        as_memoryview(data)
+
+
 def test_a_little_endian_and_a_byte_ndarray_are_taken(tmp_path: Path) -> None:
     records = [
         TensorRecord(TensorMeta(name="f", dtype="float32", shape=(3,)), np.array([1, 2, 3], dtype="<f4")),
