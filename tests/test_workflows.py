@@ -97,9 +97,10 @@ def test_the_library_and_integration_halves_of_test_uv_run_every_test_once() -> 
 
 def test_a_pull_request_runs_the_experiment_tests_under_the_newest_python_alone() -> None:
     tests = workflow("tests.yml")
-    # The matrix is `fromJSON(inputs.experiments-oldest && '<both>' || '<newest>')`: read both lists.
-    matrix = tests["jobs"]["test-experiments"]["strategy"]["matrix"]["python-version"]
-    found = re.fullmatch(r"\$\{\{ fromJSON\(inputs\.experiments-oldest && '(.+)' \|\| '(.+)'\) \}\}", matrix)
+    # The matrix is `fromJSON(inputs.experiments-oldest && '<both>' || '<newest>')`: read both lists, whatever the
+    # spacing of the expression.
+    matrix = re.sub(r"\s+", "", tests["jobs"]["test-experiments"]["strategy"]["matrix"]["python-version"])
+    found = re.fullmatch(r"\$\{\{fromJSON\(inputs\.experiments-oldest&&'(.+)'\|\|'(.+)'\)\}\}", matrix)
     assert found is not None, matrix
     everywhere, on_a_pull_request = (json.loads(group) for group in found.groups())
     library = tests["jobs"]["test-uv"]["strategy"]["matrix"]["python-version"]
