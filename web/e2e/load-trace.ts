@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import type { BrowserContext, Page, TestInfo, Worker } from '@playwright/test'
+import { readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import type { BrowserContext, Page, Request, TestInfo, Worker } from '@playwright/test'
 
 /**
  * A record of what the demo's load waited for, kept in memory and attached only to a test that fails. WebKit in CI has
@@ -19,10 +19,16 @@ interface Event {
   [key: string]: unknown
 }
 
-const short = (url: string) => url.replace(/^https:\/\/cdn\.jsdelivr\.net\/pyodide\/v[^/]+\/full\//, 'cdn:').replace(/^http:\/\/127\.0\.0\.1:\d+\//, 'site:')
+export const short = (url: string) => url.replace(/^https:\/\/cdn\.jsdelivr\.net\/pyodide\/v[^/]+\/full\//, 'cdn:').replace(/^http:\/\/127\.0\.0\.1:\d+\//, 'site:')
 
 /** A stage the page reports for longer than this is far past normal (the packages step takes under a second in CI). */
 const STUCK_MS = 10_000
+
+/**
+ * The trace keeps its first and its last events, this many of each. A failed demo test records 70 to 134 events, so
+ * this cuts only a trace that ran away, such as a worker that logs without end.
+ */
+const KEEP = 500
 
 // Runs in the page before its scripts: every message between the page and its workers, and their ends.
 const PAGE_HOOK = () => {
@@ -54,10 +60,12 @@ const PAGE_HOOK = () => {
 }
 
 // Runs in each worker: fetches, WebAssembly instantiations, and a heartbeat that shows whether the event loop runs.
-const WORKER_HOOK = () => {
+// Its times are on the Node side's clock: milliseconds since the fixture started (`origin`), as every other event's.
+const WORKER_HOOK = (origin: number) => {
   const g = self as any
   const kept: string[] = (g.__loadTrace = [])
-  const now = () => Math.round(performance.now())
+  const now = () => Math.round(performance.timeOrigin + performance.now() - origin)
+  g.__loadTraceNow = now
   const say = (s: string) => {
     kept.push(`${now()} ${s}`)
     if (kept.length > 400) kept.shift()
@@ -66,6 +74,7 @@ const WORKER_HOOK = () => {
   let n = 0
   for (const name of ['instantiate', 'instantiateStreaming']) {
     const native = wasm[name]
+    if (typeof native !== 'function') continue
     wasm[name] = function (this: unknown, source: any, ...rest: unknown[]) {
       const id = ++n
       const size = source?.byteLength ?? (source instanceof WebAssembly.Module ? 'module' : 'stream')
@@ -87,24 +96,34 @@ const WORKER_HOOK = () => {
     try {
       const response = await nativeFetch(input, init)
       say(`fetch ${url} ${response.status} headers ${now() - started} ms`)
-      const body = response.arrayBuffer.bind(response)
-      response.arrayBuffer = async () => {
-        const bytes = await body()
-        say(`fetch ${url} body ${bytes.byteLength} bytes ${now() - started} ms`)
-        return bytes
-      }
-      return response
+      if (response.body === null) return response
+      // Through the stream, as the page's own byte counter does, so that the end of the body is seen whichever of the two
+      // wraps the other.
+      let bytes = 0
+      const counted = response.body.pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+          transform(chunk, controller) {
+            bytes += chunk.byteLength
+            controller.enqueue(chunk)
+          },
+          flush() {
+            say(`fetch ${url} body ${bytes} bytes ${now() - started} ms`)
+          },
+        }),
+      )
+      return new Response(counted, { status: response.status, statusText: response.statusText, headers: response.headers })
     } catch (e) {
       say(`fetch ${url} failed ${String(e)}`)
       throw e
     }
   }
-  let last = now()
+  g.__loadTraceTick = now()
   setInterval(() => {
     const t = now()
-    if (t - last > 1500) say(`event loop blocked ${t - last} ms`)
-    last = t
+    if (t - g.__loadTraceTick > 1500) say(`event loop blocked ${t - g.__loadTraceTick} ms`)
+    g.__loadTraceTick = t
   }, 500)
+  say('hooked')
 }
 
 /** Every thread of the browser's processes, with its state and CPU time so far: who was running when a load stuck. */
@@ -138,35 +157,64 @@ const loadavg = () => {
 
 export async function traceLoad(context: BrowserContext, page: Page): Promise<LoadTrace> {
   const started = Date.now()
-  const events: Event[] = []
-  const event = (kind: string, data: Record<string, unknown> = {}) => events.push({ t: Date.now() - started, kind, ...data })
+  const head: Event[] = []
+  const tail: Event[] = []
+  let dropped = 0
+  const event = (kind: string, data: Record<string, unknown> = {}) => {
+    const e = { t: Date.now() - started, kind, ...data }
+    if (head.length < KEEP) return void head.push(e)
+    tail.push(e)
+    if (tail.length > KEEP) {
+      tail.shift()
+      dropped++
+    }
+  }
+  const all = () => [...head, ...tail]
   await context.exposeBinding('__loadTraceNote', (_source, m: Record<string, unknown>) => event('page', m))
   await context.addInitScript(PAGE_HOOK)
-  page.on('requestfinished', (r) => event('request done', { url: short(r.url()) }))
-  page.on('requestfailed', (r) => event('request failed', { url: short(r.url()), error: r.failure()?.errorText }))
+  const pending = new Map<Request, number>()
+  const done = (r: Request) => {
+    const since = pending.get(r)
+    pending.delete(r)
+    return since === undefined ? {} : { ms: Date.now() - started - since }
+  }
+  page.on('request', (r) => {
+    pending.set(r, Date.now() - started)
+    event('request', { url: short(r.url()) })
+  })
+  page.on('requestfinished', (r) => event('request done', { url: short(r.url()), ...done(r) }))
+  page.on('requestfailed', (r) => event('request failed', { url: short(r.url()), error: r.failure()?.errorText, ...done(r) }))
   page.on('pageerror', (e) => event('page error', { message: String(e).slice(0, 300) }))
   page.on('crash', () => event('crash'))
+  // Workers are numbered in the order Playwright reports them, which is the order the page creates them: worker 1 here
+  // is id 1 in the page's events, unless a worker fails before Playwright sees it.
+  const numbers = new Map<Worker, number>()
   page.on('worker', (w: Worker) => {
-    event('worker started', { url: short(w.url()) })
-    w.on('close', () => event('worker closed', { url: short(w.url()) }))
-    w.on('console', (m) => event('worker console', { text: m.text().slice(0, 300) }))
-    w.evaluate(WORKER_HOOK).catch((e) => event('worker hook failed', { error: String(e).slice(0, 200) }))
+    const worker = numbers.size + 1
+    numbers.set(w, worker)
+    event('worker started', { worker, url: short(w.url()) })
+    w.on('close', () => event('worker closed', { worker }))
+    w.on('console', (m) => event('worker console', { worker, text: m.text().slice(0, 300) }))
+    w.evaluate(WORKER_HOOK, started).catch((e) => event('worker hook failed', { worker, error: String(e).slice(0, 200) }))
   })
+  const ask = (w: Worker, what: () => unknown) =>
+    Promise.race([w.evaluate(what), new Promise((r) => setTimeout(() => r('no answer in 5 s'), 5000))]).catch((e) => `error: ${String(e).slice(0, 200)}`)
   // Two snapshots 6 s apart while a stage lasts too long: the difference in CPU time names the busy threads.
   let snapshots = 0
   let lastSnapshot = 0
   const watch = setInterval(() => {
-    const stage = events.findLast((e) => e.kind === 'page' && e.ev === 'message' && (e.type === 'stage' || e.type === 'ready'))
+    // The load is on a stage until the worker is ready, fails, or is terminated.
+    const stage = all().findLast((e) => e.kind === 'page' && (e.ev === 'terminate' || (e.ev === 'message' && ['stage', 'ready', 'error'].includes(String(e.type)))))
     if (stage?.type !== 'stage' || Date.now() - started - stage.t < STUCK_MS || snapshots >= 2 || Date.now() - lastSnapshot < 6000) return
     snapshots++
     lastSnapshot = Date.now()
-    event('stuck', { stage: stage.stage, loadavg: loadavg(), threads: threads() })
+    event('stuck', { stage: stage.stage, page: stage.id, loadavg: loadavg(), threads: threads() })
     for (const w of page.workers()) {
       const asked = Date.now()
-      const answer = Promise.race([w.evaluate(() => (self as any).__loadTrace?.slice(-30)), new Promise((r) => setTimeout(() => r('no answer in 5 s'), 5000))])
-      answer.then(
-        (kept) => event('stuck worker', { url: short(w.url()), answeredMs: Date.now() - asked, kept }),
-        (e) => event('stuck worker', { url: short(w.url()), error: String(e).slice(0, 200) }),
+      // The whole log now: the page terminates a worker that stalls (STALL_SECONDS) before the test ends. The time since the
+      // last heartbeat says whether the event loop runs, even where the browser answers an evaluation in a blocked worker.
+      void ask(w, () => ({ msSinceHeartbeat: (self as any).__loadTraceNow?.() - (self as any).__loadTraceTick, kept: (self as any).__loadTrace })).then((reply) =>
+        event('stuck worker', { worker: numbers.get(w), answeredMs: Date.now() - asked, reply }),
       )
     }
   }, 2000)
@@ -176,15 +224,15 @@ export async function traceLoad(context: BrowserContext, page: Page): Promise<Lo
     async attachIfFailed(testInfo) {
       clearInterval(watch)
       if (testInfo.status === testInfo.expectedStatus) return
-      for (const w of page.isClosed() ? [] : page.workers()) {
-        const kept = await Promise.race([w.evaluate(() => (self as any).__loadTrace ?? []), new Promise((r) => setTimeout(() => r('no answer in 5 s'), 5000))]).catch(String)
-        event('worker log', { url: short(w.url()), kept })
-      }
-      event('end', { loadavg: loadavg() })
-      // Into the test's output directory, which CI uploads when a test fails.
+      for (const w of page.isClosed() ? [] : page.workers()) event('worker log', { worker: numbers.get(w), kept: await ask(w, () => (self as any).__loadTrace ?? []) })
+      const now = Date.now() - started
+      event('end', { loadavg: loadavg(), pending: [...pending].map(([r, since]) => ({ url: short(r.url()), ageMs: now - since })) })
+      const trace = dropped ? [...head, { t: tail[0].t, kind: 'dropped', count: dropped }, ...tail] : all()
+      // Attached by path, which copies the file beside the screenshot in the directory CI uploads; then the original goes.
       const path = testInfo.outputPath('load-trace.json')
-      writeFileSync(path, JSON.stringify(events, null, 1))
+      writeFileSync(path, JSON.stringify(trace, null, 1))
       await testInfo.attach('load-trace', { path, contentType: 'application/json' })
+      unlinkSync(path)
     },
   }
 }
