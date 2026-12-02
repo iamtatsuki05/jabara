@@ -24,16 +24,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { browser: webkit, kind: load, shard: 1, args: "e2e/probe.spec.ts --repeat-each=50" }
-          - { browser: webkit, kind: load, shard: 2, args: "e2e/probe.spec.ts --repeat-each=50" }
-          - { browser: webkit, kind: load, shard: 3, args: "e2e/probe.spec.ts --repeat-each=50" }
-          - { browser: webkit, kind: load, shard: 4, args: "e2e/probe.spec.ts --repeat-each=50" }
-          - { browser: webkit, kind: load, shard: 5, args: "e2e/probe.spec.ts --repeat-each=50" }
-          - { browser: webkit, kind: restart, shard: 1, args: "e2e/demo.spec.ts -g never --repeat-each=6" }
-          - { browser: webkit, kind: restart, shard: 2, args: "e2e/demo.spec.ts -g never --repeat-each=6" }
-          - { browser: webkit, kind: suite, shard: 1, args: "e2e/demo.spec.ts --repeat-each=2" }
-          - { browser: chromium, kind: load, shard: 1, args: "e2e/probe.spec.ts --repeat-each=50" }
-          - { browser: firefox, kind: load, shard: 1, args: "e2e/probe.spec.ts --repeat-each=50" }
+          - { browser: webkit, kind: load-stress, shard: 1, stress: 4, slow: 20000, nocache: "", args: "e2e/probe.spec.ts --repeat-each=100" }
+          - { browser: webkit, kind: load-stress, shard: 2, stress: 4, slow: 20000, nocache: "", args: "e2e/probe.spec.ts --repeat-each=100" }
+          - { browser: webkit, kind: load-stress, shard: 3, stress: 8, slow: 20000, nocache: "", args: "e2e/probe.spec.ts --repeat-each=100" }
+          - { browser: webkit, kind: restart, shard: 1, stress: 0, slow: 0, nocache: "", args: "e2e/demo.spec.ts -g never --repeat-each=6" }
+          - { browser: webkit, kind: restart-stress, shard: 1, stress: 4, slow: 0, nocache: "", args: "e2e/demo.spec.ts -g never --repeat-each=6" }
+          - { browser: webkit, kind: restart-stress, shard: 2, stress: 4, slow: 0, nocache: "", args: "e2e/demo.spec.ts -g never --repeat-each=6" }
+          - { browser: webkit, kind: load-realcdn, shard: 1, stress: 0, slow: 20000, nocache: "1", args: "e2e/probe.spec.ts --repeat-each=40" }
     defaults:
       run:
         working-directory: web
@@ -75,7 +72,13 @@ jobs:
         run: nproc; free -m; df -h /dev/shm; cat /proc/loadavg
 
       - name: Probe ${{ matrix.kind }} in ${{ matrix.browser }}
-        run: npx playwright test --project=${{ matrix.browser }} ${{ matrix.args }}
+        env:
+          PROBE_SLOW_MS: ${{ matrix.slow }}
+          PROBE_NO_CDN_CACHE: ${{ matrix.nocache }}
+        run: |
+          # Busy loops that compete with the browser for the runner's CPUs, as noisy neighbours would.
+          for i in $(seq 1 ${{ matrix.stress }}); do sh -c 'while :; do :; done' & done
+          npx playwright test --project=${{ matrix.browser }} ${{ matrix.args }}
 
       - name: Upload the probe dumps
         if: always()

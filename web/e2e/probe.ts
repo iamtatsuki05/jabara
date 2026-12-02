@@ -59,6 +59,40 @@ function threads(): string {
     .join(' ')
 }
 
+/** Every thread of the browser's processes: name, state, kernel wait channel, CPU seconds so far. */
+export function browserThreads(): string[] {
+  if (process.platform !== 'linux') return []
+  const out: string[] = []
+  for (const pid of readdirSync('/proc').filter((d) => /^\d+$/.test(d))) {
+    let comm = ''
+    try {
+      comm = readFileSync(`/proc/${pid}/comm`, 'utf8').trim()
+    } catch {
+      continue
+    }
+    if (!/WebKit|MiniBrowser|pw_run|firefox|chrom|Web Content|Isolated/i.test(comm)) continue
+    let tids: string[] = []
+    try {
+      tids = readdirSync(`/proc/${pid}/task`)
+    } catch {
+      continue
+    }
+    for (const tid of tids) {
+      try {
+        const st = readFileSync(`/proc/${pid}/task/${tid}/stat`, 'utf8')
+        const close = st.lastIndexOf(')')
+        const f = st.slice(close + 2).split(' ')
+        let wchan = ''
+        try {
+          wchan = readFileSync(`/proc/${pid}/task/${tid}/wchan`, 'utf8').trim()
+        } catch {}
+        out.push(`${comm}:${pid}/${tid} ${st.slice(st.indexOf('(') + 1, close)} ${f[0]} ${wchan} cpu=${((Number(f[11]) + Number(f[12])) / HZ).toFixed(2)}s`)
+      } catch {}
+    }
+  }
+  return out
+}
+
 function machine(): Record<string, unknown> {
   if (process.platform !== 'linux') return {}
   const read = (p: string) => {
@@ -228,7 +262,25 @@ export async function startProbe(context: BrowserContext, page: Page): Promise<P
       (e) => add('hookfail', { e: String(e).slice(0, 200) }),
     )
   })
-  const timer = setInterval(() => add('machine', machine()), 3000)
+  let snapped = 0
+  const timer = setInterval(() => {
+    add('machine', machine())
+    // A load on one stage for more than 10 s (the packages step takes about 0.5 s): record the threads, twice, 6 s
+    // apart, and ask each worker whether its event loop still answers.
+    const stages = log.filter((e) => e.k === 'msg' && e.ev === 'msg' && (e.type === 'stage' || e.type === 'ready'))
+    const lastStage = stages.at(-1)
+    if (lastStage && lastStage.type === 'stage' && Date.now() - start - lastStage.t > 10_000 && snapped < 2) {
+      snapped++
+      add('snap', { stage: lastStage.stage, threads: browserThreads() })
+      for (const w of page.workers()) {
+        const asked = Date.now()
+        Promise.race([w.evaluate(() => ((self as any).__probe ?? []).slice(-15)), new Promise((r) => setTimeout(() => r('no answer in 5 s'), 5000))]).then(
+          (r) => add('snapworker', { url: short(w.url()), ms: Date.now() - asked, r }),
+          (e) => add('snapworker', { url: short(w.url()), e: String(e).slice(0, 200) }),
+        )
+      }
+    }
+  }, 3000)
   timer.unref()
   page.once('close', () => clearInterval(timer))
   ;(add as any).timer = timer
