@@ -494,6 +494,20 @@ def test_crafted_source_raises_archive_format_error_and_keeps_the_archive(tmp_pa
     assert [p.name for p in tmp_path.iterdir()] == ["model.safetensors.jbr"]
 
 
+def test_spliced_source_with_a_key_join_does_not_know_raises_archive_format_error(tmp_path: Path) -> None:
+    torch.save({"w": torch.arange(6, dtype=torch.float32)}, tmp_path / "model.pt")
+    compress_file(tmp_path / "model.pt")
+    archive = tmp_path / "model.pt.jbr"
+    with Archive.open(archive) as a:
+        source, records = a.index.source, [TensorRecord(a.meta(n), a.read(n)) for n in a.names()]
+    assert isinstance(source, dict)
+    archive.unlink()
+    write_archive(archive, records, source={**source, "holes": [[0, 4]]})
+    with pytest.raises(ArchiveFormatError, match="holes"):
+        decompress_file(archive)
+    assert [p.name for p in tmp_path.iterdir()] == ["model.pt.jbr"]
+
+
 def test_garbage_archive_raises_archive_format_error(tmp_path: Path) -> None:
     archive = tmp_path / "x.pt.jbr"
     archive.write_bytes(b"not an archive at all, but longer than a header" * 4)
