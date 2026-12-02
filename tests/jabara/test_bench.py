@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.metadata
 import itertools
 import json
 import platform
@@ -8,6 +9,7 @@ import sys
 import threading
 import time
 import tracemalloc
+import types
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from importlib.metadata import version
@@ -793,3 +795,19 @@ def test_a_codec_with_threads_inside_is_measured_with_the_whole_budget() -> None
     row = compare(recs, {"t": uniform(ThreadsInside.id)}, threads=4).rows[0]
     assert row.bit_exact
     assert set(ThreadsInside.calls) == {(4, threading.get_ident())}
+
+
+def test_a_loaded_package_without_metadata_does_not_end_the_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A module put in sys.modules by hand, or a package installed without its metadata, has no version to read.
+    from_name = importlib.metadata.Distribution.from_name
+
+    def no_zipnn(name: str) -> importlib.metadata.Distribution:
+        if name == "zipnn":
+            raise importlib.metadata.PackageNotFoundError(name)
+        return from_name(name)
+
+    monkeypatch.setattr(importlib.metadata.Distribution, "from_name", staticmethod(no_zipnn))
+    monkeypatch.setitem(sys.modules, "zipnn", types.ModuleType("zipnn"))
+    report = compare(one_chunk(), {"raw": uniform("raw/1")})
+    assert report.rows[0].bit_exact
+    assert "zipnn" not in report.environment.optional_packages
