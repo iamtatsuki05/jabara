@@ -87,7 +87,7 @@ These hold for every command, and `tests/jabara/test_agent_contract.py` checks t
 
 Status 1 has many causes: a file that does not exist, a checksum mismatch, a missing base, an output that already exists. Read the message to tell them apart.
 
-`compress`, `decompress`, `verify`, and `ls` take `--recursive` for a parent of checkpoint directories, such as a Trainer's `output_dir`. Before a recursive compress, run `jabara compress --dry-run --recursive PATH`: it lists the checkpoints in order and the files, and changes nothing. See {doc}`compress-many-runs` and {doc}`delta-checkpoints`.
+`compress`, `decompress`, `verify`, and `ls` take `--recursive` for a parent of checkpoint directories, such as a Trainer's `output_dir`. Before a recursive compress, run `jabara compress --dry-run --recursive PATH`: it lists the checkpoints in order and the files, and changes nothing. It checks names, not contents, so a listed file can still fail the real run. See {doc}`compress-many-runs` and {doc}`delta-checkpoints`.
 
 Only two commands delete the files they read, and only after every output is written and verified:
 

@@ -13,7 +13,7 @@ differences from the tensors of the same name in it. With --recursive, PATH hold
 (checkpoint-100, checkpoint-200, ...): each is compressed in turn as a directory is, the first failure stops the
 run, --delta first codes every checkpoint but the first against the first, and --delta previous codes each
 against the one before it, a chain that restores in order. With --part-size SIZE or --parts N, each archive is
-written as several files, as split does. --dry-run lists what would be compressed and changes nothing.
+written as several files, as split does. --dry-run lists the files a real run would take, checking names but not contents, and changes nothing.
 
 | Argument | Description |
 | --- | --- |
@@ -23,7 +23,7 @@ written as several files, as split does. --dry-run lists what would be compresse
 | `--base BASE` | an earlier archive, or its directory [path] |
 | `--recursive` | take each checkpoint directory in PATH (also --recursive=true or --recursive=false) |
 | `--keep` | keep the input files (also --keep=true or --keep=false) |
-| `--dry-run` | list what would be compressed, change nothing (also --dry-run=true or --dry-run=false) |
+| `--dry-run` | list the files it would take (names, not contents), change nothing (also --dry-run=true or --dry-run=false) |
 | `--delta MODE` | with --recursive: base on the first or the previous |
 | `--part-size SIZE` | parts of at most SIZE, such as 500MiB or 2GB [size] |
 | `--parts N` | N parts of about the same size [positive integer] |

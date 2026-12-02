@@ -419,7 +419,7 @@ class Compress(_Archives):
     (checkpoint-100, checkpoint-200, ...): each is compressed in turn as a directory is, the first failure stops the
     run, --delta first codes every checkpoint but the first against the first, and --delta previous codes each
     against the one before it, a chain that restores in order. With --part-size SIZE or --parts N, each archive is
-    written as several files, as split does. --dry-run lists what would be compressed and changes nothing.
+    written as several files, as split does. --dry-run lists the files a real run would take, checking names but not contents, and changes nothing.
     """
 
     path: Positional[PathArg]
@@ -438,7 +438,7 @@ class Compress(_Archives):
         self.add_argument("--base", metavar="BASE", help="an earlier archive, or its directory")
         self.switch("recursive", "take each checkpoint directory in PATH")
         self.switch("keep", "keep the input files")
-        self.switch("dry-run", "list what would be compressed, change nothing")
+        self.switch("dry-run", "list the files it would take (names, not contents), change nothing")
         self.add_argument("--delta", metavar="MODE", help="with --recursive: base on the first or the previous")
         _layout_arguments(self)
 
