@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING, BinaryIO, Literal, NamedTuple
 from pydantic import BaseModel, JsonValue
 
 from jabara import _durable
+from jabara import container as _container
 from jabara import parts as _parts
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, UniformAssigner
 from jabara.container import (
@@ -133,8 +134,9 @@ def open_bases(
         yield [chain.open(p) for p in paths]
 
 
-#: The longest chain of bases that is read or written; decoding recurses once per link.
-MAX_CHAIN = 100
+#: The longest chain of bases that is read or written: at most this many archives behind one. Decoding recurses once
+#: per link. The same number as `jabara.container.MAX_CHAIN`, which `write_archive` enforces.
+MAX_CHAIN = _container.MAX_CHAIN
 
 
 class _Chain:
@@ -152,6 +154,7 @@ class _Chain:
             return self._opened[key]
         if key in trail:
             raise BaseMismatchError(f"{path}: is, through its bases, written against itself")
+        # `path` is a base, so the archive it is opened for has one more behind it than `trail` holds.
         if len(trail) >= MAX_CHAIN:
             raise BaseMismatchError(
                 f"{path}: is more than {MAX_CHAIN} archives down a chain of bases; keep a long run as several parents"
