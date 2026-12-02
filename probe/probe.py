@@ -1,0 +1,143 @@
+"""Throwaway probe: where does a 2-process torchrun launch of tests/jabara/hf_ddp.py spend its time on this runner."""
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "tests" / "jabara" / "hf_ddp.py"
+T0 = time.monotonic()
+LABEL = sys.argv[1]
+
+
+def log(msg: str) -> None:
+    print(f"[{time.monotonic() - T0:7.1f}] {LABEL} {msg}", flush=True)
+
+
+LOOKUP = r"""
+import socket, sys, time
+kind, arg = sys.argv[1], sys.argv[2]
+t = time.monotonic()
+try:
+    if kind == 'getfqdn': r = socket.getfqdn(arg)
+    elif kind == 'gethostbyaddr': r = socket.gethostbyaddr(arg)
+    elif kind == 'getaddrinfo': r = sorted({a[4][0] for a in socket.getaddrinfo(arg, None)})
+    elif kind == 'gethostbyname': r = socket.gethostbyname(arg)
+except Exception as e:
+    r = f'{type(e).__name__}: {e}'
+print(f'{time.monotonic() - t:.2f}s {r!r}')
+"""
+
+
+def sh(cmd: str) -> None:
+    done = subprocess.run(cmd, shell=True, capture_output=True, text=True)
+    log(f"$ {cmd}\n{done.stdout}{done.stderr}".rstrip())
+
+
+def lookups() -> None:
+    name = socket.gethostname()
+    short = name.split(".")[0]
+    log(f"gethostname -> {name!r}")
+    calls = [
+        ("getfqdn", name),
+        ("getaddrinfo", name),
+        ("getaddrinfo", short),
+        ("gethostbyname", name),
+        ("gethostbyaddr", name),
+        ("gethostbyaddr", "127.0.0.1"),
+        ("gethostbyaddr", "::1"),
+        ("getaddrinfo", "localhost"),
+    ]
+    for kind, arg in calls:
+        t = time.monotonic()
+        try:
+            out = subprocess.run(
+                [sys.executable, "-c", LOOKUP, kind, arg], capture_output=True, text=True, timeout=150
+            ).stdout.strip()
+        except subprocess.TimeoutExpired:
+            out = "TIMEOUT after 150 s"
+        log(f"LOOKUP {kind}({arg}) -> {out} [wall {time.monotonic() - t:.1f}s]")
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def pump(stream, tag: str, start: float, lines: list) -> None:
+    for line in stream:
+        lines.append(line)
+        print(f"  {tag} +{time.monotonic() - start:6.1f} {line.rstrip()[:400]}", flush=True)
+
+
+def launch(what: str, wrapper: bool = False, stacks: float = 25) -> None:
+    out = Path(tempfile.mkdtemp()) / "full"
+    env = {
+        **os.environ,
+        "OMP_NUM_THREADS": "1",
+        "MKL_NUM_THREADS": "1",
+        "OPENBLAS_NUM_THREADS": "1",
+        "GLOO_SOCKET_IFNAME": "lo0",
+        "TORCH_CPP_LOG_LEVEL": "INFO",
+    }
+    head = [sys.executable, str(ROOT / "probe" / "nofqdn.py")] if wrapper else [sys.executable, "-m", "torch.distributed.run"]
+    cmd = [*head, "--nproc_per_node=2", "--master_addr=127.0.0.1", f"--master_port={free_port()}", str(SCRIPT),
+           str(out), f"--stacks-after={stacks}", "--delta", "--limit=2"]
+    log(f"LAUNCH {what} start")
+    start = time.monotonic()
+    p = subprocess.Popen(cmd, cwd=out.parent, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    o: list = []
+    e: list = []
+    threads = [threading.Thread(target=pump, args=(p.stdout, "O", start, o)),
+               threading.Thread(target=pump, args=(p.stderr, "E", start, e))]
+    for t in threads:
+        t.start()
+    try:
+        rc = p.wait(timeout=600)
+    except subprocess.TimeoutExpired:
+        p.terminate()
+        rc = p.wait()
+    for t in threads:
+        t.join()
+    wall = time.monotonic() - start
+    stages = {}
+    for line in o:
+        if line.startswith('{"rank"'):
+            ev = json.loads(line)
+            if "at" in ev:
+                stages.setdefault(ev["at"], []).append(ev["t"])
+    log(f"LAUNCH {what} rc={rc} wall={wall:.1f}s stages={stages}")
+
+
+def lightning() -> None:
+    t = time.monotonic()
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(ROOT / "tests/jabara/test_lightning.py"),
+         "-k", "ddp", "--durations=3"], cwd=ROOT, capture_output=True, text=True,
+        env={**os.environ, "OMP_NUM_THREADS": "1"},
+    )
+    log(f"LIGHTNING rc={done.returncode} wall={time.monotonic() - t:.1f}s\n{done.stdout[-1500:]}")
+
+
+if __name__ == "__main__":
+    for step in sys.argv[2:]:
+        if step == "info":
+            for c in ["hostname", "hostname -s", "scutil --get HostName", "scutil --get LocalHostName",
+                      "scutil --get ComputerName", "cat /etc/hosts", "scutil --dns | head -30", "ifconfig lo0",
+                      "sw_vers"]:
+                sh(c)
+        elif step == "lookups":
+            lookups()
+        elif step == "launch":
+            launch("torchrun")
+        elif step == "launch-wrapper":
+            launch("torchrun-with-getfqdn-replaced", wrapper=True)
+        elif step == "lightning":
+            lightning()
