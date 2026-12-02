@@ -1,4 +1,4 @@
-% translated-from: blob 330554eb853a
+% translated-from: blob 5b1a96393009
 # インストール
 
 Jabara には Python 3.10 以降が必要である。[PyPI](https://pypi.org/project/jabara/) から仮想環境にインストールする。オペレーティングシステムや Homebrew が管理する Python では、仮想環境の外で `pip install` を実行すると `externally-managed-environment` で止まる。
@@ -27,6 +27,7 @@ Windows では、`source` の行の代わりに `.venv\Scripts\activate` を実�
 - Windows はディレクトリをディスクに同期できない。Jabara はファイルの中身を同期してからリネームで所定の場所に置くが、電源が落ちると、コマンドが終えたリネームがディスクに届いておらず、古いファイルのほうが残っていることがある。
 - `save_state` と `write_archive` は、Windows では 97 段より深いスケルトン（`save_state` が記録する入れ子の構造）を拒否する。Linux と macOS では約 200 段まで受け付ける。ほかの環境でより深いスケルトンを書いたアーカイブも、Windows で開ける。モデルやオプティマイザの状態の入れ子は、これよりずっと浅い。
 - シンボリックリンクを使うテストは、Windows では管理者権限で実行している。
+- `torchrun` による複数プロセスの学習は、Windows 版の PyTorch では起動しない。`torchrun` は libuv を必要とするが、この版には含まれていないからである。そのため、Hugging Face の `Trainer` アダプタの複数プロセス対応は、Windows では確かめていない。
 
 コアが依存するのは `numpy`、`zstandard`、`pydantic` である。torch はインポートせず、GPU も要らない。
 

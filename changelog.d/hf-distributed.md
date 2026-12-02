@@ -4,4 +4,4 @@
 
 ### Changed
 
-- `jabara.hf.check_arguments` and `attach` no longer refuse more than one process in distributed data-parallel training. They still refuse more than one process in other modes (TPU, SageMaker), and `save_on_each_node` with more than one process; `attach` also refuses tensor, context, and sequence parallelism.
+- `jabara.hf.check_arguments` and `attach` no longer refuse more than one process in distributed data-parallel training. They still refuse more than one process in other modes (TPU, SageMaker), and `save_on_each_node` with more than one process; `attach` also refuses a model split over the processes: tensor, context, or sequence parallelism, or a `distributed_config` given to `from_pretrained`. Tested with two processes on one machine; not on Windows, where `torchrun` does not start with the Windows build of PyTorch.

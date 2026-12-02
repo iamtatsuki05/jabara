@@ -705,6 +705,16 @@ def test_a_model_split_over_processes_is_refused(tmp_path: Path, sharding: str) 
     assert "_jabara" not in trainer.__dict__
 
 
+def test_a_model_that_transformers_split_at_load_is_refused(tmp_path: Path) -> None:
+    # transformers 5.10 marks a model loaded with a DistributedConfig (FSDP or tensor parallel) only by this attribute
+    # (distributed/utils.py, distribute_model); a DistributedConfig(fsdp_size=2) leaves get_tp_size() at 1.
+    trainer = make_trainer(tmp_path, jabara=False)
+    trainer.model.device_mesh = object()  # type: ignore[union-attr]
+    with pytest.raises(ValueError, match="split over its processes"):
+        attach(trainer)
+    assert "_jabara" not in trainer.__dict__
+
+
 def test_one_process_never_reaches_torch_distributed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # The barriers of the loaders are no-ops with one process: save, resume, and load_best_model_at_end run as before.
     def refuse(*args: object, **kwargs: object) -> None:

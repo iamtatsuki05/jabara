@@ -1,4 +1,4 @@
-% translated-from: blob 0e4381fd43d3
+% translated-from: blob f644f87fe58b
 # Hugging Face の Trainer で Jabara を使う
 
 Jabara は、Hugging Face の `Trainer` が保存するすべてのチェックポイントを圧縮し、そこから学習を再開できるようにする。Jabara は、1 プロセスの学習と、複数プロセスによる分散データ並列学習に対応する（後述の「複数プロセス」を参照）。Jabara は `hf` extra 付きでインストールする（{doc}`../getting-started/installation` を参照）。
@@ -165,18 +165,19 @@ jabara.hf.attach(trainer, delta="first")
 
 ## 複数プロセス
 
-`torchrun` や `accelerate launch` で起動する分散データ並列学習では、ほかの呼び出しは要らない。どのプロセスもスクリプトを実行するので、どのプロセスも `check_arguments` と `attach` を呼ぶ。確かめたのは、1 台のマシンの 2 プロセスで、CPU と gloo バックエンドを使った場合である。
+`torchrun` や `accelerate launch` で起動する分散データ並列学習では、ほかの呼び出しは要らない。どのプロセスもスクリプトを実行するので、どのプロセスも `check_arguments` と `attach` を呼ぶ。確かめたのは、1 台のマシンの 2 プロセスを `torchrun` で起動し、CPU と gloo バックエンドを使った場合である。
 
 - `Trainer` がファイルの書き込みを許すプロセス（`args.should_save`、グローバルランク 0 のプロセス）が、`Trainer` の保存のあとに各チェックポイントを圧縮し、古いチェックポイントを回転する。`delta="first"` でも同じである。ほかのプロセスは、アーカイブを書くことも、復元することも、削除することもない。
-- 再開と `load_best_model_at_end` では、どのプロセスもチェックポイントを読む。プロセス 0 がファイルを復元し、どのプロセスもその完了を待ち、どのプロセスもファイルを読み込み、もう一度全員を待ってから、プロセス 0 が復元したファイルを削除する。そのため出力ディレクトリは、Jabara がない場合と同じく、どのプロセスからも読めるファイルシステムに置く必要がある。
+- 再開と `load_best_model_at_end` では、どのプロセスもチェックポイントを読む。プロセス 0 がファイルを復元し、どのプロセスもその完了を待ち、どのプロセスもファイルを読み込み、もう一度全員を待ってから、プロセス 0 が復元したファイルを削除する。
+- そのため出力ディレクトリは、あるプロセスが書いたファイルが、書いた直後からほかのプロセスに見えるファイルシステムに置く必要がある。そうでないと、復元したファイルがまだ見えないプロセスが、プロセス 0 は復元したのに、プロセス 0 がファイルを復元しなかったと述べる `JabaraError` を発生させる。
 - プロセス 0 がチェックポイントを圧縮している間、ほかのプロセスは次の学習ステップでそれを待つ。`ddp_timeout`（既定値は 1800 秒）より長く待ったプロセスは、エラーで止まる。`Trainer` の保存と 1 つのチェックポイントの圧縮を合わせてそれより長くかかりうるなら、`TrainingArguments` の `ddp_timeout` を大きくする。
 - プロセス 0 がアーカイブを復元できない場合（たとえば壊れている場合）、プロセス 0 はそのエラーを発生させ、ほかのプロセスは、プロセス 0 がファイルを復元しなかったことを述べる `JabaraError` を発生させる。どのプロセスも何も読み込まない。
-- あるプロセスで `Trainer` 自身の読み込みが失敗した場合、そのプロセスは、ほかのプロセスが読み込みを終えたあとでエラーを発生させ、起動したランチャーが残りのプロセスを止める。
-- 読み込みの途中でプロセスが落ちた場合、ほかのプロセスは、ランチャーに止められるまで（`torchrun` は 1 つのプロセスが失敗するとすぐに止める）、または `ddp_timeout` が過ぎるまで待つ。このとき、復元したファイルがアーカイブの横に残ることがある。これは中断した再開が残す状態と同じであり（前述の「中断した保存や再開からの復旧」を参照）、次の再開はそのファイルを使う。
+- あるプロセスで `Trainer` 自身の読み込みが失敗した場合、そのプロセスは、ほかのプロセスが読み込みを終えたあとでエラーを発生させ、`torchrun` が残りのプロセスを止める。
+- 読み込みの途中でプロセスが落ちた場合、ほかのプロセスは、ランチャーに止められるまで、または `ddp_timeout` が過ぎるまで待つ。`torchrun` は 1 つのプロセスが失敗するとすぐに止める。`srun` のように止めないランチャーでは `ddp_timeout` まで待つことになり、GPU の NCCL バックエンドでは、落ちたプロセスにそのときまで気づかないことがある。このとき、復元したファイルがアーカイブの横に残ることがある。これは中断した再開が残す状態と同じであり（前述の「中断した保存や再開からの復旧」を参照）、次の再開はそのファイルを使う。
 - 複数プロセスでの `save_on_each_node=True` は拒否される。ノードが共有するファイルシステムでは、2 つのプロセスが同じチェックポイントを圧縮してしまうからである。
-- `torch.nn.DataParallel` で複数の GPU を使う 1 つのプロセスは、単一のプロセスなので、ここまでの説明どおりに動く。
+- `torch.nn.DataParallel` で複数の GPU を使う 1 つのプロセスは単一のプロセスであり、アダプタも 1 プロセスとして扱う。GPU では確かめていない。
 
-確かめていないもの：複数のマシン、ネットワークファイルシステム、NCCL バックエンドでの GPU、マシンごとに別のディスクを使う構成、`ddp_timeout` に迫るほど大きなチェックポイント。なお CPU では、5.18 より前の transformers は、Jabara の有無にかかわらず、複数プロセスの学習を再開できない。`Trainer` が `optimizer.pt` をデバイス `cpu:0` に読み込もうとし、torch がそれを拒否するからである。
+確かめていないもの：複数のマシン、ネットワークファイルシステム、NCCL バックエンドでの GPU、マシンごとに別のディスクを使う構成、`torchrun` 以外のランチャー、Windows（Windows 版の PyTorch では `torchrun` が起動しない）、`ddp_timeout` に迫るほど大きなチェックポイント。なお CPU では、5.18 より前の transformers は、Jabara の有無にかかわらず、複数プロセスの学習を再開できない。`Trainer` が `optimizer.pt` をデバイス `cpu:0` に読み込もうとし、torch がそれを拒否するからである。そのため、これらのリリースでは 2 プロセスの再開を確かめていない。
 
 ## 拒否される設定
 
@@ -212,7 +213,7 @@ jabara.hf does not support save_on_each_node with more than one process: on a fi
 jabara.hf supports more than one process only in distributed data-parallel training (torchrun or accelerate launch), not with parallel_mode='tpu'
 ```
 
-`hub_strategy='all_checkpoints'` も、同じように拒否される。`attach` は DeepSpeed と FSDP も拒否し、メッセージはそれぞれ `jabara.hf does not support DeepSpeed: it keeps the model and optimizer state in a global_step* folder inside the checkpoint, which the adapter neither compresses nor restores` と `jabara.hf does not support FSDP: it saves the optimizer state as optimizer.bin or in a torch.distributed.checkpoint folder, which the adapter does not restore` である。アダプタが扱うのは、チェックポイントのディレクトリの直下にあるファイルだけである。`Trainer` の引数で FSDP を使うときの既定である完全な state dict では、`optimizer.bin` は圧縮されるが復元されず、再開はオプティマイザとスケジューラの状態を読まないまま、エラーも出さずに続行してしまう。XLA 上の FSDP は `jabara.hf does not support FSDP on XLA` で拒否される。`attach` はテンソル並列、コンテキスト並列、シーケンス並列も拒否し、メッセージは `jabara.hf does not support tensor, context, or sequence parallelism: its processes hold different parts of the model, and only one process compresses and restores` である。拒否はすべて、`attach` が何かを変更する前に行われる。
+`hub_strategy='all_checkpoints'` も、同じように拒否される。`attach` は DeepSpeed と FSDP も拒否し、メッセージはそれぞれ `jabara.hf does not support DeepSpeed: it keeps the model and optimizer state in a global_step* folder inside the checkpoint, which the adapter neither compresses nor restores` と `jabara.hf does not support FSDP: it saves the optimizer state as optimizer.bin or in a torch.distributed.checkpoint folder, which the adapter does not restore` である。アダプタが扱うのは、チェックポイントのディレクトリの直下にあるファイルだけである。`Trainer` の引数で FSDP を使うときの既定である完全な state dict では、`optimizer.bin` は圧縮されるが復元されず、再開はオプティマイザとスケジューラの状態を読まないまま、エラーも出さずに続行してしまう。XLA 上の FSDP は `jabara.hf does not support FSDP on XLA` で拒否される。`attach` は、テンソル並列、コンテキスト並列、シーケンス並列や、`from_pretrained` に渡した `distributed_config` でプロセスに分割したモデルも拒否し、メッセージは `jabara.hf does not support a model split over its processes (tensor, context, or sequence parallelism, or a distributed_config): only one process compresses and restores` である。拒否はすべて、`attach` が何かを変更する前に行われる。
 
 ## 圧縮をやめる
 
