@@ -1,4 +1,4 @@
-% translated-from: blob 342f7333e686
+% translated-from: blob 9d71a322b5d0
 # Hugging Face の Trainer で Jabara を使う
 
 Jabara は、Hugging Face の `Trainer` が保存するすべてのチェックポイントを圧縮し、そこから学習を再開できるようにする。Jabara は、1 プロセスの学習と、複数プロセスによる分散データ並列学習に対応する（後述の「複数プロセス」を参照）。Jabara は `hf` extra 付きでインストールする（{doc}`../getting-started/installation` を参照）。
@@ -147,7 +147,7 @@ print(sorted(n for n in os.listdir(checkpoint) if n.startswith("optimizer")))
 
 電源断や `SIGKILL` のような強制終了では、後始末が行われない。削除してよい `*.tmp` ファイルが残ることがあり、元のファイルすべての隣にアーカイブが残ることもある。再開では元のファイルが使われる。再開中にクラッシュすると、復元した元のファイルがアーカイブの隣に残ることがある。そのファイルは完全であり、次の再開で使われる。
 
-ディレクトリに元のファイルとそのアーカイブが並んでいる間は、`jabara decompress` と、`--keep` を付けない `jabara compress` はそのディレクトリを拒否する。`jabara compress --keep` は代わりに組ごとに確かめる。アーカイブから元のファイルが戻る組はそのまま残し、それ以外の組は、分かったことと取るべき手順を示して拒否する（{doc}`../reference/cli` を参照）。終了ステータス 0 で終われば、アーカイブの隣にある元のファイルはどれもアーカイブと照合済みで、それを削除しても失うものはない。
+ディレクトリに元のファイルとそのアーカイブが並んでいる間は、`jabara decompress` と、`--keep` を付けない `jabara compress` はそのディレクトリを拒否する。`jabara compress --keep` は代わりに組ごとに確かめる。アーカイブから元のファイルが戻る組はそのまま残し、それ以外の組は、分かったことと取るべき手順を示して拒否する（{doc}`../reference/cli` を参照）。終了ステータス 0 で終われば、アーカイブの隣にあるモデルのファイルと `optimizer.pt` はどれもアーカイブと照合済みで、それを削除しても失うものはない。
 
 ## チェックポイントを差分として保存する
 
