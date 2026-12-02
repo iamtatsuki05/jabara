@@ -18,7 +18,7 @@ bit unless a lossy codec was chosen on purpose, and every read checks a CRC-32 p
   the bases of delta archives. `lsof +D DIR` lists the processes that have a file in `DIR` open. Ask the user if
   unsure.
 - Check the installation: `jabara --version` prints `jabara <version>`, and `jabara codecs` exits 0 and lists codec
-  ids. Without the `torch` extra, or with a torch older than 2.6, a torch file (`*.pt`, `*.pth`, `*.bin`, `*.ckpt`) is
+  ids. Without the `torch` extra, or with a torch older than 2.10, a torch file (`*.pt`, `*.pth`, `*.bin`, `*.ckpt`) is
   still compressed and restored, but its tensors get the role `other`, with one `jabara:` line on stderr that says so.
 
 ## Safe workflow for one checkpoint directory
