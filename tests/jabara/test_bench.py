@@ -26,7 +26,8 @@ from jabara import bench
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, RoleAssigner, UniformAssigner
 from jabara.bench import WARMUP_PASSES, BenchReport, BenchRow, CandidateSkippedWarning, candidates_for, compare
 from jabara.cli import main
-from jabara.codecs import Codec, register_codec, registry
+from jabara.codecs import Codec, get_codec, register_codec, registry
+from jabara.container import CHUNK_SIZE
 from jabara.errors import MissingBaseError, MissingDependencyError, UnsupportedDtypeError
 from jabara.types import TensorMeta, TensorRecord
 from tests.jabara.conftest import make_record, require_zipnn
@@ -1019,3 +1020,39 @@ def test_a_skip_counts_the_tensors_of_the_role_it_refuses(float32_only: str) -> 
     (message,) = [str(w.message) for w in caught]
     assert message.startswith("skipped f32 on role adam_v: tensor 'v1': ")
     assert message.endswith(" (and 2 more tensors)")
+
+
+def two_chunks() -> list[TensorRecord]:
+    """One float32 tensor of 20 MiB: a full chunk of `CHUNK_SIZE` and a partial one."""
+    return [make_record("w", "float32", ((CHUNK_SIZE + (4 << 20)) // 4,), seed=5, role="weight")]
+
+
+def test_judging_an_exact_row_holds_no_more_than_the_pass_itself() -> None:
+    # A pass of raw/1 holds the payloads and the decoded chunks, two copies of the tensor. Joining the decoded chunks
+    # or widening the tensor to float64 to measure an error that must be 0 adds a third copy or more.
+    recs = two_chunks()
+    raw = recs[0].meta.nbytes
+    tracemalloc.start()
+    try:
+        (row,) = compare(recs, {"raw": uniform("raw/1")}, threads=1).rows
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert row.bit_exact
+    assert row.max_abs_err == 0.0
+    assert peak < 3 * raw
+
+
+def test_the_error_of_a_lossy_row_is_the_largest_over_all_chunks() -> None:
+    recs = two_chunks()
+    data = memoryview(recs[0].data)
+    codec = get_codec("quant8-linear/1")
+    errors = []
+    for lo in range(0, len(data), CHUNK_SIZE):
+        chunk = data[lo : lo + CHUNK_SIZE]
+        decoded = codec.decode(memoryview(codec.encode(chunk, recs[0].meta)), recs[0].meta, len(chunk))
+        x = np.frombuffer(chunk, "<f4").astype(np.float64)
+        errors.append(float(np.abs(x - np.frombuffer(decoded, "<f4")).max()))
+    (row,) = compare(recs, {"q": uniform("quant8-linear/1")}, threads=2).rows
+    assert errors[0] != errors[1]
+    assert row.max_abs_err == max(errors)
