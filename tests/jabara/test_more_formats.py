@@ -305,7 +305,7 @@ def npy_v2(shape: tuple[int, ...], *, pad_to: int = 0) -> bytes:
 
 
 # NumPy refuses more than 64 dimensions (NPY_MAXDIMS in 2.x; 1.26 refuses more than 32), and np.load refuses a
-# header over 10000 bytes unless the caller lifts its max_header_size. Jabara refuses a header over 64 KiB.
+# header over 10000 characters unless the caller lifts its max_header_size. Jabara refuses a header over 64 KiB.
 @pytest.mark.parametrize(
     ("raw", "error"),
     [

@@ -26,7 +26,7 @@ from jabara.types import DTYPE_ITEMSIZE, FLOAT_DTYPES, TensorMeta
 
 _MAGIC = b"\x93NUMPY"
 _VERSIONS = {1, 2, 3}
-# np.load refuses a header over 10000 bytes unless its caller lifts `max_header_size`, and NumPy cannot make an array
+# np.load refuses a header over 10000 characters unless its caller lifts `max_header_size`, and NumPy cannot make an array
 # of more than 64 dimensions (32 before NumPy 2). Parsing costs hundreds of times the header's size in memory, so a
 # longer header is refused before it is read.
 _MAX_HEADER = 64 * 1024
