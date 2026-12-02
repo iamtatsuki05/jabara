@@ -37,8 +37,8 @@
 | `hdf5` | {py:class}`jabara.formats.hdf5.Hdf5` | 16 | 126 |
 | `keras` | {py:class}`jabara.formats.hdf5.Keras` | 21 | 126 |
 | `mindspore` | {py:class}`jabara.formats.mindspore.MindSpore` | 37 | 106 |
-| `npy` | {py:class}`jabara.formats.npy.Npy` | 17 | 95 |
-| `npz` | {py:class}`jabara.formats.npy.Npz` | 23 | 95 |
+| `npy` | {py:class}`jabara.formats.npy.Npy` | 17 | 105 |
+| `npz` | {py:class}`jabara.formats.npy.Npz` | 23 | 105 |
 | `onnx` | {py:class}`jabara.formats.onnx.Onnx` | 21 | 141 |
 | `onnx-data` | {py:class}`jabara.formats.onnx.OnnxData` | 38 | 141 |
 | `safetensors` | {py:class}`jabara.formats.safetensors.Safetensors` | 26 | 164 |
