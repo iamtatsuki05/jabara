@@ -278,7 +278,7 @@ const bibtex = `@misc{okada2026jabara,
         <ul>
           <li>It does not introduce a compression method, and it does not aim to beat other codecs on stored size.</li>
           <li>It does not compress on a GPU. It runs on the CPU inside the training loop, and a save returns once the archive is written.</li>
-          <li>The <code>Trainer</code> adapter refuses multi-process training, DeepSpeed, and FSDP.</li>
+          <li>The <code>Trainer</code> adapter refuses DeepSpeed, FSDP, and tensor parallelism; it supports distributed data-parallel training, tested with two processes on one machine.</li>
           <li>The Lightning plugin reads and writes local paths only.</li>
           <li>
             Jabara does not read a pickle with Python's <code>pickle</code>. The archives of its training adapters hold

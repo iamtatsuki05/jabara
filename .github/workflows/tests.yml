@@ -127,6 +127,18 @@ jobs:
           version: "0.13.10"
           enable-cache: true
 
+      # On the hosted macOS runner every reverse lookup (even of 127.0.0.1) and every lookup of its own .local name
+      # waits 35 s: libinfo asks mDNSResponder first, which never answers there, and falls back to /etc/hosts only
+      # after its deadline. torchrun (socket.getfqdn) and every connection to torch's TCPStore make such lookups, so a
+      # 2-process launch took 320 s, nearly all of it waiting. With /etc/hosts asked first, as Libinfo's sysinfo.conf
+      # allows, the lookups take milliseconds and a launch 8 to 21 s (measured on that runner). tox passes
+      # SYSINFO_CONF_ENABLE on.
+      - name: Let the resolver answer from /etc/hosts before mDNSResponder
+        if: runner.os == 'macOS'
+        run: |
+          printf 'host: cache file mdns\naddrinfo: cache file mdns\nnameinfo: cache file mdns\n' | sudo tee /etc/sysinfo.conf
+          echo SYSINFO_CONF_ENABLE=1 >> "$GITHUB_ENV"
+
       - name: Install dependencies
         run: >-
           uv sync ${{ inputs.upgrade && '--upgrade' || '--locked' }} --python ${{ matrix.python-version }}

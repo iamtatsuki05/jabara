@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import filecmp
 import os
+import re
 import shutil
 import time
 from collections.abc import Callable
@@ -14,6 +15,7 @@ import torch
 from safetensors.torch import load_file
 from transformers import GPT2Config, GPT2LMHeadModel, Trainer, TrainingArguments
 from transformers.trainer_utils import HubStrategy
+from transformers.training_args import ParallelMode
 
 import jabara._durable
 import jabara.hf
@@ -643,7 +645,7 @@ def test_check_arguments_refuses_from_the_arguments_alone(tmp_path: Path, monkey
     args.hub_strategy = HubStrategy.END
     check_arguments(args)
     monkeypatch.setattr(type(args), "world_size", property(lambda self: 2))
-    with pytest.raises(ValueError, match="single-process"):
+    with pytest.raises(ValueError, match="only in distributed data-parallel training"):
         check_arguments(args)
 
 
@@ -656,10 +658,83 @@ def test_hub_strategies_that_do_not_upload_checkpoint_folders_are_accepted(tmp_p
     assert "_jabara" in trainer.__dict__
 
 
-def test_more_than_one_process_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    trainer = make_trainer(tmp_path, jabara=False)
+@pytest.mark.parametrize(
+    ("mode", "save_on_each_node", "refusal"),
+    [
+        (ParallelMode.DISTRIBUTED, False, None),
+        (ParallelMode.DISTRIBUTED, True, "save_on_each_node"),
+        (ParallelMode.TPU, False, "parallel_mode='tpu'"),
+        (ParallelMode.SAGEMAKER_DATA_PARALLEL, False, "parallel_mode='sagemaker_data_parallel'"),
+        (ParallelMode.NOT_DISTRIBUTED, False, "parallel_mode='not_distributed'"),
+    ],
+)
+def test_more_than_one_process_is_accepted_only_in_distributed_data_parallel_training(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: ParallelMode, save_on_each_node: bool, refusal: str | None
+) -> None:
+    # A stand-in for a launch with two processes: test_hf_ddp.py runs the real one.
+    trainer = make_trainer(tmp_path, jabara=False, save_on_each_node=save_on_each_node)
     monkeypatch.setattr(type(trainer.args), "world_size", property(lambda self: 2))
-    with pytest.raises(ValueError, match="single-process"):
+    monkeypatch.setattr(type(trainer.args), "parallel_mode", property(lambda self: mode))
+    if refusal is None:
+        attach(trainer)
+        assert "_jabara" in trainer.__dict__
+        return
+    with pytest.raises(ValueError, match=re.escape(refusal)):
         attach(trainer)
     assert "_jabara" not in trainer.__dict__
     assert "_save_checkpoint" not in trainer.__dict__
+
+
+def test_one_process_with_several_gpus_is_accepted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # nn.DataParallel: one process drives every GPU, so nothing is shared between processes.
+    args = make_trainer(tmp_path, jabara=False).args
+    monkeypatch.setattr(type(args), "n_gpu", property(lambda self: 2))
+    assert args.parallel_mode == ParallelMode.NOT_DISTRIBUTED
+    assert args.world_size == 1
+    check_arguments(args)
+
+
+@pytest.mark.parametrize(
+    "sharding", ["get_tp_size", "get_cp_size", "get_sp_size", "is_distributed_loading_by_transformers"]
+)
+def test_a_model_split_over_processes_is_refused(tmp_path: Path, sharding: str) -> None:
+    trainer = make_trainer(tmp_path, jabara=False)
+    setattr(trainer, sharding, True if sharding.startswith("is_") else (lambda: 2))
+    with pytest.raises(ValueError, match="tensor, context, or sequence parallelism"):
+        attach(trainer)
+    assert "_jabara" not in trainer.__dict__
+
+
+def test_a_model_that_transformers_split_at_load_is_refused(tmp_path: Path) -> None:
+    # from_pretrained(distributed_config=...) leaves the DistributedConfig on the model's config, in every supported
+    # transformers; an FSDP-only split leaves get_tp_size() at 1 and, before 5.24, sets no flag on the Trainer.
+    from transformers.distributed.configuration_utils import DistributedConfig
+
+    trainer = make_trainer(tmp_path, jabara=False)
+    config: Any = trainer.model.config  # type: ignore[union-attr]
+    assert getattr(config, "distributed_config", None) is None  # an ordinary model is not refused
+    config.distributed_config = DistributedConfig()
+    with pytest.raises(ValueError, match="split over its processes"):
+        attach(trainer)
+    assert "_jabara" not in trainer.__dict__
+
+
+def test_one_process_never_reaches_torch_distributed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The barriers of the loaders are no-ops with one process: save, resume, and load_best_model_at_end run as before.
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise AssertionError("torch.distributed was called")
+
+    for name in ("barrier", "all_reduce", "broadcast", "monitored_barrier"):
+        monkeypatch.setattr(torch.distributed, name, refuse)
+    best: dict[str, Any] = {
+        "eval_strategy": "steps",
+        "eval_steps": 2,
+        "load_best_model_at_end": True,
+        "metric_for_best_model": "loss",
+    }
+    run = train(tmp_path / "run", jabara=True, max_steps=4, **best)
+    assert_compressed(run.out / "checkpoint-4")
+    resumed = resume_copy(run.out / "checkpoint-2", tmp_path / "resumed", max_steps=4, **best)
+    assert run.trainer.model is not None
+    assert resumed.trainer.model is not None
+    assert_same_state(run.trainer.model.state_dict(), resumed.trainer.model.state_dict())

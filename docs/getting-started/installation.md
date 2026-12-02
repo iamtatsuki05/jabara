@@ -26,6 +26,7 @@ The library's tests run on Linux with Python 3.10 to 3.14, and on macOS (Apple s
 - Windows cannot sync a directory to the disk. Jabara syncs a file's contents before it renames the file into place, but after a power loss a rename that the command finished may not have reached the disk, so the old file can be the one you find.
 - `save_state` and `write_archive` refuse a skeleton (the nested structure that `save_state` records) more than 97 levels deep on Windows, about 200 on Linux and macOS. An archive written elsewhere with a deeper one still opens on Windows. Model and optimizer states nest far less.
 - The tests that use symbolic links run on Windows with administrator rights.
+- Training with more than one process through `torchrun` does not start with the Windows build of PyTorch: `torchrun` asks for libuv, which that build does not have. The Hugging Face `Trainer` adapter's support for more than one process is therefore not tested on Windows.
 
 The core depends on `numpy`, `zstandard`, and `pydantic`. It does not import torch and needs no GPU.
 
