@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import inspect
 import io
 import os
 import re
@@ -1114,3 +1115,17 @@ def test_archive_differs_restores_the_archive(tmp_path: Path) -> None:
     lossy = UniformAssigner(CodecChoice(codec_id="quant8-linear/1"))
     compress_file(src, keep=True, assign=lossy, allow_lossy=True)
     assert str(archive_differs(src, archive)).endswith(" is stored lossy, so the archive cannot give the file back")
+
+
+def test_compress_dir_publishes_no_way_to_leave_files_out() -> None:
+    # Only the command leaves the files of a --keep rerun alone; the library takes every checkpoint file.
+    assert list(inspect.signature(compress_dir).parameters) == [
+        "path",
+        "keep",
+        "threads",
+        "assign",
+        "allow_lossy",
+        "base",
+        "part_size",
+        "parts",
+    ]

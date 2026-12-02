@@ -442,6 +442,14 @@ def test_the_refusal_to_delete_a_base_names_the_dependants_as_the_path_was_given
 SHARD = "model-00004-of-00004.safetensors"
 REFUSED = "and the archive does not give that file back: "
 AGAIN = "remove the archive to compress the file again"
+CHANGED = (
+    "the archive still holds what was compressed, so delete neither until you have compared them (copy the archive to "
+    "an empty directory and run jabara decompress there)"
+)
+BASE_ADVICE = {
+    False: "pass --base with the archives it was written against",
+    True: "compress that checkpoint on its own with --base, or put the checkpoint that holds its base back in the parent",
+}
 
 
 def keep_run_stopped_at(parent: Path, stop: int, *flags: str, capsys: Capture) -> list[Path]:
@@ -530,9 +538,9 @@ def test_a_keep_rerun_refuses_a_file_that_its_archive_does_not_hold(
     flags = ["--dry-run"] if dry_run else []
     _, err = fails(capsys, "compress", str(parent), "--recursive", "--keep", *flags)
     assert re.fullmatch(
-        re.escape(f"jabara: {first}: holds both {SHARD} and {SHARD}{SUFFIX}, {REFUSED}")
-        + r"it restores \d+ bytes with CRC-32 [0-9a-f]{8}, not the \d+ bytes with CRC-32 [0-9a-f]{8} of the file"
-        + re.escape(f"; {AGAIN}\n"),
+        re.escape(f"jabara: {first}: holds both {SHARD} and {SHARD}{SUFFIX}, and {SHARD} is not what was compressed: ")
+        + r"the archive restores \d+ bytes with CRC-32 [0-9a-f]{8}, not the \d+ bytes with CRC-32 [0-9a-f]{8} of the file"
+        + re.escape(f"; {CHANGED}\n"),
         err,
     )
     assert snapshot(parent) == before
@@ -581,17 +589,17 @@ def test_a_keep_rerun_leaves_linked_files_alone(tmp_path: Path, capsys: Capture)
     assert snapshot(tmp_path) == done
 
 
-def refused(capsys: Capture, root: Path, pair: Path, *argv: str) -> str:
-    """Run a compress --keep that must refuse the file `pair` beside its archive and change nothing under `root`;
-    return what the refusal says is wrong."""
+def refused(capsys: Capture, root: Path, pair: Path, *argv: str, middle: str = REFUSED, advice: str = AGAIN) -> str:
+    """Run a compress --keep that must refuse the file `pair` beside its archive, with `middle` and `advice`, and
+    change nothing under `root`; return what the refusal says is wrong."""
     before = snapshot(root)
     out, err = fails(capsys, "compress", *argv, "--keep")
     assert out == []
-    prefix = f"jabara: {pair.parent}: holds both {pair.name} and {pair.name}{SUFFIX}, {REFUSED}"
+    prefix = f"jabara: {pair.parent}: holds both {pair.name} and {pair.name}{SUFFIX}, {middle}"
     assert err.startswith(prefix), err
-    assert err.endswith(f"; {AGAIN}\n")
+    assert err.endswith(f"; {advice}\n"), err
     assert snapshot(root) == before
-    return err[len(prefix) : -len(f"; {AGAIN}\n")]
+    return err[len(prefix) : -len(f"; {advice}\n")]
 
 
 def chunk_at(archive: Path) -> int:
@@ -623,9 +631,67 @@ def test_a_keep_rerun_refuses_an_archive_that_does_not_give_the_file_back(
         second = bytearray(part.read_bytes())
         second[60] ^= 0x01
         part.write_bytes(second)
+    target = [str(parent), "--recursive"] if recursive else [str(d)]
     for extra in ([], ["--dry-run"]):
-        target = [str(parent), "--recursive"] if recursive else [str(d)]
         refused(capsys, parent, d / SHARD, *target, *flags, *extra)
+    # The advice is safe: without the damaged archive, the rerun compresses the original, which stayed.
+    _parts_of(archive)
+    run(capsys, "compress", *target, "--keep", *flags)
+    assert all(ln.startswith("ok ") for ln in run(capsys, "verify", str(d)))
+
+
+def _parts_of(archive: Path) -> None:
+    for p in [archive, *archive.parent.glob(f"{archive.name}.0*")]:
+        p.unlink()
+
+
+@pytest.mark.parametrize("change", ["truncated", "empty"])
+def test_a_keep_rerun_says_a_changed_file_is_not_what_its_intact_archive_holds(
+    tmp_path: Path, capsys: Capture, change: str
+) -> None:
+    # A crash during a save can leave the original cut short or empty: the archive is then the good copy.
+    (d,) = make(tmp_path / "run", ["checkpoint-1"])
+    run(capsys, "compress", str(d), "--keep")
+    shard = d / SHARD
+    shard.write_bytes(shard.read_bytes()[: shard.stat().st_size // 2] if change == "truncated" else b"")
+    size = shard.stat().st_size
+    for extra in ([], ["--dry-run"]):
+        why = refused(
+            capsys, tmp_path, shard, str(d), *extra, middle=f"and {SHARD} is not what was compressed: ", advice=CHANGED
+        )
+        assert re.fullmatch(
+            rf"the archive restores \d+ bytes with CRC-32 [0-9a-f]{{8}}, not the {size} bytes with CRC-32 "
+            r"[0-9a-f]{8} of the file",
+            why,
+        )
+    # Nothing was deleted, and the archive still restores.
+    assert (d / f"{SHARD}{SUFFIX}").exists()
+    assert all(ln.startswith("ok ") for ln in run(capsys, "verify", str(d)))
+
+
+@pytest.mark.parametrize("given", ["no base", "a damaged base"])
+def test_a_keep_rerun_blames_the_base_not_the_archive(tmp_path: Path, capsys: Capture, given: str) -> None:
+    first, later = make(tmp_path / "run", ["checkpoint-1", "checkpoint-2"])
+    run(capsys, "compress", str(first), "--keep")
+    run(capsys, "compress", str(later), "--keep", "--base", str(first))
+    pair = later / min(p.name for p in later.glob("*.safetensors"))
+    flags = [] if given == "no base" else ["--base", str(junk := tmp_path / "junk.jbr")]
+    if given == "a damaged base":
+        junk.write_bytes(b"junk\n")
+    why = refused(
+        capsys,
+        tmp_path,
+        pair,
+        str(later),
+        *flags,
+        middle="and the archive cannot be checked without its base: ",
+        advice=BASE_ADVICE[False],
+    )
+    assert ("is missing or changed" in why) if given == "no base" else str(junk) in why
+    # With its base, the archive gives the file back and the rerun skips it.
+    assert run(capsys, "compress", str(later), "--keep", "--base", str(first)) == [
+        f"{later}: skipped, already compressed"
+    ]
 
 
 @pytest.mark.parametrize("recursive", [False, True], ids=["directory", "--recursive"])
@@ -640,7 +706,14 @@ def test_a_keep_rerun_refuses_a_delta_archive_without_its_base(
     with Archive.open(first.with_name(first.name + SUFFIX)) as archive:
         crcs = {str(r.index_crc) for r in archive.index.base_refs()}
     target = [str(lone.parent), "--recursive"] if recursive else [str(lone)]
-    why = refused(capsys, tmp_path, first, *target)
+    why = refused(
+        capsys,
+        tmp_path,
+        first,
+        *target,
+        middle="and the archive cannot be checked without its base: ",
+        advice=BASE_ADVICE[recursive],
+    )
     assert "base" in why
     assert any(crc in why for crc in crcs)
 
