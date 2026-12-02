@@ -670,7 +670,20 @@ def test_a_keep_rerun_says_a_changed_file_is_not_what_its_intact_archive_holds(
     assert all(ln.startswith("ok ") for ln in run(capsys, "verify", str(d)))
 
 
-@pytest.mark.parametrize("given", ["no base", "a damaged base", "a file that is not an archive"])
+NO_BASE = ("and the archive cannot be checked without its base: ", BASE_ADVICE[False])
+BASE_DAMAGED = ("and its base is damaged: ", DAMAGED_BASE)
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        "no base",
+        "a damaged chunk in the base",
+        "a damaged index in the base",
+        "a file that is not an archive",
+        "a checkpoint file as the base",
+    ],
+)
 def test_a_keep_rerun_blames_the_base_not_the_archive(tmp_path: Path, capsys: Capture, given: str) -> None:
     first, later = make(tmp_path / "run", ["checkpoint-1", "checkpoint-2"])
     run(capsys, "compress", str(first), "--keep")
@@ -678,27 +691,61 @@ def test_a_keep_rerun_blames_the_base_not_the_archive(tmp_path: Path, capsys: Ca
     pair = later / min(p.name for p in later.glob("*.safetensors"))
     base = first / f"{pair.name}{SUFFIX}"
     good = base.read_bytes()
-    if given == "no base":
-        flags, culprit = [], ""
-        middle, advice = "and the archive cannot be checked without its base: ", BASE_ADVICE[False]
-    else:
-        middle, advice = "and its base is damaged: ", DAMAGED_BASE
-        if given == "a damaged base":
-            flags, culprit = ["--base", str(first)], str(base)
-            raw = bytearray(good)
-            raw[chunk_at(base) + 1] ^= 0x01
-            base.write_bytes(raw)
-        else:
-            junk = tmp_path / "junk.jbr"
-            junk.write_bytes(b"junk\n")
-            flags, culprit = ["--base", str(junk)], str(junk)
+    raw = bytearray(good)
+    junk = tmp_path / "junk.jbr"
+    junk.write_bytes(b"junk\n")
+    flags, (middle, advice), says = {
+        "no base": ([], NO_BASE, "is missing or changed"),
+        "a damaged chunk in the base": (["--base", str(first)], BASE_DAMAGED, f"{base}: tensor "),
+        "a damaged index in the base": (["--base", str(first)], BASE_DAMAGED, f"{base}: index checksum mismatch"),
+        "a file that is not an archive": (["--base", str(junk)], NO_BASE, str(junk)),
+        "a checkpoint file as the base": (["--base", str(first / pair.name)], NO_BASE, "not a Jabara archive"),
+    }[given]
+    if given == "a damaged chunk in the base":
+        raw[chunk_at(base) + 1] ^= 0x01
+    elif given == "a damaged index in the base":
+        raw[len(raw) - 60] ^= 0x01
+    base.write_bytes(raw)
     why = refused(capsys, tmp_path, pair, str(later), *flags, middle=middle, advice=advice)
-    assert ("is missing or changed" in why) if given == "no base" else culprit in why
+    assert says in why, why
     # With an intact base, the archive gives the file back and the rerun skips it.
     base.write_bytes(good)
     assert run(capsys, "compress", str(later), "--keep", "--base", str(first)) == [
         f"{later}: skipped, already compressed"
     ]
+
+
+def test_a_keep_rerun_blames_a_damaged_archive_that_has_no_base_even_beside_a_damaged_base(
+    tmp_path: Path, capsys: Capture
+) -> None:
+    first, later = make(tmp_path / "run", ["checkpoint-1", "checkpoint-2"])
+    run(capsys, "compress", str(first), "--keep")
+    run(capsys, "compress", str(later), "--keep")  # not a delta: it records no base
+    for d in (first, later):
+        archive = d / f"{SHARD}{SUFFIX}"
+        raw = bytearray(archive.read_bytes())
+        raw[chunk_at(archive) + 1] ^= 0x01
+        archive.write_bytes(raw)
+    why = refused(capsys, tmp_path, later / SHARD, str(later), "--base", str(first))
+    assert why.startswith(f"{later / SHARD}{SUFFIX}: tensor "), why
+
+
+def test_a_keep_rerun_names_the_damaged_base_among_the_checkpoints_of_a_parent(
+    tmp_path: Path, capsys: Capture
+) -> None:
+    parent = tmp_path / "run"
+    first, later = make(parent, ["checkpoint-1", "checkpoint-2"])
+    run(capsys, "compress", str(parent), "--recursive", "--keep", "--delta", "previous")
+    for f in first.glob("*.safetensors"):
+        f.unlink()  # checkpoint-1 holds only its archives, so the rerun checks checkpoint-2 alone
+    base = first / f"{SHARD}{SUFFIX}"
+    raw = bytearray(base.read_bytes())
+    raw[chunk_at(base) + 1] ^= 0x01
+    base.write_bytes(raw)
+    why = refused(
+        capsys, tmp_path, later / SHARD, str(parent), "--recursive", middle=BASE_DAMAGED[0], advice=BASE_DAMAGED[1]
+    )
+    assert why.startswith(f"{base}: tensor "), why
 
 
 @pytest.mark.parametrize("recursive", [False, True], ids=["directory", "--recursive"])
