@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import inspect
 import io
 import os
 import re
@@ -31,6 +32,8 @@ from jabara.errors import (
     MissingBaseError,
 )
 from jabara.files import (
+    Mismatch,
+    archive_differs,
     checkpoint_dirs,
     checkpoint_files,
     compress_dir,
@@ -1087,3 +1090,51 @@ def test_load_records_still_reads_a_linked_checkpoint_file(tmp_path: Path) -> No
     # Reading follows links: comparing two hub snapshots changes nothing on disk.
     snapshot, _, _ = linked_checkpoint(tmp_path)
     assert "model.safetensors/w" in {r.meta.name for r in load_records(snapshot)}
+
+
+def test_archive_differs_restores_the_archive(tmp_path: Path) -> None:
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    archive = Path(compress_file(src, keep=True).path)
+    assert archive_differs(src, archive) is None
+    tensors = load_file(src)
+    tensors["w"][3, 4] += 1
+    save_file(tensors, str(src), metadata={"format": "pt"})
+    changed = archive_differs(src, archive)
+    assert changed is not None
+    assert changed.side == "file"
+    assert re.fullmatch(
+        r"the archive restores \d+ bytes with CRC-32 \w{8}, not the \d+ bytes with CRC-32 \w{8} of the file",
+        changed.reason,
+    )
+    # A delta archive restores only with its base, and the reason names the base.
+    other = tmp_path / "other" / "model.safetensors"
+    other.parent.mkdir()
+    shutil.copyfile(src, other)
+    delta = Path(compress_file(other, keep=True, base=archive).path)
+    assert archive_differs(other, delta, base=archive) is None
+    with Archive.open(archive) as a:
+        crc = a.index_crc
+    assert archive_differs(other, delta) == Mismatch(
+        side="base", reason=f"base {archive.name} (index crc {crc}) is missing or changed"
+    )
+    lossy = UniformAssigner(CodecChoice(codec_id="quant8-linear/1"))
+    compress_file(src, keep=True, assign=lossy, allow_lossy=True)
+    found = archive_differs(src, archive)
+    assert found is not None
+    assert found.side == "archive"
+    assert found.reason.endswith(" is stored lossy, so the archive cannot give the file back")
+
+
+def test_compress_dir_publishes_no_way_to_leave_files_out() -> None:
+    # Only the command leaves the files of a --keep rerun alone; the library takes every checkpoint file.
+    assert list(inspect.signature(compress_dir).parameters) == [
+        "path",
+        "keep",
+        "threads",
+        "assign",
+        "allow_lossy",
+        "base",
+        "part_size",
+        "parts",
+    ]

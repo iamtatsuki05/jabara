@@ -600,7 +600,7 @@ def test_an_empty_path_is_a_usage_error(ckpt: Path, capsys: Capture, argv: list[
 @pytest.mark.parametrize(
     ("argv", "target"),
     [
-        (["compress", "ckpt"], "compress_dir"),
+        (["compress", "ckpt"], "_compress_dir"),  # compress_dir, with the files a --keep rerun leaves alone
         (["compress", "ckpt/model.safetensors"], "compress_file"),
         (["decompress", "arch"], "decompress_dir"),
         (["decompress", "arch/model.safetensors.jbr"], "decompress_file"),
@@ -1181,9 +1181,13 @@ def test_decompress_keeps_the_base_of_a_linked_delta_archive_it_leaves_alone(
     assert {p: sha(p) for p in parent.rglob("*") if p.is_file()} == before
 
 
-def test_decompress_recursive_keeps_a_base_whose_other_name_is_a_link_to_it(tmp_path: Path, capsys: Capture) -> None:
-    # checkpoint-3 holds only a link to checkpoint-1's archive, which is no copy of it: deleting that archive would
-    # leave the linked delta archive of checkpoint-2 without its base.
+@pytest.mark.parametrize("alias", ["link", "link to a link", "link to a copy elsewhere"])
+def test_decompress_recursive_keeps_a_base_whose_other_name_is_a_link_to_it(
+    tmp_path: Path, capsys: Capture, alias: str
+) -> None:
+    # checkpoint-3 holds only a link. A link to checkpoint-1's archive, directly or through another link, is no copy
+    # of it: deleting that archive would leave the linked delta archive of checkpoint-2 without its base. A link to a
+    # copy outside the parent is one, so checkpoint-1 may go.
     parent = tmp_path / "run"
     first, delta_dir, alias_dir = (parent / f"checkpoint-{n}" for n in (1, 2, 3))
     for d in (first, delta_dir, alias_dir):
@@ -1195,8 +1199,22 @@ def test_decompress_recursive_keeps_a_base_whose_other_name_is_a_link_to_it(tmp_
     base = first / "model.safetensors.jbr"
     run("compress", str(store / "model.safetensors"), "--base", str(base))
     delta = link(store / "model.safetensors.jbr", delta_dir / "model.safetensors.jbr", "symbolic")
-    link(base, alias_dir / "model.safetensors.jbr", "symbolic")
+    if alias == "link":
+        link(base, alias_dir / "model.safetensors.jbr", "symbolic")
+    elif alias == "link to a link":
+        link(base, alias_dir / "alias.safetensors.jbr", "symbolic")
+        link(alias_dir / "alias.safetensors.jbr", alias_dir / "model.safetensors.jbr", "symbolic")
+    else:
+        shutil.copyfile(base, copy := tmp_path / "copy.safetensors.jbr")
+        link(copy, alias_dir / "model.safetensors.jbr", "symbolic")
     before = on_disk(tmp_path)
+    if alias == "link to a copy elsewhere":
+        run("decompress", str(parent), "--recursive")
+        assert not base.exists()
+        assert (first / "model.safetensors").exists()
+        # The delta archive, left alone, still restores against the copy.
+        run("decompress", str(store / "model.safetensors.jbr"), "--keep", "--base", str(copy))
+        return
     err = fails(capsys, "decompress", str(parent), "--recursive").splitlines()
     assert len(err) == 1
     assert err[0].startswith(f"jabara: {parent}: {delta} are linked delta archives")

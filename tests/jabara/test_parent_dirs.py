@@ -6,15 +6,18 @@ import hashlib
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 
 import pytest
 import torch
+from safetensors.torch import load_file, save_file
 
 from jabara.cli import main
 from jabara.container import Archive
 from jabara.files import SUFFIX, ParentScan, checkpoint_dirs, compress_dir, compress_file, open_bases
 from tests.jabara.test_directory_base import checkpoint, raw_state
+from tests.jabara.test_files import write_safetensors_file
 
 Capture = pytest.CaptureFixture[str]
 STEP = ["checkpoint-200", "checkpoint-1000", "checkpoint-30"]
@@ -432,3 +435,328 @@ def test_the_refusal_to_delete_a_base_names_the_dependants_as_the_path_was_given
     _, err = fails(capsys, "decompress", NATURAL[0])
     assert err.startswith(f"jabara: {NATURAL[0]}: checkpoint-")
     assert str(delta) not in err
+
+
+# --- --keep: a rerun skips what its archives already hold ---
+
+SHARD = "model-00004-of-00004.safetensors"
+REFUSED = "and the archive does not give that file back: "
+AGAIN = "remove the archive to compress the file again"
+CHANGED = (
+    "the archive still holds what was compressed, so delete neither until you have compared them (copy the archive to "
+    "an empty directory and run jabara decompress there)"
+)
+BASE_ADVICE = {
+    False: "pass --base with the archives it was written against",
+    True: "compress that checkpoint on its own with --base, or put the checkpoint that holds its base back in the parent",
+}
+
+
+def keep_run_stopped_at(parent: Path, stop: int, *flags: str, capsys: Capture) -> list[Path]:
+    """Three checkpoints compressed with --keep and `flags` until the run stops at checkpoint `stop` (1 to 3), whose
+    damaged shard is then put back as it was."""
+    dirs = make(parent, [f"checkpoint-{i}" for i in (1, 2, 3)])
+    shard = dirs[stop - 1] / SHARD
+    good = shard.read_bytes()
+    shard.write_bytes(b"\x08" + bytes(7))  # truncated: fails to parse
+    _, err = fails(capsys, "compress", str(parent), "--recursive", "--keep", *flags)
+    assert err.startswith(f"jabara: {dirs[stop - 1]}: ")
+    shard.write_bytes(good)
+    return dirs
+
+
+@pytest.mark.parametrize("flags", [[], ["--parts", "2"]], ids=["one file", "parts"])
+def test_a_keep_run_resumes_after_a_stop_and_deletes_nothing(
+    tmp_path: Path, capsys: Capture, flags: list[str]
+) -> None:
+    parent = tmp_path / "run"
+    dirs = keep_run_stopped_at(parent, 2, *flags, capsys=capsys)
+    before = snapshot(parent)
+    capsys.readouterr()
+    main(["compress", str(parent), "--recursive", "--keep", *flags])
+    out, err = capsys.readouterr()
+    lines = out.splitlines()
+    assert err == ""
+    assert lines[0] == f"{dirs[0]}: skipped, already compressed"
+    assert [ln.split(": ")[0] for ln in lines if re.fullmatch(r".+: \d+ archives, .+", ln)] == [
+        str(d) for d in dirs[1:]
+    ]
+    assert re.fullmatch(r"total: 3 checkpoints, 1 skipped, \d+ -> \d+ bytes \(.+\)", lines[-1])
+    after = snapshot(parent)
+    # Nothing deleted, and checkpoint-1, archives included, is as it was: skipped, not written again.
+    assert {k: after[k] for k in before} == before
+    assert all(f"{SUFFIX}" in k for k in set(after) - set(before))
+    assert all((d / f"{SHARD}{SUFFIX}").exists() and (d / SHARD).exists() for d in dirs)
+    assert all(ln.startswith("ok ") for ln in run(capsys, "verify", str(parent), "--recursive"))
+    # Once done, a rerun and a dry run skip every checkpoint and change nothing.
+    for extra in ([], ["--dry-run"]):
+        lines = run(capsys, "compress", str(parent), "--recursive", "--keep", *flags, *extra)
+        assert lines[:3] == [f"{d}: skipped, already compressed" for d in dirs]
+        assert lines[3].startswith("total: 3 checkpoints, 3 skipped, ")
+        assert snapshot(parent) == after
+
+
+@pytest.mark.parametrize("mode", ["first", "previous"])
+def test_a_keep_rerun_codes_the_next_checkpoint_against_the_skipped_one(
+    tmp_path: Path, capsys: Capture, mode: str
+) -> None:
+    parent = tmp_path / "run"
+    dirs = keep_run_stopped_at(parent, 3, "--delta", mode, capsys=capsys)
+    lines = run(capsys, "compress", str(parent), "--recursive", "--keep", "--delta", mode)
+    assert lines[:2] == [f"{d}: skipped, already compressed" for d in dirs[:2]]
+    base = dirs[0] if mode == "first" else dirs[1]
+    crcs = {}
+    for p in base.glob(f"*{SUFFIX}"):
+        with Archive.open(p) as archive:
+            crcs[p.name] = archive.index_crc
+    for p in dirs[2].glob(f"*{SUFFIX}"):
+        with Archive.open(p) as archive:
+            refs = archive.index.base_refs()
+        assert refs
+        assert all(r.index_crc == crcs[r.name] for r in refs)
+    assert all(ln.startswith("ok ") for ln in run(capsys, "verify", str(parent), "--recursive"))
+
+
+@pytest.mark.parametrize("dry_run", [False, True], ids=["compress", "--dry-run"])
+@pytest.mark.parametrize("change", ["tensor", "header"])
+def test_a_keep_rerun_refuses_a_file_that_its_archive_does_not_hold(
+    tmp_path: Path, capsys: Capture, change: str, dry_run: bool
+) -> None:
+    parent = tmp_path / "run"
+    (first, later) = make(parent, ["checkpoint-1", "checkpoint-2"])
+    compress_dir(first, keep=True)
+    shard = first / SHARD
+    tensors = load_file(shard)
+    metadata = {"format": "pt"}
+    if change == "tensor":
+        name = min(tensors)
+        tensors[name] = tensors[name] + 1
+    else:
+        metadata["note"] = "changed"
+    save_file(tensors, shard, metadata=metadata)
+    before = snapshot(parent)
+    flags = ["--dry-run"] if dry_run else []
+    _, err = fails(capsys, "compress", str(parent), "--recursive", "--keep", *flags)
+    assert re.fullmatch(
+        re.escape(f"jabara: {first}: holds both {SHARD} and {SHARD}{SUFFIX}, and {SHARD} is not what was compressed: ")
+        + r"the archive restores \d+ bytes with CRC-32 [0-9a-f]{8}, not the \d+ bytes with CRC-32 [0-9a-f]{8} of the file"
+        + re.escape(f"; {CHANGED}\n"),
+        err,
+    )
+    assert snapshot(parent) == before
+    assert not list(later.glob(f"*{SUFFIX}"))
+
+
+def test_a_keep_rerun_of_one_directory_or_one_file(tmp_path: Path, capsys: Capture) -> None:
+    (d,) = make(tmp_path / "run", ["checkpoint-1"])
+    sources = sorted([*d.glob("*.safetensors"), d / "optimizer.pt"])
+    run(capsys, "compress", str(d / SHARD), "--keep")
+    held = snapshot(d)[f"{SHARD}{SUFFIX}"]
+    # One file is done, the others not: only the others are compressed, and nothing is deleted.
+    lines = run(capsys, "compress", str(d), "--keep")
+    assert [ln.split(": ")[0] for ln in lines] == [f"{p}{SUFFIX}" for p in sources if p.name != SHARD]
+    assert all(p.exists() for p in sources)
+    assert snapshot(d)[f"{SHARD}{SUFFIX}"] == held
+    done = snapshot(d)
+    for extra in ([], ["--dry-run"]):
+        assert run(capsys, "compress", str(d), "--keep", *extra) == [f"{d}: skipped, already compressed"]
+        assert run(capsys, "compress", str(d / SHARD), "--keep", *extra) == [
+            f"{d / SHARD}: skipped, already compressed"
+        ]
+    assert snapshot(d) == done
+    # Without --keep, a file beside its archive is refused as before.
+    _, err = fails(capsys, "compress", str(d))
+    assert err.startswith(f"jabara: {d}: holds both ")
+    assert err.endswith("; remove one\n")
+
+
+def test_a_keep_rerun_leaves_linked_files_alone(tmp_path: Path, capsys: Capture) -> None:
+    parent = tmp_path / "run"
+    (d,) = make(parent, ["checkpoint-1"])
+    (tmp_path / "blobs").mkdir()
+    blob = (d / SHARD).rename(tmp_path / "blobs" / SHARD)
+    (d / SHARD).symlink_to(blob)
+    message = f"jabara: {d / SHARD}: is a symbolic link; left alone\n"
+    run(capsys, "compress", str(parent), "--recursive", "--keep")
+    done = snapshot(tmp_path)
+    capsys.readouterr()
+    main(["compress", str(parent), "--recursive", "--keep"])
+    out, err = capsys.readouterr()
+    assert out.splitlines()[0] == f"{d}: skipped, already compressed"
+    assert err == message
+    assert (d / SHARD).is_symlink()
+    assert not (d / f"{SHARD}{SUFFIX}").exists()
+    assert snapshot(tmp_path) == done
+
+
+def refused(capsys: Capture, root: Path, pair: Path, *argv: str, middle: str = REFUSED, advice: str = AGAIN) -> str:
+    """Run a compress --keep that must refuse the file `pair` beside its archive, with `middle` and `advice`, and
+    change nothing under `root`; return what the refusal says is wrong."""
+    before = snapshot(root)
+    out, err = fails(capsys, "compress", *argv, "--keep")
+    assert out == []
+    prefix = f"jabara: {pair.parent}: holds both {pair.name} and {pair.name}{SUFFIX}, {middle}"
+    assert err.startswith(prefix), err
+    assert err.endswith(f"; {advice}\n"), err
+    assert snapshot(root) == before
+    return err[len(prefix) : -len(f"; {advice}\n")]
+
+
+def chunk_at(archive: Path) -> int:
+    """The offset in the file of the first stored byte of the archive's largest chunk."""
+    with Archive.open(archive) as a:
+        return max((c for t in a.index.tensors for c in t.chunks), key=lambda c: c.length).offset
+
+
+@pytest.mark.parametrize("damage", ["flipped byte", "zeroed payload", "flipped part"])
+@pytest.mark.parametrize("recursive", [False, True], ids=["directory", "--recursive"])
+def test_a_keep_rerun_refuses_an_archive_that_does_not_give_the_file_back(
+    tmp_path: Path, capsys: Capture, damage: str, recursive: bool
+) -> None:
+    parent = tmp_path / "run"
+    (d,) = make(parent, ["checkpoint-1"])
+    flags = ["--parts", "2"] if damage == "flipped part" else []
+    run(capsys, "compress", str(d), "--keep", *flags)
+    archive = d / f"{SHARD}{SUFFIX}"
+    raw = bytearray(archive.read_bytes())
+    if damage == "flipped byte":
+        raw[chunk_at(archive) + 1] ^= 0x01
+        archive.write_bytes(raw)
+    elif damage == "zeroed payload":
+        start = chunk_at(archive)
+        raw[start : start + 1000] = bytes(1000)
+        archive.write_bytes(raw)
+    else:
+        part = archive.with_name(archive.name + ".002")
+        second = bytearray(part.read_bytes())
+        second[60] ^= 0x01
+        part.write_bytes(second)
+    target = [str(parent), "--recursive"] if recursive else [str(d)]
+    for extra in ([], ["--dry-run"]):
+        refused(capsys, parent, d / SHARD, *target, *flags, *extra)
+    # The advice is safe: without the damaged archive, the rerun compresses the original, which stayed.
+    _parts_of(archive)
+    run(capsys, "compress", *target, "--keep", *flags)
+    assert all(ln.startswith("ok ") for ln in run(capsys, "verify", str(d)))
+
+
+def _parts_of(archive: Path) -> None:
+    for p in [archive, *archive.parent.glob(f"{archive.name}.0*")]:
+        p.unlink()
+
+
+@pytest.mark.parametrize("change", ["truncated", "empty"])
+def test_a_keep_rerun_says_a_changed_file_is_not_what_its_intact_archive_holds(
+    tmp_path: Path, capsys: Capture, change: str
+) -> None:
+    # A crash during a save can leave the original cut short or empty: the archive is then the good copy.
+    (d,) = make(tmp_path / "run", ["checkpoint-1"])
+    run(capsys, "compress", str(d), "--keep")
+    shard = d / SHARD
+    shard.write_bytes(shard.read_bytes()[: shard.stat().st_size // 2] if change == "truncated" else b"")
+    size = shard.stat().st_size
+    for extra in ([], ["--dry-run"]):
+        why = refused(
+            capsys, tmp_path, shard, str(d), *extra, middle=f"and {SHARD} is not what was compressed: ", advice=CHANGED
+        )
+        assert re.fullmatch(
+            rf"the archive restores \d+ bytes with CRC-32 [0-9a-f]{{8}}, not the {size} bytes with CRC-32 "
+            r"[0-9a-f]{8} of the file",
+            why,
+        )
+    # Nothing was deleted, and the archive still restores.
+    assert (d / f"{SHARD}{SUFFIX}").exists()
+    assert all(ln.startswith("ok ") for ln in run(capsys, "verify", str(d)))
+
+
+@pytest.mark.parametrize("given", ["no base", "a damaged base"])
+def test_a_keep_rerun_blames_the_base_not_the_archive(tmp_path: Path, capsys: Capture, given: str) -> None:
+    first, later = make(tmp_path / "run", ["checkpoint-1", "checkpoint-2"])
+    run(capsys, "compress", str(first), "--keep")
+    run(capsys, "compress", str(later), "--keep", "--base", str(first))
+    pair = later / min(p.name for p in later.glob("*.safetensors"))
+    flags = [] if given == "no base" else ["--base", str(junk := tmp_path / "junk.jbr")]
+    if given == "a damaged base":
+        junk.write_bytes(b"junk\n")
+    why = refused(
+        capsys,
+        tmp_path,
+        pair,
+        str(later),
+        *flags,
+        middle="and the archive cannot be checked without its base: ",
+        advice=BASE_ADVICE[False],
+    )
+    assert ("is missing or changed" in why) if given == "no base" else str(junk) in why
+    # With its base, the archive gives the file back and the rerun skips it.
+    assert run(capsys, "compress", str(later), "--keep", "--base", str(first)) == [
+        f"{later}: skipped, already compressed"
+    ]
+
+
+@pytest.mark.parametrize("recursive", [False, True], ids=["directory", "--recursive"])
+def test_a_keep_rerun_refuses_a_delta_archive_without_its_base(
+    tmp_path: Path, capsys: Capture, recursive: bool
+) -> None:
+    dirs = make(tmp_path / "run", ["checkpoint-1", "checkpoint-2"])
+    run(capsys, "compress", str(tmp_path / "run"), "--recursive", "--keep", "--delta", "previous")
+    lone = tmp_path / "lone" / "checkpoint-2"
+    shutil.copytree(dirs[1], lone)  # as when a rotation deletes checkpoint-1
+    first = lone / min(p.name for p in lone.glob("*.safetensors"))
+    with Archive.open(first.with_name(first.name + SUFFIX)) as archive:
+        crcs = {str(r.index_crc) for r in archive.index.base_refs()}
+    target = [str(lone.parent), "--recursive"] if recursive else [str(lone)]
+    why = refused(
+        capsys,
+        tmp_path,
+        first,
+        *target,
+        middle="and the archive cannot be checked without its base: ",
+        advice=BASE_ADVICE[recursive],
+    )
+    assert "base" in why
+    assert any(crc in why for crc in crcs)
+
+
+def test_a_keep_rerun_refuses_an_archive_that_is_a_link(tmp_path: Path, capsys: Capture) -> None:
+    (d,) = make(tmp_path / "run", ["checkpoint-1"])
+    run(capsys, "compress", str(d), "--keep")
+    (tmp_path / "elsewhere").mkdir()
+    archive = d / f"{SHARD}{SUFFIX}"
+    archive.rename(tmp_path / "elsewhere" / archive.name)
+    archive.symlink_to(tmp_path / "elsewhere" / archive.name)
+    why = refused(capsys, tmp_path, d / SHARD, str(d))
+    assert why == "the archive is a symbolic link, which decompress leaves alone"
+
+
+def test_a_failed_keep_rerun_leaves_every_earlier_archive_in_place(tmp_path: Path, capsys: Capture) -> None:
+    (d,) = make(tmp_path / "run", ["checkpoint-1"])
+    run(capsys, "compress", str(d), "--keep")
+    done = snapshot(d)
+    (d / "zz.safetensors").write_bytes(b"\x08" + bytes(7))  # truncated, and compressed last
+    _, err = fails(capsys, "compress", str(d), "--keep")
+    assert err.startswith(f"jabara: {d / 'zz.safetensors'}: ")
+    assert {k: v for k, v in snapshot(d).items() if k != "zz.safetensors"} == done
+    assert all(ln.startswith("ok ") for ln in run(capsys, "verify", str(d)))
+
+
+def test_a_keep_rerun_adds_a_file_to_a_checkpoint_that_is_a_base(tmp_path: Path, capsys: Capture) -> None:
+    parent = tmp_path / "run"
+    dirs = make(parent, ["checkpoint-1", "checkpoint-2"])
+    run(capsys, "compress", str(parent), "--recursive", "--keep", "--delta", "previous")
+    done = snapshot(parent)
+    write_safetensors_file(dirs[0] / "added.safetensors")
+    size = (dirs[0] / "added.safetensors").stat().st_size
+    assert run(capsys, "compress", str(parent), "--recursive", "--keep", "--delta", "previous", "--dry-run") == [
+        f"{dirs[0] / 'added.safetensors'}: would compress, {size} bytes on disk",
+        f"{dirs[0]}: 1 file, {size} bytes on disk",
+        f"{dirs[1]}: skipped, already compressed",
+        f"total: 2 checkpoints, 1 skipped, 1 file, {size} bytes on disk",
+    ]
+    lines = run(capsys, "compress", str(parent), "--recursive", "--keep", "--delta", "previous")
+    assert lines[0].startswith(f"{dirs[0] / 'added.safetensors.jbr'}: ")
+    assert lines[1].startswith(f"{dirs[0]}: 1 archive, ")
+    assert lines[2] == f"{dirs[1]}: skipped, already compressed"
+    after = snapshot(parent)
+    assert {k: after[k] for k in done} == done
+    assert all(ln.startswith("ok ") for ln in run(capsys, "verify", str(parent), "--recursive"))

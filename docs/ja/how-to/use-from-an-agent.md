@@ -1,4 +1,4 @@
-% translated-from: blob 4308bdae5f5a
+% translated-from: blob a6a5506ab8ab
 # AI エージェントから Jabara を使う
 
 コーディングエージェントは、`jabara` をスクリプトと同じように実行する。端末を使わず、出力と終了ステータスを読む。このページでは、Claude Code、Codex、GitHub Copilot、Gemini CLI、Cursor、そのほか Agent Skills の形式を読むエージェントに Jabara のスキルを渡す方法、コマンドを実行するプログラムに対してコマンドが保証すること、エージェントによる作業の例を示す。
@@ -88,7 +88,7 @@ Amp とそのほかのエージェントは確認していない。`SKILL.md` �
 
 ステータス 1 の原因は、ファイルがない、チェックサムが一致しない、ベースがない、出力先がすでにある、などいくつもある。どれかはメッセージを読んで見分ける。
 
-`compress`、`decompress`、`verify`、`ls` は、`--recursive` を付けると、Trainer の `output_dir` のようなチェックポイントディレクトリの親を扱える。再帰的に圧縮する前に、`jabara compress --dry-run --recursive PATH` を実行する。チェックポイントとファイルを順に挙げるだけで、何も変えない。確認するのは名前で中身ではないので、挙がったファイルが実際の実行で失敗することはある。{doc}`compress-many-runs` と {doc}`delta-checkpoints` も参照。
+`compress`、`decompress`、`verify`、`ls` は、`--recursive` を付けると、Trainer の `output_dir` のようなチェックポイントディレクトリの親を扱える。再帰的に圧縮する前に、`jabara compress --dry-run --recursive PATH` を実行する。チェックポイントとファイルを順に挙げるだけで、何も変えない。確認するのは名前で中身ではないので、挙がったファイルが実際の実行で失敗することはある。`--keep` を付けたときは、実際の実行と同じように、元のファイルの隣に残したアーカイブも復元して両者を比べる。{doc}`compress-many-runs` と {doc}`delta-checkpoints` も参照。
 
 読み込んだファイルを削除するコマンドは二つだけで、どちらもすべての出力を書き出して検証した後にだけ削除する。
 
@@ -133,4 +133,4 @@ ok checkpoint-1000/optimizer.pt.jbr
 
 どちらのアーカイブにも `ok` が出たので、エージェントは `checkpoint-1000/model.safetensors` と `checkpoint-1000/optimizer.pt` をファイル名を指定して削除する。`trainer_state.json` には一度も触れていない。`--keep` を付けずに `jabara compress checkpoint-1000` を実行していれば、コマンド自身がアーカイブを検証してから元のファイルを削除していた。
 
-同じディレクトリでもう一度 `jabara compress --keep checkpoint-1000` を実行しても、何も変わらない。終了ステータス 1 で終わり、元のファイルが残っている間は `jabara: checkpoint-1000: holds both model.safetensors and model.safetensors.jbr; remove one` のような行を、元のファイルを削除した後は `jabara: checkpoint-1000: no *.safetensors files or optimizer.pt to compress` を出力する。どちらの読み方もスキルがエージェントに伝える。
+同じディレクトリでもう一度 `jabara compress --keep checkpoint-1000` を実行しても、何も変わらない。元のファイルが残っている間は、アーカイブを復元して元のファイルに戻ることを確かめ、`checkpoint-1000: skipped, already compressed` を出力して終了ステータス 0 で終わる。元のファイルを削除した後は、終了ステータス 1 で終わり、`jabara: checkpoint-1000: no *.safetensors files or optimizer.pt to compress` を出力する。圧縮した後で元のファイルが変わっていれば（たとえばクラッシュで途中で切れたとき）、`jabara: checkpoint-1000: holds both model.safetensors and model.safetensors.jbr, and model.safetensors is not what was compressed: ...; the archive still holds what was compressed, so delete neither until you have compared them (copy the archive to an empty directory and run jabara decompress there)` を出力して拒否する。このときはアーカイブが正しいコピーである。アーカイブが壊れていれば、行は `and the archive does not give that file back: ...; remove the archive to compress the file again` で終わり、元のファイルが正しいコピーである。これらの読み方はスキルがエージェントに伝える。

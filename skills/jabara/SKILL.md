@@ -106,7 +106,13 @@ beside their archives. First make sure that no `jabara` process and no training 
    `jabara compress` or `decompress`, both hold the same tensors: after `ok`, delete `X`. If the archive could be
    older than `X` (for example, a Trainer saved that step again), copy `X.jbr` to an empty directory, run
    `jabara decompress --keep` on the copy there (with the same `--base`), and compare the result with `X`; delete `X`
-   only if they match, and ask the user otherwise.
+   only if they match, and ask the user otherwise. With `--keep`, the line says which copy is good:
+   - `... and X is not what was compressed: ...; the archive still holds what was compressed, ...`: `X` changed after
+     it was compressed (a crash can cut it short or empty it). The archive is the good copy. Delete nothing; compare
+     as above and ask the user.
+   - `... and the archive cannot be checked without its base: ...`: rerun with the `--base` it was written with.
+   - `... and the archive does not give that file back: ...; remove the archive to compress the file again`: the
+     archive is damaged, a link, or lossy. `X` is the good copy; ask the user before you delete the archive.
 3. Run the interrupted command again. `compress DIR` compresses the originals that are left and leaves existing
    archives alone.
 

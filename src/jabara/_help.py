@@ -141,7 +141,10 @@ TEXTS: dict[str, _Text] = {
             {_IN_DIRECTORY}, not recursively, and leaves every other file alone. It writes
             and verifies every archive first, then deletes the inputs unless --keep is given. On a directory, if one
             file fails, it deletes the archives it wrote and every input stays. Before it changes anything, it refuses
-            a file that sits next to its own archive. A torch file is taken apart from the pickle's opcodes without
+            a file that sits next to its own archive. With --keep it leaves both, so a rerun with --keep refuses
+            only a file whose archive does not give it back: it restores each such archive in memory, as verify
+            decodes it, and compares it with the file. A file whose archive gives it back is left as it is, and a
+            file or directory with nothing left to do prints 'PATH: skipped, already compressed' and exits 0. A torch file is taken apart from the pickle's opcodes without
             running it; tensor names come from PyTorch's restricted unpickler, torch.load(weights_only=True). When
             that does not read the file, or torch is older than 2.10, it prints one 'jabara:' line on standard error and stores
             its tensors with the role 'other', and the file still comes back byte for byte.
@@ -153,7 +156,8 @@ TEXTS: dict[str, _Text] = {
             --dry-run prints the files a real run would take and their size on disk, and changes nothing. It checks
             names, links, a file beside its archive, and the --base archives, but reads no tensor and does not take
             a file apart, so a file that the real run cannot read is listed too (such as an np.savez_compressed
-            file or a torch.save file in the legacy format), and the real run then refuses it.
+            file or a torch.save file in the legacy format), and the real run then refuses it. With --keep, it
+            also restores each archive that sits beside its file and compares the two, as the real run does.
 
             It prints one line per archive: 'PATH: RAW -> STORED bytes (P% of original)'. {_SIZES}
         """,
