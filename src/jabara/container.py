@@ -198,6 +198,9 @@ def _thread_count(threads: int | None) -> int:
 
 # A pool pays off from two items up: one item runs on the calling thread.
 _POOLED = 2
+# A chunk of fewer bytes is coded on the calling thread while no chunk of the call is on the pool: for a few kB, the
+# hand-off to a pool thread, and pool threads contending with the calling thread for the GIL, cost more than the work.
+_INLINE_BELOW = 64 << 10
 
 
 def _map(fn: Callable[[T], R], items: Sequence[T], pool: ThreadPoolExecutor | None) -> list[R]:
@@ -231,12 +234,13 @@ class _Task(Generic[K, R]):
     """One step of `_Workers.ordered`: `run` returns the results of one or more chunks of the tensor `key` names.
     `run` None is a marker: it runs nothing and marks a point in the order (the end of a tensor), or, `alone`, a
     barrier. An `alone` task codes a whole tensor with a codec that has threads of its own, on the calling thread,
-    while no pool thread works.
+    while no pool thread works. A `small` task codes a chunk under `_INLINE_BELOW` bytes.
     """
 
     key: K
     run: Callable[[], list[R]] | None
     alone: bool = False
+    small: bool = False
 
 
 class _Workers:
@@ -275,7 +279,8 @@ class _Workers:
         from `tasks` itself (the caller refusing the next tensor) is raised after every result of the tasks taken
         before it, as when each tensor ran to the end before the next was looked at. An `alone` task, and an `alone`
         marker (a barrier, which yields nothing), wait until every earlier result is out, so no pool thread works
-        while it runs and no earlier chunk is held while it goes on.
+        while it runs and no earlier chunk is held while it goes on. A `small` task runs on the calling thread when
+        no task is on the pool, so the call never codes on more than `threads` threads, and on the pool otherwise.
         """
         pending: deque[tuple[K, Future[list[R]] | None]] = deque()
         on_pool = 0  # the entries of `pending` that are not markers; counted here, since markers can pile up
@@ -307,7 +312,7 @@ class _Workers:
                 run, pool = task.run, self.pool
                 if run is None and not task.alone:
                     pending.append((task.key, None))
-                elif run is None or task.alone or pool is None:
+                elif run is None or task.alone or pool is None or (task.small and on_pool == 0):
                     if pending:
                         yield from take(0)
                     if run is not None:
@@ -524,10 +529,11 @@ def _encode_tasks(
             yield _Task(key, run, alone=True)
         return
     for i, span in enumerate(_spans(lengths)):
+        small = span[1] < _INLINE_BELOW
         if seal:
-            yield _Task(key, partial(_encode_and_seal, codec, meta, data, ref_all, i, span))
+            yield _Task(key, partial(_encode_and_seal, codec, meta, data, ref_all, i, span), small=small)
         else:
-            yield _Task(key, partial(_encode_chunk, codec, meta, data, ref_all, span))
+            yield _Task(key, partial(_encode_chunk, codec, meta, data, ref_all, span), small=small)
 
 
 def _encode_chunk(
@@ -578,7 +584,8 @@ def _decode_tasks(
     lo = 0
     for i, chunk in enumerate(chunks):
         n = chunk[1]
-        yield _Task(key, partial(_decode_chunk, codec, meta, ref_all, where, (i, (lo, n), chunk)), alone=alone)
+        task = partial(_decode_chunk, codec, meta, ref_all, where, (i, (lo, n), chunk))
+        yield _Task(key, task, alone=alone, small=n < _INLINE_BELOW)
         lo += n
 
 
