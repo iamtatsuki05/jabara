@@ -26,7 +26,7 @@ import warnings
 import zlib
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Mapping, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from contextlib import suppress
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -337,18 +337,19 @@ def _spin(seconds: float) -> None:
         _spin_crc32(_SPIN_BUFFER)
 
 
-def _load_threads(pool: ThreadPoolExecutor | None) -> None:
+def _load_threads(workers: _Workers) -> None:
     """Keep every thread that can code the next pass busy for `SPIN_SECONDS`, all at once: each pool thread and the
     calling thread, which runs a codec that has threads of its own. Without a pool only the calling thread spins, so
     no thread is started where none can start (Pyodide).
     """
+    pool = workers.pool
     if pool is None:
         _spin(SPIN_SECONDS)
         return
     # The barrier holds each task on its own pool thread until every pool thread and the caller has one. It needs
     # every pool thread to exist: `compare` calls this first on its new, empty pool, where each submission starts a
     # thread, and a ThreadPoolExecutor never stops one.
-    start = threading.Barrier(pool._max_workers + 1)  # noqa: SLF001 - ThreadPoolExecutor gives its size only as _max_workers
+    start = threading.Barrier(workers.threads + 1)
 
     def spin(_: int) -> None:
         start.wait()
@@ -358,7 +359,7 @@ def _load_threads(pool: ThreadPoolExecutor | None) -> None:
     try:
         # Submitting is inside the `try`: a submission can raise (a refused thread, an interrupt) after earlier
         # tasks already wait on the barrier, and the pool's shutdown would then wait for them forever.
-        spinning.extend(pool.submit(spin, i) for i in range(pool._max_workers))  # noqa: SLF001 - ThreadPoolExecutor gives its size only as _max_workers
+        spinning.extend(pool.submit(spin, i) for i in range(workers.threads))
         start.wait()
     except BaseException:
         start.abort()  # frees every task that waits on the barrier now, and fails every one that reaches it later
@@ -424,7 +425,7 @@ class _Run:
         starts on threads that `_load_threads` has just kept busy.
         """
         if timed:
-            _load_threads(workers.pool)
+            _load_threads(workers)
         start = time.perf_counter()
         payloads = _encode(self.jobs, workers)
         encode_time = time.perf_counter() - start
@@ -437,7 +438,7 @@ class _Run:
             self.crcs = _seal(self.jobs, payloads, workers)
             self.fingerprint = fingerprint
         if timed:
-            _load_threads(workers.pool)
+            _load_threads(workers)
         try:
             start = time.perf_counter()
             decoded = _decode(self.jobs, payloads, self.crcs, workers)
@@ -549,10 +550,10 @@ def compare(
 ) -> BenchReport:
     """Encode and decode `tensors` in memory with every candidate, one row per candidate and role.
 
-    Chunking, the thread pool, the delta reference slicing, and the decode checks are the container's own
-    functions (`encode_chunks`, `seal_chunks`, `decode_chunks`), so a row measures what `write_archive` and
-    `Archive.read` ask of the codec, without the file. See `BenchRow` for what the seconds include and exclude,
-    and `BenchEnvironment` for what is recorded about the run.
+    Chunking, the thread pool, the delta reference slicing, and the decode checks are the chunk tasks that
+    `write_archive` and `Archive.read` run, and `seal_chunks` computes the checksums, so a row measures what
+    `write_archive` and `Archive.read` ask of the codec, without the file. See `BenchRow` for what the seconds
+    include and exclude, and `BenchEnvironment` for what is recorded about the run.
     Before timing, each row does `WARMUP_PASSES` untimed passes, and the timed passes run round-robin across the
     candidates of a role. Right before each timed encode and decode, the pool's threads and the calling thread
     spin for `SPIN_SECONDS`, untimed. `bit_exact` and `max_abs_err` are
@@ -594,7 +595,7 @@ def compare(
         _check_reference(name, [j for role_jobs in by_candidate_role.values() for j in role_jobs])
     with _Workers(n_threads) as workers:
         if workers.pool is not None:
-            _load_threads(workers.pool)  # starts every pool thread
+            _load_threads(workers)  # starts every pool thread
         _warm_up([j for c in jobs.values() for role_jobs in c.values() for j in role_jobs], workers)
         runs = {}
         for role in by_role:
