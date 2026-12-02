@@ -10,7 +10,7 @@ import os
 import sys
 import warnings
 from argparse import SUPPRESS, Action, ArgumentParser, ArgumentTypeError
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypedDict
 
@@ -531,6 +531,15 @@ class Compress(_Archives):
         )
 
 
+def _refuse_to_strand(path: Path, scan: ParentScan, linked: Collection[Path]) -> None:
+    """Refuse a restore without --keep that would delete the only copy of a base of a linked archive, which stays."""
+    if needing := scan.needing_deleted(linked):
+        raise ValueError(
+            f"{path}: {', '.join(str(a) for a in needing)} are linked delta archives, which decompress leaves "
+            "alone, written against archives that this would delete; nothing was restored; pass --keep"
+        )
+
+
 class Decompress(_Archives):
     """Restore the original file from an archive, or every archive in a directory.
 
@@ -568,6 +577,8 @@ class Decompress(_Archives):
             archives = [a for a in _archives(p) if self.keep or not is_linked(a)]
             _refuse_pairs([(a.with_suffix(""), a) for a in archives])
             if not self.keep:
+                if linked := [a for a in _archives(p) if a not in archives]:
+                    _refuse_to_strand(p, ParentScan([p]), linked)
                 refuse_to_orphan(p, archives)
             outs = decompress_dir(p, keep=self.keep, threads=self.threads, base=self.base, jobs=self.jobs)
             if not outs:  # every archive is linked: decompress_dir left them alone
@@ -587,11 +598,7 @@ class Decompress(_Archives):
         if not self.keep and root in dirs:  # the order protects the checkpoints inside PATH, not what sits beside it
             refuse_to_orphan(root, [a for a in scan.archives(root) if a not in linked])
         # A linked archive is never deleted, so the restore order cannot protect its base: refuse before any change.
-        if needing := scan.needing_deleted(linked):
-            raise ValueError(
-                f"{root}: {', '.join(str(a) for a in needing)} are linked delta archives, which decompress leaves "
-                "alone, written against archives that this would delete; nothing was restored; pass --keep"
-            )
+        _refuse_to_strand(root, scan, linked)
         only_links = [d for d in dirs if scan.archives(d) and all(a in linked for a in scan.archives(d))]
         for d in only_links:  # left out, as compress --recursive leaves out a directory of links
             skip_links(scan.archives(d))

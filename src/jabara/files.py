@@ -636,10 +636,13 @@ class ParentScan:
 
     def needing_deleted(self, kept: Collection[Path]) -> list[Path]:
         """The archives of `kept`, which a restore leaves in place, written against a base of which every copy among
-        the directories is an archive the restore deletes (matched by index CRC-32, as `Archive.open` matches)."""
+        the directories is an archive the restore deletes (matched by index CRC-32, as `Archive.open` matches). An
+        archive of `kept` that reaches one of those deleted (a symbolic link to it) is no copy of it."""
         crc = {a: i.crc for a, i in self._index.items()}
-        deleted = {crc[a] for d in self.dirs for a in self._archives[d] if a not in kept and a in crc}
-        stays = {crc[a] for a in kept if a in crc}
+        doomed = [a for d in self.dirs for a in self._archives[d] if a not in kept and a in crc]
+        gone = {_file_id(a) for a in doomed}
+        deleted = {crc[a] for a in doomed}
+        stays = {crc[a] for a in kept if a in crc and _file_id(a) not in gone}
         return [
             a for a in kept if a in self._index and any(r.index_crc in deleted - stays for r in self._index[a].refs)
         ]
@@ -835,9 +838,12 @@ def decompress_dir(
 def _refuse_to_delete_bases(directory: Path, left: Sequence[Path], deleted: Sequence[Path]) -> None:
     """Raise `ValueError` when a linked delta archive that `decompress_dir` leaves alone is written against one of the
     archives it would delete, before anything changes."""
-    # By index CRC-32 alone, as Archive.open finds a base: a renamed base still serves, and so does a copy that stays.
+    # By index CRC-32 alone, as Archive.open finds a base: a renamed base still serves, and so does a copy that stays,
+    # but not a symbolic link to an archive that goes (a deleted archive has no other hard link: it is not linked).
     left_index = {a: _index_of(a) for a in left}
-    targets = {_index_of(a).crc for a in deleted} - {i.crc for i in left_index.values()}
+    gone = {_file_id(a) for a in deleted}
+    copies = {i.crc for a, i in left_index.items() if _file_id(a) not in gone}
+    targets = {_index_of(a).crc for a in deleted} - copies
     if needing := [a for a, i in left_index.items() if any(r.index_crc in targets for r in i.refs)]:
         raise ValueError(
             f"{directory}: {_names(needing, directory)} are linked delta archives, left alone, written against "
