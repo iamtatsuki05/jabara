@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, cast
 from pydantic import JsonValue
 
 from jabara.assign import Assigner
-from jabara.container import Archive, ArchiveInfo, write_archive
+from jabara.container import Archive, ArchiveInfo, _make_source, _read_source, write_archive
 from jabara.errors import ArchiveFormatError, UnsupportedDtypeError, UnsupportedStateError
 from jabara.formats._zip import starts_as_zip
 from jabara.formats.torch_zip import TorchZip, _old_torch
@@ -32,7 +32,7 @@ from jabara.types import DTYPE_ITEMSIZE, TensorMeta, TensorRecord
 if TYPE_CHECKING:
     import torch
 
-SOURCE: JsonValue = {"kind": "torch"}
+SOURCE: JsonValue = _make_source("torch")
 
 
 def _is_tensor(x: object) -> bool:
@@ -191,8 +191,7 @@ def load_state(
     device = _device(map_location)
     with Archive.open(path, base=base) as archive:
         if archive.index.source != SOURCE:
-            source = archive.index.source
-            if isinstance(source, dict) and source.get("kind") == TorchZip.kind:
+            if _read_source(archive.index.source).kind == TorchZip.kind:
                 return _load_torch_zip(archive, device, threads)
             raise ArchiveFormatError(f"{path}: not an archive written by save_state or of a torch file")
         metas = [archive.meta(name) for name in archive.names()]
