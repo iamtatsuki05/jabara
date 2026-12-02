@@ -231,6 +231,11 @@ def _held(
                     "what was compressed, so delete neither until you have compared them (copy the archive to an "
                     "empty directory and run jabara decompress there)"
                 )
+            if why.side == "both":
+                raise ValueError(
+                    f"{both}, and neither gives the checkpoint back: {why.reason}; delete neither, and get the "
+                    "checkpoint from another copy"
+                )
             if why.side == "damaged-base":
                 raise ValueError(
                     f"{both}, and its base is damaged: {why.reason}; the archive cannot be checked until an intact "
@@ -570,7 +575,8 @@ class Compress(_Archives):
                 found,
                 keep=self.keep,
                 threads=self.threads,
-                base_of=lambda a: scan.resolve(a)[0] if scan else None,
+                # A base whose index cannot be read is still given, so that it is blamed as damaged, not missing.
+                base_of=lambda a: [*scan.resolve(a)[0], *scan.damaged_bases(a)] if scan else None,
                 recursive=True,
             )
             for d, found in targets.items()

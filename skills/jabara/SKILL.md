@@ -111,11 +111,14 @@ beside their archives. First make sure that no `jabara` process and no training 
      it was compressed. A crash can cut it short or empty it, and a later save can overwrite it on purpose under the
      same name. The archive holds the earlier content and `X` holds something else; which to keep is the user's
      choice. Delete neither; compare as above and ask the user.
-   - `... and the archive cannot be checked without its base: ...`: rerun with the `--base` it was written with.
+   - `... and the archive cannot be checked without its base: ...`: rerun with the `--base` it was written with. If
+     the line says a file `is part <n> of <m> of a split archive`, give the first part, the `.jbr` file, instead.
    - `... and its base is damaged: ...; delete neither`: the base archive that the line names fails its own check, so
      the pair cannot be checked. Delete nothing and ask the user for an intact copy of that base.
    - `... and the archive does not give that file back: ...; remove the archive to compress the file again`: the
      archive is damaged, a link, or lossy. `X` is the good copy; ask the user before you delete the archive.
+   - `... and neither gives the checkpoint back: ...; delete neither, ...`: the archive is damaged and `X` cannot be
+     read either, for example cut short by a crash. Delete nothing and ask the user for another copy of the checkpoint.
 3. Run the interrupted command again. `compress DIR` compresses the originals that are left and leaves existing
    archives alone.
 
