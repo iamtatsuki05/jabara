@@ -7,6 +7,7 @@ __all__ = [
     "FORMAT_BASES",
     "MAGIC",
     "MAGIC_END",
+    "MAX_CHAIN",
     "MAX_CHUNK_SIZE",
     "Archive",
     "ArchiveIndex",
@@ -67,6 +68,9 @@ _TRAILER = 8 + 4 + len(MAGIC_END)  # index length, index crc, end magic
 CHUNK_SIZE = 16 << 20
 #: The largest raw chunk the format allows, in bytes (256 MiB).
 MAX_CHUNK_SIZE = 256 << 20
+#: The most archives that may stand behind one archive: its base, the base of that base, and so on. Decoding a delta
+#: tensor recurses once per archive behind it, and this keeps that well inside Python's default recursion limit.
+MAX_CHAIN = 100
 
 if TYPE_CHECKING:
     from typing_extensions import Self
@@ -659,7 +663,8 @@ def write_archive(
     record writes an archive with wrong contents, and no error is raised. The file is written to a new temporary file next to
     `path`, synced to stable storage, and renamed at the end. Raises `LossyNotAllowedError` for a lossy codec
     unless `allow_lossy`, `MissingBaseError` for a delta tensor with no base match and no fallback,
-    `BaseMismatchError` if a base, or an archive behind one, is a delta archive opened without its own base, and `ValueError` for a `path` that is a base archive itself or an archive behind one (see `_check_base_chain`),
+    `BaseMismatchError` if a base, or an archive behind one, is a delta archive opened without its own base, or if
+    more than `MAX_CHAIN` archives would stand behind the new one, counting every base given, and `ValueError` for a `path` that is a base archive itself or an archive behind one (see `_check_base_chain`),
     a duplicate tensor name, a wrong data length, a lossy decode of the wrong length, a `max_abs_err` that is not
     finite, a `skeleton` or `source` that cannot be stored in an archive, such as JSON nested too deeply, `threads`
     below 1, or `chunk_size` above `MAX_CHUNK_SIZE`. Raises `UnsupportedDtypeError` for a tensor whose dtype is not in
@@ -701,13 +706,15 @@ def write_archive(
 def _check_base_chain(path: str | os.PathLike[str], bases: Sequence[Archive]) -> None:
     """Check that an archive written at `path` against `bases` leaves every archive behind them readable. The walk
     reaches each of `bases`, the bases each was opened with, and so on, each archive once. Raises
-    `BaseMismatchError` for a delta archive among them that was opened without its own base, which decoding it
-    needs, and `ValueError` when `path` is the file of one of them, or of any part of one that is split: the new
-    archive would replace a base it needs. Files are compared by device and inode, so neither a symlink nor another
+    `BaseMismatchError` when more than `MAX_CHAIN` archives would stand behind the new one (`_behind`), for a delta
+    archive among them that was opened without its own base, which decoding it needs, and `ValueError` when `path`
+    is the file of one of them, or of any part of one that is split: the new archive would replace a base it needs.
+    Files are compared by device and inode, so neither a symlink nor another
     spelling of the path gets past it. A first part is compared through the base's open file; a later part is found
     by its name beside the path the base was opened with, so a base opened by a relative path is checked against
     the current directory, as it is read.
     """
+    _behind(path, bases)
     target = Path(path).stat() if os.path.exists(path) else None
     stack, seen = list(bases), set()
     while stack:
@@ -729,6 +736,18 @@ def _check_base_chain(path: str | os.PathLike[str], bases: Sequence[Archive]) ->
                 f"{path}: is a part of the base archive {b.path}; the new archive would replace the base it needs"
             )
         stack.extend(b._bases)  # noqa: SLF001 - Archive and write_archive share this module
+
+
+def _behind(path: str | os.PathLike[str], bases: Sequence[Archive]) -> int:
+    """The number of archives behind an archive that has `bases`: none without a base, otherwise one more than the
+    most behind any of them. Raises `BaseMismatchError` above `MAX_CHAIN`."""
+    behind = max((b._behind + 1 for b in bases), default=0)  # noqa: SLF001 - Archive and its writer share this module
+    if behind > MAX_CHAIN:
+        raise BaseMismatchError(
+            f"{path}: a chain of {behind} archives behind it is more than the {MAX_CHAIN} Jabara reads; "
+            "keep a long run as several chains, each starting with a full archive"
+        )
+    return behind
 
 
 _ENVELOPE = frozenset({"kind", "remainder"})
@@ -901,6 +920,7 @@ class Archive:
         self._size = size
         self._lock = threading.Lock()
         self._bases = bases
+        self._behind = _behind(path, bases)
         self.index_by_name: dict[str, TensorEntry] = {t.name: t for t in index.tensors}
         self._codecs = _index_codecs(path, index)
 
@@ -910,7 +930,8 @@ class Archive:
         including an index that contradicts itself or the file (see `ChunkEntry`, `TensorEntry`, and the unique
         names of `ArchiveIndex`), a chunk outside the data area or overlapping another, codec params that the codec
         refuses, or a `lossless` or `max_abs_err` that contradicts the codec, and `BaseMismatchError`
-        when `base` is given and lacks an archive this one was written against, matched by index CRC-32. All of this
+        when `base` is given and lacks an archive this one was written against, matched by index CRC-32, or puts more
+        than `MAX_CHAIN` archives behind this one. All of this
         is checked before any chunk is read. A codec that is not registered, or whose package is missing, is not an
         error here: reading its tensors raises `UnknownCodecError` or `MissingDependencyError`. `base` may hold more archives than the index names.
         """

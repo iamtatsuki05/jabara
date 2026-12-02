@@ -280,8 +280,11 @@ def test_an_archive_further_down_a_chain_than_the_limit_is_refused_when_it_is_op
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     paths, _ = long_chain(tmp_path, 5)
-    monkeypatch.setattr("jabara.container.MAX_CHAIN", 3, raising=False)
+    monkeypatch.setattr("jabara.container.MAX_CHAIN", 3)
     with ExitStack() as stack:
-        third = open_chain(stack, paths[:4])
-        with pytest.raises(BaseMismatchError, match=f"{re.escape(str(paths[4]))}: has 4 archives behind it"):
-            Archive.open(paths[4], base=third)
+        fourth = open_chain(stack, paths[:4])
+        with pytest.raises(
+            BaseMismatchError,
+            match=f"^{re.escape(str(paths[4]))}: a chain of 4 archives behind it is more than the 3 ",
+        ):
+            Archive.open(paths[4], base=fourth)

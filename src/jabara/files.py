@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 __all__ = [
-    "MAX_CHAIN",
     "SUFFIX",
     "Mismatch",
     "archive_differs",
@@ -40,6 +39,7 @@ from jabara import parts as _parts
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, UniformAssigner
 from jabara.container import (
     MAGIC,
+    MAX_CHAIN,
     Archive,
     ArchiveInfo,
     BaseRef,
@@ -133,10 +133,6 @@ def open_bases(
         yield [chain.open(p) for p in paths]
 
 
-#: The longest chain of bases that is read or written; decoding recurses once per link.
-MAX_CHAIN = 100
-
-
 class _Chain:
     """Opens archives together with the archives they are written against, found beside them, and closes all of them
     with `stack`. An archive is opened once, however many others are written against it."""
@@ -152,6 +148,8 @@ class _Chain:
             return self._opened[key]
         if key in trail:
             raise BaseMismatchError(f"{path}: is, through its bases, written against itself")
+        # The limit of `Archive.open`, one level up: `path` is a base, so the archive it is opened for has one more
+        # behind it. Checked on the way down, before anything is opened.
         if len(trail) >= MAX_CHAIN:
             raise BaseMismatchError(
                 f"{path}: is more than {MAX_CHAIN} archives down a chain of bases; keep a long run as several parents"

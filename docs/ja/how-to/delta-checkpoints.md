@@ -1,4 +1,4 @@
-% translated-from: blob 802b2b358546
+% translated-from: blob 60879260e51d
 # ベースとの差分としてチェックポイントを保存する
 
 差分アーカイブは、チェックポイントを、以前のチェックポイントであるベースとの差分として保存する。このガイドは、`jabara compress` と `jabara decompress` を知っていることを前提にする（{doc}`../getting-started/tutorial` を参照）。
@@ -112,6 +112,7 @@ $ jabara decompress run --recursive
 
 - 復元は連鎖をたどる。位置 *k* のチェックポイントを復元すると、テンソルごとに *k* 個のアーカイブを復号し、親ディレクトリ全体の `decompress --recursive` と `verify --recursive` は、*n* 個のチェックポイントでテンソルごとに約 *n*²/2 個のアーカイブを復号する。`first` では、どのチェックポイントを復元しても、テンソルごとに復号するアーカイブは一つ増えるだけである。
 - アーカイブを一つ失う、または壊すと、それ以降のすべてのチェックポイントを失う。`first` で同じように重要なのは、最初のチェックポイントだけである。
+- 連鎖には長さの上限がある。一つのアーカイブの先にあってよいアーカイブは 100 個まで（`jabara.container.MAX_CHAIN`）なので、一つの連鎖に入るチェックポイントは 101 個までである。`compress --delta previous` は、上限を超えるチェックポイントで、そのチェックポイントについて何も書く前に止まり、メッセージの末尾は `keep a long run as several parents` になる。Python では、`write_archive` と `save_state` がそうしたアーカイブを書く前に `BaseMismatchError` を発生させ、`Archive.open` も、すでにそれより多くのアーカイブが先にあるアーカイブに対して同じ例外を発生させる。
 - 後のチェックポイントがベースにしているチェックポイントを `decompress` すると、後のものを復元するか `--keep` を渡すまで拒否される。最後のチェックポイントだけを復元するには、その一つ前をベースとして渡す。連鎖の残りは Jabara がその隣から見つける。`jabara decompress run/checkpoint-3000 --base run/checkpoint-2000`
 - 連鎖が途切れていると、コマンドは何も復元も削除もせずに止まり、メッセージが欠けているアーカイブを挙げる。アーカイブ自身のベースより先にあるものが欠けているときは `jabara: <archive>: <owner>: base <name> (index crc <c>) is missing or changed` で、`<owner>` はそのベースを指して書かれたアーカイブである。
 
