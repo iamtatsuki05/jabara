@@ -12,7 +12,7 @@ $ python make_checkpoint.py
 
 ## Run it from the command line
 
-Name the candidates and set `--repeats`. Without `--candidates`, `bench` runs every lossless codec that needs no base, plus the delta codecs when you pass `--base`. It skips a codec whose optional package is missing and names it in a `jabara: skipped ...` line on stderr. A candidate whose codec does not take the dtype of a tensor, such as `zipnn/1` on a float64 tensor, has no row for that tensor's role and a warning on stderr that names the candidate, the role, and the tensor; it still runs on the other roles. Stdout holds only the report.
+Name the candidates and set `--repeats`. Without `--candidates`, `bench` runs every lossless codec that needs no base, plus the delta codecs when you pass `--base`. It skips a codec whose optional package is missing and names it in a `jabara: skipped ...` line on stderr. A candidate whose codec does not take the dtype of a tensor, such as `zipnn/1` on a float64 tensor, has no row for that tensor's role and a warning on stderr that names the candidate, the role, and the tensor; it still runs on the other roles. A role missing from the report is one that every candidate was left out of. A candidate that takes none of the tensors is an error. Stdout holds only the report.
 
 ```console
 $ jabara bench checkpoint-1000/model.safetensors --candidates raw/1,zstd/1,bytegroup-zstd/1 --repeats 3

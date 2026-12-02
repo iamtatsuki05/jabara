@@ -529,7 +529,9 @@ def compare(
     tensors but found a reference for none of them raises `MissingBaseError` instead of reporting rows that
     measure only its fallback. A candidate whose codec for a tensor does not take its dtype (`Codec.dtypes`) has no
     row for that tensor's role: it is left out of that role with a `UserWarning` that names the candidate, the role,
-    and the tensor, and still runs on the other roles.
+    and the tensor, and still runs on the other roles. A role that every candidate is left out of has no row; those
+    warnings are what says so. A candidate left out of every role raises `UnsupportedDtypeError` instead, as when
+    the user named a codec that takes none of the tensors.
     """
     if repeats < 1:
         raise ValueError(f"repeats must be at least 1, got {repeats}")
@@ -542,11 +544,17 @@ def compare(
     jobs: dict[str, dict[str, list[_Job]]] = {}
     for name, assigner in candidates.items():
         jobs[name] = {}
+        refused: dict[str, UnsupportedDtypeError] = {}
         for role, records in by_role.items():
             try:
                 jobs[name][role] = _jobs(records, assigner, base_by_name)
             except UnsupportedDtypeError as e:
-                warnings.warn(f"compare skipped candidate {name!r} on role {role!r}: {e}", stacklevel=2)
+                refused[role] = e
+        if refused and not jobs[name]:
+            first = next(iter(refused.values()))
+            raise UnsupportedDtypeError(f"candidate {name!r} takes no tensor: {first}") from first
+        for role, error in refused.items():
+            warnings.warn(f"compare skipped candidate {name!r} on role {role!r}: {error}", stacklevel=2)
     for name, by_candidate_role in jobs.items():
         _check_reference(name, [j for role_jobs in by_candidate_role.values() for j in role_jobs])
     with _Workers(n_threads) as workers:
