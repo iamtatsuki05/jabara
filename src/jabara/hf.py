@@ -294,11 +294,14 @@ def attach(
         )
     if trainer.is_fsdp_xla_enabled:
         raise ValueError("jabara.hf does not support FSDP on XLA")
-    # The processes must hold the same model, so that the owner's files hold every process's state. A model that
-    # transformers splits at load (DistributedConfig) shows as is_distributed_loading_by_transformers in 5.24 and as
-    # model.device_mesh in 5.10 (distributed/utils.py, distribute_model); neither exists in the other version.
+    # The processes must hold the same model, so that the owner's files hold every process's state. get_tp_size()
+    # reads model._tp_size, which tensor parallelism sets. A model that from_pretrained split with a DistributedConfig
+    # carries it as config.distributed_config (5.10.1: distribute_model; 5.18, 5.20, 5.24: from_pretrained), which a model
+    # built otherwise lacks; 5.24 also sets the Trainer's flag.
     split_at_load = getattr(trainer, "is_distributed_loading_by_transformers", False)
-    split_at_load = split_at_load or getattr(trainer.model, "device_mesh", None) is not None
+    split_at_load = (
+        split_at_load or getattr(getattr(trainer.model, "config", None), "distributed_config", None) is not None
+    )
     if trainer.get_tp_size() * trainer.get_cp_size() * trainer.get_sp_size() > 1 or split_at_load:
         raise ValueError(
             "jabara.hf does not support a model split over its processes (tensor, context, or sequence parallelism, "
