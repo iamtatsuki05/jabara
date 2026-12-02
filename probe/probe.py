@@ -182,6 +182,12 @@ if __name__ == "__main__":
             lookups()
         elif step == "launch":
             launch("torchrun")
+        elif step == "launch3":
+            for _ in range(3):
+                launch("torchrun")
+        elif step == "wrapper3":
+            for _ in range(3):
+                launch("torchrun-with-getfqdn-replaced", wrapper=True)
         elif step == "launch-wrapper":
             launch("torchrun-with-getfqdn-replaced", wrapper=True)
         elif step == "lightning":
