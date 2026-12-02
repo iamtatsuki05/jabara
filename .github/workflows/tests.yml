@@ -522,6 +522,16 @@ jobs:
       - name: Build the site
         run: npm run build
 
+      # The tests answer the demo's requests to the CDN from this directory (web/e2e/cdn-fixture.ts), so a job downloads
+      # each file at most once. The key changes with the Pyodide version and packages the page pins, and with the form the
+      # cache is stored in. A miss or a failed restore only means downloading; a job that fails saves nothing.
+      - name: Restore the files the demo downloads from its CDN
+        continue-on-error: true
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: web/.cache/cdn
+          key: e2e-cdn-${{ hashFiles('web/src/demo/pyodide.json', 'web/e2e/cdn-cache.ts') }}
+
       - name: Run the demo in ${{ matrix.browser }}
         run: npx playwright test --project=${{ matrix.browser }}
 
