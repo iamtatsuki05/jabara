@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import inspect
-import os
 import re
 import shutil
 import sys
@@ -355,6 +354,10 @@ EXIT_STATUS = (
     ("0", "The command succeeded, or help or the version was printed."),
     ("1", "The command failed. It prints one line, 'jabara: MESSAGE', on standard error."),
     ("2", "Usage error. It prints the usage and an error line on standard error, and runs nothing."),
+    (
+        "141",
+        "Standard output was closed, as by 'head', before the command was done. It stops and prints nothing. A failure exits 1 or 2 instead.",
+    ),
 )
 
 
@@ -517,12 +520,7 @@ def full_text(page: Page) -> str:
 
 
 def emit(text: str) -> None:
-    """Write `text` to standard output. A reader that closes the pipe early, such as `head`, ends the command quietly
-    with status 0 instead of a traceback."""
-    try:
+    """Write `text` to standard output, as `print` does: nowhere when there is none (`sys.stdout` is None). A reader
+    that is gone, such as `head`, is handled by `jabara.cli.main`."""
+    if sys.stdout is not None:
         sys.stdout.write(text)
-        sys.stdout.flush()
-    except BrokenPipeError:
-        # The interpreter flushes stdout again on exit and would report the closed pipe; point it at devnull first.
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-        raise SystemExit(0) from None

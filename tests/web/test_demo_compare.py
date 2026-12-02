@@ -146,14 +146,16 @@ def test_the_example_codec_registers_and_runs_bit_exact_twice(visitor: ModuleTyp
             "codecs": [{"id": "bytegroup-lzma/1", "lossless": True, "needsBase": False}],
         }
     out = json.loads(visitor.run_visitor(records, "bytegroup-lzma/1"))
-    assert out["ok"]
+    assert out["ok"], out
     assert all(r["lossless"] and r["bit_exact"] for r in out["report"]["rows"])
 
 
 def test_a_lossless_codec_that_decodes_other_bytes_fails_its_round_trip(visitor: ModuleType) -> None:
     json.loads(visitor.define(codec_source(decode="return bytes(raw_length)")))
     records = visitor.load_archive(PRESETS / "tiny-gpt-step-100.jbr")
-    rows = json.loads(visitor.run_visitor(records, "mine/1"))["report"]["rows"]
+    out = json.loads(visitor.run_visitor(records, "mine/1"))
+    assert out["ok"], out
+    rows = out["report"]["rows"]
     assert all(not r["bit_exact"] and r["decode_error"].endswith("checksum mismatch") for r in rows)
     weights = next(r for r in rows if r["role"] == "weight")
     assert weights["decode_error"].startswith("model/")

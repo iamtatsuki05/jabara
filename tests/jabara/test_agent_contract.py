@@ -20,7 +20,7 @@ import pytest
 from pydantic import TypeAdapter
 
 from jabara.bench import BenchReport
-from jabara.cli import COMMANDS, Listing
+from jabara.cli import COMMANDS, Listing, main
 from jabara.files import compress_file, split_archive
 from jabara.formats.safetensors import write_safetensors
 
@@ -87,6 +87,66 @@ def headless(argv: list[str], cwd: Path, timeout: float = 120) -> subprocess.Com
 
 def jabara(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
     return headless([JABARA, *args], cwd)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("--help",),
+        ("--version",),
+        ("help", "ls"),
+        ("codecs",),
+        ("ls", "arch"),
+        ("ls", "--json", "arch"),
+        ("verify", "arch"),
+    ],
+    ids=" ".join,
+)
+def test_a_closed_pipe_ends_the_command_quietly_with_status_141(workspace: Path, args: tuple[str, ...]) -> None:
+    """A reader that is gone before the command writes, as `head` is once it has its lines: no traceback, no
+    message, and the status a shell reports for a program that SIGPIPE ends."""
+    read, write = os.pipe()
+    os.close(read)
+    with subprocess.Popen([JABARA, *args], cwd=workspace, stdout=write, stderr=subprocess.PIPE) as proc:
+        os.close(write)
+        _, err = proc.communicate(timeout=60)
+    assert (proc.returncode, err) == (141, b"")
+
+
+def test_a_failed_command_keeps_status_1_when_the_pipe_is_closed(workspace: Path) -> None:
+    """A verify that finds damage must not read as output that was cut: the command's own status wins over 141."""
+    read, write = os.pipe()
+    os.close(read)
+    with subprocess.Popen([JABARA, "verify", "mixed"], cwd=workspace, stdout=write, stderr=subprocess.PIPE) as proc:
+        os.close(write)
+        _, err = proc.communicate(timeout=60)
+    assert proc.returncode == 1
+    assert err.decode().startswith(f"jabara: {Path('mixed', 'b.safetensors.jbr')}: ")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="subprocess cannot start a process with descriptor 1 closed there")
+@pytest.mark.parametrize("args", [("codecs",), ("--help",), ("verify", "arch")], ids=" ".join)
+def test_no_standard_output_at_all_is_not_an_error(workspace: Path, args: tuple[str, ...]) -> None:
+    """Started with descriptor 1 closed (`>&-`), Python sets sys.stdout to None; the output goes nowhere."""
+    closing = "import os, sys\nos.close(1)\nos.execv(sys.argv[1], sys.argv[1:])"
+    done = subprocess.run(
+        [sys.executable, "-c", closing, JABARA, *args], cwd=workspace, capture_output=True, timeout=60, check=False
+    )
+    assert (done.returncode, done.stderr) == (0, b"")
+
+
+@pytest.mark.parametrize("args", [["codecs"], ["--help"]], ids=" ".join)
+def test_main_runs_without_a_standard_output(monkeypatch: pytest.MonkeyPatch, args: list[str]) -> None:
+    monkeypatch.setattr(sys, "stdout", None)
+    assert exit_code(args) in (0, None)
+
+
+def exit_code(args: list[str]) -> object:
+    try:
+        main(args)
+    except SystemExit as e:
+        return e.code
+    return None
 
 
 def test_a_program_that_reads_stdin_would_time_out(tmp_path: Path) -> None:
@@ -160,7 +220,7 @@ def documented_statuses() -> set[int]:
 
 
 def test_the_cases_cover_every_documented_status() -> None:
-    assert documented_statuses() == {0, 1, 2}
+    assert documented_statuses() == {0, 1, 2, 141}  # 141: test_a_closed_pipe_ends_the_command_quietly_with_status_141
 
 
 @pytest.mark.parametrize("args", SUCCEEDS, ids=" ".join)
@@ -264,15 +324,15 @@ def test_the_codec_ids_in_the_reference_are_the_registered_ones(workspace: Path)
 def test_verify_of_a_directory_reports_the_archives_before_the_failure(workspace: Path) -> None:
     # The one documented exception to "status 1 leaves stdout empty".
     done = jabara("verify", "mixed", cwd=workspace)
-    assert (done.returncode, done.stdout) == (1, "ok mixed/a.safetensors.jbr\n")
-    assert done.stderr.startswith("jabara: mixed/b.safetensors.jbr: ")
+    assert (done.returncode, done.stdout) == (1, f"ok {Path('mixed', 'a.safetensors.jbr')}\n")
+    assert done.stderr.startswith(f"jabara: {Path('mixed', 'b.safetensors.jbr')}: ")
     assert len(done.stderr.splitlines()) == 1
 
 
 def test_json_outputs_parse_as_their_models(workspace: Path) -> None:
     listing = jabara("ls", "--json", "arch", cwd=workspace)
     [item] = TypeAdapter(list[Listing]).validate_json(listing.stdout)
-    assert item.path == "arch/model.safetensors.jbr"
+    assert item.path == str(Path("arch", "model.safetensors.jbr"))
     assert [t.meta.name for t in item.tensors] == ["w"]
 
     # The published schema (docs/reference/schemas.md) is BenchReport.model_json_schema(); test_reference pins it.

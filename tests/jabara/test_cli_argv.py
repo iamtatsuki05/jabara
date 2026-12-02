@@ -184,11 +184,12 @@ def cached_class_source(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def invoke(root: Path, argv: list[str], monkeypatch: pytest.MonkeyPatch) -> tuple[int, str]:
-    """Run `argv` in `root`; return the exit code and standard output."""
-    monkeypatch.chdir(root)
+    """Run `argv` in `root`; return the exit code and standard output. The working directory is restored after the
+    call, because Windows cannot delete the directory a process works in."""
     out = io.StringIO()
     code = 0
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+    with monkeypatch.context() as m, contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        m.chdir(root)
         try:
             main(argv)
         except SystemExit as e:

@@ -557,7 +557,7 @@ def test_every_chunk_of_a_tensor_is_encoded_before_a_failed_check_of_one_is_rais
 # Each scenario runs in a process of its own, so that a call that hangs fails the test at the timeout instead of
 # hanging it. The process prints the exception the call ended with, the pool threads still alive, and the files left.
 _SETUP = """
-import os, signal, sys, tempfile, threading, time
+import _thread, os, signal, sys, tempfile, threading, time
 from jabara import bench
 from jabara.assign import CodecChoice, UniformAssigner
 from jabara.codecs import Codec, register_codec
@@ -566,7 +566,12 @@ from jabara.files import load_records
 from tests.jabara.conftest import make_record
 
 def interrupt():
-    signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
+    # A real SIGINT where a thread can be sent one, which also wakes a wait of the main thread; Windows has no
+    # pthread_kill, and interrupt_main runs the same handler in the main thread at its next bytecode.
+    if hasattr(signal, "pthread_kill"):
+        signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
+    else:
+        _thread.interrupt_main(signal.SIGINT)
 
 @register_codec
 class Slow(Codec):

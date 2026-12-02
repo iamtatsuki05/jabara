@@ -48,6 +48,8 @@ The `jabara` command compresses, restores, lists, verifies, splits, joins, and c
 
 Sizes are tensor bytes, not file sizes: `<raw>` counts the bytes of the tensors, and `<stored>` counts their encoded chunks. The percentage is `100 * stored / raw` with one decimal, or `empty` when `raw` is 0.
 
+A `<path>` is printed with the separator of the platform: `ckpt/model.safetensors.jbr` on Linux and macOS, `ckpt\model.safetensors.jbr` on Windows. The examples on these pages show `/`.
+
 - `compress` prints one line per archive: `<path>: <raw> -> <stored> bytes (<p>% of original)`.
 - `decompress` prints the path of each restored file.
 - With `--recursive`, `compress` and `decompress` print their usual lines for each checkpoint, then `<dir>: <n> archives, <raw> -> <stored> bytes (<p>% of original)`, and at the end `total: <k> checkpoints, <s> skipped, <raw> -> <stored> bytes (<p>% of original)`. `<k>` counts every checkpoint found, and `<s>` the skipped ones. `decompress` takes the sizes from the archives before it restores them.
@@ -94,5 +96,6 @@ The package installs a manual page for `jabara` and for each command, such as `j
 | 0 | The command succeeded, or help or the version was printed. |
 | 1 | The command raised a `JabaraError`, an `OSError`, or a `ValueError`. `jabara` prints one line, `jabara: <message>`, to standard error. |
 | 2 | Usage error. `jabara` prints the usage line and one error line to standard error, and runs no command. A bad configuration file gives one line, `jabara: <file>: <message>`, and no usage line. |
+| 141 | Standard output was closed before the command was done, as when it is piped into `head`. The command stops where it was and prints nothing more, not even a message. A command that fails exits with its own status instead: 1 or 2 always wins over 141, so a `verify` that found damage exits 1 even when its reader has gone. With no standard output at all (started with `>&-`), the output goes nowhere and the status is the command's. 141 is what a shell reports for a program that the SIGPIPE signal ends; `jabara` exits with it on every platform. |
 
 Any other exception is not caught and ends the command with a Python traceback.

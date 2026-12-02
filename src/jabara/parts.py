@@ -339,15 +339,17 @@ def write_parts(
     old = set(replacing)
     if taken := [p for p in paths[1:] if p.exists() and p not in old]:
         raise FileExistsError(f"{taken[0]}: already exists; move it away, it is not a part of {first}")
-    with ExitStack() as stack, src.open("rb") as source:
+    with ExitStack() as stack:
         temps = [stack.enter_context(_durable.scratch(p)) for p in paths]
-        for number, (tmp, lo, hi) in enumerate(zip(temps, edges[:-1], edges[1:], strict=True), start=1):
-            with tmp.open("wb") as out:
-                out.write(bytes(HEADER_SIZE))
-                crc = _copy_range(source, out, lo, hi)
-                header = _HEADER.pack(PART_MAGIC, number, count, total, index_crc, lo, hi - lo, crc)
-                out.seek(0)
-                out.write(header + struct.pack("<I", zlib.crc32(header)))
+        with src.open("rb") as source:
+            for number, (tmp, lo, hi) in enumerate(zip(temps, edges[:-1], edges[1:], strict=True), start=1):
+                with tmp.open("wb") as out:
+                    out.write(bytes(HEADER_SIZE))
+                    crc = _copy_range(source, out, lo, hi)
+                    header = _HEADER.pack(PART_MAGIC, number, count, total, index_crc, lo, hi - lo, crc)
+                    out.seek(0)
+                    out.write(header + struct.pack("<I", zlib.crc32(header)))
+        # Closed before the renames: `src` may be `first`, and Windows refuses to replace a file that is open.
         _install(temps, paths, [p for p in old if p.exists()])
     return paths
 

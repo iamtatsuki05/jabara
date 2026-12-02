@@ -11,6 +11,7 @@ import pytest
 from jabara.codecs import Codec, codec_ids, get_codec
 from jabara.errors import UnsupportedDtypeError
 from jabara.types import DTYPE_ITEMSIZE, TensorMeta
+from tests.jabara.conftest import require_zipnn
 from tests.scripts import load_script
 
 DOCS = Path(__file__).resolve().parents[2] / "docs"
@@ -67,13 +68,19 @@ def test_dtype_probe_matches_the_documented_rules() -> None:
     floats = ["float16", "bfloat16", "float32", "float64"]
     assert accepted_dtypes(get_codec("quant8-linear/1")) == floats
     assert accepted_dtypes(get_codec("quant8-log/1")) == floats
-    assert accepted_dtypes(get_codec("zipnn/1")) == ["float16", "bfloat16", "float32"]
     assert "complex128" not in accepted_dtypes(get_codec("sub-delta/1"))
     assert "complex128" in accepted_dtypes(get_codec("xor-delta/1"))
+
+
+def test_dtype_probe_finds_the_three_dtypes_of_zipnn() -> None:
+    require_zipnn()
+    assert accepted_dtypes(get_codec("zipnn/1")) == ["float16", "bfloat16", "float32"]
 
 
 @pytest.mark.parametrize("codec_id", BUILT_IN)
 def test_declared_dtypes_are_the_ones_the_codec_encodes(codec_id: str) -> None:
     # The table, `jabara codecs` and the site read `Codec.dtypes`, which must not import a codec's package to answer.
+    if codec_id == "zipnn/1":
+        require_zipnn()  # the probe encodes
     codec = get_codec(codec_id)
     assert sorted(codec.dtypes) == sorted(accepted_dtypes(codec))

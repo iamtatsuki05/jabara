@@ -58,6 +58,7 @@ Exit status:
 | 0 | success, or help printed (`-h` short, `-H` or `--help` full, `jabara help [COMMAND]` full), or the version (`jabara --version`) | results or help on stdout |
 | 1 | the command failed or refused: not found, checksum mismatch, missing or wrong base, output exists, file beside its archive, permission denied | one line `jabara: <message>` on stderr, which names the path; stdout is empty, except that `verify` on a directory has printed `ok` for the archives before the one that failed, and `--recursive` has printed the lines of the checkpoints it finished; `compress` and `decompress` with `--recursive` leave the checkpoints before the failed one done |
 | 2 | usage error; no command ran | stderr: the usage line and one `jabara: error: ...` line; bare `jabara` prints the short overview and no error line |
+| 141 | stdout was closed before the command was done, as by `head`; the command stopped there. A failure exits 1 or 2 instead, never 141 | nothing more, and no message |
 
 Any other exception ends with a Python traceback (for example `ModuleNotFoundError` when torch is missing). An
 interrupt (Ctrl-C, SIGINT) removes the temporary files, prints a `KeyboardInterrupt` traceback, and the shell reports

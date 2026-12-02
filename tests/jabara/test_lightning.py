@@ -322,7 +322,18 @@ def test_remove_checkpoint_leaves_what_torch_checkpoint_io_leaves(
     assert dict(left["jabara"]).get("x.ckpt") == expected
 
 
-@pytest.mark.parametrize("name", ["~/x.ckpt", "file:x.ckpt"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "~/x.ckpt",
+        pytest.param(
+            "file:x.ckpt",
+            marks=pytest.mark.skipif(
+                sys.platform == "win32", reason="on Windows the colon names a data stream of a file"
+            ),
+        ),
+    ],
+)
 def test_remove_checkpoint_removes_the_archive_that_save_wrote_and_nothing_else(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
@@ -332,6 +343,7 @@ def test_remove_checkpoint_removes_the_archive_that_save_wrote_and_nothing_else(
     (tmp_path / "home").mkdir()
     (tmp_path / "work").mkdir()
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))  # what expanduser reads on Windows
     monkeypatch.chdir(tmp_path / "work")
     for unrelated in (tmp_path / "home" / "x.ckpt", tmp_path / "work" / "x.ckpt"):
         unrelated.write_bytes(b"not an archive")
@@ -419,8 +431,9 @@ def test_full_checkpoint_of_model_parallel_is_an_archive_that_resume_cannot_read
 def run_ddp(out: Path, epochs: int, ckpt_path: Path | None = None) -> list[dict[str, Any]]:
     """Run `lightning_ddp.py` on two CPU processes and return the events it prints."""
     env = {**os.environ, "MASTER_ADDR": "127.0.0.1", "OMP_NUM_THREADS": "1"}
-    # gloo's default interface fails to accept connections on macOS.
-    env["GLOO_SOCKET_IFNAME"] = "lo0" if sys.platform == "darwin" else "lo"
+    # gloo's default interface fails to accept connections on macOS. Windows has no interface named lo.
+    if sys.platform != "win32":
+        env["GLOO_SOCKET_IFNAME"] = "lo0" if sys.platform == "darwin" else "lo"
     command = [sys.executable, str(Path(__file__).with_name("lightning_ddp.py")), str(out), str(epochs)]
     done = subprocess.run(
         [*command, *([] if ckpt_path is None else [str(ckpt_path)])],

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 from argparse import SUPPRESS
@@ -144,15 +143,6 @@ def test_every_example_is_a_command_that_a_documentation_page_runs() -> None:
 
 def test_docs_address_is_the_one_the_documentation_tests_use() -> None:
     assert _help.DOCS_URL == SITE_DOCS
-
-
-def test_a_closed_pipe_ends_the_help_quietly() -> None:
-    read, write = os.pipe()
-    os.close(read)
-    with subprocess.Popen([JABARA, "--help"], stdout=write, stderr=subprocess.PIPE) as proc:
-        os.close(write)
-        _, err = proc.communicate(timeout=60)
-    assert (proc.returncode, err) == (0, b"")
 
 
 @pytest.mark.parametrize("argv", [["--help"], ["compress", "-h"], ["help", "bench"], ["man", "ls"]])

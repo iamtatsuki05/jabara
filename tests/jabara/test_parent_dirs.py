@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
@@ -185,7 +186,7 @@ def test_dry_run_lists_the_files_and_changes_nothing(mixed: Path, capsys: Captur
         if f.is_file() and (f.suffix == ".safetensors" or f.name == "optimizer.pt")
     )
     assert lines[-1] == f"total: 4 checkpoints, 0 skipped, 20 files, {size} bytes on disk"
-    assert sum(ln.startswith(f"{mixed / NATURAL[1]}/") and "would compress, " in ln for ln in lines) == 5
+    assert sum(ln.startswith(f"{mixed / NATURAL[1]}{os.sep}") and "would compress, " in ln for ln in lines) == 5
     assert f"{mixed / NATURAL[0]}: 5 files," in lines[5]
     assert "delta" not in lines[5]
     assert lines[11].endswith(f", delta against {mixed / NATURAL[0]}")

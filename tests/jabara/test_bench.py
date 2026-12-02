@@ -23,7 +23,7 @@ from jabara.bench import WARMUP_PASSES, BenchReport, BenchRow, candidates_for, c
 from jabara.codecs import Codec, register_codec
 from jabara.errors import MissingBaseError, MissingDependencyError
 from jabara.types import TensorMeta, TensorRecord
-from tests.jabara.conftest import make_record
+from tests.jabara.conftest import make_record, require_zipnn
 from tests.jabara.threadcodecs import ThreadsInside
 
 
@@ -169,6 +169,7 @@ def test_lossy_candidate_error_is_recomputed() -> None:
 
 
 def test_quant_candidates_report_their_error() -> None:
+    require_zipnn()
     recs = [make_record("w", "float32", (400,), seed=4, role="weight")]
     rows = compare(recs, {"q": uniform("quant8-linear/1"), "z": uniform("zipnn/1")}).rows
     q, z = rows
@@ -412,7 +413,7 @@ def test_every_thread_spins_busy_at_the_same_time_and_without_holding_the_gil(mo
 # Each fault scenario redefines `on_submit` (what the pool runs for its n-th submission, or raise) or `on_spin`
 # (called before the n-th spin, with whether the calling thread spins).
 _FAULT_SETUP = """
-import signal, threading, time
+import _thread, signal, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from jabara import bench
 from jabara.assign import CodecChoice, UniformAssigner
@@ -420,7 +421,12 @@ from tests.jabara.conftest import make_record
 import tests.jabara.threadcodecs
 real_submit, real_spin, submits, spins = ThreadPoolExecutor.submit, bench._spin, [], []
 def interrupt():
-    signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
+    # A real SIGINT where a thread can be sent one, which also wakes a wait of the main thread; Windows has no
+    # pthread_kill, and interrupt_main runs the same handler in the main thread at its next bytecode.
+    if hasattr(signal, "pthread_kill"):
+        signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
+    else:
+        _thread.interrupt_main(signal.SIGINT)
 def on_submit(n, fn):
     return fn
 def on_spin(n, caller):
@@ -570,6 +576,7 @@ def test_default_candidates_skip_a_codec_whose_package_is_missing() -> None:
 
 
 def test_rows_and_environment_record_what_reproduces_them() -> None:
+    require_zipnn()
     by_role = RoleAssigner(
         {"adam_m": CodecChoice(codec_id="zstd/1", params={"level": 9})},
         default=UniformAssigner(CodecChoice(codec_id="zipnn/1")),

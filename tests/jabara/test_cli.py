@@ -22,6 +22,7 @@ from jabara.cli import Listing, _row_line, main
 from jabara.container import Archive
 from jabara.schemas import WeightsSchema
 from jabara.torch import save_state
+from tests.jabara.conftest import require_zipnn
 from tests.jabara.statecmp import assert_same_state
 from tests.jabara.test_files import write_metadata_named_data_offsets, write_safetensors_file
 from tests.jabara.test_torch import stepped
@@ -513,7 +514,7 @@ def test_a_count_flag_must_be_a_positive_integer(capsys: Capture, argv: list[str
 
 def tree(root: Path) -> dict[str, str]:
     """Every path under `root`, mapped to the SHA-256 of its bytes, or to "dir"."""
-    return {str(p.relative_to(root)): "dir" if p.is_dir() else sha(p) for p in sorted(root.rglob("*"))}
+    return {p.relative_to(root).as_posix(): "dir" if p.is_dir() else sha(p) for p in sorted(root.rglob("*"))}
 
 
 @pytest.fixture
@@ -785,7 +786,7 @@ def test_json_accepts_true_and_false(ckpt: Path, capsys: Capture) -> None:
     run("ls", "ckpt", "--json=true")
     assert LISTINGS.validate_json(capsys.readouterr().out)
     run("ls", "ckpt", "--json=false")
-    assert capsys.readouterr().out.startswith("ckpt/model.safetensors.jbr: 4 tensors, ")
+    assert capsys.readouterr().out.startswith(f"{Path('ckpt', 'model.safetensors.jbr')}: 4 tensors, ")
 
 
 # --- bench ---
@@ -998,6 +999,7 @@ def test_bench_with_zipnn_prints_nothing_on_stderr(model: Path) -> None:
 
 @pytest.fixture
 def zipnn_archive(tmp_path: Path) -> Path:
+    require_zipnn()
     path = tmp_path / "z.pt.jbr"
     save_state(
         {"weight": torch.randn(8, 8)},

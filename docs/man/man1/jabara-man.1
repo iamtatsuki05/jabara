@@ -29,6 +29,10 @@ The command failed. It prints one line, 'jabara: MESSAGE', on standard error.
 .B 2
 Usage error. It prints the usage and an error line on standard error, and runs
 nothing.
+.TP
+.B 141
+Standard output was closed, as by 'head', before the command was done. It
+stops and prints nothing. A failure exits 1 or 2 instead.
 .SH SEE ALSO
 \fBjabara\fR(1),
 \fBjabara\-help\fR(1)

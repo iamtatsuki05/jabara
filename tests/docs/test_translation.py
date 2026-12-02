@@ -52,12 +52,12 @@ LANGUAGE_NAMES = {"English", "日本語"}
 
 
 def page_ids() -> list[str]:
-    return sorted(str(p.relative_to(DOCS).with_suffix("")) for p in PAGES if p != DOCS / "README.md")
+    return sorted(p.relative_to(DOCS).with_suffix("").as_posix() for p in PAGES if p != DOCS / "README.md")
 
 
 def ja_page_ids() -> list[str]:
     return sorted(
-        str(p.relative_to(JA).with_suffix(""))
+        p.relative_to(JA).with_suffix("").as_posix()
         for p in JA.rglob("*.md")
         if not (p.parent == JA and p.name == "README.md") and not p.relative_to(JA).parts[0].startswith("_")
     )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import functools
 import inspect
 import json
@@ -82,10 +83,25 @@ def _guard(fn: Callable[..., None]) -> Callable[..., None]:
                 warnings.showwarning = show
                 fn(*args, **kwargs)
         except (JabaraError, OSError, ValueError) as e:
+            if isinstance(e, OSError) and _reader_gone(e):
+                raise  # main ends the command
             print(f"jabara: {_one_line(e)}", file=sys.stderr)
             raise SystemExit(1) from None
 
     return run
+
+
+#: The exit status when standard output is closed before the command is done: what a shell reports for a program
+#: that SIGPIPE ends, 128 + 13, on every platform.
+CLOSED_OUTPUT = 141
+
+
+def _reader_gone(e: OSError) -> bool:
+    """Whether `e` means that standard output has no reader any more, as after `head` exits. POSIX raises EPIPE.
+    Windows raises EINVAL, which it also raises for a bad file name; that error names the file, a write does not."""
+    if isinstance(e, BrokenPipeError):
+        return True
+    return os.name == "nt" and e.errno == errno.EINVAL and e.filename is None
 
 
 def _count(n: int, noun: str) -> str:
@@ -920,8 +936,31 @@ def main(argv: list[str] | None = None) -> None:
 
     The whole argument list is parsed and checked before a command runs, so a usage error (exit 2) or a help
     request (exit 0) changes nothing. A `JabaraError`, `OSError`, or `ValueError` from a command prints one line to
-    standard error and exits with status 1.
+    standard error and exits with status 1. When standard output is closed before the command is done, as by
+    `head`, the command stops and exits with status 141 (`CLOSED_OUTPUT`), with no message, unless the command
+    itself ended with a status other than 0, which wins: a verify that found damage must not read as cut output.
     """
+    status: str | int | None = None
+    try:
+        try:
+            _main(argv)
+        except SystemExit as e:
+            status = e.code
+            raise
+        finally:
+            # Here, where a closed pipe can be handled; at exit Python reports it and exits 120. sys.stdout is None
+            # when the process started without descriptor 1.
+            if sys.stdout is not None:
+                sys.stdout.flush()
+    except OSError as e:
+        if not _reader_gone(e):
+            raise
+        # Python flushes standard output again at exit; the bytes left in it go to the null device instead.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        raise SystemExit(status or CLOSED_OUTPUT) from None
+
+
+def _main(argv: list[str] | None) -> None:
     argv = sys.argv[1:] if argv is None else argv
     if not argv:
         # A usage error (status 2): the short help goes to stderr, where usage errors go.

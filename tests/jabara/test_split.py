@@ -367,6 +367,66 @@ def test_the_renames_end_with_the_first_part(tmp_path: Path, monkeypatch: pytest
     assert sorted(renamed[:-1]) == ["x.jbr.002", "x.jbr.003"]
 
 
+def held_by_this_process(path: Path) -> bool:
+    """Whether a descriptor of this process refers to the file at `path`. On POSIX a memory map keeps one too."""
+    try:
+        target = path.stat()
+    except FileNotFoundError:
+        return False
+    for fd in Path("/dev/fd").iterdir():
+        try:
+            if os.path.samestat(os.fstat(int(fd.name)), target):
+                return True
+        except OSError:  # the descriptor that listed /dev/fd, closed by now
+            continue
+    return False
+
+
+@pytest.fixture
+def windows_renames(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A rename fails while this process holds either file open, as on Windows (`PermissionError: [WinError 5]`).
+    POSIX allows it, so without this a rename over an archive that is still open passes unnoticed here."""
+    if os.name != "posix":
+        return  # Windows refuses by itself
+    replace = os.replace
+
+    def refusing(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        for p in (Path(src), Path(dst)):
+            if held_by_this_process(p):
+                raise PermissionError(errno.EACCES, "the file is open in this process", str(p))
+        replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", refusing)
+
+
+@pytest.mark.usefixtures("windows_renames")
+def test_nothing_holds_an_archive_open_while_a_part_replaces_it(tmp_path: Path) -> None:
+    path = make(tmp_path)
+    whole = tensors(path)
+    assert len(split_archive(path, parts=3)) == 3
+    assert tensors(path) == whole
+    join_archive(path)
+    assert files(tmp_path) == ["x.jbr"]
+    assert tensors(path) == whole
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    compress_file(src, keep=True, parts=3)
+    compress_file(src, keep=True, parts=2)
+    assert files(tmp_path) == ["model.safetensors", "model.safetensors.jbr", "model.safetensors.jbr.002", "x.jbr"]
+    tensors(tmp_path / "model.safetensors.jbr")
+
+
+@pytest.mark.usefixtures("windows_renames")
+def test_splitting_an_archive_that_a_caller_holds_open_fails_and_keeps_it(tmp_path: Path) -> None:
+    """Where an open file cannot be replaced (Windows), the split fails and the archive stays as it was."""
+    path = make(tmp_path)
+    before = state(tmp_path)
+    with Archive.open(path), pytest.raises(PermissionError):
+        split_archive(path, parts=3)
+    assert state(tmp_path) == before
+    tensors(path)
+
+
 def test_a_file_in_the_way_of_a_part_is_not_overwritten(tmp_path: Path) -> None:
     path = make(tmp_path)
     (tmp_path / "x.jbr.002").write_bytes(b"mine")

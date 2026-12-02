@@ -4,6 +4,7 @@ import io
 import json
 import re
 import struct
+import sys
 import threading
 import tracemalloc
 import zlib
@@ -317,10 +318,22 @@ def nested(depth: int) -> JsonValue:
     return value
 
 
-def test_deep_skeleton_that_reads_back_is_kept(tmp_path: Path) -> None:
-    write_archive(tmp_path / "a.jbr", records()[:1], skeleton=nested(100))
-    with Archive.open(tmp_path / "a.jbr") as ar:
-        assert ar.index.skeleton == nested(100)
+def test_the_deepest_skeleton_that_write_archive_accepts_reads_back(tmp_path: Path) -> None:
+    # The parser's depth limit depends on the platform (pydantic-core stops sooner on Windows), so the depth is found.
+    def accepted(depth: int) -> bool:
+        try:
+            write_archive(tmp_path / f"{depth}.jbr", records()[:1], skeleton=nested(depth))
+        except ValueError:
+            return False
+        return True
+
+    low, high = 1, 300  # 300 is refused (below)
+    while low < high:
+        mid = (low + high + 1) // 2
+        low, high = (mid, high) if accepted(mid) else (low, mid - 1)
+    assert low >= (32 if sys.platform == "win32" else 100)  # pydantic-core allows 99 levels on Windows, 255 elsewhere
+    with Archive.open(tmp_path / f"{low}.jbr") as ar:
+        assert ar.index.skeleton == nested(low)
 
 
 @pytest.mark.parametrize("field", ["skeleton", "source"])
