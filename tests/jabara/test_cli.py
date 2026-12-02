@@ -24,7 +24,13 @@ from jabara.schemas import WeightsSchema
 from jabara.torch import save_state
 from tests.jabara.conftest import require_zipnn
 from tests.jabara.statecmp import assert_same_state
-from tests.jabara.test_files import write_metadata_named_data_offsets, write_safetensors_file
+from tests.jabara.test_files import (
+    link,
+    linked_checkpoint,
+    on_disk,
+    write_metadata_named_data_offsets,
+    write_safetensors_file,
+)
 from tests.jabara.test_torch import stepped
 
 Capture = pytest.CaptureFixture[str]
@@ -1095,3 +1101,169 @@ def test_the_library_imports_neither_the_command_line_nor_tap() -> None:
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr
+
+
+# --- linked files ---
+
+
+@pytest.mark.parametrize("recursive", [False, True], ids=["directory", "--recursive"])
+@pytest.mark.parametrize("dry_run", [False, True], ids=["compress", "--dry-run"])
+def test_compress_leaves_a_linked_checkpoint_file_alone_in_one_line(
+    tmp_path: Path, capsys: Capture, recursive: bool, dry_run: bool
+) -> None:
+    snapshot, link, blob = linked_checkpoint(tmp_path)
+    digest = sha(blob)
+    argv = ["compress", str(tmp_path), "--recursive"] if recursive else ["compress", str(snapshot)]
+    run(*argv, *(["--dry-run"] if dry_run else []))
+    out, err = capsys.readouterr()
+    assert err == f"jabara: {link}: is a symbolic link; left alone\n"
+    assert str(link) not in out
+    assert (f"{snapshot / 'optimizer.pt'}: would compress" if dry_run else f"{snapshot / 'optimizer.pt.jbr'}: ") in out
+    expected = ["model.safetensors", "optimizer.pt"] if dry_run else ["model.safetensors", "optimizer.pt.jbr"]
+    assert sorted(p.name for p in snapshot.iterdir()) == expected
+    assert link.is_symlink()
+    assert sha(blob) == digest
+
+
+@pytest.mark.parametrize("recursive", [False, True], ids=["directory", "--recursive"])
+@pytest.mark.parametrize("dry_run", [False, True], ids=["compress", "--dry-run"])
+def test_a_directory_of_links_only_says_that_links_are_why_nothing_is_compressed(
+    tmp_path: Path, capsys: Capture, recursive: bool, dry_run: bool
+) -> None:
+    snapshot, link, _ = linked_checkpoint(tmp_path)
+    (snapshot / "optimizer.pt").unlink()
+    argv = ["compress", str(tmp_path), "--recursive"] if recursive else ["compress", str(snapshot)]
+    err = fails(capsys, *argv, *(["--dry-run"] if dry_run else [])).splitlines()
+    assert err[0] == f"jabara: {link}: is a symbolic link; left alone"
+    assert err[1:] == [
+        f"jabara: {tmp_path}: no checkpoint directories to compress, only directories of links to checkpoint "
+        "files, which compress leaves alone"
+        if recursive
+        else f"jabara: {snapshot}: no checkpoint files to compress, only links to them, which compress leaves alone"
+    ]
+    assert sorted(p.name for p in snapshot.iterdir()) == ["model.safetensors"]
+
+
+def test_decompress_of_a_directory_of_linked_archives_says_so(tmp_path: Path, capsys: Capture) -> None:
+    (blobs := tmp_path / "blobs").mkdir()
+    write_safetensors_file(blobs / "model.safetensors")
+    run("compress", str(blobs / "model.safetensors"))
+    archive = blobs / "model.safetensors.jbr"
+    (snapshot := tmp_path / "snapshot").mkdir()
+    (linked := snapshot / archive.name).symlink_to(archive)
+    err = fails(capsys, "decompress", str(snapshot)).splitlines()
+    assert err == [
+        f"jabara: {linked}: is a symbolic link; left alone",
+        f"jabara: {snapshot}: no archives to restore, only links to them, which decompress leaves alone",
+    ]
+    assert linked.is_symlink()
+    assert archive.exists()
+
+
+@pytest.mark.parametrize("recursive", [False, True], ids=["directory", "--recursive"])
+def test_decompress_keeps_the_base_of_a_linked_delta_archive_it_leaves_alone(
+    tmp_path: Path, capsys: Capture, recursive: bool
+) -> None:
+    parent = tmp_path / "run"
+    first, later = parent / "ckpt-2", parent / ("ckpt-4" if recursive else "ckpt-2")
+    for d in (first, later):
+        d.mkdir(parents=True, exist_ok=True)
+    for name in ("a", "b", "c"):
+        write_safetensors_file((first if name == "a" else later) / f"{name}.safetensors")
+    run("compress", str(first / "a.safetensors"))
+    run("compress", str(later / "b.safetensors"), "--base", str(first / "a.safetensors.jbr"))
+    run("compress", str(later / "c.safetensors"))
+    (tmp_path / "elsewhere").mkdir()
+    link(later / "b.safetensors.jbr", tmp_path / "elsewhere" / "b.safetensors.jbr", "hard")
+    before = {p: sha(p) for p in parent.rglob("*") if p.is_file()}
+    err = fails(capsys, "decompress", *([str(parent), "--recursive"] if recursive else [str(first)])).splitlines()
+    # Refused before any directory changes, in one line.
+    assert len(err) == 1
+    # Named once, by the path given, before any checkpoint is restored, with the option that would restore it.
+    assert err[0] == (
+        f"jabara: {parent if recursive else first}: {later / 'b.safetensors.jbr'} are linked delta archives, which "
+        "decompress leaves alone, written against archives that this would delete; nothing was restored; pass --keep"
+    )
+    assert {p: sha(p) for p in parent.rglob("*") if p.is_file()} == before
+
+
+def test_decompress_recursive_keeps_a_base_whose_other_name_is_a_link_to_it(tmp_path: Path, capsys: Capture) -> None:
+    # checkpoint-3 holds only a link to checkpoint-1's archive, which is no copy of it: deleting that archive would
+    # leave the linked delta archive of checkpoint-2 without its base.
+    parent = tmp_path / "run"
+    first, delta_dir, alias_dir = (parent / f"checkpoint-{n}" for n in (1, 2, 3))
+    for d in (first, delta_dir, alias_dir):
+        d.mkdir(parents=True)
+    (store := tmp_path / "store").mkdir()
+    write_safetensors_file(first / "model.safetensors")
+    write_safetensors_file(store / "model.safetensors")
+    run("compress", str(first / "model.safetensors"))
+    base = first / "model.safetensors.jbr"
+    run("compress", str(store / "model.safetensors"), "--base", str(base))
+    delta = link(store / "model.safetensors.jbr", delta_dir / "model.safetensors.jbr", "symbolic")
+    link(base, alias_dir / "model.safetensors.jbr", "symbolic")
+    before = on_disk(tmp_path)
+    err = fails(capsys, "decompress", str(parent), "--recursive").splitlines()
+    assert len(err) == 1
+    assert err[0].startswith(f"jabara: {parent}: {delta} are linked delta archives")
+    assert on_disk(tmp_path) == before
+    # Every archive left behind still restores.
+    run("decompress", str(store / "model.safetensors.jbr"), "--keep", "--base", str(base))
+    run("decompress", str(base), "--keep")
+
+
+def test_decompress_recursive_leaves_out_a_checkpoint_of_links_only_as_compress_does(
+    tmp_path: Path, capsys: Capture
+) -> None:
+    parent = tmp_path / "run"
+    (first := parent / "checkpoint-2").mkdir(parents=True)
+    (later := parent / "checkpoint-4").mkdir()
+    (blobs := tmp_path / "blobs").mkdir()
+    write_safetensors_file(first / "model.safetensors")
+    write_safetensors_file(blobs / "model.safetensors")
+    run("compress", str(first / "model.safetensors"))
+    run("compress", str(blobs / "model.safetensors"))
+    linked = link(blobs / "model.safetensors.jbr", later / "model.safetensors.jbr", "symbolic")
+    capsys.readouterr()
+    run("decompress", str(parent), "--recursive")
+    out, err = capsys.readouterr()
+    assert err == f"jabara: {linked}: is a symbolic link; left alone\n"
+    assert str(later) not in out
+    assert out.splitlines()[-1].startswith("total: 1 checkpoint, 0 skipped, ")
+    (first / "model.safetensors").unlink()  # restored above; now only the directory of links is left
+    assert fails(capsys, "decompress", str(parent), "--recursive").splitlines() == [
+        f"jabara: {linked}: is a symbolic link; left alone",
+        (
+            f"jabara: {parent}: no checkpoint directories to restore, only directories of linked archives, which "
+            "decompress leaves alone"
+        ),
+    ]
+
+
+@pytest.mark.parametrize("kind", ["symbolic", "hard"])
+@pytest.mark.parametrize("target", ["file", "directory"])
+def test_decompress_keep_restores_through_a_linked_archive(
+    tmp_path: Path, capsys: Capture, kind: str, target: str
+) -> None:
+    (blobs := tmp_path / "blobs").mkdir()
+    write_safetensors_file(blobs / "model.safetensors")
+    digest = sha(blobs / "model.safetensors")
+    run("compress", str(blobs / "model.safetensors"))
+    (snapshot := tmp_path / "snapshot").mkdir()
+    linked = link(blobs / "model.safetensors.jbr", snapshot / "model.safetensors.jbr", kind)
+    capsys.readouterr()
+    run("decompress", "--keep", str(linked if target == "file" else snapshot))
+    out, err = capsys.readouterr()
+    assert (out, err) == (f"{snapshot / 'model.safetensors'}\n", "")
+    assert sha(snapshot / "model.safetensors") == digest
+    assert linked.exists()
+
+
+@pytest.mark.parametrize("dry_run", [False, True], ids=["compress", "--dry-run"])
+def test_compress_refuses_a_linked_file_named_on_its_own(tmp_path: Path, capsys: Capture, dry_run: bool) -> None:
+    _, link, blob = linked_checkpoint(tmp_path)
+    digest = sha(blob)
+    err = fails_in_one_line(capsys, "compress", str(link), *(["--dry-run"] if dry_run else []))
+    assert f"{link}: is a symbolic link" in err
+    assert link.is_symlink()
+    assert sha(blob) == digest

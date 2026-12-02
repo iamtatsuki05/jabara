@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import os
+import re
 import shutil
-from collections.abc import Callable, Iterable
+import warnings
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import BinaryIO
@@ -15,6 +18,7 @@ from pydantic import JsonValue
 from safetensors.torch import load_file, save_file
 
 import jabara._durable
+import jabara.errors
 from jabara.assign import CodecChoice, UniformAssigner
 from jabara.codecs import Codec, register_codec
 from jabara.container import Archive, BaseRef, write_archive
@@ -26,7 +30,18 @@ from jabara.errors import (
     LossyNotAllowedError,
     MissingBaseError,
 )
-from jabara.files import compress_dir, compress_file, decompress_dir, decompress_file, export_weights, load_records
+from jabara.files import (
+    checkpoint_dirs,
+    checkpoint_files,
+    compress_dir,
+    compress_file,
+    decompress_dir,
+    decompress_file,
+    export_weights,
+    join_archive,
+    load_records,
+    split_archive,
+)
 from jabara.formats import CheckpointFormat, Split, registry
 from jabara.schemas import WeightsSchema
 from jabara.torch import save_state
@@ -700,15 +715,375 @@ def test_compress_leaves_a_users_file_named_like_a_temporary(tmp_path: Path, fai
     assert sorted(p.name for p in tmp_path.iterdir()) == sorted([user.name, src.name if fails else src.name + ".jbr"])
 
 
-def test_written_files_get_the_permissions_open_would_give(tmp_path: Path) -> None:
+@pytest.fixture
+def umask_022() -> Iterator[None]:
+    old = os.umask(0o022)
+    try:
+        yield
+    finally:
+        os.umask(old)
+
+
+def bits(path: Path) -> int:
+    return path.stat().st_mode & 0o777
+
+
+posix_only = pytest.mark.skipif(os.name != "posix", reason="Windows files have no permission bits")
+
+
+@posix_only
+@pytest.mark.usefixtures("umask_022")
+@pytest.mark.parametrize("parts", [None, 2], ids=["one file", "2 parts"])
+def test_an_archive_takes_the_bits_of_its_file_and_a_restored_file_those_of_its_archive(
+    tmp_path: Path, parts: int | None
+) -> None:
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    src.chmod(0o600)
+    compress_file(src, parts=parts)
+    made = sorted(tmp_path.iterdir())
+    assert len(made) == (parts or 1)
+    assert {p.name: bits(p) for p in made} == {p.name: 0o600 for p in made}
+    (tmp_path / "model.safetensors.jbr").chmod(0o640)
+    decompress_file(tmp_path / "model.safetensors.jbr")
+    assert bits(src) == 0o640
+
+
+@posix_only
+@pytest.mark.usefixtures("umask_022")
+def test_directories_split_and_join_keep_the_bits_and_new_files_get_what_open_gives(tmp_path: Path) -> None:
+    (ckpt := tmp_path / "ckpt").mkdir()
+    write_safetensors_file(ckpt / "model.safetensors")
+    torch.save({"w": torch.ones(3)}, ckpt / "optimizer.pt")
+    (ckpt / "model.safetensors").chmod(0o600)
+    (ckpt / "optimizer.pt").chmod(0o640)
+    compress_dir(ckpt)
+    archive = ckpt / "model.safetensors.jbr"
+    assert (bits(archive), bits(ckpt / "optimizer.pt.jbr")) == (0o600, 0o640)
+    assert [bits(p) for p in split_archive(archive, parts=2)] == [0o600, 0o600]
+    join_archive(archive)
+    assert bits(archive) == 0o600
+    decompress_dir(ckpt)
+    assert (bits(ckpt / "model.safetensors"), bits(ckpt / "optimizer.pt")) == (0o600, 0o640)
+    # A file with no file before it gets the mode open gives, not the 0o600 of a mkstemp temporary file.
     (tmp_path / "plain").write_bytes(b"")
-    mode = (tmp_path / "plain").stat().st_mode
-    write_safetensors_file(tmp_path / "model.safetensors")
-    torch.save({"w": torch.ones(3)}, tmp_path / "optimizer.pt")
-    compress_file(tmp_path / "model.safetensors")
-    compress_file(tmp_path / "optimizer.pt", keep=True)
-    decompress_file(tmp_path / "model.safetensors.jbr", keep=True)
-    (tmp_path / "optimizer.pt").unlink()
-    decompress_file(tmp_path / "optimizer.pt.jbr", keep=True)
-    for name in ("model.safetensors.jbr", "optimizer.pt.jbr", "model.safetensors", "optimizer.pt"):
-        assert (tmp_path / name).stat().st_mode == mode, name
+    write_archive(tmp_path / "new.jbr", [TensorRecord(TensorMeta(name="w", dtype="uint8", shape=(3,)), b"abc")])
+    assert bits(tmp_path / "new.jbr") == bits(tmp_path / "plain") == 0o644
+
+
+def looser_than(allowed: int, seen: dict[str, set[int]]) -> dict[str, list[str]]:
+    """The modes seen for each name that let more users read than `allowed` does."""
+    return {name: bad for name, found in seen.items() if (bad := sorted(oct(b) for b in found if b & ~allowed))}
+
+
+@posix_only
+@pytest.mark.usefixtures("umask_022")
+@pytest.mark.parametrize("parts", [None, 2], ids=["one file", "2 parts"])
+def test_no_file_is_ever_more_readable_than_the_file_its_bytes_come_from(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, parts: int | None
+) -> None:
+    # Every file in the directory, at each rename: a temporary file then holds all its bytes.
+    seen: dict[str, set[int]] = {}
+    rename = os.replace
+
+    def watched(a: str | os.PathLike[str], b: str | os.PathLike[str]) -> None:
+        for p in tmp_path.iterdir():
+            seen.setdefault("tmp" if p.name.endswith(".tmp") else p.name, set()).add(bits(p))
+        rename(a, b)
+
+    monkeypatch.setattr(os, "replace", watched)
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    src.chmod(0o600)
+    compress_file(src, parts=parts)
+    assert seen.keys() >= {"tmp", "model.safetensors"}
+    assert looser_than(0o600, seen) == {}
+    seen.clear()
+    decompress_file(tmp_path / "model.safetensors.jbr")
+    assert looser_than(0o600, seen) == {}
+    assert bits(src) == 0o600
+
+
+@posix_only
+def test_a_file_written_over_one_without_write_bits_keeps_them(tmp_path: Path) -> None:
+    final = tmp_path / "new.jbr"
+    record = [TensorRecord(TensorMeta(name="w", dtype="uint8", shape=(3,)), b"abc")]
+    write_archive(final, record)
+    final.chmod(0o444)
+    write_archive(final, record)
+    assert bits(final) == 0o444
+
+
+@posix_only
+@pytest.mark.parametrize("error", [errno.EPERM, errno.ENOTSUP], ids=["EPERM", "ENOTSUP"])
+def test_a_file_system_that_refuses_chmod_compresses_and_restores_as_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: int
+) -> None:
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise OSError(error, os.strerror(error))
+
+    monkeypatch.setattr(os, "chmod", refuse)
+    (ckpt := tmp_path / "ckpt").mkdir()
+    write_safetensors_file(ckpt / "model.safetensors")
+    torch.save({"w": torch.ones(3)}, ckpt / "optimizer.pt")
+    digests = {p.name: sha(p) for p in ckpt.iterdir()}
+    compress_file(ckpt / "model.safetensors", parts=2)
+    decompress_file(ckpt / "model.safetensors.jbr")
+    compress_dir(ckpt)
+    assert sorted(p.name for p in ckpt.iterdir()) == ["model.safetensors.jbr", "optimizer.pt.jbr"]
+    decompress_dir(ckpt)
+    assert {p.name: sha(p) for p in ckpt.iterdir()} == digests
+
+
+# --- linked files ---
+
+LINKS = ["symbolic", "hard"]
+
+
+def link(target: Path, name: Path, kind: str) -> Path:
+    if kind == "symbolic":
+        name.symlink_to(target)
+    else:
+        os.link(target, name)
+    return name
+
+
+def linked_checkpoint(tmp_path: Path, kind: str = "symbolic") -> tuple[Path, Path, Path]:
+    """A directory laid out as a Hugging Face hub snapshot: `model.safetensors` is a link (symbolic by default) to a
+    blob in another directory. A regular `optimizer.pt` sits beside it. Returns the directory, the link, and the
+    blob."""
+    (tmp_path / "blobs").mkdir()
+    blob = tmp_path / "blobs" / "abc123"
+    write_safetensors_file(blob)
+    (snapshot := tmp_path / "snapshot").mkdir()
+    torch.save({"w": torch.ones(3)}, snapshot / "optimizer.pt")
+    return snapshot, link(blob, snapshot / "model.safetensors", kind), blob
+
+
+def left_alone(path: Path) -> str:
+    """The message of the warning for a linked file in a directory."""
+    return re.escape(f"{path}: is ") + ".*; left alone"
+
+
+@pytest.mark.parametrize("kind", LINKS)
+def test_compress_dir_leaves_a_linked_file_and_its_target_alone_and_says_so(tmp_path: Path, kind: str) -> None:
+    snapshot, linked, blob = linked_checkpoint(tmp_path, kind)
+    digest = sha(blob)
+    assert checkpoint_files(snapshot) == [snapshot / "optimizer.pt"]
+    assert checkpoint_files(snapshot, links=True) == [linked, snapshot / "optimizer.pt"]
+    with pytest.warns(jabara.errors.LinkLeftAloneWarning, match=left_alone(linked)):
+        infos = compress_dir(snapshot)
+    assert [Path(i.path).name for i in infos] == ["optimizer.pt.jbr"]
+    assert sorted(p.name for p in snapshot.iterdir()) == ["model.safetensors", "optimizer.pt.jbr"]
+    assert linked.is_symlink() == (kind == "symbolic")
+    assert linked.samefile(blob)
+    assert sha(blob) == digest
+
+
+def test_a_directory_that_holds_only_links_is_no_checkpoint_directory(tmp_path: Path) -> None:
+    snapshot, _, _ = linked_checkpoint(tmp_path)
+    (snapshot / "optimizer.pt").unlink()
+    assert checkpoint_files(snapshot) == []
+    assert checkpoint_dirs(tmp_path) == []
+    assert checkpoint_dirs(tmp_path, links=True) == [snapshot]
+
+
+@pytest.mark.parametrize("kind", LINKS)
+def test_compress_file_refuses_a_linked_file(tmp_path: Path, kind: str) -> None:
+    _, linked, blob = linked_checkpoint(tmp_path, kind)
+    digest = sha(blob)
+    with pytest.raises(ValueError, match="compress and decompress leave such a file alone"):
+        compress_file(linked)
+    assert linked.is_symlink() == (kind == "symbolic")
+    assert sha(blob) == digest
+    assert not linked.with_name(linked.name + ".jbr").exists()
+
+
+@pytest.mark.parametrize("kind", LINKS)
+def test_decompress_leaves_a_linked_archive_and_its_target_alone(tmp_path: Path, kind: str) -> None:
+    (blobs := tmp_path / "blobs").mkdir()
+    write_safetensors_file(blobs / "model.safetensors")
+    compress_file(blobs / "model.safetensors")
+    archive = blobs / "model.safetensors.jbr"
+    digest = sha(archive)
+    (snapshot := tmp_path / "snapshot").mkdir()
+    linked = link(archive, snapshot / archive.name, kind)
+    with pytest.raises(ValueError, match="compress and decompress leave such a file alone"):
+        decompress_file(linked)
+    with pytest.warns(jabara.errors.LinkLeftAloneWarning, match=left_alone(linked)):
+        assert decompress_dir(snapshot) == []
+    assert sorted(p.name for p in snapshot.iterdir()) == [archive.name]
+    assert linked.samefile(archive)
+    assert sha(archive) == digest
+
+
+@posix_only
+@pytest.mark.usefixtures("umask_022")
+@pytest.mark.parametrize("kind", LINKS)
+def test_decompress_with_keep_restores_through_a_linked_archive(tmp_path: Path, kind: str) -> None:
+    # Restoring with keep only reads the archive, as jabara.hf does on resume, so a link changes nothing.
+    (blobs := tmp_path / "blobs").mkdir()
+    write_safetensors_file(blobs / "model.safetensors")
+    digest = sha(blobs / "model.safetensors")
+    compress_file(blobs / "model.safetensors")
+    archive = blobs / "model.safetensors.jbr"
+    archive.chmod(0o640)
+    (snapshot := tmp_path / "snapshot").mkdir()
+    linked = link(archive, snapshot / archive.name, kind)
+    assert decompress_file(linked, keep=True) == snapshot / "model.safetensors"
+    assert sha(snapshot / "model.safetensors") == digest
+    assert bits(snapshot / "model.safetensors") == 0o640
+    (snapshot / "model.safetensors").unlink()
+    assert decompress_dir(snapshot, keep=True) == [snapshot / "model.safetensors"]
+    assert sha(snapshot / "model.safetensors") == digest
+    assert linked.samefile(archive)
+
+
+@pytest.mark.parametrize("renamed", [False, True], ids=["base", "renamed base"])
+def test_decompress_dir_refuses_to_delete_the_base_of_a_linked_delta_archive_it_leaves_alone(
+    tmp_path: Path, renamed: bool
+) -> None:
+    (d := tmp_path / "ckpt").mkdir()
+    write_safetensors_file(d / "a.safetensors")
+    write_safetensors_file(d / "b.safetensors")
+    compress_file(d / "a.safetensors")
+    compress_file(d / "b.safetensors", base=d / "a.safetensors.jbr")
+    if renamed:  # a base is found by its index CRC-32 alone, so the delta archive still reads it under a new name
+        (d / "a.safetensors.jbr").rename(d / "c.safetensors.jbr")
+    (tmp_path / "backup").mkdir()
+    link(d / "b.safetensors.jbr", tmp_path / "backup" / "b.safetensors.jbr", "hard")
+    before = {p.name: sha(p) for p in d.iterdir()}
+    with pytest.raises(ValueError, match=re.escape("b.safetensors.jbr")):
+        decompress_dir(d)
+    assert {p.name: sha(p) for p in d.iterdir()} == before
+
+
+def on_disk(root: Path) -> dict[Path, tuple[str, str]]:
+    """Every file and link under `root`: a link by its target, a file by its digest."""
+    return {
+        p: ("link", str(p.readlink())) if p.is_symlink() else ("file", sha(p))
+        for p in root.rglob("*")
+        if p.is_symlink() or p.is_file()
+    }
+
+
+@pytest.mark.parametrize("alias", ["link", "link to a link", "link to a copy elsewhere"])
+def test_decompress_dir_keeps_a_base_whose_other_name_is_a_link_to_it(tmp_path: Path, alias: str) -> None:
+    # A link that stays is a copy of a base only when it reaches another file than the archive that goes.
+    (d := tmp_path / "ckpt").mkdir()
+    (store := tmp_path / "store").mkdir()
+    write_safetensors_file(d / "a.safetensors")
+    write_safetensors_file(d / "b.safetensors")
+    base = compress_file(d / "a.safetensors").path
+    compress_file(d / "b.safetensors", base=base)
+    delta = (d / "b.safetensors.jbr").rename(store / "b.safetensors.jbr")
+    link(delta, d / "b.safetensors.jbr", "symbolic")
+    if alias == "link":
+        link(Path("a.safetensors.jbr"), d / "alias.safetensors.jbr", "symbolic")
+    elif alias == "link to a link":
+        link(Path("a.safetensors.jbr"), d / "alias.safetensors.jbr", "symbolic")
+        link(Path("alias.safetensors.jbr"), d / "alias2.safetensors.jbr", "symbolic")
+    else:
+        shutil.copyfile(base, copy := store / "a-copy.safetensors.jbr")
+        link(copy, d / "alias.safetensors.jbr", "symbolic")
+    before = on_disk(tmp_path)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", jabara.errors.LinkLeftAloneWarning)
+        if alias == "link to a copy elsewhere":
+            assert decompress_dir(d) == [d / "a.safetensors"]
+        else:
+            with pytest.raises(ValueError, match=re.escape("b.safetensors.jbr")):
+                decompress_dir(d)
+            assert on_disk(tmp_path) == before
+    # Every archive left behind still restores.
+    bases = [p for p in d.glob("*.jbr") if p.exists() and not p.samefile(delta)]
+    assert decompress_file(delta, keep=True, base=bases) == store / "b.safetensors"
+
+
+@posix_only
+@pytest.mark.parametrize(("mode", "parts"), [(0o640, None), (0o640, 2), (0o444, None)])
+def test_an_archive_has_its_bits_on_disk_before_its_source_is_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: int, parts: int | None
+) -> None:
+    # A power loss after the delete must not leave the archive at 0o600: its bits are synced first.
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    src.chmod(mode)
+    events: list[str] = []
+    chmod, fsync, unlink = os.chmod, os.fsync, Path.unlink
+
+    def chmodded(path: str | os.PathLike[str], m: int, **kwargs: object) -> None:
+        events.append("chmod" if m == mode else "other")
+        chmod(path, m, **kwargs)  # type: ignore[arg-type]
+
+    def synced(fd: int) -> None:
+        events.append("fsync")
+        fsync(fd)
+
+    def unlinked(self: Path, missing_ok: bool = False) -> None:
+        if self == src:
+            events.append("delete")
+        unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(os, "chmod", chmodded)
+    monkeypatch.setattr(os, "fsync", synced)
+    monkeypatch.setattr(Path, "unlink", unlinked)
+    compress_file(src, parts=parts)
+    last_chmod = max(i for i, e in enumerate(events) if e == "chmod")
+    assert "fsync" in events[last_chmod : events.index("delete")]
+    assert all(bits(p) == mode for p in tmp_path.iterdir())
+
+
+@posix_only
+@pytest.mark.parametrize("mode", [0o644, 0o400], ids=["0644", "0400"])
+@pytest.mark.parametrize("step", ["compress", "compress in parts", "split", "decompress"])
+def test_every_file_has_its_bits_before_it_takes_its_final_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: int, step: str
+) -> None:
+    # A file under its final name is never at 0o600 when its bits are something else, not even until a crash.
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    src.chmod(mode)
+    if step in ("split", "decompress"):
+        compress_file(src)
+    renamed: list[tuple[str, int]] = []
+    real = os.replace
+
+    def replaced(a: str | os.PathLike[str], b: str | os.PathLike[str], **kwargs: object) -> None:
+        if not os.fspath(b).endswith(".tmp"):  # not an old part set aside
+            renamed.append((Path(b).name, bits(Path(a))))
+        real(a, b, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "replace", replaced)
+    archive = src.with_name(src.name + ".jbr")
+    if step == "compress":
+        compress_file(src)
+    elif step == "compress in parts":
+        compress_file(src, parts=2)
+    elif step == "split":
+        split_archive(archive, parts=2)
+    else:
+        decompress_file(archive)
+    assert len(renamed) == (1 if step in ("compress", "decompress") else 2)
+    assert all(m == mode for _, m in renamed), [(n, oct(m)) for n, m in renamed]
+
+
+@pytest.mark.parametrize("kind", LINKS)
+def test_a_base_directory_with_a_linked_file_and_no_archive_of_it_is_refused(tmp_path: Path, kind: str) -> None:
+    snapshot, linked, _ = linked_checkpoint(tmp_path, kind)
+    (snapshot / "optimizer.pt").unlink()
+    write_safetensors_file(snapshot / "other.safetensors")
+    with pytest.warns(jabara.errors.LinkLeftAloneWarning):
+        compress_dir(snapshot)
+    src = tmp_path / "next" / "other.safetensors"
+    src.parent.mkdir()
+    write_safetensors_file(src)
+    with pytest.raises(ValueError, match=f"holds {linked.name} without an archive"):
+        compress_file(src, base=snapshot)
+    assert sorted(p.name for p in src.parent.iterdir()) == [src.name]
+
+
+def test_load_records_still_reads_a_linked_checkpoint_file(tmp_path: Path) -> None:
+    # Reading follows links: comparing two hub snapshots changes nothing on disk.
+    snapshot, _, _ = linked_checkpoint(tmp_path)
+    assert "model.safetensors/w" in {r.meta.name for r in load_records(snapshot)}

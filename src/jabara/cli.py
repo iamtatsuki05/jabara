@@ -10,7 +10,7 @@ import os
 import sys
 import warnings
 from argparse import SUPPRESS, Action, ArgumentParser, ArgumentTypeError
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypedDict
 
@@ -22,7 +22,7 @@ from jabara.assign import Assigner
 from jabara.bench import BenchReport, BenchRow, candidates_for, compare
 from jabara.codecs import codec_ids
 from jabara.container import Archive, ArchiveInfo, TensorStats
-from jabara.errors import JabaraError, RolesUnknownWarning
+from jabara.errors import JabaraError, LinkLeftAloneWarning, RolesUnknownWarning
 from jabara.files import (
     SUFFIX,
     ParentScan,
@@ -34,11 +34,13 @@ from jabara.files import (
     decompress_dir,
     decompress_file,
     export_weights,
+    is_linked,
     join_archive,
     load_records,
     missing_base,
     open_bases,
     refuse_to_orphan,
+    skip_links,
     split_archive,
 )
 from jabara.formats import directory_patterns
@@ -72,10 +74,11 @@ def _guard(fn: Callable[..., None]) -> Callable[..., None]:
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("always", RolesUnknownWarning)
+                warnings.simplefilter("always", LinkLeftAloneWarning)
                 shown = warnings.showwarning
 
                 def show(message: Warning | str, category: type[Warning], *rest: Any, **kw: Any) -> None:  # noqa: ANN401 - warnings.showwarning's own signature
-                    if issubclass(category, RolesUnknownWarning):
+                    if issubclass(category, (RolesUnknownWarning, LinkLeftAloneWarning)):
                         print(f"jabara: {_one_line(message)}", file=sys.stderr, flush=True)
                     else:
                         shown(message, category, *rest, **kw)
@@ -141,10 +144,14 @@ def _parent_dirs(path: str | os.PathLike[str]) -> list[Path]:
     """The checkpoint directories of the parent `path` (see `checkpoint_dirs`); at least one."""
     dirs = checkpoint_dirs(path)
     if not dirs:
-        raise ValueError(
-            f"{path}: no checkpoint directories (holding {', '.join(directory_patterns())}, or *{SUFFIX}) in it"
-        )
+        raise _no_checkpoint_dirs(path)
     return dirs
+
+
+def _no_checkpoint_dirs(path: str | os.PathLike[str]) -> ValueError:
+    return ValueError(
+        f"{path}: no checkpoint directories (holding {', '.join(directory_patterns())}, or *{SUFFIX}) in it"
+    )
 
 
 def _sizes(raw: int, stored: int) -> str:
@@ -169,6 +176,12 @@ def _compress_targets(path: Path) -> list[Path]:
     if path.is_dir():
         return checkpoint_files(path)
     return [path]
+
+
+def _links_left_alone(directory: Path) -> int:
+    """Name each linked checkpoint file of `directory` in one line, as `compress_dir` does, and count them."""
+    linked = checkpoint_files(directory, links=True)
+    return len(linked) - len(skip_links(linked))
 
 
 def _walk(dirs: list[Path], work: Callable[[Path], tuple[int, int, int] | None], skip: str) -> None:
@@ -421,7 +434,12 @@ class Compress(_Archives):
             self._compress_parent(p)
             return
         targets = _compress_targets(p)
+        linked = _links_left_alone(p) if p.is_dir() and (self.dry_run or not targets) else 0
         if p.is_dir() and not targets:
+            if linked:
+                raise ValueError(
+                    f"{p}: no checkpoint files to compress, only links to them, which compress leaves alone"
+                )
             raise ValueError(
                 f"{p}: no checkpoint files to compress ({', '.join(directory_patterns())}){_recursive_hint(p)}"
             )
@@ -448,8 +466,19 @@ class Compress(_Archives):
         return {"part_size": self.part_size, "parts": self.parts}
 
     def _compress_parent(self, root: Path) -> None:
-        dirs = _parent_dirs(root)
+        dirs = checkpoint_dirs(root, links=True)
         targets = {d: _compress_targets(d) for d in dirs}
+        only_links = [d for d in dirs if not targets[d] and not _archives_in(d)]
+        for d in only_links:
+            _links_left_alone(d)
+        dirs = [d for d in dirs if d not in only_links]
+        if not dirs and only_links:
+            raise ValueError(
+                f"{root}: no checkpoint directories to compress, only directories of links to checkpoint files, "
+                "which compress leaves alone"
+            )
+        if not dirs:
+            raise _no_checkpoint_dirs(root)
         _refuse_pairs([(t, t.with_name(t.name + SUFFIX)) for found in targets.values() for t in found])
         first = dirs[0] if self.delta is not None else None
         if first is not None:
@@ -471,6 +500,7 @@ class Compress(_Archives):
 
         def work(d: Path) -> tuple[int, int, int] | None:
             if not targets[d]:
+                _links_left_alone(d)
                 return None
             infos = compress_dir(d, keep=self.keep, threads=self.threads, base=base_of(d), **self._layout())
             for info in infos:
@@ -485,6 +515,7 @@ class Compress(_Archives):
     ) -> None:
         skipped = files = size = 0
         for d in dirs:
+            _links_left_alone(d)
             if not targets[d]:
                 print(f"{d}: skipped, already compressed")
                 skipped += 1
@@ -497,6 +528,15 @@ class Compress(_Archives):
             files, size = files + len(sizes), size + sum(sizes)
         print(
             f"total: {_count(len(dirs), 'checkpoint')}, {skipped} skipped, {_count(files, 'file')}, {size} bytes on disk"
+        )
+
+
+def _refuse_to_strand(path: Path, scan: ParentScan, linked: Collection[Path]) -> None:
+    """Refuse a restore without --keep that would delete the only copy of a base of a linked archive, which stays."""
+    if needing := scan.needing_deleted(linked):
+        raise ValueError(
+            f"{path}: {', '.join(str(a) for a in needing)} are linked delta archives, which decompress leaves "
+            "alone, written against archives that this would delete; nothing was restored; pass --keep"
         )
 
 
@@ -533,11 +573,16 @@ class Decompress(_Archives):
             self._decompress_parent(p)
             return
         if p.is_dir():
-            archives = _archives(p)
+            # Without --keep, decompress_dir leaves a linked archive alone.
+            archives = [a for a in _archives(p) if self.keep or not is_linked(a)]
             _refuse_pairs([(a.with_suffix(""), a) for a in archives])
             if not self.keep:
+                if linked := [a for a in _archives(p) if a not in archives]:
+                    _refuse_to_strand(p, ParentScan([p]), linked)
                 refuse_to_orphan(p, archives)
             outs = decompress_dir(p, keep=self.keep, threads=self.threads, base=self.base, jobs=self.jobs)
+            if not outs:  # every archive is linked: decompress_dir left them alone
+                raise ValueError(f"{p}: no archives to restore, only links to them, which decompress leaves alone")
         else:
             if not self.keep and p.suffix == SUFFIX:
                 refuse_to_orphan(p.parent, [p])
@@ -548,9 +593,21 @@ class Decompress(_Archives):
     def _decompress_parent(self, root: Path) -> None:
         dirs = _parent_dirs(root)
         scan = ParentScan(dirs)
-        _refuse_pairs([(a.with_suffix(""), a) for d in dirs for a in scan.archives(d)])
+        linked = set() if self.keep else {a for d in dirs for a in scan.archives(d) if is_linked(a)}
+        _refuse_pairs([(a.with_suffix(""), a) for d in dirs for a in scan.archives(d) if a not in linked])
         if not self.keep and root in dirs:  # the order protects the checkpoints inside PATH, not what sits beside it
-            refuse_to_orphan(root, scan.archives(root))
+            refuse_to_orphan(root, [a for a in scan.archives(root) if a not in linked])
+        # A linked archive is never deleted, so the restore order cannot protect its base: refuse before any change.
+        _refuse_to_strand(root, scan, linked)
+        only_links = [d for d in dirs if scan.archives(d) and all(a in linked for a in scan.archives(d))]
+        for d in only_links:  # left out, as compress --recursive leaves out a directory of links
+            skip_links(scan.archives(d))
+        dirs = [d for d in dirs if d not in only_links]
+        if not dirs:
+            raise ValueError(
+                f"{root}: no checkpoint directories to restore, only directories of linked archives, which "
+                "decompress leaves alone"
+            )
         try:
             bases = {d: scan.bases(d) for d in dirs}
         except ValueError as e:
@@ -560,13 +617,15 @@ class Decompress(_Archives):
             archives = scan.archives(d)
             if not archives:
                 return None
-            raw, stored = scan.sizes(d)
-            for out in decompress_dir(d, keep=self.keep, threads=self.threads, base=bases[d], jobs=self.jobs):
+            outs = decompress_dir(d, keep=self.keep, threads=self.threads, base=bases[d], jobs=self.jobs)
+            for out in outs:
                 print(out)
-            return len(archives), raw, stored
+            restored = [a for a in archives if a.with_suffix("") in outs]  # not the linked ones, left alone
+            raw, stored = scan.sizes(restored)
+            return len(restored), raw, stored
 
         # Restoring deletes archives, so a directory goes before any directory that holds the bases it needs.
-        _walk(scan.restore_order(), work, "already decompressed")
+        _walk([d for d in scan.restore_order() if d in dirs], work, "already decompressed")
 
 
 class Ls(_Configured):

@@ -13,6 +13,7 @@ from jabara.container import Archive
 from jabara.files import SUFFIX, ParentScan, checkpoint_dirs, compress_dir
 from jabara.hf import attach
 from tests.jabara.statecmp import assert_same_state
+from tests.jabara.test_files import LINKS, link, write_safetensors_file
 from tests.jabara.test_hf import ORIGINALS, Run, assert_same_training, make_trainer, resume_copy, train
 
 BEST: dict[str, Any] = {
@@ -173,3 +174,27 @@ def test_a_damaged_archive_in_an_old_checkpoint_does_not_stop_later_saves(tmp_pa
     trainer._save_checkpoint(trainer.model, None)
     assert (tmp_path / "checkpoint-4" / f"model.safetensors{SUFFIX}").exists()
     assert not refs(tmp_path / "checkpoint-4")  # the damaged checkpoint is no base: this one is written in full
+
+
+@pytest.mark.parametrize("kind", LINKS)
+def test_a_checkpoint_with_a_linked_file_and_no_archive_of_it_is_no_base(tmp_path: Path, kind: str) -> None:
+    (first := tmp_path / "checkpoint-2").mkdir()
+    write_safetensors_file(first / "model.safetensors")
+    compress_dir(first)
+    write_safetensors_file(blob := tmp_path / "blob")
+    link(blob, first / "other.safetensors", kind)
+    (tmp_path / "checkpoint-4").mkdir()
+    assert hf._first_base(str(tmp_path), tmp_path / "checkpoint-4") is None  # the choice attach makes
+
+
+@pytest.mark.parametrize("kind", LINKS)
+def test_resume_restores_a_checkpoint_whose_archive_is_linked(tmp_path: Path, kind: str) -> None:
+    (d := tmp_path / "checkpoint-2").mkdir()
+    write_safetensors_file(d / "model.safetensors")
+    compress_dir(d)
+    (tmp_path / "blobs").mkdir()
+    (d / "model.safetensors.jbr").rename(blob := tmp_path / "blobs" / "model.safetensors.jbr")
+    link(blob, d / "model.safetensors.jbr", kind)
+    with hf._restored(str(d), ("*.safetensors.jbr",), None):  # the restore jabara.hf does on resume
+        assert sorted(p.name for p in d.iterdir()) == ["model.safetensors", "model.safetensors.jbr"]
+    assert sorted(p.name for p in d.iterdir()) == ["model.safetensors.jbr"]

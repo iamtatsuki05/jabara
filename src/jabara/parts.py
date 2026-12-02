@@ -320,13 +320,14 @@ def write_parts(
     *,
     total: int,
     index_crc: int,
+    mode: int,
     replacing: Sequence[Path] = (),
 ) -> list[Path]:
     """Write the archive in the file `src` (`total` bytes, index CRC-32 `index_crc`) as parts that end at `cuts`, the
-    first at `first` and the others beside it, and return their paths. Every part is written and synced under a
-    temporary name first. Then the existing parts after the first that `replacing` lists (those of the archive being
-    replaced) are renamed aside, the new parts after the first are renamed into place, and the first part last, which
-    commits. After an exception or an interrupt at any step, the file at `first` decides, by device and inode: the new
+    first at `first` and the others beside it, and return their paths. Every part is written under a temporary name
+    first and gets the permission bits `mode`, which the sync before its rename covers. Then the existing parts after
+    the first that `replacing` lists (those of the archive being replaced) are renamed aside, the new parts after the
+    first are renamed into place, and the first part last, which commits. After an exception or an interrupt at any step, the file at `first` decides, by device and inode: the new
     first part, and the old parts are deleted; the old one, and the old parts are put back and the new ones removed,
     so the old archive is as it was and the call can run again. Only a kill, a second error or interrupt inside that
     cleanup, or a file system with no inode numbers (cleanup then touches nothing) can leave new parts under their
@@ -349,6 +350,7 @@ def write_parts(
                     header = _HEADER.pack(PART_MAGIC, number, count, total, index_crc, lo, hi - lo, crc)
                     out.seek(0)
                     out.write(header + struct.pack("<I", zlib.crc32(header)))
+                _durable.set_bits(tmp, mode)
         # Closed before the renames: `src` may be `first`, and Windows refuses to replace a file that is open.
         _install(temps, paths, [p for p in old if p.exists()])
     return paths

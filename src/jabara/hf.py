@@ -121,9 +121,10 @@ def _step(directory: Path) -> int:
 
 
 def _is_full(directory: Path) -> bool:
-    """Whether every checkpoint file of `directory` has its archive and no archive is a delta: a usable base."""
+    """Whether every checkpoint file of `directory`, a linked one included, has its archive and no archive is a
+    delta: a usable base."""
     archives = sorted(directory.glob(f"*{SUFFIX}"))
-    if not archives or any(not p.with_name(p.name + SUFFIX).exists() for p in checkpoint_files(directory)):
+    if not archives or any(not p.with_name(p.name + SUFFIX).exists() for p in checkpoint_files(directory, links=True)):
         return False
     for a in archives:
         try:
