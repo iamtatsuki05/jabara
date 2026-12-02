@@ -126,7 +126,8 @@ jobs:
           uv sync ${{ inputs.upgrade && '--upgrade' || '--locked' }} --python ${{ matrix.python-version }}
           ${{ matrix.sync-args }}
 
-      # --no-sync: a sync here would install what the step above left out. -rfEs lists each failed, erroring and skipped test, with a skip's reason.
+      # --no-sync: a sync here would install what the step above left out. -rfEs lists each failed, erroring and
+      # skipped test, with a skip's reason.
       - name: Run tests
         run: uv run --no-sync tox -e py -- -rfEs --ignore=tests/jabara_experiments --ignore=tests/integrations
 
