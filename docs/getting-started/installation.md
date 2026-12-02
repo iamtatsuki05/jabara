@@ -23,7 +23,7 @@ The library's tests run on Linux with Python 3.10 to 3.14, and on macOS (Apple s
 - The `zipnn` extra does not install (see below), so the `zipnn/1` codec is missing. `jabara ls` still lists an archive written with it elsewhere; the other commands on that archive exit with status 1 and name the extra.
 - The paths that the commands print use `\`, where these pages show `/`.
 - Windows does not let a program replace or delete a file that another program holds open. `compress`, `decompress`, `split`, and `join` then exit with status 1 and the system's message, such as `[WinError 5] Access is denied` or `[WinError 32] The process cannot access the file because it is being used by another process`. A file that was to be replaced stays as it was. A file that was to be deleted once the new one is in place stays beside it: the source of `compress` without `--keep`, the archive of `decompress` without `--keep`, or a part after `join`. Close the other program and run the command again, or delete the leftover yourself.
-- An archive whose skeleton (the nested structure that `save_state` records) is more than 98 levels deep does not open on Windows, where the reader validates fewer levels; Linux and macOS open about 200. Jabara's own writers make far shallower ones.
+- `save_state` and `write_archive` refuse a skeleton (the nested structure that `save_state` records) more than 97 levels deep on Windows, about 200 on Linux and macOS. An archive written elsewhere with a deeper one still opens on Windows. Model and optimizer states nest far less.
 - The tests that use symbolic links run on Windows with administrator rights.
 
 The core depends on `numpy`, `zstandard`, and `pydantic`. It does not import torch and needs no GPU.

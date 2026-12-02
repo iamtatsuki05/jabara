@@ -1,4 +1,4 @@
-% translated-from: blob 68b9ca29df7a
+% translated-from: blob ef0e4b30d3f4
 # インストール
 
 Jabara には Python 3.10 以降が必要である。[PyPI](https://pypi.org/project/jabara/) から仮想環境にインストールする。オペレーティングシステムや Homebrew が管理する Python では、仮想環境の外で `pip install` を実行すると `externally-managed-environment` で止まる。
@@ -24,7 +24,7 @@ Windows では、`source` の行の代わりに `.venv\Scripts\activate` を実�
 - `zipnn` extra はインストールできない（後述）ので、`zipnn/1` コーデックは使えない。ほかの環境でこのコーデックを使って書いたアーカイブも `jabara ls` では一覧できるが、そのアーカイブに対するほかのコマンドは、extra の名前を示して終了ステータス 1 で終了する。
 - コマンドが出力するパスの区切りは、このドキュメントが示す `/` ではなく `\` になる。
 - Windows では、別のプログラムが開いているファイルを置き換えることも削除することもできない。そのとき `compress`、`decompress`、`split`、`join` は、`[WinError 5] Access is denied` や `[WinError 32] The process cannot access the file because it is being used by another process` のようなシステムのメッセージを示して、終了ステータス 1 で終了する。置き換えるはずだったファイルは元のまま残る。新しいファイルを置いた後で削除するはずだったファイルは、その隣に残る。`--keep` なしの `compress` の元のファイル、`--keep` なしの `decompress` のアーカイブ、`join` の後の部品がこれに当たる。そのプログラムを閉じてからコマンドをもう一度実行するか、残ったファイルを自分で削除する。
-- スケルトン（`save_state` が記録する入れ子の構造）が 98 段より深いアーカイブは、Windows では開けない。Windows では読み込み側が検証できる段数が少ないためで、Linux と macOS では約 200 段まで開ける。Jabara 自身が書くスケルトンは、これよりずっと浅い。
+- `save_state` と `write_archive` は、Windows では 97 段より深いスケルトン（`save_state` が記録する入れ子の構造）を拒否する。Linux と macOS では約 200 段まで受け付ける。ほかの環境でより深いスケルトンを書いたアーカイブも、Windows で開ける。モデルやオプティマイザの状態の入れ子は、これよりずっと浅い。
 - シンボリックリンクを使うテストは、Windows では管理者権限で実行している。
 
 コアが依存するのは `numpy`、`zstandard`、`pydantic` である。torch はインポートせず、GPU も要らない。
