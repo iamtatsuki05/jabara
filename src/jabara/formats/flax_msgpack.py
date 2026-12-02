@@ -10,6 +10,10 @@ a map of chunks, each an array of its own, so each chunk is a tensor.
 
 from __future__ import annotations
 
+__all__ = [
+    "FlaxMsgpack",
+]
+
 import mmap
 from collections.abc import Callable, Iterable
 from pathlib import Path

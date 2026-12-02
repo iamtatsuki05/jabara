@@ -9,6 +9,10 @@ role `other`, its bytes as they are, padding up to the next tensor included.
 
 from __future__ import annotations
 
+__all__ = [
+    "Gguf",
+]
+
 import mmap
 import struct
 from collections.abc import Iterable

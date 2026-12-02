@@ -5,6 +5,12 @@ Imports torch lazily. See DESIGN.md, "Torch layer".
 
 from __future__ import annotations
 
+__all__ = [
+    "load_state",
+    "save_state",
+    "tensor_records",
+]
+
 import os
 import tempfile
 from collections.abc import Callable, Iterator, Sequence

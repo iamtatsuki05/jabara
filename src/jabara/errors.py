@@ -1,5 +1,21 @@
 """Exceptions raised by Jabara."""
 
+__all__ = [
+    "ArchiveFormatError",
+    "BaseMismatchError",
+    "ChecksumError",
+    "JabaraError",
+    "LinkLeftAloneWarning",
+    "LossyNotAllowedError",
+    "MissingBaseError",
+    "MissingDependencyError",
+    "NonFiniteError",
+    "RolesUnknownWarning",
+    "UnknownCodecError",
+    "UnsupportedDtypeError",
+    "UnsupportedStateError",
+]
+
 
 class JabaraError(Exception):
     """Base class for every error Jabara raises."""

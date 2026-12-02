@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+__all__ = [
+    "MuonSchema",
+    "OptimizerSchema",
+    "StateSchema",
+    "WeightsSchema",
+]
+
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from typing import ClassVar

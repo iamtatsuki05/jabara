@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+__all__ = [
+    "DTYPE_ITEMSIZE",
+    "FLOAT_DTYPES",
+    "TensorMeta",
+    "TensorRecord",
+]
+
 import sys
 from dataclasses import dataclass
 from math import prod

@@ -7,6 +7,13 @@ Python objects is a pickle; its bytes are kept as `uint8` and never read as obje
 
 from __future__ import annotations
 
+__all__ = [
+    "Npy",
+    "Npz",
+    "array_span",
+    "dtype_name",
+]
+
 import ast
 import mmap
 from collections.abc import Callable, Iterable

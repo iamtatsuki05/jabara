@@ -2,6 +2,22 @@
 
 from __future__ import annotations
 
+__all__ = [
+    "CHUNK_SIZE",
+    "FORMAT_BASES",
+    "MAGIC",
+    "MAGIC_END",
+    "MAX_CHUNK_SIZE",
+    "Archive",
+    "ArchiveIndex",
+    "ArchiveInfo",
+    "BaseRef",
+    "ChunkEntry",
+    "TensorEntry",
+    "TensorStats",
+    "write_archive",
+]
+
 import bisect
 import math
 import os
@@ -226,12 +242,6 @@ def _threaded_copy(codec: Codec, threads: int) -> Codec | None:
     return threaded
 
 
-def _threads_inside(codec: Codec, pool: ThreadPoolExecutor | None) -> tuple[Codec, ThreadPoolExecutor | None]:
-    """A codec with threads of its own gets the pool's thread budget and codes the chunks one after another."""
-    threaded = _threaded_copy(codec, pool._max_workers) if pool is not None else None  # noqa: SLF001 - ThreadPoolExecutor gives its size only as _max_workers
-    return (codec, pool) if threaded is None else (threaded, None)
-
-
 @dataclass(frozen=True)
 class _Task(Generic[K, R]):
     """One step of `_Workers.ordered`: `run` returns the results of one or more chunks of the tensor `key` names.
@@ -435,19 +445,6 @@ def _check_one(where: str, item: _DecodeItem, out: _Decoded) -> _Decoded:
     return out
 
 
-def encode_chunks(
-    codec: Codec,
-    meta: TensorMeta,
-    data: memoryview,
-    lengths: Sequence[int],
-    ref_all: _RefAll,
-    pool: ThreadPoolExecutor | None,
-) -> list[bytes]:
-    """Encode each chunk of one tensor with `codec`; `ref_all` is the whole base tensor, if the codec needs one."""
-    codec, pool = _threads_inside(codec, pool)
-    return _map(partial(_encode_one, codec, meta, data, ref_all), _spans(lengths), pool)
-
-
 def seal_chunks(
     codec: Codec,
     meta: TensorMeta,
@@ -460,23 +457,6 @@ def seal_chunks(
     """Per chunk, the CRC-32 of the bytes a reader must produce and the largest absolute error (0.0 if lossless)."""
     items = list(zip(range(len(lengths)), _spans(lengths), payloads, strict=True))
     return _map(partial(_seal_one, codec, meta, data, ref_all), items, pool)
-
-
-def decode_chunks(
-    codec: Codec,
-    meta: TensorMeta,
-    chunks: Sequence[tuple[bytes, int, int]],
-    ref_all: _RefAll,
-    pool: ThreadPoolExecutor | None,
-    where: str,
-) -> list[_Decoded]:
-    """Decode `(payload, raw_length, crc32)` chunks and check each length and checksum. A codec with threads of its
-    own decodes every chunk before the checks run on the pool, so the two never hold threads at the same time.
-    """
-    threaded, decode_pool = _threads_inside(codec, pool)
-    if decode_pool is pool:  # no copy: each pool thread decodes and checks its own chunks
-        return _map(partial(_decode_and_check, codec, meta, ref_all, where), _decode_items(chunks), pool)
-    return _decode_threaded(threaded, meta, chunks, ref_all, pool, where)
 
 
 def _decode_items(chunks: Sequence[tuple[bytes, int, int]]) -> list[_DecodeItem]:
@@ -525,7 +505,7 @@ def _encode_tasks(
     seal: bool,
 ) -> Iterator[_Task[K, Any]]:
     """The tasks that encode the chunks of one tensor, one per chunk (`small` under `_INLINE_ENCODE_BELOW`), or one
-    `alone` task for a codec with threads of its own (`encode_chunks`). Each yields `bytes` per chunk, or with `seal`
+    `alone` task for a codec with threads of its own (`_encode_threaded`). Each yields `bytes` per chunk, or with `seal`
     a `(payload, seal)` pair whose seal is the chunk's CRC-32 and error from `seal_chunks`, or the exception that
     check raised.
     """
@@ -560,7 +540,8 @@ def _encode_threaded(
     *,
     seal: bool,
 ) -> list[Any]:
-    """`encode_chunks` and, with `seal`, `seal_chunks` of one tensor, given the copy `threaded` of `codec`."""
+    """Encode the chunks of one tensor one after another with the copy `threaded` of `codec`, and with `seal`
+    run `seal_chunks` on them with the original."""
     payloads = [_encode_one(threaded, meta, data, ref_all, span) for span in _spans(lengths)]
     if not seal:
         return payloads
@@ -580,7 +561,7 @@ def _decode_tasks(
 ) -> Iterator[_Task[K, _Decoded]]:
     """The tasks that decode and check the `(payload, raw_length, crc32)` chunks of one tensor: one per chunk
     (`small` under `_INLINE_DECODE_BELOW`), taking each chunk from `chunks` only when its task is made, or one `alone`
-    task for a codec with threads of its own (`decode_chunks`). With `alone`, every task is `alone`: the chunks are
+    task for a codec with threads of its own (`_decode_threaded`). With `alone`, every task is `alone`: the chunks are
     decoded on the calling thread.
     """
     threaded = workers.threaded(codec)
@@ -766,7 +747,7 @@ def _index(entries: list[TensorEntry], skeleton: JsonValue, source: JsonValue, u
 @dataclass
 class _Writing:
     """One tensor while its chunks are written: what its index entry needs, and the first failed check of a chunk,
-    which is raised once every chunk of the tensor is encoded, as `seal_chunks` after `encode_chunks`.
+    which is raised once every chunk of the tensor is encoded.
     """
 
     meta: TensorMeta

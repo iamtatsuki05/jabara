@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+__all__ = [
+    "HEAD",
+    "CheckpointFormat",
+    "Split",
+]
+
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from pathlib import Path

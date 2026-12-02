@@ -23,6 +23,12 @@ Trainer saves that step again, which leaves the checkpoint compressed, or delete
 
 from __future__ import annotations
 
+__all__ = [
+    "attach",
+    "check_arguments",
+    "detach",
+]
+
 import os
 import re
 import shutil

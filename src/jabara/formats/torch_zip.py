@@ -13,6 +13,10 @@ when it refuses, or torch is not installed, every storage keeps a name from its 
 
 from __future__ import annotations
 
+__all__ = [
+    "TorchZip",
+]
+
 import mmap
 import pickletools
 import re

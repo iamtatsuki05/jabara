@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+__all__ = [
+    "Codec",
+    "NoParams",
+    "Reference",
+    "Work",
+]
+
 from abc import ABC, abstractmethod
 from typing import ClassVar, Literal
 
