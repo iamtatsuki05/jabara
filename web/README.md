@@ -30,6 +30,15 @@ still fetches from the CDN, verifies the wheels, and counts the bytes as they ar
 CDN adds its own route to the page, which runs before the cache. CI keeps the directory between runs under a key of
 `src/demo/pyodide.json` and `e2e/cdn-cache.ts`. Delete the directory to download everything again.
 
+A test that fails also leaves `load-trace.json` beside its screenshot (`e2e/load-trace.ts`). It records the messages
+between the page and its workers (numbered in the order they start), every request with the ones still pending at the
+end, the CDN route's calls, and each worker's fetches and WebAssembly instantiations. All times are milliseconds since the
+test started. When a load step lasts over 10 s, it also records the time since the worker's event loop last ran and, on
+Linux, the browser's threads with their CPU time. A passing test writes nothing. What it cannot see: in WebKit,
+Playwright reports `worker closed` at `terminate()`, although a worker busy in WebAssembly keeps running until its page
+closes (measured in CI); and a worker's log has no module imports, so Pyodide's own script shows only as a request and
+a CDN route call, nor anything from before its hook is installed, a few milliseconds after the worker starts.
+
 A few tests differ by browser:
 
 - The layout tests read the browser's own layout-shift scores only in Chromium, the one browser that reports them. In
