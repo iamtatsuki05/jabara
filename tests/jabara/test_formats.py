@@ -244,6 +244,49 @@ def test_role_other_gets_no_lossy_codec_from_a_role_assigner(tmp_path: Path) -> 
     assert sha(path) == before
 
 
+def big_endian(path: Path, state: dict[str, object], byteorder: bytes = b"big") -> None:
+    """Write `state`, whose tensors are all float32, as torch.save does on a big-endian host."""
+    little = path.with_name("little.pt")
+    torch.save(state, little)
+    with zipfile.ZipFile(little) as src, zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as dst:
+        for info in src.infolist():
+            data = src.read(info)
+            if info.filename.endswith("/byteorder"):
+                data = byteorder
+            elif "/data/" in info.filename:
+                data = np.frombuffer(data, "<f4").astype(">f4").tobytes()
+            dst.writestr(info.filename, data)
+    little.unlink()
+
+
+def moments() -> dict[str, object]:
+    m = torch.arange(1024, dtype=torch.float32)  # integers: their swapped bytes are finite floats
+    return {"state": {0: {"step": torch.tensor(3.0), "exp_avg": m, "exp_avg_sq": m * 2}}, "param_groups": []}
+
+
+def test_a_big_endian_torch_file_is_never_read_as_little_endian(tmp_path: Path) -> None:
+    path = tmp_path / "optimizer.pt"
+    state = moments()
+    big_endian(path, state)
+    assert_same_state(torch.load(path, weights_only=True), state)
+    before = sha(path)
+    compress_file(path, assign=QUANT, allow_lossy=True)
+    with Archive.open(path.with_name(path.name + SUFFIX)) as archive:
+        assert all(t.max_abs_err is None for t in archive.stats())
+    decompress_file(path.with_name(path.name + SUFFIX))
+    assert sha(path) == before
+    assert_same_state(torch.load(path, weights_only=True), state)
+
+
+def test_a_torch_file_of_an_unknown_byte_order_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "optimizer.pt"
+    big_endian(path, moments(), byteorder=b"middle")
+    before = sha(path)
+    with pytest.raises(ArchiveFormatError, match="byte order"):
+        compress_file(path)
+    assert sha(path) == before
+
+
 def test_a_zip_with_compressed_members_is_refused(tmp_path: Path) -> None:
     saved = tmp_path / "saved.pt"
     torch.save({"w": torch.ones(64)}, saved)
