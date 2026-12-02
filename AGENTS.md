@@ -52,6 +52,9 @@ Pages and generated files:
   and pages. Changing one means changing all three. The output of `compress`, `verify`, and `decompress` on a
   checkpoint directory appears in a published demo video; keep it unchanged.
 - Every value that crosses a boundary is a pydantic model with `frozen=True` and `extra="forbid"`.
+- The API reference shows each module's `__all__`. A name meant for users or extension authors goes into `__all__`
+  with a docstring (a `#:` comment for a constant); any other public-looking name goes into `INTERNAL` in
+  `tests/docs/test_public_api.py`.
 
 ## Do not edit
 

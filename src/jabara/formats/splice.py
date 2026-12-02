@@ -8,6 +8,14 @@ lossy restore rewrites them.
 
 from __future__ import annotations
 
+__all__ = [
+    "Checksum",
+    "Span",
+    "cut",
+    "join",
+    "open_map",
+]
+
 import mmap
 import os
 import zlib

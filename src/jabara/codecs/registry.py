@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+__all__ = [
+    "codec_ids",
+    "get_codec",
+    "register_codec",
+]
+
 from collections.abc import Mapping
 from typing import TypeVar
 

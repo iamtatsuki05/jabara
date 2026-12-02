@@ -9,6 +9,11 @@ zip whose members are stored as they are; its `model.weights.h5` member is read 
 
 from __future__ import annotations
 
+__all__ = [
+    "Hdf5",
+    "Keras",
+]
+
 import importlib
 import io
 import mmap

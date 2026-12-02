@@ -20,7 +20,7 @@ from pydantic import BaseModel, JsonValue
 from jabara.assign import CodecChoice, DefaultAssigner, UniformAssigner
 from jabara.bench import compare
 from jabara.codecs import Codec, get_codec, register_codec, registry
-from jabara.container import MAGIC_END, MAX_CHUNK_SIZE, Archive, BaseRef, decode_chunks, write_archive
+from jabara.container import MAGIC_END, MAX_CHUNK_SIZE, Archive, BaseRef, write_archive
 from jabara.errors import (
     ArchiveFormatError,
     BaseMismatchError,
@@ -570,12 +570,19 @@ def test_threads_below_one_are_refused(tmp_path: Path, threads: int) -> None:
             ar.verify(threads=threads)
 
 
-def test_decoded_chunk_of_the_wrong_length_fails_even_when_its_crc_matches() -> None:
-    # The codec returns its payload unchanged, so a 5-byte payload decodes to 5 bytes for a 4-byte chunk.
-    long = b"\x01\x02\x03\x04\x05"
-    meta = TensorMeta(name="q", dtype="uint8", shape=(4,))
-    with pytest.raises(ChecksumError, match="'q' chunk 0"):
-        decode_chunks(get_codec("toy-nibble/1"), meta, [(long, 4, zlib.crc32(long))], None, None, "tensor 'q'")
+def test_decoded_chunk_of_the_wrong_length_fails_even_when_its_crc_matches(tmp_path: Path) -> None:
+    # The codec returns its payload unchanged, so a 5-byte payload decodes to 5 bytes for a 4-byte chunk, and the
+    # index records the CRC-32 of those 5 bytes.
+    path, long = tmp_path / "a.jbr", b"\x01\x02\x03\x04\x05"
+    rec = TensorRecord(TensorMeta(name="q", dtype="uint8", shape=(4,)), bytes(4))
+    write_archive(path, [rec], assign=Fixed(CodecChoice(codec_id="toy-nibble/1")), allow_lossy=True)
+    replace_only_chunk(path, long)
+    rewrite_index(path, lambda index: index["tensors"][0]["chunks"][0].update(crc32=zlib.crc32(long)))
+    with Archive.open(path) as ar:
+        with pytest.raises(ChecksumError, match="'q' chunk 0"):
+            ar.read("q")
+        with pytest.raises(ChecksumError, match="'q' chunk 0"):
+            ar.verify()
 
 
 def test_chunk_size_above_the_format_limit_is_refused(tmp_path: Path) -> None:

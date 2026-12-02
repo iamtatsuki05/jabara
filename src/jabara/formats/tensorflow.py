@@ -11,6 +11,10 @@ lossless archive restores a shard, since the index keeps the CRC32C of each tens
 
 from __future__ import annotations
 
+__all__ = [
+    "TensorFlow",
+]
+
 import mmap
 import re
 from collections.abc import Iterable, Iterator

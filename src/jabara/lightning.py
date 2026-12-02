@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+__all__ = [
+    "JabaraCheckpointIO",
+]
+
 import os
 import warnings
 from pathlib import Path

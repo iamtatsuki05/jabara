@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+__all__ = [
+    "ByteGroupZstdCodec",
+    "RawCodec",
+    "ZstdCodec",
+]
+
 import struct
 
 import numpy as np

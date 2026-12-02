@@ -3,6 +3,14 @@ one. See DESIGN.md, "Split archives"."""
 
 from __future__ import annotations
 
+__all__ = [
+    "HEADER_SIZE",
+    "MAX_PARTS",
+    "PART_MAGIC",
+    "parse_size",
+    "remove",
+]
+
 import os
 import re
 import secrets

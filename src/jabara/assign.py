@@ -2,6 +2,14 @@
 
 from __future__ import annotations
 
+__all__ = [
+    "Assigner",
+    "CodecChoice",
+    "DefaultAssigner",
+    "RoleAssigner",
+    "UniformAssigner",
+]
+
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 

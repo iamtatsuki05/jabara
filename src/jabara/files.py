@@ -2,6 +2,22 @@
 
 from __future__ import annotations
 
+__all__ = [
+    "MAX_CHAIN",
+    "SUFFIX",
+    "checkpoint_dirs",
+    "checkpoint_files",
+    "compress_dir",
+    "compress_file",
+    "decompress_dir",
+    "decompress_file",
+    "export_weights",
+    "join_archive",
+    "load_records",
+    "restore",
+    "split_archive",
+]
+
 import io
 import json
 import os

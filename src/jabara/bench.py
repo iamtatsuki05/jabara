@@ -15,6 +15,19 @@ each chunk, as `write_archive` and `Archive.read` run it.
 
 from __future__ import annotations
 
+__all__ = [
+    "SPIN_SECONDS",
+    "WARMUP_BYTES",
+    "WARMUP_PASSES",
+    "BenchEnvironment",
+    "BenchReport",
+    "BenchRow",
+    "CandidateSkippedWarning",
+    "CodecUse",
+    "candidates_for",
+    "compare",
+]
+
 import json
 import os
 import platform
@@ -148,10 +161,12 @@ class BenchRow(BaseModel, frozen=True, extra="forbid", ser_json_inf_nan="constan
     loop for `BenchEnvironment.spin_seconds`; see DESIGN.md, "Comparison", for what that was observed to change.
 
     These seconds are the codec's share of a save or load, not its cost. A real save (`write_archive`) also
-    computes the CRC-32 of the input, decodes the whole base tensor first when `needs_base`, decodes every chunk
-    once more to check it when `check_decode`, and writes the file. A real load (`Archive.read`) also decodes the
-    whole base tensor first when `needs_base`, and reads the file. `needs_base` is true when a tensor of the row is
-    coded with a delta codec; `check_decode` is true when one is coded with a lossy codec, so it is `not lossless`.
+    computes the CRC-32 of the input, decodes for each chunk of a delta tensor the base chunk it refers to when
+    `needs_base` (the whole base tensor first when, at more than one thread, the codec of the base tensor or of a
+    base behind it has threads of its own), decodes every chunk once more to check it when `check_decode`, and
+    writes the file. A real load (`Archive.read`) also decodes the base chunks in the same way when `needs_base`,
+    and reads the file. `needs_base` is true when a tensor of the row is coded with a delta codec; `check_decode`
+    is true when one is coded with a lossy codec, so it is `not lossless`.
 
     `codecs` lists each distinct codec id and full parameters (defaults filled in, as an archive index records
     them) that coded the role's tensors, with the number of tensors each coded. `stored_bytes` is the sum of chunk
@@ -550,10 +565,10 @@ def compare(
 ) -> BenchReport:
     """Encode and decode `tensors` in memory with every candidate, one row per candidate and role.
 
-    Chunking, the thread pool, the delta reference slicing, and the decode checks are the chunk tasks that
-    `write_archive` and `Archive.read` run, and `seal_chunks` computes the checksums, so a row measures what
-    `write_archive` and `Archive.read` ask of the codec, without the file. See `BenchRow` for what the seconds
-    include and exclude, and `BenchEnvironment` for what is recorded about the run.
+    Chunking, the thread pool, the delta reference slicing, and the decode checks are those of `write_archive`
+    and `Archive.read`: the same chunk tasks on the same thread pool, and the same per-chunk checksums, so a row
+    measures what `write_archive` and `Archive.read` ask of the codec, without the file. See `BenchRow` for what
+    the seconds include and exclude, and `BenchEnvironment` for what is recorded about the run.
     Before timing, each row does `WARMUP_PASSES` untimed passes, and the timed passes run round-robin across the
     candidates of a role. Right before each timed encode and decode, the pool's threads and the calling thread
     spin for `SPIN_SECONDS`, untimed. `bit_exact` and `max_abs_err` are

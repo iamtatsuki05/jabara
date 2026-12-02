@@ -11,6 +11,10 @@ Lightning is a zip; the registry tells the two apart by their first bytes.
 
 from __future__ import annotations
 
+__all__ = [
+    "MindSpore",
+]
+
 import mmap
 from collections import Counter
 from collections.abc import Iterable

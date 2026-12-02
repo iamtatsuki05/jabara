@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+__all__ = [
+    "flatten",
+    "unflatten",
+]
+
 import math
 from collections import OrderedDict
 from collections.abc import Callable, Mapping

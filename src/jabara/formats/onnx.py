@@ -11,6 +11,11 @@ that the model next to it places in it.
 
 from __future__ import annotations
 
+__all__ = [
+    "Onnx",
+    "OnnxData",
+]
+
 import math
 import mmap
 from collections.abc import Iterable

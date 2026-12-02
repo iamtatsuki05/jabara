@@ -2,6 +2,16 @@
 
 from __future__ import annotations
 
+__all__ = [
+    "directory_patterns",
+    "file_patterns",
+    "format_in_directory",
+    "format_of_file",
+    "format_of_kind",
+    "formats",
+    "register_format",
+]
+
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import TypeVar

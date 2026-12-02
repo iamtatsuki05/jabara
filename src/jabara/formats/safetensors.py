@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+__all__ = [
+    "Safetensors",
+    "read_safetensors",
+]
+
 import json
 import mmap
 import os

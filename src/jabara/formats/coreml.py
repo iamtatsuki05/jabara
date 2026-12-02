@@ -11,6 +11,10 @@ A `weight.bin` that `torch.save` wrote is a zip; the registry tells the two apar
 
 from __future__ import annotations
 
+__all__ = [
+    "CoreMl",
+]
+
 import struct
 from collections.abc import Iterable
 from pathlib import Path
