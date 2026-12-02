@@ -393,7 +393,8 @@ class Mismatch(BaseModel, frozen=True, extra="forbid"):
     #: `file`: the archive restores, but not to the bytes the file holds now, so the file changed after it was
     #: compressed and the archive holds the earlier content. `archive`: the archive gives no file back, being damaged,
     #: a link, or stored lossy. `base`: the base archives of a delta archive are missing or not the ones it was
-    #: written against. `damaged-base`: a base archive is there but damaged, so the archive cannot be checked.
+    #: written against, or a file given as one is not an archive at all. `damaged-base`: a base archive that it records
+    #: is there but damaged, so the archive cannot be checked; the reason is that base's own error.
     side: Literal["file", "archive", "base", "damaged-base"]
     #: What differs or failed, in a few words.
     reason: str
@@ -419,11 +420,14 @@ def archive_differs(
         try:
             bases = stack.enter_context(open_bases(base))
         except ArchiveFormatError as e:
-            return Mismatch(side="damaged-base", reason=_one_line(e))
+            # A file that does not even start as an archive is not the base, rather than a damaged one.
+            return Mismatch(side="base" if _not_an_archive(base) else "damaged-base", reason=_one_line(e))
         except (JabaraError, OSError, ValueError) as e:
             return Mismatch(side="base", reason=_one_line(e))
+        used: list[Archive] = []
         try:
             a = stack.enter_context(Archive.open(archive, base=bases))
+            used = [b for b in bases if b.index_crc in {r.index_crc for r in a.index.base_refs()}]
             given = {b.index_crc for b in bases}
             if missing := next((r for r in a.index.base_refs() if r.index_crc not in given), None):
                 return Mismatch(side="base", reason=missing_base(missing))
@@ -437,7 +441,9 @@ def archive_differs(
             return Mismatch(side="base", reason=_one_line(e))
         except (JabaraError, OSError, ValueError) as e:
             # A delta archive also reads its bases' chunks: a damaged base is the base's fault, not the archive's.
-            return Mismatch(side="damaged-base" if _any_damaged(bases) else "archive", reason=_one_line(e))
+            if damage := _first_damage(used):
+                return Mismatch(side="damaged-base", reason=damage)
+            return Mismatch(side="archive", reason=_one_line(e))
     size, crc = _size_and_crc(src)
     if (sink.size, sink.crc) != (size, crc):
         return Mismatch(
@@ -452,12 +458,29 @@ def _one_line(e: BaseException) -> str:
     return " ".join(str(e).split())
 
 
-def _any_damaged(archives: Iterable[Archive]) -> bool:
+def _first_damage(archives: Iterable[Archive]) -> str | None:
+    """The error of the first of `archives` that fails its own `verify`, in one line; None when none does."""
     for b in archives:
         try:
             b.verify()
-        except (JabaraError, OSError, ValueError):
-            return True
+        except (JabaraError, OSError, ValueError) as e:
+            return _one_line(e)
+    return None
+
+
+def _not_an_archive(base: str | os.PathLike[str] | Sequence[str | os.PathLike[str]] | None) -> bool:
+    """Whether a file that `base` names, or a `*.jbr` file of a directory it names, does not start with the magic of
+    an archive or of the first part of a split one."""
+    items = [base] if isinstance(base, (str, os.PathLike)) else list(base or [])
+    for item in map(Path, items):
+        for p in _archive_files(item) if item.is_dir() else [item]:
+            try:
+                with p.open("rb") as f:
+                    head = f.read(max(len(MAGIC), len(_parts.PART_MAGIC)))
+            except OSError:
+                continue
+            if not head.startswith((MAGIC, _parts.PART_MAGIC)):
+                return True
     return False
 
 
