@@ -30,7 +30,12 @@ from tests.jabara.conftest import Fixed, make_record
 from tests.jabara.test_lossless_codecs import traced_peak
 from tests.jabara.threadcodecs import NoThreadsInside, ThreadsInside, in_flight
 
-CHUNK = 1000
+# A small chunk runs on the calling thread (DESIGN.md: under 512 bytes to encode, under 16 KiB to decode), so the chunks
+# here are larger: these tests are about what the pool does with the chunks it gets.
+CHUNK = 128_000
+ITEMS = CHUNK // 4  # float32 items in one chunk
+# The tests of errors and interrupts run with chunks of this many float32 items too, which the calling thread codes.
+SMALL_ITEMS = 64
 
 
 class Gate:
@@ -88,8 +93,8 @@ class Gated(Codec):
             gate.leave(meta.name)
 
 
-def single_chunk_tensors(n: int = 24) -> list[TensorRecord]:
-    return [make_record(f"t{i}", "float32", (100,), seed=i, role="weight") for i in range(n)]
+def single_chunk_tensors(n: int = 24, items: int = ITEMS) -> list[TensorRecord]:
+    return [make_record(f"t{i}", "float32", (items,), seed=i, role="weight") for i in range(n)]
 
 
 def gated() -> UniformAssigner:
@@ -152,8 +157,9 @@ class ByName(Assigner):
 
 def mixed_tensors() -> list[TensorRecord]:
     """Tensors of one chunk, of a few chunks, and of many chunks, at the chunk size `CHUNK`."""
-    return [make_record(f"t{i}", "float32", ((i % 4) * 400 + 10,), seed=i, role="weight") for i in range(20)] + [
-        make_record("t20", "float32", (30 * 250 + 1,), seed=20, role="weight")
+    sizes = [(i % 4) * ITEMS * 8 // 5 + ITEMS // 25 for i in range(20)]
+    return [make_record(f"t{i}", "float32", (n,), seed=i, role="weight") for i, n in enumerate(sizes)] + [
+        make_record("t20", "float32", (30 * ITEMS + 1,), seed=20, role="weight")
     ]
 
 
@@ -404,6 +410,66 @@ class Held(Codec):
         return bytes(payload)
 
 
+@pytest.mark.parametrize("threads", [2, 8])
+def test_small_chunks_run_on_the_calling_thread_and_larger_ones_on_the_pool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, threads: int
+) -> None:
+    # Handing a small chunk to a pool thread costs more than coding it, so 200 tiny tensors make no pool task. A
+    # chunk of 4 KiB is small to decode, not to encode. The tiny and the 4 KiB tensors come first: a small chunk behind
+    # a chunk still on the pool goes to the pool too.
+    submits: list[object] = []
+    submit = ThreadPoolExecutor.submit
+
+    def counted(pool: ThreadPoolExecutor, fn: Callable[..., object], /, *a: object) -> Future[object]:
+        submits.append(fn)
+        return submit(pool, fn, *a)
+
+    monkeypatch.setattr(ThreadPoolExecutor, "submit", counted)
+    tiny = [make_record(f"t{i}", "float32", (SMALL_ITEMS,), seed=i) for i in range(200)]
+    four_kib = [make_record(f"f{i}", "float32", (1024,), seed=i) for i in range(5)]
+    large = [make_record(f"l{i}", "float32", (16384,), seed=i) for i in range(3)]  # one chunk of 64 KiB each
+    recs = tiny + four_kib + large
+    path = tmp_path / "a.jbr"
+    write_archive(path, recs, threads=threads)
+    assert len(submits) == len(four_kib) + len(large)
+    submits.clear()
+    with Archive.open(path) as ar:
+        ar.verify(threads=threads)
+    assert len(submits) == len(large)
+    submits.clear()
+    assert [bytes(r.data) for r in load_records(path, threads=threads)] == [bytes(r.data) for r in recs]
+    assert len(submits) == len(large)
+
+
+class LargeGated(Assigner):
+    """The gated codec for the tensors named `l…`, raw/1 for the others."""
+
+    def choose(self, meta: TensorMeta) -> CodecChoice:
+        return CodecChoice(codec_id=Gated.id if meta.name.startswith("l") else "raw/1")
+
+
+@pytest.mark.parametrize("threads", [2, 4])
+def test_a_small_chunk_behind_a_chunk_on_the_pool_goes_to_the_pool_so_the_large_ones_are_coded_together(
+    tmp_path: Path, threads: int
+) -> None:
+    # Large and small tensors alternate. Coded on the calling thread, each small chunk would first wait for the large
+    # chunk before it, and the large chunks would be coded one at a time.
+    recs = []
+    for i in range(threads):
+        recs += [make_record(f"l{i}", "float32", (ITEMS,), seed=i), make_record(f"s{i}", "float32", (SMALL_ITEMS,))]
+    path = tmp_path / "a.jbr"
+    gate.reset(threads)
+    write_archive(path, recs, assign=LargeGated(), chunk_size=CHUNK, threads=threads)
+    assert gate.peak == threads
+    gate.reset(threads)
+    assert [bytes(r.data) for r in load_records(path, threads=threads)] == [bytes(r.data) for r in recs]
+    assert gate.peak == threads
+    with Archive.open(path) as ar:
+        gate.reset(threads)
+        ar.verify(threads=threads)
+    assert gate.peak == threads
+
+
 @pytest.mark.parametrize("threads", [2, 3])
 def test_the_window_fills_with_tensors_of_one_chunk_and_never_holds_more(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, threads: int
@@ -426,7 +492,7 @@ def test_delta_tensors_decode_their_base_within_the_window(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, threads: int
 ) -> None:
     window.install(monkeypatch)
-    recs = [make_record(f"d{i}", "float32", (20 * 250,), seed=i) for i in range(6)]
+    recs = [make_record(f"d{i}", "float32", (20 * ITEMS,), seed=i) for i in range(6)]
     write_archive(tmp_path / "base.jbr", recs, chunk_size=CHUNK)
     new = [TensorRecord(r.meta, bytes(b ^ 1 for b in bytes(r.data))) for r in recs]
     delta = UniformAssigner(CodecChoice(codec_id="xor-delta/1"))
@@ -472,22 +538,24 @@ def failing() -> UniformAssigner:
     return UniformAssigner(CodecChoice(codec_id=FailsOn.id))
 
 
+@pytest.mark.parametrize("items", [SMALL_ITEMS, ITEMS])
 @pytest.mark.parametrize("threads", [1, 4])
 def test_a_write_raises_the_error_of_the_earliest_tensor_even_when_a_later_one_fails_first(
-    tmp_path: Path, fails_on: dict[str, tuple[str, float]], threads: int
+    tmp_path: Path, fails_on: dict[str, tuple[str, float]], threads: int, items: int
 ) -> None:
     fails_on.update({"t3": ("encode", 0.3), "t5": ("encode", 0.0)})
     with pytest.raises(ValueError, match="encode failed on t3"):
-        write_archive(tmp_path / "a.jbr", single_chunk_tensors(), assign=failing(), threads=threads)
+        write_archive(tmp_path / "a.jbr", single_chunk_tensors(items=items), assign=failing(), threads=threads)
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize("items", [SMALL_ITEMS, ITEMS])
 @pytest.mark.parametrize("threads", [1, 4])
 def test_a_reader_raises_the_error_of_the_earliest_tensor_even_when_a_later_one_fails_first(
-    tmp_path: Path, fails_on: dict[str, tuple[str, float]], threads: int
+    tmp_path: Path, fails_on: dict[str, tuple[str, float]], threads: int, items: int
 ) -> None:
     path = tmp_path / "a.jbr"
-    write_archive(path, single_chunk_tensors(), assign=failing(), threads=threads)
+    write_archive(path, single_chunk_tensors(items=items), assign=failing(), threads=threads)
     fails_on.update({"t3": ("decode", 0.3), "t5": ("decode", 0.0)})
     with Archive.open(path) as ar, pytest.raises(ChecksumError, match="'t3' chunk 0: decode failed"):
         ar.verify(threads=threads)
@@ -495,13 +563,14 @@ def test_a_reader_raises_the_error_of_the_earliest_tensor_even_when_a_later_one_
         load_records(path, threads=threads)
 
 
+@pytest.mark.parametrize("items", [SMALL_ITEMS, ITEMS])
 @pytest.mark.parametrize("threads", [1, 4])
 def test_an_error_in_coding_a_tensor_comes_before_a_refusal_of_the_next_tensor(
-    tmp_path: Path, fails_on: dict[str, tuple[str, float]], threads: int
+    tmp_path: Path, fails_on: dict[str, tuple[str, float]], threads: int, items: int
 ) -> None:
     # The writer looks at the next tensors while earlier ones are coded; what it finds wrong there is raised only
     # once every earlier tensor has been coded without error, as when tensors ran one after another.
-    recs = single_chunk_tensors(8)
+    recs = single_chunk_tensors(8, items)
     bad_length = TensorRecord(recs[5].meta, b"xx")
     fails_on["t4"] = ("encode", 0.3)
     with pytest.raises(ValueError, match="encode failed on t4"):
@@ -536,21 +605,22 @@ class ShortSealThenFailingEncode(Codec):
         return bytes(payload[:-4]) if bytes(payload[:4]) == b"\x00\x00\x00\x00" else bytes(payload)
 
 
+@pytest.mark.parametrize("chunk", [4 * SMALL_ITEMS, CHUNK])
 @pytest.mark.parametrize("threads", [1, 4])
 def test_every_chunk_of_a_tensor_is_encoded_before_a_failed_check_of_one_is_raised(
-    tmp_path: Path, threads: int
+    tmp_path: Path, threads: int, chunk: int
 ) -> None:
     # As when the encode of every chunk of a tensor ran before the check decode of any: an encode error anywhere in
     # the tensor wins over a check error in an earlier chunk.
-    data = b"".join(bytes([k]) * CHUNK for k in range(4))
+    data = b"".join(bytes([k]) * chunk for k in range(4))
     rec = TensorRecord(TensorMeta(name="q", dtype="uint8", shape=(len(data),)), data)
     assign = Fixed(CodecChoice(codec_id=ShortSealThenFailingEncode.id))
     with pytest.raises(ValueError, match="encode of chunk 2 failed"):
-        write_archive(tmp_path / "a.jbr", [rec], assign=assign, chunk_size=CHUNK, threads=threads, allow_lossy=True)
-    data = data[: 2 * CHUNK]
+        write_archive(tmp_path / "a.jbr", [rec], assign=assign, chunk_size=chunk, threads=threads, allow_lossy=True)
+    data = data[: 2 * chunk]
     rec = TensorRecord(TensorMeta(name="q", dtype="uint8", shape=(len(data),)), data)
     with pytest.raises(ValueError, match=re.escape("'q' chunk 0: codec test-short-seal-failing-encode/1 decoded")):
-        write_archive(tmp_path / "a.jbr", [rec], assign=assign, chunk_size=CHUNK, threads=threads, allow_lossy=True)
+        write_archive(tmp_path / "a.jbr", [rec], assign=assign, chunk_size=chunk, threads=threads, allow_lossy=True)
     assert list(tmp_path.iterdir()) == []
 
 
@@ -589,7 +659,7 @@ class Slow(Codec):
             raise ValueError("boom")
         return bytes(payload)
 
-recs = [make_record(f"t{i}", "float32", (100,), seed=i) for i in range(40)]
+recs = [make_record(f"t{i}", "float32", (items,), seed=i) for i in range(40)]
 slow = UniformAssigner(CodecChoice(codec_id="test-slow/1"))
 d = tempfile.mkdtemp()
 path = os.path.join(d, "a.jbr")
@@ -648,10 +718,13 @@ _SCENARIOS = {
 }
 
 
+@pytest.mark.parametrize("items", [SMALL_ITEMS, ITEMS])
 @pytest.mark.parametrize("scenario", list(_SCENARIOS))
-def test_an_interrupt_or_error_ends_the_call_with_that_exception_and_no_thread_or_file_left(scenario: str) -> None:
+def test_an_interrupt_or_error_ends_the_call_with_that_exception_and_no_thread_or_file_left(
+    scenario: str, items: int
+) -> None:
     body, expected = _SCENARIOS[scenario]
-    script = _SETUP + body + _REPORT
+    script = f"items = {items}\n" + _SETUP + body + _REPORT
     root = Path(__file__).resolve().parents[2]
     done = subprocess.run(
         [sys.executable, "-c", script], cwd=root, capture_output=True, text=True, timeout=60, check=False

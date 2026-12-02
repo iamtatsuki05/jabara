@@ -269,7 +269,8 @@ def test_a_codec_without_threads_inside_still_runs_on_the_pool(tmp_path: Path) -
     NoThreadsInside.calls.clear()
     path = tmp_path / "a.jbr"
     assign = UniformAssigner(CodecChoice(codec_id=NoThreadsInside.id))
-    write_archive(path, [make_record("a", "float32", (3001,))], assign=assign, chunk_size=1000, threads=4)
+    # 13 chunks of 64 KiB, which go to the pool
+    write_archive(path, [make_record("a", "float32", (13 << 14,))], assign=assign, chunk_size=64 << 10, threads=4)
     with Archive.open(path) as ar:
         ar.verify(threads=4)
     assert len(NoThreadsInside.calls) == 2 * 13
@@ -281,7 +282,7 @@ def test_a_codec_without_threads_inside_still_runs_on_the_pool(tmp_path: Path) -
 def test_checksums_run_on_the_pool_and_never_add_to_the_codec_threads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, codec_id: str, threads: int
 ) -> None:
-    recs = [make_record("a", "float32", (3001,), seed=1)]
+    recs = [make_record("a", "float32", (13 << 14,), seed=1)]
     assign = UniformAssigner(CodecChoice(codec_id=codec_id))
     crc_threads: list[int] = []
     crc32 = zlib.crc32
@@ -293,11 +294,11 @@ def test_checksums_run_on_the_pool_and_never_add_to_the_codec_threads(
 
     monkeypatch.setattr(zlib, "crc32", counted_crc32)
     in_flight.reset()
-    write_archive(tmp_path / "a.jbr", recs, assign=assign, chunk_size=1000, threads=threads)
+    write_archive(tmp_path / "a.jbr", recs, assign=assign, chunk_size=64 << 10, threads=threads)
     with Archive.open(tmp_path / "a.jbr") as ar:
         crc_threads.clear()
         assert ar.read("a", threads=threads) == bytes(recs[0].data)
-        assert crc_threads  # 13 chunks, so every check is on the pool
+        assert crc_threads  # 13 chunks of 64 KiB, so every check is on the pool
         assert threading.get_ident() not in crc_threads
     compare(recs, {"c": assign}, threads=threads)
     assert in_flight.peak == threads

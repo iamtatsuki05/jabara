@@ -198,6 +198,12 @@ def _thread_count(threads: int | None) -> int:
 
 # A pool pays off from two items up: one item runs on the calling thread.
 _POOLED = 2
+# A chunk of fewer bytes is coded on the calling thread while no chunk of the call is on the pool: below these sizes,
+# the hand-off to a pool thread, and pool threads contending with the calling thread for the GIL, cost more than the
+# work. Measured at 8 threads with the cheapest and the most expensive built-in codec per byte, inline stopped paying
+# near 1 KiB for an encode (bytegroup-zstd/1 at level 22) and near 63 KiB for a decode (sub-delta/1).
+_INLINE_ENCODE_BELOW = 512
+_INLINE_DECODE_BELOW = 16 << 10
 
 
 def _map(fn: Callable[[T], R], items: Sequence[T], pool: ThreadPoolExecutor | None) -> list[R]:
@@ -231,20 +237,23 @@ class _Task(Generic[K, R]):
     """One step of `_Workers.ordered`: `run` returns the results of one or more chunks of the tensor `key` names.
     `run` None is a marker: it runs nothing and marks a point in the order (the end of a tensor), or, `alone`, a
     barrier. An `alone` task codes a whole tensor with a codec that has threads of its own, on the calling thread,
-    while no pool thread works.
+    while no pool thread works. A `small` task codes a chunk under `_INLINE_ENCODE_BELOW` or
+    `_INLINE_DECODE_BELOW` bytes.
     """
 
     key: K
     run: Callable[[], list[R]] | None
     alone: bool = False
+    small: bool = False
 
 
 class _Workers:
     """The thread budget of one call: a pool of `threads` threads, or, with `threads=1`, the calling thread alone.
 
     `ordered` runs the chunks of every tensor of the call on the pool, so chunks of different tensors are coded
-    together, and hands back the results in task order, so nothing a caller writes or raises depends on which chunk
-    finishes first. At most `window` tasks are in flight: submitted, or done and waiting for an earlier one.
+    together, except a small chunk while none of the call is on the pool, which runs on the calling thread. It hands
+    back the results in task order, so nothing a caller writes or raises depends on which chunk finishes first.
+    At most `window` tasks are in flight: submitted, or done and waiting for an earlier one.
     A task of a delta tensor decodes the base chunk it refers to itself, so the window holds for the base's chunks too.
     A base decoded with a codec that has threads of its own is decoded whole with these same workers behind a barrier,
     so its chunks start when no earlier chunk is in flight and the window holds for them too.
@@ -275,7 +284,9 @@ class _Workers:
         from `tasks` itself (the caller refusing the next tensor) is raised after every result of the tasks taken
         before it, as when each tensor ran to the end before the next was looked at. An `alone` task, and an `alone`
         marker (a barrier, which yields nothing), wait until every earlier result is out, so no pool thread works
-        while it runs and no earlier chunk is held while it goes on.
+        while it runs and no earlier chunk is held while it goes on. A `small` task runs on the calling thread when
+        no task is on the pool, and otherwise goes to the pool behind them: run inline, it would first wait for the
+        pool to empty, and the pool would idle while a file of large and small tensors goes on.
         """
         pending: deque[tuple[K, Future[list[R]] | None]] = deque()
         on_pool = 0  # the entries of `pending` that are not markers; counted here, since markers can pile up
@@ -307,7 +318,7 @@ class _Workers:
                 run, pool = task.run, self.pool
                 if run is None and not task.alone:
                     pending.append((task.key, None))
-                elif run is None or task.alone or pool is None:
+                elif run is None or task.alone or pool is None or (task.small and on_pool == 0):
                     if pending:
                         yield from take(0)
                     if run is not None:
@@ -513,9 +524,10 @@ def _encode_tasks(
     *,
     seal: bool,
 ) -> Iterator[_Task[K, Any]]:
-    """The tasks that encode the chunks of one tensor, one per chunk on the pool, or one `alone` task for a codec
-    with threads of its own (`encode_chunks`). Each yields `bytes` per chunk, or with `seal` a `(payload, seal)` pair
-    whose seal is the chunk's CRC-32 and error from `seal_chunks`, or the exception that check raised.
+    """The tasks that encode the chunks of one tensor, one per chunk (`small` under `_INLINE_ENCODE_BELOW`), or one
+    `alone` task for a codec with threads of its own (`encode_chunks`). Each yields `bytes` per chunk, or with `seal`
+    a `(payload, seal)` pair whose seal is the chunk's CRC-32 and error from `seal_chunks`, or the exception that
+    check raised.
     """
     threaded = workers.threaded(codec)
     if threaded is not None:
@@ -524,10 +536,11 @@ def _encode_tasks(
             yield _Task(key, run, alone=True)
         return
     for i, span in enumerate(_spans(lengths)):
+        small = span[1] < _INLINE_ENCODE_BELOW
         if seal:
-            yield _Task(key, partial(_encode_and_seal, codec, meta, data, ref_all, i, span))
+            yield _Task(key, partial(_encode_and_seal, codec, meta, data, ref_all, i, span), small=small)
         else:
-            yield _Task(key, partial(_encode_chunk, codec, meta, data, ref_all, span))
+            yield _Task(key, partial(_encode_chunk, codec, meta, data, ref_all, span), small=small)
 
 
 def _encode_chunk(
@@ -565,9 +578,10 @@ def _decode_tasks(
     *,
     alone: bool = False,
 ) -> Iterator[_Task[K, _Decoded]]:
-    """The tasks that decode and check the `(payload, raw_length, crc32)` chunks of one tensor: one per chunk on the
-    pool, taking each chunk from `chunks` only when its task is made, or one `alone` task for a codec with threads
-    of its own (`decode_chunks`). With `alone`, every task is `alone`: the chunks are decoded on the calling thread.
+    """The tasks that decode and check the `(payload, raw_length, crc32)` chunks of one tensor: one per chunk
+    (`small` under `_INLINE_DECODE_BELOW`), taking each chunk from `chunks` only when its task is made, or one `alone`
+    task for a codec with threads of its own (`decode_chunks`). With `alone`, every task is `alone`: the chunks are
+    decoded on the calling thread.
     """
     threaded = workers.threaded(codec)
     if threaded is not None:
@@ -578,7 +592,8 @@ def _decode_tasks(
     lo = 0
     for i, chunk in enumerate(chunks):
         n = chunk[1]
-        yield _Task(key, partial(_decode_chunk, codec, meta, ref_all, where, (i, (lo, n), chunk)), alone=alone)
+        task = partial(_decode_chunk, codec, meta, ref_all, where, (i, (lo, n), chunk))
+        yield _Task(key, task, alone=alone, small=n < _INLINE_DECODE_BELOW)
         lo += n
 
 
