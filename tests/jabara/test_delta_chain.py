@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sys
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from functools import partial
@@ -308,3 +309,55 @@ def test_a_chain_too_long_for_the_stack_is_named_on_read_and_verify(
                     use()
                 assert raised.value.__cause__ is None
                 assert raised.value.__suppress_context__
+
+
+def nested(depth: int, fn: Callable[[], object]) -> object:
+    return fn() if depth == 0 else nested(depth - 1, fn)
+
+
+@pytest.mark.parametrize("over_the_limit", [False, True])
+def test_no_depth_of_the_callers_stack_makes_a_sound_chain_read_as_damaged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, over_the_limit: bool
+) -> None:
+    # Wherever the stack runs out, a decode must not report damage. Every depth the interpreter allows is tried, on a
+    # short chain so that the sweep takes a few seconds; patching the limit below it stands for a long chain that an
+    # earlier version wrote.
+    rec = make_record("w", "float32", (64,), seed=1)
+    write_archive(tmp_path / "0.jbr", [rec])
+    with ExitStack() as stack:
+        archive = stack.enter_context(Archive.open(tmp_path / "0.jbr"))
+        for i in range(1, 9):
+            rec = perturbed(rec, i)
+            write_archive(tmp_path / f"{i}.jbr", [rec], assign=delta("xor-delta/1"), base=archive)
+            archive = stack.enter_context(Archive.open(tmp_path / f"{i}.jbr", base=archive))
+        if over_the_limit:
+            monkeypatch.setattr("jabara.container.MAX_CHAIN", 4)
+        outcomes = set()
+        for threads in (1, 2):
+            for use in (partial(archive.read, "w", threads=threads), partial(archive.verify, threads=threads)):
+                for depth in range(sys.getrecursionlimit()):
+                    try:
+                        result = nested(depth, use)
+                    except RecursionError:
+                        outcomes.add("RecursionError")
+                    except BaseMismatchError as e:
+                        outcomes.add(str(e))
+                    else:
+                        outcomes.add("read" if result in (None, rec.data) else "wrong data")
+    chain = (
+        f"{tmp_path / '8.jbr'}: the chain of 8 archives behind it is too long to read at this depth of the Python "
+        "stack; Jabara writes chains of at most 4 archives behind one"
+    )
+    assert outcomes == ({"read", "RecursionError", chain} if over_the_limit else {"read", "RecursionError"})
+
+
+def test_a_recursion_error_of_the_callers_own_is_not_reported_as_a_chain(tmp_path: Path) -> None:
+    rec = make_record("w", "float32", (64,), seed=1)
+    write_archive(tmp_path / "0.jbr", [rec])
+
+    def records() -> Iterator[TensorRecord]:
+        raise RecursionError("the caller's own")
+        yield rec
+
+    with Archive.open(tmp_path / "0.jbr") as base, pytest.raises(RecursionError, match="the caller's own"):
+        write_archive(tmp_path / "1.jbr", records(), assign=delta("xor-delta/1"), base=base)
