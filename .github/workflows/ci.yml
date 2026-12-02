@@ -23,7 +23,7 @@ on:
 
 # A new push to a pull request cancels the run of the commit it replaces: the account runs at most 20 jobs at once, and
 # a superseded run holds runners that other pull requests wait for. The cancelled run's ci-ok fails. Any other run, on
-# main, scheduled, or called by pages.yml or release.yml, has a group of its own and is never cancelled by this.
+# main, scheduled, or called by pages.yml, has a group of its own and is never cancelled by this.
 concurrency:
   group: >-
     ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number)
@@ -90,9 +90,9 @@ jobs:
                 e2e=true ;;
             esac
             case "$path" in
-              # Read by tests/web, or Python files and settings that the linters read.
+              # Read by tests/web or tests/test_workflows.py, or Python files and settings that the linters read.
               web/index.html | web/public/data/* | web/public/demo/* | web/src/demo/*.json | web/src/*.generated.ts | \
-                web/*.py | web/*.pyi | web/*.ipynb | web/*.toml | web/*.gitignore)
+                web/package-lock.json | web/*.py | web/*.pyi | web/*.ipynb | web/*.toml | web/*.gitignore)
                 python=true ;;
               # The rest of the web app; the web, web-e2e and site jobs check it.
               web/*) ;;
