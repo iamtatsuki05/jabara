@@ -392,8 +392,9 @@ class Mismatch(BaseModel, frozen=True, extra="forbid"):
 
     #: `file`: the archive restores, but not to the bytes the file holds now, so the file changed after it was
     #: compressed and the archive holds the earlier content. `archive`: the archive gives no file back, being damaged,
-    #: a link, or stored lossy. `base`: the base archives of a delta archive are missing or cannot be read.
-    side: Literal["file", "archive", "base"]
+    #: a link, or stored lossy. `base`: the base archives of a delta archive are missing or not the ones it was
+    #: written against. `damaged-base`: a base archive is there but damaged, so the archive cannot be checked.
+    side: Literal["file", "archive", "base", "damaged-base"]
     #: What differs or failed, in a few words.
     reason: str
 
@@ -417,6 +418,8 @@ def archive_differs(
     with ExitStack() as stack:
         try:
             bases = stack.enter_context(open_bases(base))
+        except ArchiveFormatError as e:
+            return Mismatch(side="damaged-base", reason=_one_line(e))
         except (JabaraError, OSError, ValueError) as e:
             return Mismatch(side="base", reason=_one_line(e))
         try:
@@ -434,7 +437,7 @@ def archive_differs(
             return Mismatch(side="base", reason=_one_line(e))
         except (JabaraError, OSError, ValueError) as e:
             # A delta archive also reads its bases' chunks: a damaged base is the base's fault, not the archive's.
-            return Mismatch(side="base" if _any_damaged(bases) else "archive", reason=_one_line(e))
+            return Mismatch(side="damaged-base" if _any_damaged(bases) else "archive", reason=_one_line(e))
     size, crc = _size_and_crc(src)
     if (sink.size, sink.crc) != (size, crc):
         return Mismatch(
