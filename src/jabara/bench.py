@@ -75,8 +75,8 @@ T = TypeVar("T")
 
 class CandidateSkippedWarning(UserWarning):
     """A candidate, or a candidate on one role, that `candidates_for` or `compare` left out. The message is one line,
-    `skipped <id>: <reason>` or `skipped <candidate> on role <role>: <reason>`; `jabara bench` prints it after
-    `jabara: ` on standard error."""
+    `skipped <id>: <reason>` or `skipped <candidate> on role <role>: <reason>`; `jabara bench` prints it on standard
+    error after the prefix `jabara:`."""
 
 
 class CodecUse(BaseModel, frozen=True, extra="forbid"):
