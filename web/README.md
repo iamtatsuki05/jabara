@@ -30,6 +30,11 @@ still fetches from the CDN, verifies the wheels, and counts the bytes as they ar
 CDN adds its own route to the page, which runs before the cache. CI keeps the directory between runs under a key of
 `src/demo/pyodide.json` and `e2e/cdn-cache.ts`. Delete the directory to download everything again.
 
+A test that fails also leaves `load-trace.json` beside its screenshot (`e2e/load-trace.ts`): the messages between the
+page and its worker, the CDN route's requests, the worker's fetches and WebAssembly instantiations with their times, and,
+when a load step lasts over 10 s, whether the worker's event loop still answers and which of the browser's threads were
+using the CPU. A passing test writes nothing.
+
 A few tests differ by browser:
 
 - The layout tests read the browser's own layout-shift scores only in Chromium, the one browser that reports them. In
