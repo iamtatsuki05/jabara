@@ -30,7 +30,7 @@ def writing(final: str | os.PathLike[str], *, like: str | os.PathLike[str] | Non
             replace(tmp, final)
         else:  # replace opens the file for writing to sync it; it stays 0o600, owner only, until then
             replace(tmp, final)
-            set_bits(final, mode)
+            sync_bits(final, mode)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
@@ -85,6 +85,19 @@ def set_bits(path: str | os.PathLike[str], mode: int) -> None:
     except OSError as e:
         if e.errno not in {errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP}:
             raise
+
+
+def sync_bits(path: str | os.PathLike[str], mode: int) -> None:
+    """`set_bits`, then sync the file, so the bits reach stable storage before the caller deletes the source. For a
+    file already under its name; a temporary file gets its bits before `replace`, whose sync covers them."""
+    if os.name != "posix":
+        return
+    set_bits(path, mode)
+    fd = os.open(path, os.O_RDONLY)  # read-only: the bits may lack the owner's write bit
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def replace(tmp: str | os.PathLike[str], final: str | os.PathLike[str]) -> None:

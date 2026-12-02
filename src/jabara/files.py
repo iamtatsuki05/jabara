@@ -216,7 +216,7 @@ def split_archive(
         return [first]
     written = _parts.write_parts(first, first, cuts, total=bounds[-1], index_crc=index_crc)
     for p in written:  # 0o600 until here
-        _durable.set_bits(p, mode)
+        _durable.sync_bits(p, mode)
     return written
 
 
@@ -270,6 +270,7 @@ def compress_file(
     src = Path(path)
     size = _part_size(part_size, parts)
     fmt = check_source(src)
+    mode = _durable.bits(src)
     out = src.with_name(src.name + SUFFIX)
     if out.exists() and (needing := dependants(src.parent, [out])):
         raise ValueError(f"{out}: is the base of {_names(needing, src)}; replacing it would make them unreadable")
@@ -312,11 +313,15 @@ def compress_file(
             cuts = _parts.plan_cuts(bounds, part_size=size, parts=parts) if (size or parts) else []
             if cuts:
                 placed = _parts.write_parts(tmp, out, cuts, total=bounds[-1], index_crc=index_crc, replacing=old)
-            else:
+            elif mode & 0o200:  # the sync before the rename needs the owner's write bit, and then covers the bits
+                _durable.set_bits(tmp, mode)
                 _parts._install([tmp], [out], [p for p in old if p.exists()])  # noqa: SLF001 - package-internal: write_parts installs the same way
+                placed = []
+            else:
+                _parts._install([tmp], [out], [p for p in old if p.exists()])  # noqa: SLF001
                 placed = [out]
-        for p in placed:  # 0o600 until here, as every temporary file is
-            _durable.set_bits(p, _durable.bits(src))
+        for p in placed:  # 0o600 until here, as every temporary file is; synced before the source goes
+            _durable.sync_bits(p, mode)
     # The records are views of a map of the file, and Windows refuses to delete a file that is mapped.
     del split, records
     if not keep:
@@ -432,7 +437,8 @@ def decompress_file(
     src = Path(path)
     if src.suffix != SUFFIX:
         raise ValueError(f"{src}: not a {SUFFIX} archive")
-    _refuse_linked(src)
+    if not keep:  # with keep the archive is only read, so another name of it loses nothing
+        _refuse_linked(src)
     out = src.with_suffix("")
     if out.exists():
         raise FileExistsError(f"{out}: already exists")
@@ -803,7 +809,10 @@ def decompress_dir(
     """
     if jobs < 1:
         raise ValueError(f"jobs must be at least 1, got {jobs}")
-    archives = skip_links(_archive_files(Path(path)))
+    every = _archive_files(Path(path))
+    archives = every if keep else skip_links(every)
+    if left := [a for a in every if a not in archives]:
+        _refuse_to_delete_bases(Path(path), left, archives)
     # decompress_file refuses an existing file, which is then not this call's to delete
     restored = [out for out in (p.with_suffix("") for p in archives) if not out.exists()]
     try:
@@ -821,6 +830,17 @@ def decompress_dir(
         for p in archives:
             _parts.remove(p)
     return [p.with_suffix("") for p in archives]
+
+
+def _refuse_to_delete_bases(directory: Path, left: Sequence[Path], deleted: Sequence[Path]) -> None:
+    """Raise `ValueError` when a linked delta archive that `decompress_dir` leaves alone is written against one of the
+    archives it would delete, before anything changes."""
+    targets = {(a.name, _index_of(a).crc) for a in deleted}
+    if needing := [a for a in left if any((r.name, r.index_crc) in targets for r in _index_of(a).refs)]:
+        raise ValueError(
+            f"{directory}: {_names(needing, directory)} are linked delta archives, left alone, written against "
+            "archives that this would delete; decompress them first, or pass keep"
+        )
 
 
 def _restore_together(

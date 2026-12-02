@@ -564,7 +564,8 @@ class Decompress(_Archives):
             self._decompress_parent(p)
             return
         if p.is_dir():
-            archives = [a for a in _archives(p) if not is_linked(a)]  # decompress_dir leaves a linked one alone
+            # Without --keep, decompress_dir leaves a linked archive alone.
+            archives = [a for a in _archives(p) if self.keep or not is_linked(a)]
             _refuse_pairs([(a.with_suffix(""), a) for a in archives])
             if not self.keep:
                 refuse_to_orphan(p, archives)
@@ -581,7 +582,7 @@ class Decompress(_Archives):
     def _decompress_parent(self, root: Path) -> None:
         dirs = _parent_dirs(root)
         scan = ParentScan(dirs)
-        linked = {a for d in dirs for a in scan.archives(d) if is_linked(a)}
+        linked = set() if self.keep else {a for d in dirs for a in scan.archives(d) if is_linked(a)}
         _refuse_pairs([(a.with_suffix(""), a) for d in dirs for a in scan.archives(d) if a not in linked])
         if not self.keep and root in dirs:  # the order protects the checkpoints inside PATH, not what sits beside it
             refuse_to_orphan(root, scan.archives(root))
