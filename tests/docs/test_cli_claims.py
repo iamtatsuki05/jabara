@@ -96,7 +96,9 @@ def test_compress_on_a_run_prints_what_the_page_quotes(tmp_path: Path, page: str
         _write_safetensors(tmp_path / "runs" / "seed-0" / checkpoint / "model.safetensors")
     result = _run("compress", "runs/seed-0", cwd=tmp_path)
     assert result.returncode == 1
-    assert f"`{_as_quoted(result.stderr)}`" in (ROOT / page).read_text(encoding="utf-8")
+    # The command prints the path with the platform's separator; the page spells it as typed on Linux and macOS.
+    printed = result.stderr.replace(f"jabara: {Path('runs/seed-0')}: ", "jabara: runs/seed-0: ", 1)
+    assert f"`{_as_quoted(printed)}`" in (ROOT / page).read_text(encoding="utf-8")
 
 
 def test_a_pair_is_checked_by_naming_its_file_and_the_directory_form_passes_over_a_npy_pair(tmp_path: Path) -> None:
