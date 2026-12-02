@@ -95,6 +95,43 @@ def test_the_library_and_integration_halves_of_test_uv_run_every_test_once() -> 
     assert {s.split("/")[1] for s in shards} == {"jabara_experiments"}
 
 
+def test_a_pull_request_runs_the_experiment_tests_under_the_newest_python_alone() -> None:
+    tests = workflow("tests.yml")
+    # The matrix is `fromJSON(inputs.experiments-oldest && '<both>' || '<newest>')`: read both lists.
+    matrix = tests["jobs"]["test-experiments"]["strategy"]["matrix"]["python-version"]
+    found = re.fullmatch(r"\$\{\{ fromJSON\(inputs\.experiments-oldest && '(.+)' \|\| '(.+)'\) \}\}", matrix)
+    assert found is not None, matrix
+    everywhere, on_a_pull_request = (json.loads(group) for group in found.groups())
+    library = tests["jobs"]["test-uv"]["strategy"]["matrix"]["python-version"]
+    assert everywhere == library == ["3.10", "3.13"]
+    assert on_a_pull_request == [max(everywhere, key=lambda v: tuple(map(int, v.split("."))))]
+    # On by default, so every caller but a pull request keeps 3.10: pages.yml and release.yml pass nothing.
+    # YAML 1.1 reads the key `on` as true.
+    trigger = next(value for key, value in tests.items() if key in ("on", True))
+    assert trigger["workflow_call"]["inputs"]["experiments-oldest"]["default"] is True
+    passed = {
+        name: job.get("with", {}).get("experiments-oldest")
+        for name in ("ci.yml", "pages.yml", "release.yml")
+        for job in workflow(name)["jobs"].values()
+        if job.get("uses") == "./.github/workflows/tests.yml"
+    }
+    assert passed == {
+        "ci.yml": "${{ github.event_name != 'pull_request' }}",
+        "pages.yml": None,
+        "release.yml": None,
+    }
+
+
+def test_a_pull_request_still_runs_the_library_tests_under_python_3_10() -> None:
+    jobs = workflow("tests.yml")["jobs"]
+    assert "3.10" in jobs["test-uv"]["strategy"]["matrix"]["python-version"]
+    lowest = [s for s in jobs["test-lowest"]["steps"] if s.get("uses", "").startswith("actions/setup-python@")]
+    assert [s["with"]["python-version"] for s in lowest] == ["3.10"]
+    for name in ("test-uv", "test-core", "test-lowest"):
+        assert jobs[name]["if"] == "inputs.python"
+        assert "experiments-oldest" not in json.dumps(jobs[name])
+
+
 # A pull request that changes only paths like these skips the browser tests (web-e2e). Adding a path here is a
 # decision that the browser tests cannot read it.
 SKIPS_E2E = [

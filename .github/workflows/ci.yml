@@ -116,6 +116,7 @@ jobs:
     with:
       python: ${{ needs.changes.outputs.python == 'true' }}
       experiments: ${{ needs.changes.outputs.experiments == 'true' }}
+      experiments-oldest: ${{ github.event_name != 'pull_request' }}
       web: ${{ needs.changes.outputs.web == 'true' }}
       e2e: ${{ needs.changes.outputs.e2e == 'true' }}
       upgrade: ${{ github.event_name == 'schedule' || inputs.upgrade == true }}
