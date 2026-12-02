@@ -14,6 +14,9 @@ export default defineConfig({
     // The trailing slash matters: the tests open 'demo/' relative to it.
     baseURL: `${origin}/`,
     headless: true,
+    // A failed or timed-out test keeps a screenshot beside its error-context.md (the page snapshot), so CI's artifact
+    // shows which step the page was on; a passing test keeps nothing.
+    screenshot: 'only-on-failure',
   },
   projects: [
     { name: 'chromium', use: { browserName: 'chromium', channel: process.env.CHROME_CHANNEL || undefined } },
