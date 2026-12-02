@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
+import shutil
 from functools import partial
 from pathlib import Path
 
 import pytest
 
-from jabara.assign import CodecChoice
-from jabara.container import Archive, write_archive
+from jabara.container import Archive
 from jabara.errors import MissingDependencyError
-from tests.jabara.conftest import Fixed, make_record
 
 
 @pytest.mark.parametrize("threads", [1, 2])
@@ -18,11 +17,10 @@ from tests.jabara.conftest import Fixed, make_record
 def test_a_missing_package_is_not_reported_as_corruption(
     tmp_path: Path, request: pytest.FixtureRequest, how: str, threads: int
 ) -> None:
-    pytest.importorskip("zipnn")
     path = tmp_path / "z.jbr"
-    write_archive(path, [make_record("w", "float32", (1024,), seed=1)], assign=Fixed(CodecChoice(codec_id="zipnn/1")))
+    shutil.copyfile(Path(__file__).parent / "data" / "zipnn.pt.jbr", path)  # committed: zipnn need not be installed
     request.getfixturevalue("no_zipnn")
     with Archive.open(path) as archive:
-        run = partial(archive.read, "w") if how == "read" else archive.verify
-        with pytest.raises(MissingDependencyError, match=r"z\.jbr: tensor 'w' chunk 0: codec zipnn/1 needs"):
+        run = partial(archive.read, "weight") if how == "read" else archive.verify
+        with pytest.raises(MissingDependencyError, match=r"z\.jbr: tensor 'weight' chunk 0: codec zipnn/1 needs"):
             run(threads=threads)

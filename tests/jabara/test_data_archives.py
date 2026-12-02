@@ -30,7 +30,10 @@ def test_the_script_still_writes_the_committed_archive(tmp_path: Path, name: str
     if name == "zipnn.pt.jbr":
         require_zipnn()
     elif sys.platform == "win32":
-        pytest.skip("write_archive refuses a skeleton deeper than 97 levels on Windows")
+        # write_archive's check builds the index from Python objects, which pydantic-core stops at 97 levels there.
+        with pytest.raises(ValueError, match="skeleton or source cannot be stored in an archive that reads back"):
+            MAKE.WRITERS[name](tmp_path / name)
+        return
     MAKE.WRITERS[name](tmp_path / name)
     with Archive.open(tmp_path / name) as fresh, Archive.open(DATA / name) as committed:
         assert {n: fresh.read(n) for n in fresh.names()} == {n: committed.read(n) for n in committed.names()}
