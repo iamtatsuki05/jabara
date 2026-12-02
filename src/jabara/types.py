@@ -7,7 +7,6 @@ __all__ = [
     "FLOAT_DTYPES",
     "TensorMeta",
     "TensorRecord",
-    "as_memoryview",
 ]
 
 import sys

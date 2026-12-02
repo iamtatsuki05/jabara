@@ -5,6 +5,8 @@ from __future__ import annotations
 __all__ = [
     "MAX_CHAIN",
     "SUFFIX",
+    "Mismatch",
+    "archive_differs",
     "checkpoint_dirs",
     "checkpoint_files",
     "compress_dir",
@@ -570,8 +572,9 @@ def skip_links(paths: Iterable[Path]) -> list[Path]:
 def checkpoint_files(path: str | os.PathLike[str], *, links: bool = False) -> list[Path]:
     """The files `compress_dir` takes from the directory `path`, in name order: the regular files whose names a
     format takes in a directory (`jabara.formats`), except a file that already is a Jabara archive, such as a `.ckpt`
-    that the Lightning plugin writes, and a linked file (see `skip_links`). With `links`, the linked ones too: for
-    reading, and for asking whether every checkpoint file of a directory has its archive."""
+    that the Lightning plugin writes, and a linked file (a symbolic link, or a file with more than one hard link),
+    which `compress_dir` leaves alone. With `links`, the linked ones too: for reading, and for asking whether every
+    checkpoint file of a directory has its archive."""
     found = []
     for p in sorted(Path(path).iterdir()):
         if p.is_file() and format_in_directory(p) is not None and (links or not _linked(p)):
