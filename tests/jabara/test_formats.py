@@ -319,7 +319,7 @@ def test_load_state_does_not_hand_torch_load_a_file_that_does_not_start_as_a_zip
     assert given == []
 
 
-def test_under_torch_before_2_6_a_torch_file_is_compressed_without_torch_load(
+def test_under_torch_before_2_10_a_torch_file_is_compressed_without_torch_load(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _, opt, _ = trained()
@@ -327,8 +327,8 @@ def test_under_torch_before_2_6_a_torch_file_is_compressed_without_torch_load(
     torch.save(opt.state_dict(), path)
     before = sha(path)
     given = record_torch_loads(monkeypatch)
-    monkeypatch.setattr(torch, "__version__", "2.5.1")
-    with pytest.warns(RolesUnknownWarning, match=r"torch 2\.5\.1 is older than 2\.6"):
+    monkeypatch.setattr(torch, "__version__", "2.9.1")
+    with pytest.warns(RolesUnknownWarning, match=r"torch 2\.9\.1 is older than 2\.10"):
         compress_file(path)
     assert given == []
     with Archive.open(path.with_name(path.name + SUFFIX)) as archive:
@@ -337,35 +337,43 @@ def test_under_torch_before_2_6_a_torch_file_is_compressed_without_torch_load(
     assert sha(path) == before
 
 
-def test_under_torch_before_2_6_load_state_refuses_the_archive_of_a_torch_file(
+def test_under_torch_before_2_10_load_state_refuses_the_archive_of_a_torch_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "optimizer.pt"
     torch.save({"w": torch.ones(4)}, path)
     compress_file(path)
     given = record_torch_loads(monkeypatch)
-    monkeypatch.setattr(torch, "__version__", "2.5.1")
-    with pytest.raises(ArchiveFormatError, match=r"torch 2\.5\.1 is older than 2\.6"):
+    monkeypatch.setattr(torch, "__version__", "2.9.1")
+    with pytest.raises(ArchiveFormatError, match=r"torch 2\.9\.1 is older than 2\.10"):
         load_state(path.with_name(path.name + SUFFIX))
     assert given == []
-    monkeypatch.setattr(torch, "__version__", "2.6.0+cpu")
+    monkeypatch.setattr(torch, "__version__", "2.10.0+cpu")
     assert_same_state(load_state(path.with_name(path.name + SUFFIX)), {"w": torch.ones(4)})
+
+
+LOAD_RUNS_CODE = "its torch.load(weights_only=True) can run code that a file holds"
+BOTH = "CVE-2025-32434, CVE-2026-24747"
 
 
 @pytest.mark.parametrize(
     ("version", "refused"),
     [
-        ("2.4.1", "torch 2.4.1 is older than 2.6"),
-        ("1.13.1+cu117", "torch 1.13.1+cu117 is older than 2.6"),
-        # a pre-release sorts before 2.6, as `torch>=2.6` and torch's own TorchVersion have it
-        ("2.6.0rc1", "torch 2.6.0rc1 is older than 2.6"),
-        ("unknown", "cannot tell whether torch 'unknown' is 2.6 or later (not a version number)"),
-        ("2.6.0", None),
-        ("2.6.0+cu124", None),
+        # before 2.6, CVE-2025-32434 as well
+        ("2.4.1", f"torch 2.4.1 is older than 2.10, and {LOAD_RUNS_CODE} ({BOTH})"),
+        ("1.13.1+cu117", "torch 1.13.1+cu117 is older than 2.10"),
+        # a pre-release sorts before its release, as `torch>=2.10` and torch's own TorchVersion have it
+        ("2.6.0rc1", f"torch 2.6.0rc1 is older than 2.10, and {LOAD_RUNS_CODE} ({BOTH})"),
+        ("2.6.0", f"torch 2.6.0 is older than 2.10, and {LOAD_RUNS_CODE} (CVE-2026-24747)"),
+        ("2.9.1", f"torch 2.9.1 is older than 2.10, and {LOAD_RUNS_CODE} (CVE-2026-24747)"),
+        ("2.10.0rc1", "torch 2.10.0rc1 is older than 2.10"),
+        ("unknown", "cannot tell whether torch 'unknown' is 2.10 or later (not a version number)"),
         ("2.10.0", None),
+        ("2.10.0+cu124", None),
+        ("2.11.0", None),
     ],
 )
-def test_torch_load_is_called_from_torch_2_6_on(
+def test_torch_load_is_called_from_torch_2_10_on(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str, refused: str | None
 ) -> None:
     _, opt, _ = trained()
@@ -405,7 +413,7 @@ def test_a_torch_that_cannot_compare_its_version_is_refused(tmp_path: Path, monk
         raise ModuleNotFoundError("No module named 'pkg_resources'")
 
     monkeypatch.setattr(TorchVersion, "__ge__", missing)
-    reason = re.escape("cannot tell whether torch '2.1.2' is 2.6 or later (No module named 'pkg_resources')")
+    reason = re.escape("cannot tell whether torch '2.1.2' is 2.10 or later (No module named 'pkg_resources')")
     with pytest.warns(RolesUnknownWarning, match=reason):
         compress_file(path)
     with pytest.raises(ArchiveFormatError, match=reason):
