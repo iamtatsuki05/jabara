@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import re
+import sys
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from functools import partial
 from itertools import pairwise
 from pathlib import Path
 
@@ -12,6 +15,7 @@ import pytest
 from jabara.container import MAX_CHAIN, Archive, write_archive
 from jabara.errors import BaseMismatchError, JabaraError
 from jabara.files import SUFFIX, ParentScan, checkpoint_dirs, compress_dir, decompress_dir, decompress_file
+from jabara.types import TensorRecord
 from tests.jabara.conftest import make_record
 from tests.jabara.test_delta_archive import delta, perturbed
 from tests.jabara.test_directory_base import checkpoint
@@ -243,48 +247,64 @@ def test_a_chain_longer_than_the_limit_is_refused_before_anything_is_written(
     assert not any(p.suffix == ".jbr" for p in (tmp_path / "run" / NAMES[3]).iterdir())
 
 
-def long_chain(directory: Path, length: int) -> tuple[list[Path], bytes]:
-    """`length` archives written through the library, each a delta of the one before, and the data of the last."""
-    rec = make_record("w", "float32", (64,), seed=1)
-    paths = [directory / f"{i:03d}{SUFFIX}" for i in range(length)]
-    write_archive(paths[0], [rec])
-    with ExitStack() as stack:
-        previous = stack.enter_context(Archive.open(paths[0]))
-        for i, path in enumerate(paths[1:], start=1):
-            rec = perturbed(rec, i)
-            write_archive(path, [rec], assign=delta("xor-delta/1"), base=previous)
-            previous = stack.enter_context(Archive.open(path, base=previous))
-    return paths, bytes(rec.data)
+def link(path: Path, rec: TensorRecord, base: Archive, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Write `rec` at `path` as a delta of `base`, past `MAX_CHAIN` as an earlier version could, on a thread of its
+    own: its stack is shallower than the test's, so writing a link never runs out of stack before reading it does."""
+    with monkeypatch.context() as m, ThreadPoolExecutor(1) as writer:
+        m.setattr("jabara.container.MAX_CHAIN", sys.maxsize)
+        writer.submit(write_archive, path, [rec], assign=delta("xor-delta/1"), base=base, threads=1).result()
 
 
-def open_chain(stack: ExitStack, paths: list[Path]) -> Archive:
-    archive = stack.enter_context(Archive.open(paths[0]))
-    for path in paths[1:]:
-        archive = stack.enter_context(Archive.open(path, base=archive))
-    return archive
-
-
-def test_an_archive_with_as_many_archives_behind_it_as_the_limit_reads_but_is_no_base(tmp_path: Path) -> None:
-    paths, last = long_chain(tmp_path, MAX_CHAIN + 1)
-    with ExitStack() as stack:
-        archive = open_chain(stack, paths)
-        assert archive.read("w") == last
-        assert archive.read("w", threads=2) == last
-        archive.verify(threads=2)
-        with pytest.raises(BaseMismatchError, match=f"more than the {MAX_CHAIN} "):
-            write_archive(tmp_path / "next.jbr", [make_record("w", "float32", (64,))], base=archive)
-    assert not (tmp_path / "next.jbr").exists()
-
-
-def test_an_archive_further_down_a_chain_than_the_limit_is_refused_when_it_is_opened(
+def test_a_chain_longer_than_the_limit_that_was_written_before_still_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    paths, _ = long_chain(tmp_path, 5)
-    monkeypatch.setattr("jabara.container.MAX_CHAIN", 3)
+    rec = make_record("w", "float32", (64,), seed=1)
+    write_archive(tmp_path / "0.jbr", [rec])
     with ExitStack() as stack:
-        fourth = open_chain(stack, paths[:4])
-        with pytest.raises(
-            BaseMismatchError,
-            match=f"^{re.escape(str(paths[4]))}: a chain of 4 archives behind it is more than the 3 ",
-        ):
-            Archive.open(paths[4], base=fourth)
+        chain = [stack.enter_context(Archive.open(tmp_path / "0.jbr"))]
+        for i in range(1, MAX_CHAIN + 2):
+            rec = perturbed(rec, i)
+            link(tmp_path / f"{i}.jbr", rec, chain[-1], monkeypatch)
+            chain.append(stack.enter_context(Archive.open(tmp_path / f"{i}.jbr", base=chain[-1])))
+        for threads in (1, 2):
+            assert chain[-1].read("w", threads=threads) == rec.data
+            chain[-1].verify(threads=threads)
+        for base in chain[-2:]:  # MAX_CHAIN archives behind it, and one more
+            with pytest.raises(
+                BaseMismatchError, match=f"archives behind it in its chain of bases, more than the {MAX_CHAIN} "
+            ):
+                write_archive(tmp_path / "next.jbr", [rec], assign=delta("xor-delta/1"), base=base)
+        assert not (tmp_path / "next.jbr").exists()
+        write_archive(tmp_path / "next.jbr", [rec], assign=delta("xor-delta/1"), base=chain[-3])
+
+
+def test_a_chain_too_long_for_the_stack_is_named_on_read_and_verify(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # How deep the stack goes depends on the Python build, so the length that exhausts it is found by growing a chain.
+    rec = make_record("w", "float32", (64,), seed=1)
+    path = tmp_path / "0.jbr"
+    write_archive(path, [rec])
+    with ExitStack() as stack:
+        archive = stack.enter_context(Archive.open(path))
+        for behind in range(sys.getrecursionlimit()):
+            try:
+                archive.read("w", threads=1)
+            except BaseMismatchError:
+                break
+            rec = perturbed(rec, behind + 1)
+            path = tmp_path / f"{behind + 1}.jbr"
+            link(path, rec, archive, monkeypatch)
+            archive = stack.enter_context(Archive.open(path, base=archive))
+        else:
+            pytest.fail("no chain was too long for the stack")
+        message = (
+            f"^{re.escape(str(path))}: the chain of {behind} archives behind it is too long to read at this depth of "
+            f"the Python stack; Jabara writes chains of at most {MAX_CHAIN} archives behind one$"
+        )
+        for threads in (1, 2):
+            for use in (partial(archive.read, "w", threads=threads), partial(archive.verify, threads=threads)):
+                with pytest.raises(BaseMismatchError, match=message) as raised:
+                    use()
+                assert raised.value.__cause__ is None
+                assert raised.value.__suppress_context__

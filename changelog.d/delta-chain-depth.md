@@ -1,7 +1,3 @@
 ### Fixed
 
-- The library enforces the limit on chains of delta archives (`jabara.container.MAX_CHAIN`, 100 archives behind one) that the command already had: `write_archive` raises `BaseMismatchError` before it writes an archive with more behind it, and `Archive.open` raises it for such an archive. Before, `write_archive` wrote longer chains, and reading one failed near 250 archives with `RecursionError`, or with a `ChecksumError` that called the archive damaged.
-
-### Changed
-
-- `MAX_CHAIN` is documented in `jabara.container`, where the reader enforces it, instead of `jabara.files`.
+- `write_archive` and `save_state` refuse with `BaseMismatchError`, before writing anything, a base chain that would put more than 100 archives behind the new archive (`jabara.container.MAX_CHAIN`, the limit the command already had). Longer chains that earlier versions wrote still open and read while the Python stack allows; beyond that, `read`, `verify` and writing against one raise `BaseMismatchError` naming the chain instead of `RecursionError` or a `ChecksumError` that called a sound archive damaged.

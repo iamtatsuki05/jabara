@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 __all__ = [
+    "MAX_CHAIN",
     "SUFFIX",
     "Mismatch",
     "archive_differs",
@@ -35,11 +36,11 @@ from typing import TYPE_CHECKING, BinaryIO, Literal, NamedTuple
 from pydantic import BaseModel, JsonValue
 
 from jabara import _durable
+from jabara import container as _container
 from jabara import parts as _parts
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, UniformAssigner
 from jabara.container import (
     MAGIC,
-    MAX_CHAIN,
     Archive,
     ArchiveInfo,
     BaseRef,
@@ -133,6 +134,11 @@ def open_bases(
         yield [chain.open(p) for p in paths]
 
 
+#: The longest chain of bases that is read or written: at most this many archives behind one. Decoding recurses once
+#: per link. The same number as `jabara.container.MAX_CHAIN`, which `write_archive` enforces.
+MAX_CHAIN = _container.MAX_CHAIN
+
+
 class _Chain:
     """Opens archives together with the archives they are written against, found beside them, and closes all of them
     with `stack`. An archive is opened once, however many others are written against it."""
@@ -148,8 +154,7 @@ class _Chain:
             return self._opened[key]
         if key in trail:
             raise BaseMismatchError(f"{path}: is, through its bases, written against itself")
-        # The limit of `Archive.open`, one level up: `path` is a base, so the archive it is opened for has one more
-        # behind it. Checked on the way down, before anything is opened.
+        # `path` is a base, so the archive it is opened for has one more behind it than `trail` holds.
         if len(trail) >= MAX_CHAIN:
             raise BaseMismatchError(
                 f"{path}: is more than {MAX_CHAIN} archives down a chain of bases; keep a long run as several parents"
