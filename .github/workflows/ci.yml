@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [sample, kickstart, nomcast, unload]
+        variant: [baseline, sysinfo, restart]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -27,19 +27,24 @@ jobs:
           enable-cache: true
       - run: uv sync --locked --python 3.13
       - name: Before any change
-        run: uv run --no-sync python probe/probe.py before quick
+        run: |
+          launchctl list | grep -i mdns || true
+          RES_DEBUG=1 uv run --no-sync python -c "import socket; print(socket.gethostbyaddr('127.0.0.1'))" 2>&1 | head -40
+          uv run --no-sync python probe/probe.py before quick
       - name: Apply variant
         env:
           VARIANT: ${{ matrix.variant }}
         run: |
           case "$VARIANT" in
-            sample) uv run --no-sync python probe/probe.py sample sample ;;
-            kickstart) sudo launchctl kickstart -k system/com.apple.mDNSResponder ;;
-            nomcast)
-              sudo defaults write /Library/Preferences/com.apple.mDNSResponder.plist NoMulticastAdvertisements -bool YES
-              sudo launchctl kickstart -k system/com.apple.mDNSResponder ;;
-            unload) sudo launchctl bootout system/com.apple.mDNSResponder || sudo launchctl unload -w /System/Library/LaunchDaemons/com.apple.mDNSResponder.plist ;;
+            sysinfo)
+              printf 'host: cache file mdns\naddrinfo: cache file mdns\nnameinfo: cache file mdns\n' | sudo tee /etc/sysinfo.conf
+              echo SYSINFO_CONF_ENABLE=1 >> "$GITHUB_ENV" ;;
+            restart) sudo killall mDNSResponder; sleep 5; pgrep -lf mDNSResponder ;;
           esac
-          sleep 2
       - name: After the change
         run: uv run --no-sync python probe/probe.py ${{ matrix.variant }} quick launch
+      - name: Wrapper launch
+        run: uv run --no-sync python probe/probe.py ${{ matrix.variant }} launch-wrapper
+      - name: Lightning
+        if: matrix.variant != 'baseline'
+        run: uv run --no-sync python probe/probe.py ${{ matrix.variant }} lightning

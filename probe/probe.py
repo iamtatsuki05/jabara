@@ -29,6 +29,7 @@ try:
     elif kind == 'gethostbyaddr': r = socket.gethostbyaddr(arg)
     elif kind == 'getaddrinfo': r = sorted({a[4][0] for a in socket.getaddrinfo(arg, None)})
     elif kind == 'gethostbyname': r = socket.gethostbyname(arg)
+    elif kind == 'getnameinfo': r = socket.getnameinfo((arg, 80), 0)
 except Exception as e:
     r = f'{type(e).__name__}: {e}'
 print(f'{time.monotonic() - t:.2f}s {r!r}')
@@ -86,7 +87,6 @@ def launch(what: str, wrapper: bool = False, stacks: float = 25) -> None:
         "MKL_NUM_THREADS": "1",
         "OPENBLAS_NUM_THREADS": "1",
         "GLOO_SOCKET_IFNAME": "lo0",
-        "TORCH_CPP_LOG_LEVEL": "INFO",
     }
     head = [sys.executable, str(ROOT / "probe" / "nofqdn.py")] if wrapper else [sys.executable, "-m", "torch.distributed.run"]
     cmd = [*head, "--nproc_per_node=2", "--master_addr=127.0.0.1", f"--master_port={free_port()}", str(SCRIPT),
@@ -149,9 +149,28 @@ if __name__ == "__main__":
             log(f"sampled lookup -> {q.communicate()[0].strip()} [wall {time.monotonic() - t:.1f}s]")
             sh("log show --last 50s --info --debug --predicate 'process == \"mDNSResponder\"' | tail -60")
             sh("pgrep -lf mDNSResponder; launchctl print system/com.apple.mDNSResponder | head -15")
+        elif step == "mdnslog":
+            import re
+            for kind, arg in [("gethostbyaddr", "127.0.0.1"), ("getaddrinfo", socket.gethostname())]:
+                t = time.monotonic()
+                q = subprocess.Popen([sys.executable, "-c", LOOKUP, kind, arg], stdout=subprocess.PIPE, text=True)
+                res = q.communicate()[0].strip()
+                log(f"{kind}({arg}) pid {q.pid} -> {res} [wall {time.monotonic() - t:.1f}s]")
+                text = subprocess.run(["log", "show", "--last", f"{int(time.monotonic() - t) + 5}s", "--info",
+                                       "--debug", "--predicate", 'process == "mDNSResponder"'],
+                                      capture_output=True, text=True).stdout.splitlines()
+                rids = {m for line in text if f"PID[{q.pid}]" in line or f"client pid: {q.pid} " in line
+                        for m in re.findall(r"\[(R\d+)", line)}
+                qids = {m for line in text for r in rids if f"[{r}->" in line for m in re.findall(rf"\[{r}->(Q\d+)\]", line)}
+                keys = [f"[{r}]" for r in rids] + [f"[{r}->" for r in rids] + [f"{q}]" for q in qids]
+                keys += [f"PID[{q.pid}]", f"pid: {q.pid} "]
+                hits = [line[11:] for line in text if any(k in line for k in keys)]
+                log(f"mDNSResponder lines for pid {q.pid}: {len(hits)} (requests {sorted(rids)}, questions {sorted(qids)})")
+                print("\n".join(hits[:80]), flush=True)
+            sh("launchctl list | grep -i mdns")
         elif step == "quick":
             name = socket.gethostname()
-            for kind, arg in [("gethostbyaddr", "127.0.0.1"), ("getfqdn", name)]:
+            for kind, arg in [("gethostbyaddr", "127.0.0.1"), ("getnameinfo", "127.0.0.1"), ("getfqdn", name), ("gethostbyaddr", "::1")]:
                 t = time.monotonic()
                 try:
                     out = subprocess.run([sys.executable, "-c", LOOKUP, kind, arg], capture_output=True, text=True,
