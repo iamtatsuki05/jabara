@@ -937,19 +937,27 @@ def main(argv: list[str] | None = None) -> None:
     The whole argument list is parsed and checked before a command runs, so a usage error (exit 2) or a help
     request (exit 0) changes nothing. A `JabaraError`, `OSError`, or `ValueError` from a command prints one line to
     standard error and exits with status 1. When standard output is closed before the command is done, as by
-    `head`, the command stops and exits with status 141 (`CLOSED_OUTPUT`), with no message.
+    `head`, the command stops and exits with status 141 (`CLOSED_OUTPUT`), with no message, unless the command
+    itself ended with a status other than 0, which wins: a verify that found damage must not read as cut output.
     """
+    status: str | int | None = None
     try:
         try:
             _main(argv)
+        except SystemExit as e:
+            status = e.code
+            raise
         finally:
-            sys.stdout.flush()  # here, where a closed pipe can be handled; at exit Python reports it and exits 120
+            # Here, where a closed pipe can be handled; at exit Python reports it and exits 120. sys.stdout is None
+            # when the process started without descriptor 1.
+            if sys.stdout is not None:
+                sys.stdout.flush()
     except OSError as e:
         if not _reader_gone(e):
             raise
         # Python flushes standard output again at exit; the bytes left in it go to the null device instead.
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-        raise SystemExit(CLOSED_OUTPUT) from None
+        raise SystemExit(status or CLOSED_OUTPUT) from None
 
 
 def _main(argv: list[str] | None) -> None:
