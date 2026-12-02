@@ -22,7 +22,7 @@
 3. 247 行目: データクラス `JabaraArguments`。`--jabara` で圧縮を有効にし、`--jabara_threads` で圧縮と復元に使うスレッド数を指定する（既定値は `min(8, CPU count)`）。
 4. 307 行目: 引数パーサに 4 番目のデータクラスとして `JabaraArguments` を渡す。
 5. 314 行目と 319 行目: JSON ファイルから読む分岐とコマンドラインから読む分岐の両方で、4 番目の戻り値 `jabara_args` を受け取る。
-6. 323 行目: `--jabara` のとき、`jabara.hf.check_arguments` が、解析済みの引数から未対応の指定を拒否する。対象は 1 未満の `--jabara_threads`、`--hub_strategy checkpoint` または `all_checkpoints` での `--push_to_hub`、複数プロセスである。`Trainer(...)` は Hub リポジトリを作るので、この確認は `Trainer` を作る前に行う。`attach` も同じ確認を行う。
+6. 323 行目: `--jabara` のとき、`jabara.hf.check_arguments` が、解析済みの引数から未対応の指定を拒否する。対象は 1 未満の `--jabara_threads`、`--hub_strategy checkpoint` または `all_checkpoints` での `--push_to_hub`、分散データ並列以外での複数プロセス、複数プロセスでの `--save_on_each_node` である。`Trainer(...)` は Hub リポジトリを作るので、この確認は `Trainer` を作る前に行う。`attach` も同じ確認を行う。
 7. 680 行目: `--jabara` のとき、`Trainer` を作った後、学習を始める前に `jabara.hf.attach(trainer, threads=jabara_args.jabara_threads)` を呼ぶ。
 
 ブロック 4 と 5 のあとも `training_args` は素の `TrainingArguments` のままなので、`training_args.bin` はこのスクリプトがなくても読み込める。
