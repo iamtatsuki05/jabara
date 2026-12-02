@@ -366,7 +366,7 @@ def directory_patterns() -> list[str]: ...  # every pattern compress_dir takes, 
 
 ### `safetensors` (`jabara.formats.safetensors`)
 
-A safetensors file is an 8-byte little-endian header length, a JSON header, and tensor data. Jabara parses it directly (no dependency) and stores the header text in `source["header"]`; there is no remainder.
+A safetensors file is an 8-byte little-endian header length, a JSON header, and tensor data. Jabara parses it directly (no dependency) and stores the header text in `source["header"]`; there is no remainder. A tensor of a dtype in the safetensors specification that Jabara has no type for (`F4`, `F6_E2M3`, `F6_E3M2`, and the `F8_*` types) is a `uint8` record of its bytes with role `other`, its size checked against its shape and bits per element; a dtype outside the specification is refused with `ArchiveFormatError`.
 
 ```python
 def read_safetensors(

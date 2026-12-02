@@ -1,9 +1,9 @@
-% translated-from: blob d19879e8c041
+% translated-from: blob a41ffc439314
 # チェックポイントのファイル形式
 
 形式は、チェックポイントのファイルをテンソルに分解し、元のファイルに組み立て直す。`jabara compress` と `compress_file` は下の対応しているどの形式のファイルも受け取り、アーカイブが可逆なら、`jabara decompress` はそれをバイト単位で同一に書き戻す。表は、形式のレジストリ `jabara.formats` から生成していて、どのエントリも受け取らない形式とその理由も挙げる。
 
-- `safetensors`：JSON のヘッダはテキストとして保持し、すべてのテンソルを圧縮する。
+- `safetensors`：JSON のヘッダはテキストとして保持し、すべてのテンソルを圧縮する。safetensors の仕様にあって Jabara に対応する型がない dtype（`F8_E4M3` などの FP8 の型と、`F4`、`F6_E2M3`、`F6_E3M2`）のテンソルは、役割 `other` の `uint8` のバイト列として保持する。仕様にない dtype は拒否する。
 - `torch-zip`：`torch.save` が zip の形式（PyTorch 1.6 以降）で書いたファイルなら何でも受け取る。テンソルのストレージをそれぞれ圧縮し、ストレージのまわりのバイト列（pickle と zip のヘッダ）は、もう一つのテンソル `(remainder)` として保持する。ファイルは、pickle を実行せずにオペコードから分解する。各ストレージの dtype と大きさは、そのオペコードから読む。テンソルの名前と役割は、PyTorch の制限付き unpickler である `torch.load(weights_only=True)` から得る。Jabara がこれを呼ぶのは、torch 2.10 以降で、zip のヘッダで始まるファイルに限る。ファイルが PyTorch の許可リストにないクラスを持つため、これが拒否するとき（DeepSpeed の ZeRO のオプティマイザ状態、`argparse.Namespace` を持つ Megatron-LM のチェックポイント、オブジェクトとして保存した Lightning のハイパーパラメータ）は、すべてのストレージの役割が `other` になり、コマンドは標準エラー出力に `jabara:` で始まる行を一つ出力する。それでもファイルは圧縮され、バイト単位で同一に復元される。役割で選ぶ Assigner は、このファイルに非可逆なコーデックを選ばない。
 - `torch-zip` は、PyTorch 1.6 より前の旧形式の `torch.save` のファイルと、メンバーが圧縮された zip を拒否し、そのまま残す。
 - `npy` と `npz`：NumPy の配列のファイルと、`np.savez` が書くその zip（MLX の `mx.savez` も同じものを書く）。ヘッダは、コードを実行しない `ast.literal_eval` で読む。Jabara が扱わない dtype（ビッグエンディアン、構造体、Python オブジェクト）の配列は、役割 `other` の `uint8` のバイト列として保持し、Python オブジェクトの配列を unpickle することはない。Fortran 順の配列は、dtype と形状を保つが、バイト列が列の順に並ぶので役割は `other` になる。`np.savez_compressed` の `.npz` は拒否する。メンバーをもう一度 deflate して元のバイト列になるのは、同じ zlib のビルドを使うときだけだからである。
