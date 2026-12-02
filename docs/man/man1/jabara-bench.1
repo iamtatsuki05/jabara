@@ -18,6 +18,9 @@ It runs each candidate codec in memory on the same tensors and writes no file.
 Without \-\-candidates it runs every lossless codec that needs no base, plus the
 delta codecs when \-\-base is given. It skips a codec whose optional package is
 missing and says so in a 'jabara: skipped ID: REASON' line on standard error.
+A candidate whose codec does not take the dtype of a tensor has no row for
+that tensor's role, and a 'jabara: skipped CANDIDATE on role ROLE: REASON'
+line says so; when no candidate takes any tensor, it exits with status 1.
 .PP
 It prints a header line, 'N threads, best of REPEATS, W warm\-up, chunk SIZE
 bytes', then one line per candidate and role: sizes, encode and decode

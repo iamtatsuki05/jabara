@@ -946,8 +946,12 @@ def test_the_default_candidates_run_on_one_file_with_float32_and_float64(
         "it takes bfloat16, float16, float32\n"
     )
     rows = BenchReport.model_validate_json(out).rows
-    assert {r.candidate for r in rows} == {"bytegroup-zstd/1", "raw/1", "zstd/1"}
-    assert all(r.role == "weight" and r.bit_exact for r in rows)
+    # This module registers lossless test codecs of its own, which the default candidates include.
+    by = {r.candidate: r for r in rows}
+    assert "zipnn/1" not in by
+    for c in ("bytegroup-zstd/1", "raw/1", "zstd/1"):
+        assert by[c].role == "weight"
+        assert by[c].bit_exact
 
 
 def test_the_command_fails_in_one_line_when_no_candidate_takes_any_tensor(

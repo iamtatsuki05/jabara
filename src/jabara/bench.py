@@ -73,6 +73,12 @@ _PROBE = TensorMeta(name="probe", dtype="float32", shape=(1,))
 T = TypeVar("T")
 
 
+class CandidateSkippedWarning(UserWarning):
+    """A candidate, or a candidate on one role, that `candidates_for` or `compare` left out. The message is one line,
+    `skipped <id>: <reason>` or `skipped <candidate> on role <role>: <reason>`; `jabara bench` prints it after
+    `jabara: ` on standard error."""
+
+
 class CodecUse(BaseModel, frozen=True, extra="forbid"):
     """A codec id and its full parameters, and how many tensors of a row it coded."""
 
@@ -481,9 +487,9 @@ def candidates_for(names: Sequence[str] | None = None, *, with_base: bool = Fals
 
     Without `names`, every registered lossless codec that needs no base, plus the delta codecs if `with_base`,
     except a codec whose optional package is missing (its encode of one float32 value raises
-    `MissingDependencyError`): that one is skipped with a `UserWarning` naming it. Named codecs are used as given,
-    lossy ones included, and a missing package raises when `compare` runs them. A delta codec stores a tensor the
-    base lacks with `bytegroup-zstd/1`.
+    `MissingDependencyError`): that one is skipped with a `CandidateSkippedWarning` naming it. Named codecs are used
+    as given, lossy ones included, and a missing package raises when `compare` runs them. A delta codec stores a
+    tensor the base lacks with `bytegroup-zstd/1`.
     """
     if names is not None:
         chosen = list(names)
@@ -496,7 +502,7 @@ def candidates_for(names: Sequence[str] | None = None, *, with_base: bool = Fals
             try:
                 codec.encode(memoryview(bytes(4)), _PROBE, memoryview(bytes(4)))
             except MissingDependencyError as e:
-                warnings.warn(f"candidates_for skipped {i}: {e}", stacklevel=2)
+                warnings.warn(f"skipped {i}: {e}", CandidateSkippedWarning, stacklevel=2)
                 continue
             chosen.append(i)
     fallback = CodecChoice(codec_id="bytegroup-zstd/1")
@@ -528,10 +534,10 @@ def compare(
     uses the choice's `fallback` or raises `MissingBaseError`. A candidate that chose a delta codec for some
     tensors but found a reference for none of them raises `MissingBaseError` instead of reporting rows that
     measure only its fallback. A candidate whose codec for a tensor does not take its dtype (`Codec.dtypes`) has no
-    row for that tensor's role: it is left out of that role with a `UserWarning` that names the candidate, the role,
-    and the tensor, and still runs on the other roles. A role that every candidate is left out of has no row; those
-    warnings are what says so. A candidate left out of every role raises `UnsupportedDtypeError` instead, as when
-    the user named a codec that takes none of the tensors.
+    row for that tensor's role: it is left out of that role with a `CandidateSkippedWarning` that names the candidate,
+    the role, and the tensor, and still runs on the other roles. A candidate left out of every role, and a role that
+    every candidate is left out of, have no row; those warnings are what says so. When no candidate takes any role,
+    so that the report would hold no row, `compare` raises `UnsupportedDtypeError` instead, before any timing.
     """
     if repeats < 1:
         raise ValueError(f"repeats must be at least 1, got {repeats}")
@@ -541,20 +547,19 @@ def compare(
         by_role[record.meta.role].append(record)
     base_by_name = {r.meta.name: r for r in base} if base is not None else None
     load = os.getloadavg()[0] if hasattr(os, "getloadavg") else None
-    jobs: dict[str, dict[str, list[_Job]]] = {}
+    jobs: dict[str, dict[str, list[_Job]]] = {name: {} for name in candidates}
+    skipped: list[tuple[str, str, UnsupportedDtypeError]] = []
     for name, assigner in candidates.items():
-        jobs[name] = {}
-        refused: dict[str, UnsupportedDtypeError] = {}
         for role, records in by_role.items():
             try:
                 jobs[name][role] = _jobs(records, assigner, base_by_name)
             except UnsupportedDtypeError as e:
-                refused[role] = e
-        if refused and not jobs[name]:
-            first = next(iter(refused.values()))
-            raise UnsupportedDtypeError(f"candidate {name!r} takes no tensor: {first}") from first
-        for role, error in refused.items():
-            warnings.warn(f"compare skipped candidate {name!r} on role {role!r}: {error}", stacklevel=2)
+                skipped.append((name, role, e))
+    if skipped and not any(jobs.values()):
+        name, role, first = skipped[0]
+        raise UnsupportedDtypeError(f"no candidate takes any tensor: {name} on role {role}: {first}") from first
+    for name, role, error in skipped:
+        warnings.warn(f"skipped {name} on role {role}: {error}", CandidateSkippedWarning, stacklevel=2)
     for name, by_candidate_role in jobs.items():
         _check_reference(name, [j for role_jobs in by_candidate_role.values() for j in role_jobs])
     with _Workers(n_threads) as workers:
