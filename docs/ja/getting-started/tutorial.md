@@ -1,4 +1,4 @@
-% translated-from: blob c6c332e6798d
+% translated-from: blob eafdea9325fb
 # チュートリアル: チェックポイントを圧縮して復元する
 
 このチュートリアルでは、小さなチェックポイントのディレクトリを `jabara` コマンドで圧縮し、中身を確認し、検証し、復元する。そのあと、`save_state` と `load_state` を使って、同じことを Python から行う。
@@ -64,7 +64,7 @@ checkpoint-1000/optimizer.pt.jbr: 13 tensors, ... -> ... bytes (...% of original
   (remainder) uint8 [...] other bytegroup-zstd/1 ... -> ... bytes (...% of original)
 ```
 
-テンソルの行には、名前、dtype、形状、役割、コーデックが並ぶ。Jabara は、状態の中での位置から各テンソルに役割を付ける。safetensors ファイルのテンソルの役割は、すべて `weight` である。オプティマイザ状態では、`exp_avg` の役割が `adam_m`、`exp_avg_sq` の役割が `adam_v` になる。
+テンソルの行には、名前、dtype、形状、役割、コーデックが並ぶ。Jabara は、状態の中での位置から各テンソルに役割を付ける。safetensors ファイルのテンソルの役割は `weight` である。ただし、FP8 など Jabara に対応する型がない dtype のテンソルは、役割 `other` のバイト列として保持する。オプティマイザ状態では、`exp_avg` の役割が `adam_m`、`exp_avg_sq` の役割が `adam_v` になる。
 
 各テンソルのコーデックは Assigner が選ぶ。Assigner を指定しなければ Jabara は `DefaultAssigner` を使い、`DefaultAssigner` はこれらの `float32` のテンソルに `bytegroup-zstd/1` を選ぶ。
 

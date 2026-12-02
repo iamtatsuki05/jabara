@@ -138,7 +138,9 @@ TEXTS: dict[str, _Text] = {
     "compress": _Text(
         description=f"""
             On a file ({_FILES}) it writes FILE.jbr next to it. On a directory it takes the regular files named
-            {_IN_DIRECTORY}, not recursively, and leaves every other file alone. It writes
+            {_IN_DIRECTORY}, not recursively, and leaves every other file alone. A linked file, a symbolic link or a
+            file with more than one hard link, is left alone with one 'jabara: PATH: ...; left alone' line on
+            standard error, and refused when named on its own. It writes
             and verifies every archive first, then deletes the inputs unless --keep is given. On a directory, if one
             file fails, it deletes the archives it wrote and every input stays. Before it changes anything, it refuses
             a file that sits next to its own archive. With --keep it leaves both, so a rerun with --keep refuses
@@ -173,7 +175,10 @@ TEXTS: dict[str, _Text] = {
     "decompress": _Text(
         description="""
             On a file it reads ARCHIVE.jbr and writes the file without the .jbr suffix; it refuses to write over a
-            file that exists. On a directory it restores every *.jbr file in it, all or nothing. It deletes each
+            file that exists. On a directory it restores every *.jbr file in it, all or nothing. Without --keep, a
+            linked archive, a symbolic link or a file with more than one hard link, is left alone with one
+            'jabara: PATH: ...; left alone' line on standard error, and refused when named on its own; --keep only
+            reads, so it restores through a link as through any other archive. It deletes each
             archive, every part of a split one, unless --keep is given.
 
             --jobs N restores N archives of a directory at the same time, which is faster for many files and uses

@@ -4,7 +4,7 @@
 
 Jabara is for checkpoints that are kept and read back to resume or analyse a run, such as the checkpoints of seed and hyperparameter sweeps. It is not a format to serve a model from. A framework cannot memory-map an archive, and saves and loads take longer than without Jabara.
 
-Jabara needs Python 3.10 or newer. Install it from PyPI with `pip install jabara` (https://pypi.org/project/jabara/). Use it from the `jabara` command, from Python, or through the adapters for the Hugging Face `Trainer` and PyTorch Lightning. The documentation is in English and in Japanese (https://jabara.iamtatsuki05.com/docs/ja/).
+Jabara needs Python 3.10 or newer, and its tests run on Linux, macOS, and Windows. Install it from PyPI with `pip install jabara` (https://pypi.org/project/jabara/). Use it from the `jabara` command, from Python, or through the adapters for the Hugging Face `Trainer` and PyTorch Lightning. The documentation is in English and in Japanese (https://jabara.iamtatsuki05.com/docs/ja/).
 
 What you can do, each with a how-to or reference page below:
 
@@ -16,7 +16,7 @@ What you can do, each with a how-to or reference page below:
 
 ## Site
 
-- [Project page](https://jabara.iamtatsuki05.com/): install steps, the built-in codecs, and the three extension points
+- [Project page](https://jabara.iamtatsuki05.com/): install steps, the built-in codecs, and the codec, assigner, and state schema extension points
 - [About](https://jabara.iamtatsuki05.com/about/): what Jabara is, who it is for, how a checkpoint becomes an archive, its limits, its license, and how to cite it
 - [Live demo](https://jabara.iamtatsuki05.com/demo/): runs the library in the browser through Pyodide; needs JavaScript and WebAssembly
 - [Results viewer](https://jabara.iamtatsuki05.com/results/): reports of `jabara.bench` as tables; needs JavaScript

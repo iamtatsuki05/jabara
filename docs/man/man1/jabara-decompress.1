@@ -17,8 +17,12 @@ sibling.
 .PP
 On a file it reads ARCHIVE.jbr and writes the file without the .jbr suffix; it
 refuses to write over a file that exists. On a directory it restores every
-*.jbr file in it, all or nothing. It deletes each archive, every part of a
-split one, unless \-\-keep is given.
+*.jbr file in it, all or nothing. Without \-\-keep, a linked archive, a symbolic
+link or a file with more than one hard link, is left alone with one 'jabara:
+PATH: ...; left alone' line on standard error, and refused when named on its
+own; \-\-keep only reads, so it restores through a link as through any other
+archive. It deletes each archive, every part of a split one, unless \-\-keep is
+given.
 .PP
 \-\-jobs N restores N archives of a directory at the same time, which is faster
 for many files and uses more memory, about N files' worth. \-\-threads stays the

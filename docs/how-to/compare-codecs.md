@@ -12,7 +12,7 @@ $ python make_checkpoint.py
 
 ## Run it from the command line
 
-Name the candidates and set `--repeats`. Without `--candidates`, `bench` runs every lossless codec that needs no base, plus the delta codecs when you pass `--base`. It skips a codec whose optional package is missing and says so in a `jabara: skipped <id>: <reason>` line on stderr. A candidate whose codec does not take the dtype of a tensor, such as `zipnn/1` on a float64 tensor, has no row for that tensor's role, and stderr has a line `jabara: skipped <candidate> on role <role>: <reason>`, where the reason names the first tensor refused and ends with `(and <n> more tensors)` when there are more. All tensors of a safetensors file share one role, so one float64 tensor leaves `zipnn/1` out of the whole file. Each missing row has its line; read stderr before you read a missing row as a missing measurement. When no candidate takes any tensor, `bench` exits 1. Stdout holds only the report.
+Name the candidates and set `--repeats`. Without `--candidates`, `bench` runs every lossless codec that needs no base, plus the delta codecs when you pass `--base`. It skips a codec whose optional package is missing and says so in a `jabara: skipped <id>: <reason>` line on stderr. A candidate whose codec does not take the dtype of a tensor, such as `zipnn/1` on a float64 tensor, has no row for that tensor's role, and stderr has a line `jabara: skipped <candidate> on role <role>: <reason>`, where the reason names the first tensor refused and ends with `(and <n> more tensors)` when there are more. All tensors of a safetensors file have the role `weight`, except those kept as bytes with the role `other` (such as FP8), so one float64 tensor leaves `zipnn/1` out of every `weight` tensor of the file. Each missing row has its line; read stderr before you read a missing row as a missing measurement. When no candidate takes any tensor, `bench` exits 1. Stdout holds only the report.
 
 ```console
 $ jabara bench checkpoint-1000/model.safetensors --candidates raw/1,zstd/1,bytegroup-zstd/1 --repeats 3
@@ -66,7 +66,7 @@ True
 - `needs_base` is true when a tensor of the row uses a delta codec. A save and a load also decode each chunk of the base tensor that a chunk refers to.
 - `check_decode` is true when a tensor of the row uses a lossy codec. A save decodes it once more to check it and to compute `max_abs_err`.
 
-Every save also computes the CRC-32 of the input and writes the file, and every load reads the file. To time a whole save or load, time `compress_file` and `decompress_file` on your files.
+Every save also computes the CRC-32 of the input and writes the file, and every load reads the file. `jabara compress` and `compress_file` also check each archive that they write: they decode it and rebuild the file from it into a CRC-32, which they compare with that of the original. No row times that. To time a whole save or load, time `compress_file` and `decompress_file` on your files.
 
 ## Warm-up, round order, and repeats
 

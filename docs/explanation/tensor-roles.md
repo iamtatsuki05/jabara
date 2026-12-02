@@ -12,6 +12,6 @@ The role is not in the bytes, so it plays no part in matching a tensor to its ba
 
 ## Where the roles come from
 
-`OptimizerSchema` sets the role from the last element of a tensor's path: `exp_avg` is `adam_m`, `exp_avg_sq` is `adam_v`, `max_exp_avg_sq` is `adam_vmax`, `momentum_buffer` is `momentum`, `step` is `step`, and anything else is `other`. `MuonSchema` gives `momentum_buffer` the role `muon_momentum`. `WeightsSchema` gives every tensor `weight`, and every tensor of a safetensors file is a `weight`.
+`OptimizerSchema` sets the role from the last element of a tensor's path: `exp_avg` is `adam_m`, `exp_avg_sq` is `adam_v`, `max_exp_avg_sq` is `adam_vmax`, `momentum_buffer` is `momentum`, `step` is `step`, and anything else is `other`. `MuonSchema` gives `momentum_buffer` the role `muon_momentum`. `WeightsSchema` gives every tensor `weight`, and every tensor of a safetensors file is a `weight`, except a tensor of a dtype that Jabara has no type for (the FP8 types, `F4`, `F6_E2M3`, `F6_E3M2`), which is kept as `uint8` bytes with the role `other`.
 
 The default schema of `save_state` is `OptimizerSchema`, so the tensors of a model's `state_dict` get the role `other` unless you pass `WeightsSchema` (see {doc}`../how-to/pytorch-loop`).
