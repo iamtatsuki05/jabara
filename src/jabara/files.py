@@ -396,7 +396,7 @@ def _check_restore(
 
 
 class Mismatch(BaseModel, frozen=True, extra="forbid"):
-    """Why an archive does not give a file back (`archive_differs`), and which side is at fault."""
+    """Why an archive does not give a file back (`archive_differs`), and what was found."""
 
     #: `file`: the archive restores, but not to the bytes the file holds now, so the file changed after it was
     #: compressed and the archive holds the earlier content. The next four are for an archive that gives no file back

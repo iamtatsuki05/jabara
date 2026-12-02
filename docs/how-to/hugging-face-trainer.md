@@ -116,7 +116,7 @@ An `Exception`, `KeyboardInterrupt`, or `SystemExit` during a save leaves each m
 - **The original beside its archive.** The interrupt came after all archives were written and verified, while Jabara was deleting the originals. The archive encodes the original.
 - **The archive alone.** The original of this file was deleted. Only a `Trainer` with Jabara attached can load the directory.
 
-An older save into the same directory can also leave an archive beside an original. That archive may not encode the original, and nothing on disk tells the two cases apart.
+An older save into the same directory can also leave an archive beside an original. That archive may not encode the original. The file names do not tell the two cases apart; `jabara compress --dry-run --keep` on the directory does, without changing anything, by restoring each such archive in memory and comparing it with the original (see below).
 
 A resume with Jabara attached reads the original where there is one, and the archive otherwise. It leaves the directory as it found it, even when the resume is interrupted, and never deletes an original that sits beside an archive.
 
