@@ -269,22 +269,26 @@ jobs:
           # torch.save, tensor creation and NumPy conversion, the Trainer hooks of jabara.hf, CheckpointIO of
           # jabara.lightning. Keyed by package and OSV id (an alias matches too), each with its reason.
           IGNORE = {
-              ("torch", "PYSEC-2025-194"): "memory corruption in torch.jit.script of crafted code; Jabara scripts nothing",
+              ("torch", "PYSEC-2025-194"): "memory corruption in torch.jit.script of crafted code; the only scripting is "
+              "@torch.jit.script on zipnn's own fixed source when the zipnn codec is imported, which no input reaches",
               ("torch", "PYSEC-2026-139"): "pickle in torch.export.load of a .pt2 file; Jabara never calls torch.export",
-              ("transformers", "PYSEC-2026-2289"): "code named in config.json runs when from_pretrained builds a model; "
-              "on resume the Trainer reads config.json only with PreTrainedConfig.from_json_file",
-              ("transformers", "PYSEC-2026-2290"): "LightGlue loading in AutoModel.from_pretrained, which Jabara never calls",
-              ("transformers", "PYSEC-2026-3929"): "reachable, but Jabara adds no exposure: Trainer._save_checkpoint, "
-              "which jabara.hf wraps, writes the user's tokenizer with save_pretrained with or without Jabara",
-              ("transformers", "PYSEC-2026-4174"): "load_custom_generate fetches code before consent; Jabara never calls it",
               ("accelerate", "PYSEC-2026-3804"): "weight_map paths in load_checkpoint_in_model, which Jabara never calls",
-              ("lightning", "PYSEC-2026-3624"): "_instantiator in LightningModule.load_from_checkpoint, which reads the "
-              "file with torch.load itself, never through CheckpointIO",
-              ("lightning", "PYSEC-2026-3972"): "pickle in LightningModule.load_from_checkpoint, as above",
           }
           used = set()
           failed = broken = False
-          deps = {(d["name"], d.get("version")): d for path in sys.argv[1:] for d in json.load(open(path))["dependencies"]}
+          # pip-audit leaves no JSON when it fails, and an advisory service that is down can answer with nothing.
+          try:
+              results = [json.load(open(path))["dependencies"] for path in sys.argv[1:]]
+          except (OSError, ValueError, KeyError) as e:
+              print(f"::error::the audit did not run: {e!r}")
+              sys.exit(1)
+          deps = {(d["name"], d.get("version")): d for result in results for d in result}
+          # With entries in IGNORE, an answer without a single advisory means the service answered nothing; once every
+          # floor is clean, the entries are stale anyway and the check below says so.
+          if IGNORE and not any(d.get("vulns") for d in deps.values()):
+              print("::error::the audit did not run: OSV returned no advisory for any floor, not even the listed ones; "
+                    "rerun before changing IGNORE")
+              sys.exit(1)
           for dep in deps.values():
               if "skip_reason" in dep:
                   print(f"::error::{dep['name']} was not audited: {dep['skip_reason']}")
