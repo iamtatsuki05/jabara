@@ -43,4 +43,4 @@
 | `onnx-data` | {py:class}`jabara.formats.onnx.OnnxData` | 38 | 141 |
 | `safetensors` | {py:class}`jabara.formats.safetensors.Safetensors` | 26 | 164 |
 | `tensorflow` | {py:class}`jabara.formats.tensorflow.TensorFlow` | 29 | 169 |
-| `torch-zip` | {py:class}`jabara.formats.torch_zip.TorchZip` | 50 | 291 |
+| `torch-zip` | {py:class}`jabara.formats.torch_zip.TorchZip` | 50 | 297 |

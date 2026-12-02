@@ -148,7 +148,8 @@ class _Storage(NamedTuple):
 
 def _layout(path: Path, raw: mmap.mmap) -> tuple[list[_Storage], list[str], bool]:
     """The storage members of a torch zip in file order, their keys in the order `data.pkl` names them first, and
-    whether the file is big-endian (its storages are then all `uint8`). Raises `ArchiveFormatError` for a file that is not such a zip."""
+    whether the file is big-endian (its storages are then all `uint8`). Raises `ArchiveFormatError` for a file that
+    is not such a zip."""
 
     def bad(msg: str) -> ArchiveFormatError:
         return ArchiveFormatError(f"{path}: not a zip file written by torch.save: {msg}")
@@ -170,7 +171,12 @@ def _layout(path: Path, raw: mmap.mmap) -> tuple[list[_Storage], list[str], bool
     # torch 2.1 and later record the byte order of the host that saved the file; torch reads a file without one as
     # little-endian. Big-endian storages are kept as bytes, since the core reads every dtype as little-endian.
     order = members.get(f"{prefix}/byteorder")
-    byteorder = bytes(raw[order.start : order.end]) if order is not None else b"little"
+    if order is None:
+        byteorder = b"little"
+    elif order.end - order.start > len(b"little"):
+        raise bad(f"its byteorder record is {order.end - order.start} bytes, longer than any byte order")
+    else:
+        byteorder = bytes(raw[order.start : order.end])
     if byteorder not in {b"little", b"big"}:
         raise bad(f"its byteorder record names an unknown byte order ({byteorder[:16]!r})")
     storages = []

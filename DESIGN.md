@@ -49,7 +49,7 @@ class TensorMeta(BaseModel, frozen=True, extra="forbid"):
 @dataclass(frozen=True)
 class TensorRecord:
     meta: TensorMeta
-    data: Buffer  # raw little-endian bytes, len == meta.nbytes (bytes, memoryview, or a C-contiguous little-endian ndarray)
+    data: Buffer  # raw little-endian bytes, len == meta.nbytes (bytes, memoryview, or a C-contiguous ndarray; a big-endian ndarray or memoryview is a ValueError)
 ```
 
 ## Codec interface (`jabara.codecs`)

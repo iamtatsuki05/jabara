@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from math import prod
 from typing import Any
@@ -83,15 +84,20 @@ class TensorRecord:
 
 
 def as_memoryview(data: Buffer) -> memoryview:
-    """View any supported buffer as flat unsigned bytes without copying. Raises `ValueError` for an ndarray that is
-    not C-contiguous or not little-endian."""
+    """View any supported buffer as flat unsigned bytes without copying. Raises `ValueError` for a buffer that is not
+    little-endian, and for an ndarray that is not C-contiguous."""
     if isinstance(data, np.ndarray):
         if not data.flags.c_contiguous:
             raise ValueError("ndarray buffers must be C-contiguous")
         if data.dtype.newbyteorder("<") != data.dtype:
-            raise ValueError(f"ndarray buffers must be little-endian, got dtype {data.dtype.str!r}")
+            dtype = data.dtype.descr if data.dtype.fields else data.dtype.str
+            raise ValueError(f"ndarray buffers must be little-endian, got dtype {dtype!r}")
         if data.size == 0:
             return memoryview(b"")  # memoryview.cast rejects zero-size shapes
         return data.data.cast("B")
     view = memoryview(data)
+    # A struct format is big-endian with ">" or "!", and native without "<": big-endian too on a big-endian host.
+    native_big = sys.byteorder == "big" and view.itemsize > 1 and "<" not in view.format
+    if ">" in view.format or "!" in view.format or native_big:
+        raise ValueError(f"buffers must be little-endian, got a memoryview of format {view.format!r}")
     return view.cast("B") if view.nbytes else memoryview(b"")
