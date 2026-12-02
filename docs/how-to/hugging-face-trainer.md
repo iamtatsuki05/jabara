@@ -173,6 +173,7 @@ Distributed data-parallel training, as `torchrun` or `accelerate launch` starts 
 - If process 0 cannot restore an archive, for example a damaged one, it raises that error, and every other process raises `JabaraError` saying that process 0 did not restore the file. No process loads anything.
 - If the `Trainer`'s own loading fails in one process, that process raises its error once the others have loaded, and `torchrun` then stops the other processes.
 - If a process dies while the processes load, the others wait until the launcher stops them or `ddp_timeout` passes. `torchrun` stops them as soon as one process fails. A launcher that does not, such as `srun`, leaves them waiting until `ddp_timeout`, and with the NCCL backend on GPUs a process may notice the dead one only then. Restored files can then stay beside their archives. That is the state that an interrupted resume leaves (see "Recover from an interrupted save or resume" above), and the next resume uses those files.
+- On a machine whose own host name does not resolve, `torchrun` itself waits for each lookup of that name to time out, at start and at exit, which can take minutes per launch with or without Jabara. Adding the host name to `/etc/hosts` avoids the wait.
 - `save_on_each_node=True` with more than one process is refused: on a file system that the nodes share, two processes would compress the same checkpoint.
 - One process that drives several GPUs through `torch.nn.DataParallel` is a single process, and the adapter treats it as one. This was not tested on GPUs.
 

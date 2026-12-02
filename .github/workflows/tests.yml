@@ -127,6 +127,13 @@ jobs:
           version: "0.13.10"
           enable-cache: true
 
+      # torchrun (socket.getfqdn) and the process-group set-up look up the machine's own host name. On the hosted macOS
+      # runner that name does not resolve, and each lookup waits for a resolver time-out: minutes per 2-process launch.
+      - name: Let the runner's own host name resolve
+        if: runner.os == 'macOS'
+        run: |
+          printf '127.0.0.1 %s %s\n::1 %s %s\n' "$(hostname)" "$(hostname -s)" "$(hostname)" "$(hostname -s)" | sudo tee -a /etc/hosts
+
       - name: Install dependencies
         run: >-
           uv sync ${{ inputs.upgrade && '--upgrade' || '--locked' }} --python ${{ matrix.python-version }}

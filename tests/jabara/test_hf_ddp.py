@@ -29,11 +29,11 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="torchrun cannot
 # 2-process CPU run cannot resume even without Jabara. Only the steps that need a resume to finish are skipped.
 CPU_RESUME = tuple(int(n) for n in transformers.__version__.split(".")[:2]) >= (5, 18)
 NO_CPU_RESUME = "transformers before 5.18 cannot resume a run of more than one CPU process, even without Jabara"
-# A launch took 4 to 11 s on the Linux CI runners and 6 to 13 s on a loaded Mac laptop. On the macOS CI runner two
-# processes start about six times slower (Lightning's 2-process test takes 108 s there, 17 s on Ubuntu), and a launch
-# did not finish within 90 s. The processes keep the default ddp_timeout (1800 s), so a process that hangs keeps its
-# launch running past this bound, and the test fails.
-LAUNCH_SECONDS = 300 if sys.platform == "darwin" else 90
+# A launch took 4 to 11 s on the Linux CI runners and 4 to 9 s on a loaded Mac laptop. On the macOS CI runner, before
+# its host name was made to resolve (tests.yml), torchrun waited minutes in socket.getfqdn(); the processes themselves
+# took 48 s, 35 s of it while TrainingArguments set up the process group. The processes keep the default ddp_timeout (1800 s), so a process
+# that hangs keeps its launch running past this bound, and the test fails.
+LAUNCH_SECONDS = 90
 
 
 @dataclass
@@ -86,8 +86,12 @@ def launch(out: Path, *args: str) -> Launch:
             except subprocess.TimeoutExpired:
                 process.kill()
                 stdout, stderr = process.communicate()
+            # torchrun looks up its own host name at start and at exit; where that name does not resolve, each lookup
+            # waits for the resolver to give up.
+            hint = "hint: torchrun waited in socket.getfqdn(): add this machine's host name to /etc/hosts\n"
             pytest.fail(
-                f"the launch did not end within {LAUNCH_SECONDS} s: a process hangs\n{stdout[-2000:]}{stderr[-12000:]}"
+                f"the launch did not end within {LAUNCH_SECONDS} s: a process hangs\n"
+                f"{hint if 'getfqdn' in stderr else ''}{stdout[-2000:]}{stderr[-12000:]}"
             )
     events = [json.loads(line) for line in stdout.splitlines() if line.startswith('{"rank"')]
     return Launch(process.returncode, events, stdout[-2000:] + stderr[-4000:])
