@@ -1,4 +1,4 @@
-% translated-from: blob a41ffc439314
+% translated-from: blob d439600f74e2
 # チェックポイントのファイル形式
 
 形式は、チェックポイントのファイルをテンソルに分解し、元のファイルに組み立て直す。`jabara compress` と `compress_file` は下の対応しているどの形式のファイルも受け取り、アーカイブが可逆なら、`jabara decompress` はそれをバイト単位で同一に書き戻す。表は、形式のレジストリ `jabara.formats` から生成していて、どのエントリも受け取らない形式とその理由も挙げる。
@@ -6,7 +6,7 @@
 - `safetensors`：JSON のヘッダはテキストとして保持し、すべてのテンソルを圧縮する。safetensors の仕様にあって Jabara に対応する型がない dtype（`F8_E4M3` などの FP8 の型と、`F4`、`F6_E2M3`、`F6_E3M2`）のテンソルは、役割 `other` の `uint8` のバイト列として保持する。仕様にない dtype は拒否する。
 - `torch-zip`：`torch.save` が zip の形式（PyTorch 1.6 以降）で書いたファイルなら何でも受け取る。テンソルのストレージをそれぞれ圧縮し、ストレージのまわりのバイト列（pickle と zip のヘッダ）は、もう一つのテンソル `(remainder)` として保持する。ファイルは、pickle を実行せずにオペコードから分解する。各ストレージの dtype と大きさは、そのオペコードから読む。テンソルの名前と役割は、PyTorch の制限付き unpickler である `torch.load(weights_only=True)` から得る。Jabara がこれを呼ぶのは、torch 2.10 以降で、zip のヘッダで始まるファイルに限る。ファイルが PyTorch の許可リストにないクラスを持つため、これが拒否するとき（DeepSpeed の ZeRO のオプティマイザ状態、`argparse.Namespace` を持つ Megatron-LM のチェックポイント、オブジェクトとして保存した Lightning のハイパーパラメータ）は、すべてのストレージの役割が `other` になり、コマンドは標準エラー出力に `jabara:` で始まる行を一つ出力する。それでもファイルは圧縮され、バイト単位で同一に復元される。役割で選ぶ Assigner は、このファイルに非可逆なコーデックを選ばない。
 - `torch-zip` は、PyTorch 1.6 より前の旧形式の `torch.save` のファイルと、メンバーが圧縮された zip を拒否し、そのまま残す。
-- `npy` と `npz`：NumPy の配列のファイルと、`np.savez` が書くその zip（MLX の `mx.savez` も同じものを書く）。ヘッダは、コードを実行しない `ast.literal_eval` で読む。Jabara が扱わない dtype（ビッグエンディアン、構造体、Python オブジェクト）の配列は、役割 `other` の `uint8` のバイト列として保持し、Python オブジェクトの配列を unpickle することはない。Fortran 順の配列は、dtype と形状を保つが、バイト列が列の順に並ぶので役割は `other` になる。`np.savez_compressed` の `.npz` は拒否する。メンバーをもう一度 deflate して元のバイト列になるのは、同じ zlib のビルドを使うときだけだからである。
+- `npy` と `npz`：NumPy の配列のファイルと、`np.savez` が書くその zip（MLX の `mx.savez` も同じものを書く）。ヘッダは、コードを実行しない `ast.literal_eval` で読む。64 KiB を超えるヘッダは、読む前に拒否する（`np.load` は、指定しないかぎり 10000 文字を超えるヘッダを拒否する）。NumPy が許す上限の 64 を超える次元の形状も拒否する。Jabara が扱わない dtype（ビッグエンディアン、構造体、Python オブジェクト）の配列は、役割 `other` の `uint8` のバイト列として保持し、Python オブジェクトの配列を unpickle することはない。Fortran 順の配列は、dtype と形状を保つが、バイト列が列の順に並ぶので役割は `other` になる。`np.savez_compressed` の `.npz` は拒否する。メンバーをもう一度 deflate して元のバイト列になるのは、同じ zlib のビルドを使うときだけだからである。
 - `gguf`：バージョン 2 または 3 の GGUF ファイルで、`struct` だけで読む。ヘッダとメタデータはそのまま残す。浮動小数点数型と整数型のテンソルは dtype を保ち、量子化されたテンソルは役割 `other` の `uint8` のバイト列として保持する。テンソルがなくメタデータだけのファイルは、全体をそのまま保持する。
 - `hdf5` と `keras`：Keras 3 の `.weights.h5` のような HDF5 ファイルと、それを含む Keras 3 の `.keras` の zip。`hdf5` extra（`h5py`）が必要で、`h5py` が各データセットのファイル内の位置を示す。チャンク化、圧縮、外部、仮想のデータセットは、バイト列が一か所にないので拒否する。`optimizer/`（Keras 3）と `optimizer_weights/`（旧 Keras）の下のデータセットの役割は `other` になる。
 - `onnx` と `onnx-data`：ONNX のモデルと、その外部データのファイル。モデルは `onnx` パッケージを使わず protocol buffer として読む。グラフの各 initializer の `raw_data` を圧縮し、モデルの残り（グラフ、ノードとサブグラフのテンソル）はそのまま保持する。外部データのファイルは、`<model>.onnx` の隣にあって `<model>.onnx.data` または `<model>.onnx_data` という名前のときに取る。各テンソルがそのファイルのどこにあるかは、モデルが示す。

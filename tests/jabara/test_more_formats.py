@@ -9,6 +9,7 @@ import os
 import struct
 import sys
 import zipfile
+from math import prod
 from pathlib import Path
 from typing import Any
 
@@ -293,6 +294,76 @@ def test_a_hostile_npy_header_is_refused_or_kept_as_bytes(header: bytes, tmp_pat
         assert round_trip(path)["array"][0::2] == ("uint8", "other")
     except ArchiveFormatError:
         assert path.read_bytes() == raw
+
+
+def npy_v2(shape: tuple[int, ...], *, pad_to: int = 0) -> bytes:
+    """A version-2 `.npy` file of a float32 array of zeros, its header padded with spaces to at least `pad_to` bytes."""
+    header = repr({"descr": "<f4", "fortran_order": False, "shape": shape}).encode("latin1")
+    header += b" " * max(pad_to - len(header) - 1, 0)
+    header += b" " * (-(len(header) + 13) % 64) + b"\n"
+    return b"\x93NUMPY\x02\x00" + len(header).to_bytes(4, "little") + header + bytes(4 * prod(shape))
+
+
+# NumPy refuses more than 64 dimensions (NPY_MAXDIMS in 2.x; 1.26 refuses more than 32), and np.load refuses a
+# header over 10000 characters unless the caller lifts its max_header_size. Jabara refuses a header over 64 KiB.
+@pytest.mark.parametrize(
+    ("raw", "error"),
+    [
+        pytest.param(npy_v2((1,) * 65), "65 dimensions", id="65-dims"),
+        pytest.param(npy_v2((1,) * 100_000), "header of", id="100000-dims"),
+        pytest.param(npy_v2((4,), pad_to=64 * 1024 + 1), "header of", id="header-over-64-KiB"),
+    ],
+)
+def test_a_npy_header_numpy_would_not_read_is_refused(raw: bytes, error: str, tmp_path: Path) -> None:
+    path = tmp_path / "array.npy"
+    path.write_bytes(raw)
+    with pytest.raises(ArchiveFormatError, match=error):
+        compress_file(path)
+    assert path.read_bytes() == raw
+    assert not path.with_name(path.name + SUFFIX).exists()
+
+
+def test_a_npz_member_with_an_oversized_header_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "weights.npz"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as z:
+        z.writestr("ok.npy", npy_v2((4,)))
+        z.writestr("big.npy", npy_v2((4,), pad_to=1 << 20))
+    with pytest.raises(ArchiveFormatError, match=r"big has a \.npy header of"):
+        compress_file(path)
+
+
+def numpy_max_dims() -> int:
+    """The most dimensions the installed NumPy makes an array of: 32 before NumPy 2, 64 from it."""
+    for n in range(64, 0, -1):
+        try:
+            np.empty((1,) * n)
+        except ValueError:
+            continue
+        return n
+    raise AssertionError("NumPy makes no array")
+
+
+def test_the_largest_npy_header_np_load_reads_comes_back(tmp_path: Path) -> None:
+    path = tmp_path / "array.npy"
+    dims = numpy_max_dims()
+    path.write_bytes(npy_v2((1,) * dims, pad_to=10_000 - 64))
+    assert np.load(path).shape == (1,) * dims  # np.load's default max_header_size is 10000
+    assert round_trip(path) == {"array": ("float32", (1,) * dims, "weight")}
+
+
+def test_a_64_dimension_npy_file_comes_back_whatever_numpy_is_installed(tmp_path: Path) -> None:
+    path = tmp_path / "array.npy"
+    path.write_bytes(npy_v2((1,) * 64))  # written by hand: NumPy 1 cannot make such an array, NumPy 2 can
+    assert round_trip(path) == {"array": ("float32", (1,) * 64, "weight")}
+
+
+def test_a_header_np_load_reads_only_when_trusted_comes_back(tmp_path: Path) -> None:
+    path = tmp_path / "array.npy"
+    path.write_bytes(npy_v2((3,), pad_to=64 * 1024 - 128))  # under 64 KiB after the 64-byte alignment
+    with pytest.raises(ValueError, match="max_header_size"):
+        np.load(path)
+    assert np.load(path, max_header_size=64 * 1024).shape == (3,)
+    assert round_trip(path) == {"array": ("float32", (3,), "weight")}
 
 
 def test_a_fortran_order_array_gets_no_role_that_invites_a_lossy_codec(tmp_path: Path) -> None:

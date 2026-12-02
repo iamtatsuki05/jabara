@@ -26,6 +26,11 @@ from jabara.types import DTYPE_ITEMSIZE, FLOAT_DTYPES, TensorMeta
 
 _MAGIC = b"\x93NUMPY"
 _VERSIONS = {1, 2, 3}
+# np.load refuses a header over 10000 characters unless its caller lifts `max_header_size`, and NumPy cannot make an array
+# of more than 64 dimensions (32 before NumPy 2). Parsing costs hundreds of times the header's size in memory, so a
+# longer header is refused before it is read.
+_MAX_HEADER = 64 * 1024
+_MAX_DIMS = 64
 
 
 def dtype_name(dtype: np.dtype[np.generic]) -> str | None:
@@ -45,7 +50,10 @@ def array_span(raw: mmap.mmap, start: int, end: int, name: str, bad: Callable[[s
     if version not in _VERSIONS:
         raise bad(f"{name} is a .npy array of version {version}, which Jabara does not know")
     size = 2 if version == 1 else 4  # the header length is a uint16 in version 1, a uint32 later
-    begin = start + 8 + size + int.from_bytes(raw[start + 8 : start + 8 + size], "little")
+    length = int.from_bytes(raw[start + 8 : start + 8 + size], "little")
+    if length > _MAX_HEADER:
+        raise bad(f"{name} has a .npy header of {length} bytes, more than the {_MAX_HEADER} that Jabara reads")
+    begin = start + 8 + size + length
     if begin > end:
         raise bad(f"{name} has a .npy header longer than the array")
     try:
@@ -54,6 +62,8 @@ def array_span(raw: mmap.mmap, start: int, end: int, name: str, bad: Callable[[s
         fortran = bool(header.get("fortran_order"))
     except (ValueError, TypeError, KeyError, SyntaxError, MemoryError, RecursionError, OverflowError) as e:
         raise bad(f"{name} has a .npy header that does not parse ({type(e).__name__})") from e
+    if len(shape) > _MAX_DIMS:
+        raise bad(f"{name} has {len(shape)} dimensions, more than the {_MAX_DIMS} that NumPy allows")
     known = dtype_name(dtype)
     if known is None or any(n < 0 for n in shape) or int(np.prod(shape)) * dtype.itemsize != end - begin:
         meta = TensorMeta(name=name, dtype="uint8", shape=(end - begin,), role="other")
