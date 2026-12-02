@@ -36,8 +36,9 @@ print(f'{time.monotonic() - t:.2f}s {r!r}')
 
 
 def sh(cmd: str) -> None:
+    t = time.monotonic()
     done = subprocess.run(cmd, shell=True, capture_output=True, text=True)
-    log(f"$ {cmd}\n{done.stdout}{done.stderr}".rstrip())
+    log(f"$ {cmd} [{time.monotonic() - t:.1f}s]\n{done.stdout}{done.stderr}".rstrip())
 
 
 def lookups() -> None:
@@ -132,6 +133,13 @@ if __name__ == "__main__":
             for c in ["hostname", "hostname -s", "scutil --get HostName", "scutil --get LocalHostName",
                       "scutil --get ComputerName", "cat /etc/hosts", "scutil --dns | head -30", "ifconfig lo0",
                       "sw_vers"]:
+                sh(c)
+        elif step == "diag":
+            for c in ["cat /etc/resolv.conf", "networksetup -listallnetworkservices", "ls -la /etc/resolver",
+                      "dig -x 127.0.0.1 +time=5 +tries=1 | grep -E 'status|SERVER|Query time|timed out'",
+                      "dig -x 127.0.0.1 @1.1.1.1 +time=5 +tries=1 | grep -E 'status|SERVER|Query time|timed out'",
+                      "dig example.com +time=5 +tries=1 | grep -E 'status|SERVER|Query time|timed out'",
+                      "dscacheutil -q host -a ip_address 127.0.0.1"]:
                 sh(c)
         elif step == "lookups":
             lookups()
