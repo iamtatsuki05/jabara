@@ -6,6 +6,7 @@ import io
 import os
 import re
 import shutil
+import warnings
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
@@ -955,6 +956,48 @@ def test_decompress_dir_refuses_to_delete_the_base_of_a_linked_delta_archive_it_
     with pytest.raises(ValueError, match=re.escape("b.safetensors.jbr")):
         decompress_dir(d)
     assert {p.name: sha(p) for p in d.iterdir()} == before
+
+
+def on_disk(root: Path) -> dict[Path, tuple[str, str]]:
+    """Every file and link under `root`: a link by its target, a file by its digest."""
+    return {
+        p: ("link", str(p.readlink())) if p.is_symlink() else ("file", sha(p))
+        for p in root.rglob("*")
+        if p.is_symlink() or p.is_file()
+    }
+
+
+@pytest.mark.parametrize("alias", ["link", "link to a link", "link to a copy elsewhere"])
+def test_decompress_dir_keeps_a_base_whose_other_name_is_a_link_to_it(tmp_path: Path, alias: str) -> None:
+    # A link that stays is a copy of a base only when it reaches another file than the archive that goes.
+    (d := tmp_path / "ckpt").mkdir()
+    (store := tmp_path / "store").mkdir()
+    write_safetensors_file(d / "a.safetensors")
+    write_safetensors_file(d / "b.safetensors")
+    base = compress_file(d / "a.safetensors").path
+    compress_file(d / "b.safetensors", base=base)
+    delta = (d / "b.safetensors.jbr").rename(store / "b.safetensors.jbr")
+    link(delta, d / "b.safetensors.jbr", "symbolic")
+    if alias == "link":
+        link(Path("a.safetensors.jbr"), d / "alias.safetensors.jbr", "symbolic")
+    elif alias == "link to a link":
+        link(Path("a.safetensors.jbr"), d / "alias.safetensors.jbr", "symbolic")
+        link(Path("alias.safetensors.jbr"), d / "alias2.safetensors.jbr", "symbolic")
+    else:
+        shutil.copyfile(base, copy := store / "a-copy.safetensors.jbr")
+        link(copy, d / "alias.safetensors.jbr", "symbolic")
+    before = on_disk(tmp_path)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", jabara.errors.LinkLeftAloneWarning)
+        if alias == "link to a copy elsewhere":
+            assert decompress_dir(d) == [d / "a.safetensors"]
+        else:
+            with pytest.raises(ValueError, match=re.escape("b.safetensors.jbr")):
+                decompress_dir(d)
+            assert on_disk(tmp_path) == before
+    # Every archive left behind still restores.
+    bases = [p for p in d.glob("*.jbr") if p.exists() and not p.samefile(delta)]
+    assert decompress_file(delta, keep=True, base=bases) == store / "b.safetensors"
 
 
 @posix_only
