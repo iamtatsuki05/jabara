@@ -332,10 +332,28 @@ def test_a_npz_member_with_an_oversized_header_is_refused(tmp_path: Path) -> Non
         compress_file(path)
 
 
+def numpy_max_dims() -> int:
+    """The most dimensions the installed NumPy makes an array of: 32 before NumPy 2, 64 from it."""
+    for n in range(64, 0, -1):
+        try:
+            np.empty((1,) * n)
+        except ValueError:
+            continue
+        return n
+    raise AssertionError("NumPy makes no array")
+
+
 def test_the_largest_npy_header_np_load_reads_comes_back(tmp_path: Path) -> None:
     path = tmp_path / "array.npy"
-    path.write_bytes(npy_v2((1,) * 64, pad_to=10_000 - 64))
-    assert np.load(path).shape == (1,) * 64  # np.load's default max_header_size is 10000
+    dims = numpy_max_dims()
+    path.write_bytes(npy_v2((1,) * dims, pad_to=10_000 - 64))
+    assert np.load(path).shape == (1,) * dims  # np.load's default max_header_size is 10000
+    assert round_trip(path) == {"array": ("float32", (1,) * dims, "weight")}
+
+
+def test_a_64_dimension_npy_file_comes_back_whatever_numpy_is_installed(tmp_path: Path) -> None:
+    path = tmp_path / "array.npy"
+    path.write_bytes(npy_v2((1,) * 64))  # written by hand: NumPy 1 cannot make such an array, NumPy 2 can
     assert round_trip(path) == {"array": ("float32", (1,) * 64, "weight")}
 
 
