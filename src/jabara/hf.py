@@ -219,12 +219,20 @@ def attach(
     check_arguments(trainer.args, threads=threads)
     _check_delta(delta, trainer.args)
     # The flags Trainer.__init__ derives from the accelerator's plugins (and, for XLA, from args.fsdp_config).
-    # Both engines save sharded state in their own layouts and load it through their own code, past the loaders
-    # wrapped below, so a resume would meet archives nothing restores.
+    # DeepSpeed resumes from its global_step* folder alone, through a loader none of the wrappers below sees.
+    # FSDP loads inside the wrapped loaders, but from names they do not restore: compress_dir takes optimizer.bin,
+    # and the Trainer then skips the optimizer and scheduler state without an error.
     if trainer.is_deepspeed_enabled:
-        raise ValueError("jabara.hf does not support DeepSpeed: it saves and loads sharded checkpoints itself")
+        raise ValueError(
+            "jabara.hf does not support DeepSpeed: DeepSpeed saves the model and optimizer shards in a global_step* "
+            "folder with its own code, and a resume reads only that folder"
+        )
     if trainer.is_fsdp_enabled or trainer.is_fsdp_xla_enabled:
-        raise ValueError("jabara.hf does not support FSDP: it saves and loads sharded checkpoints itself")
+        raise ValueError(
+            "jabara.hf does not support FSDP: it saves the optimizer state as optimizer.bin and the weights as "
+            "pytorch_model_fsdp*.bin, or both as torch.distributed.checkpoint folders, and the adapter restores none "
+            "of them on resume"
+        )
     detach(trainer)
     save_checkpoint = trainer._save_checkpoint  # noqa: SLF001 - the hooks this adapter wraps (module docstring)
     load_from_checkpoint = trainer._load_from_checkpoint  # noqa: SLF001 - the hooks this adapter wraps (module docstring)

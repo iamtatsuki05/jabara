@@ -1,4 +1,4 @@
-% translated-from: blob b5262ee3665a
+% translated-from: blob 1edf9debf4df
 # 適用範囲
 
 Jabara は、チェックポイントを保存するためのライブラリであり、保存方法を比較するためのライブラリである。
@@ -7,7 +7,7 @@ Jabara は、チェックポイントを保存するためのライブラリで�
 
 - **新しい圧縮手法は提案しない。** Zstandard、バイトグルーピング、XOR 差分と減算差分、8 ビット量子化は、既知の手法である。Jabara はこれらを一つのインタフェースにまとめ、同じ方法で使い、比較し、拡張できるようにする。保存サイズでほかのコーデックを上回ることは目指していない。
 - **GPU では圧縮しない。** GPU は不要で、学習ループの中で CPU 上で動く。
-- **Hugging Face Trainer アダプタは、マルチプロセス学習、DeepSpeed、FSDP に対応しない。** `attach` は三つとも拒否する。DeepSpeed と FSDP は、分割した状態を独自のコードで保存し、読み込む。このコードは、アダプタがラップする読み込み処理を呼ばない。`save_pretrained` が重みを複数の `*.safetensors` ファイルに分けた場合はこれとは別で、`attach` は各ファイルを圧縮する。
+- **Hugging Face Trainer アダプタは、マルチプロセス学習、DeepSpeed、FSDP に対応しない。** `attach` は三つとも拒否する。DeepSpeed は独自の `global_step*` フォルダから再開し、そのコードはアダプタがラップする読み込み処理を呼ばない。FSDP は状態を `optimizer.bin` と `pytorch_model_fsdp*.bin`、または `torch.distributed.checkpoint` のフォルダとして保存し、アダプタはこれらを復元しない。`save_pretrained` が重みを複数の `*.safetensors` ファイルに分けた場合はこれとは別で、`attach` は各ファイルを圧縮する。
 - **PyTorch Lightning プラグインは、リモートのパスを読み書きしない。** URL のパスは拒否される。
 - **PyTorch Lightning で DeepSpeed、分割 FSDP、`ModelParallelStrategy` が保存するチェックポイントは圧縮しない。** これらのストラテジーは、各チェックポイントをプラグインを通さずに独自のコードでディレクトリとして書く。プラグインが対応するのは単一デバイスと DDP で、DDP で書き込むのはランク 0 のプロセスだけである。{doc}`../how-to/pytorch-lightning` の「ストラテジー」を参照。
 - **pickle を Python の `pickle` で読まない。** `save_state` と Lightning プラグインが保存するのは、テンソル、単純な値、それらからなる dict、list、tuple で、テンソルのサブクラスやカスタムオブジェクトは拒否する。そのため、これらのアーカイブには pickle のデータが入らない。`torch.save` が書いたファイルは pickle である。PyTorch のファイル形式が pickle を使うからである。`jabara compress` は、pickle を実行せずにオペコードからこのファイルを分解し、pickle のバイト列はそのまま保持する。`jabara decompress` がそれを書き戻す。テンソルの名前と役割は、PyTorch の制限付き unpickler である `torch.load(..., weights_only=True)` から得る。これはテンソルと単純な型だけを読み込む。これが拒否するファイルでは、テンソルの役割は `other` になる。`load_state` も、torch のファイルのアーカイブを同じ呼び出しで読む。Jabara がこれを呼ぶのは torch 2.10 以降に限る。それより前の版では、この呼び出しでコードが実行されうるからである（CVE-2026-24747。2.5.1 までは CVE-2025-32434 も）。また、zip のヘッダで始まるファイルにしか呼ばない。2.10 より古い torch では、テンソルの役割は `other` になり、`load_state` は torch のファイルのアーカイブを拒否する。復元したファイルをどう読み込むかは、圧縮する前と同じく利用者に任される。

@@ -529,12 +529,18 @@ def test_other_trainer_instances_are_untouched(tmp_path: Path) -> None:
     assert {"model.safetensors", "optimizer.pt"} <= {p.name for p in (run.out / "checkpoint-2").iterdir()}
 
 
-@pytest.mark.parametrize("flag", ["is_deepspeed_enabled", "is_fsdp_enabled"])
-def test_deepspeed_and_fsdp_are_refused_before_anything_changes(tmp_path: Path, flag: str) -> None:
+@pytest.mark.parametrize(
+    ("flag", "reason"),
+    [
+        ("is_deepspeed_enabled", r"^jabara.hf does not support DeepSpeed: .*global_step\* folder"),
+        ("is_fsdp_enabled", r"^jabara.hf does not support FSDP: .*optimizer\.bin.*torch\.distributed\.checkpoint"),
+    ],
+)
+def test_deepspeed_and_fsdp_are_refused_before_anything_changes(tmp_path: Path, flag: str, reason: str) -> None:
     # Trainer.__init__ sets these from the accelerator's plugins; neither engine runs on a CPU test machine.
     trainer = make_trainer(tmp_path, jabara=False)
     setattr(trainer, flag, True)
-    with pytest.raises(ValueError, match=r"DeepSpeed|FSDP"):
+    with pytest.raises(ValueError, match=reason):
         attach(trainer)
     assert "_jabara" not in trainer.__dict__
     assert "_save_checkpoint" not in trainer.__dict__
@@ -543,7 +549,7 @@ def test_deepspeed_and_fsdp_are_refused_before_anything_changes(tmp_path: Path, 
 def test_xla_fsdp_is_refused(tmp_path: Path) -> None:
     trainer = make_trainer(tmp_path, jabara=False, fsdp=True, fsdp_config={"xla": True})
     assert trainer.is_fsdp_xla_enabled
-    with pytest.raises(ValueError, match="FSDP"):
+    with pytest.raises(ValueError, match=r"^jabara.hf does not support FSDP: .*optimizer\.bin"):
         attach(trainer)
 
 

@@ -191,7 +191,7 @@ hub_strategy='checkpoint' uploads checkpoint folders in the background, which wo
 jabara.hf supports single-process training only
 ```
 
-`hub_strategy='all_checkpoints'` is refused the same way. `attach` also refuses DeepSpeed and FSDP, with `jabara.hf does not support DeepSpeed: it saves and loads sharded checkpoints itself` and `jabara.hf does not support FSDP: it saves and loads sharded checkpoints itself`. Every refusal comes before `attach` changes anything.
+`hub_strategy='all_checkpoints'` is refused the same way. `attach` also refuses DeepSpeed and FSDP, with `jabara.hf does not support DeepSpeed: DeepSpeed saves the model and optimizer shards in a global_step* folder with its own code, and a resume reads only that folder` and `jabara.hf does not support FSDP: it saves the optimizer state as optimizer.bin and the weights as pytorch_model_fsdp*.bin, or both as torch.distributed.checkpoint folders, and the adapter restores none of them on resume`. DeepSpeed's resume never calls the methods that `attach` wraps, so the archives would save space only on files that no resume reads. FSDP's resume does call them, but the adapter restores only `optimizer.pt` and the model files: with FSDP's default full state dict, the `Trainer` would find no `optimizer.bin` and continue without the optimizer and scheduler state, and without an error. Every refusal comes before `attach` changes anything.
 
 ## Stop compressing
 

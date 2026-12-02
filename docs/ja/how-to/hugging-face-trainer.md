@@ -1,4 +1,4 @@
-% translated-from: blob 5b6bc59b0230
+% translated-from: blob 88f3c5724d7c
 # Hugging Face の Trainer で Jabara を使う
 
 Jabara は、Hugging Face の `Trainer` が保存するすべてのチェックポイントを圧縮し、そこから学習を再開できるようにする。Jabara が対応するのはシングルプロセスの学習だけである。Jabara は `hf` extra 付きでインストールする（{doc}`../getting-started/installation` を参照）。
@@ -192,7 +192,7 @@ hub_strategy='checkpoint' uploads checkpoint folders in the background, which wo
 jabara.hf supports single-process training only
 ```
 
-`hub_strategy='all_checkpoints'` も、同じように拒否される。`attach` は DeepSpeed と FSDP も拒否し、メッセージはそれぞれ `jabara.hf does not support DeepSpeed: it saves and loads sharded checkpoints itself` と `jabara.hf does not support FSDP: it saves and loads sharded checkpoints itself` である。拒否はすべて、`attach` が何かを変更する前に行われる。
+`hub_strategy='all_checkpoints'` も、同じように拒否される。`attach` は DeepSpeed と FSDP も拒否し、メッセージはそれぞれ `jabara.hf does not support DeepSpeed: DeepSpeed saves the model and optimizer shards in a global_step* folder with its own code, and a resume reads only that folder` と `jabara.hf does not support FSDP: it saves the optimizer state as optimizer.bin and the weights as pytorch_model_fsdp*.bin, or both as torch.distributed.checkpoint folders, and the adapter restores none of them on resume` である。DeepSpeed の再開は `attach` がラップするメソッドを一度も呼ばないので、アーカイブにしても、どの再開も読まないファイルの容量が減るだけである。FSDP の再開はこれらのメソッドを呼ぶが、アダプタが復元するのは `optimizer.pt` とモデルのファイルだけである。FSDP の既定である完全な state dict では、`Trainer` は `optimizer.bin` を見つけられず、オプティマイザとスケジューラの状態を読まないまま、エラーも出さずに続行する。拒否はすべて、`attach` が何かを変更する前に行われる。
 
 ## 圧縮をやめる
 
