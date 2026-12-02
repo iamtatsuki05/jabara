@@ -40,7 +40,7 @@ Jabara is for checkpoints that you keep and read back later: the checkpoints of 
 
 ## What you can do
 
-- **Take many file formats through one registry.** `jabara compress` reads safetensors, `torch.save` files (taken apart from the pickle's opcodes without running it; tensor names come from PyTorch's restricted unpickler), NumPy, GGUF, Keras and HDF5, ONNX, TensorFlow and MindSpore checkpoints, Core ML weight files, and Flax msgpack files, and a lossless archive restores each file byte for byte. A new format is one `CheckpointFormat` subclass plus the code that finds the tensor bytes in the file, and the built-in format modules are 87 to 316 lines each ([Checkpoint file formats](https://jabara.iamtatsuki05.com/docs/reference/formats.html)).
+- **Take many file formats through one registry.** `jabara compress` reads safetensors, `torch.save` files (taken apart from the pickle's opcodes without running it; tensor names come from PyTorch's restricted unpickler), NumPy, GGUF, Keras and HDF5, ONNX, TensorFlow and MindSpore checkpoints, Core ML weight files, and Flax msgpack files, and a lossless archive restores each file byte for byte. A new format is one `CheckpointFormat` subclass plus the code that finds the tensor bytes in the file, and the built-in format modules are 91 to 334 lines each ([Checkpoint file formats](https://jabara.iamtatsuki05.com/docs/reference/formats.html)).
 - **Split an archive by size or by count, and join it back.** `--part-size 2GB` or `--parts 4` cuts each archive, and `jabara split` and `jabara join` change an archive that exists without encoding it again ([Split an archive into parts and join it back](https://jabara.iamtatsuki05.com/docs/how-to/split-archives.html)).
 - **Handle a whole run.** `--recursive` takes every checkpoint directory of a run, and `compress --dry-run` lists what it would do before it changes anything ([Compress the checkpoints of many runs](https://jabara.iamtatsuki05.com/docs/how-to/compress-many-runs.html)).
 - **Store deltas.** `--delta first` codes each later checkpoint against the first one and `--delta previous` against the one before it, which saves only a few points more and restores slower. `--base` takes a directory too, and `jabara.hf.attach(trainer, delta="first")` saves deltas from a `Trainer` ([Delta checkpoints](https://jabara.iamtatsuki05.com/docs/how-to/delta-checkpoints.html)).
@@ -50,7 +50,7 @@ Jabara is for checkpoints that you keep and read back later: the checkpoints of 
 
 ## Install
 
-Jabara needs Python 3.10 or newer. Install it from PyPI into a virtual environment:
+Jabara needs Python 3.10 or newer, and its tests run on Linux, macOS, and Windows. Install it from PyPI into a virtual environment:
 
 ```console
 $ python -m venv .venv
@@ -60,7 +60,7 @@ $ pip install "jabara[torch]"
 
 In a uv project, run `uv add "jabara[torch]"` instead.
 
-The extras are `torch` (PyTorch state, and the tensor names and roles of `.pt` files), `hf` (the Hugging Face `Trainer` adapter), `lightning` (the PyTorch Lightning plugin), `zipnn` (the `zipnn/1` codec), `yaml` (YAML config files), and `hdf5` (HDF5 and Keras files). See [Installation](https://jabara.iamtatsuki05.com/docs/getting-started/installation.html).
+The extras are `torch` (PyTorch state, and the tensor names and roles of `.pt` files), `hf` (the Hugging Face `Trainer` adapter), `lightning` (the PyTorch Lightning plugin), `zipnn` (the `zipnn/1` codec), `yaml` (YAML config files), and `hdf5` (HDF5 and Keras files). The `zipnn` extra does not install on Windows. See [Installation](https://jabara.iamtatsuki05.com/docs/getting-started/installation.html).
 
 ## Quickstart
 

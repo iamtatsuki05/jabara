@@ -116,7 +116,7 @@ An `Exception`, `KeyboardInterrupt`, or `SystemExit` during a save leaves each m
 - **The original beside its archive.** The interrupt came after all archives were written and verified, while Jabara was deleting the originals. The archive encodes the original.
 - **The archive alone.** The original of this file was deleted. Only a `Trainer` with Jabara attached can load the directory.
 
-An older save into the same directory can also leave an archive beside an original. That archive may not encode the original, and nothing on disk tells the two cases apart.
+An older save into the same directory can also leave an archive beside an original. That archive may not encode the original. The file names do not tell the two cases apart; `jabara compress --dry-run --keep` on the directory does, without changing anything, by restoring each such archive in memory and comparing it with the original (see below).
 
 A resume with Jabara attached reads the original where there is one, and the archive otherwise. It leaves the directory as it found it, even when the resume is interrupted, and never deletes an original that sits beside an archive.
 
@@ -146,7 +146,7 @@ print(sorted(n for n in os.listdir(checkpoint) if n.startswith("optimizer")))
 
 A hard crash, such as a power loss or `SIGKILL`, runs no cleanup. It can leave a `*.tmp` file, which you can delete, and an archive beside every original. A resume uses the originals. A crash during a resume can leave a restored original beside its archive. That file is complete, and a later resume uses it.
 
-While a directory holds an original beside its archive, `jabara compress` and `jabara decompress` refuse the directory. Remove one file of the pair first.
+While a directory holds an original beside its archive, `jabara decompress` and `jabara compress` without `--keep` refuse the directory. `jabara compress --keep` checks each pair instead: it leaves a pair whose archive gives the original back, and refuses any other with a line that says what it found and what to do (see {doc}`../reference/cli`). When it exits with status 0, every model file and `optimizer.pt` beside its archive was checked against it, and deleting such a file loses nothing.
 
 ## Save checkpoints as deltas
 
@@ -235,4 +235,4 @@ If you replaced one of the four patched methods after `attach`, `detach` raises 
 
 ## Compatibility
 
-`jabara.hf` patches four private methods of `Trainer` that transformers does not keep stable, and relies on the checkpoint file names `model*.safetensors` and `optimizer.pt`. The tests cover transformers 5.20.2 and 5.24.1. A release that renames one of those methods or changes its signature breaks `attach`.
+`jabara.hf` patches four private methods of `Trainer` that transformers does not keep stable, and relies on the checkpoint file names `model*.safetensors` and `optimizer.pt`. The tests cover transformers 5.10.1, the lowest release that the `hf` extra allows, and 5.20.2 and 5.24.1. A release that renames one of those methods or changes its signature breaks `attach`.

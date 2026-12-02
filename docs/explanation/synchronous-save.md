@@ -4,7 +4,7 @@
 
 ## What a save does
 
-The `Trainer` first writes its usual files, including its rotation of old checkpoints. Then Jabara turns every `*.safetensors` file and `optimizer.pt` of the new checkpoint directory into a verified `.jbr` archive. It deletes the originals only after all archives are written. If one archive fails, the checkpoint stays uncompressed, and an error such as `LossyNotAllowedError` propagates out of `Trainer.train`.
+The `Trainer` first writes its usual files, including its rotation of old checkpoints. Then Jabara turns every `*.safetensors` file and `optimizer.pt` of the new checkpoint directory into a verified `.jbr` archive. It deletes the originals only after all archives are written. If one archive fails, the checkpoint stays uncompressed, and an error such as `LossyNotAllowedError` propagates out of `Trainer.train`. With more than one process, only the process that the `Trainer` lets save (`args.should_save`) compresses; the others return after the `Trainer`'s own save and wait for it at the next collective operation (see "More than one process" in {doc}`../how-to/hugging-face-trainer`).
 
 An interrupted save leaves each file as the original, the archive, or both. A resume with Jabara attached loads the original where there is one, and the archive otherwise. A hard crash can also leave a `*.tmp` file, which a resume ignores and you can delete (see {doc}`../how-to/hugging-face-trainer`).
 

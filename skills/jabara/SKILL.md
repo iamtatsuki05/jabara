@@ -106,7 +106,10 @@ beside their archives. First make sure that no `jabara` process and no training 
    `jabara compress` or `decompress`, both hold the same tensors: after `ok`, delete `X`. If the archive could be
    older than `X` (for example, a Trainer saved that step again), copy `X.jbr` to an empty directory, run
    `jabara decompress --keep` on the copy there (with the same `--base`), and compare the result with `X`; delete `X`
-   only if they match, and ask the user otherwise. With `--keep`, the line says what differs:
+   only if they match, and ask the user otherwise. `jabara compress --dry-run --keep DIR/X`, naming the file, makes
+   that comparison without changing anything and prints `DIR/X: skipped, already compressed` when they match; on a
+   directory it checks only the files that `compress` takes from a directory. When it refuses, the line says what
+   differs:
    - `... and X is not what was compressed: ...; the archive still holds what was compressed, ...`: `X` changed after
      it was compressed. A crash can cut it short or empty it, and a later save can overwrite it on purpose under the
      same name. The archive holds the earlier content and `X` holds something else; which to keep is the user's
@@ -133,7 +136,8 @@ beside their archives. First make sure that no `jabara` process and no training 
 Default: `bytegroup-zstd/1` for float tensors, `zstd/1` for the rest; no flag is needed. To compare, run
 `jabara bench --json DIR`: it tries every lossless codec that needs no base on the float tensors, and its `rows` hold
 one entry per codec and `role`. Per role, take the row with `bit_exact` true and the smallest `stored_bytes`, leaving
-out `zipnn/1` unless the user asked for it (rule 4). The command cannot set a codec per role; that is the Python API
+out `zipnn/1` unless the user asked for it (rule 4). A codec with no row for a role was left out there, and stderr
+says why in a `jabara: skipped ...` line; do not read a missing row as a measurement. The command cannot set a codec per role; that is the Python API
 (`RoleAssigner`, see [reference.md](reference.md)).
 
 ## More

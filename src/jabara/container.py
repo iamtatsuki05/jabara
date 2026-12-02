@@ -1,4 +1,4 @@
-"""The .jbr archive: writer and reader. See DESIGN.md, "Archive format, version 1"."""
+"""The .jbr archive: writer and reader. See DESIGN.md, "Archive format, versions 1 and 2"."""
 
 from __future__ import annotations
 

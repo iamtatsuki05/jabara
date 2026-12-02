@@ -1,6 +1,6 @@
 # Archive format
 
-An archive is one file, conventionally named `<original name>.jbr`. The writer produces it front to back in one pass, and a reader starts from the end. This page describes version 1, the only version.
+An archive is one file, conventionally named `<original name>.jbr`. The writer produces it front to back in one pass, and a reader starts from the end. This page describes versions 1 and 2, which differ only in that a version 2 index lists several base archives in `base`.
 
 ## Layout
 
@@ -71,8 +71,18 @@ with Archive.open("w.jbr") as archive:
 | `writer` | `jabara <version>` of the writer. |
 | `tensors` | One entry per tensor, in the order that the writer received them. |
 | `skeleton` | The nested structure of a saved state, as `jabara.skeleton.flatten` returns it, with each tensor replaced by a reference to its name. `save_state` writes one. `null` when the writer was given none. |
-| `source` | What the archive restores to. Jabara writes `{"kind": "tensors"}` (plain tensors, no file to restore, and the value when the writer was given none), `{"kind": "safetensors", "header": "<the file's JSON header>"}`, and `{"kind": "torch"}` (a state written by `save_state`). |
+| `source` | What the archive restores to. Jabara writes `{"kind": "tensors"}` (plain tensors, no file to restore, and the value when the writer was given none), `{"kind": "safetensors", "header": "<the file's JSON header>"}`, `{"kind": "torch"}` (a state written by `save_state`), and for a file of any other format that format's kind with the keys below. |
 | `base` | `null`, unless a tensor uses a delta codec. Then it is `{"name": "<file name of the base archive>", "index_crc": <CRC-32 of the base index>}`, or, when the delta tensors refer to several base archives, a list of two or more such objects. A tensor's reference is in the first archive of the list that holds a tensor of the same name, dtype, and shape. |
+
+For a file of a format other than safetensors, `kind` is the format's kind as {doc}`formats` lists it (`torch-zip`, `npy`, `gguf`, and the others), and `source` has these keys besides it:
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `size` | integer | The size of the file in bytes. |
+| `crc32` | integer | The CRC-32 (`zlib.crc32`) of the whole file. |
+| `storages` | list of `[offset, length, crc_at]` | One entry per tensor, in the order of the file and of `tensors`: where the tensor's bytes start in the file, how many there are, and the offsets of the 4-byte little-endian fields where the file records a CRC-32 of exactly those bytes, such as a zip member that holds only the tensor. `crc_at` is an empty list when there are none. |
+| `members` | list of `[offset, length, crc_at]` | The ranges with a CRC-32 of their own that hold tensors and other bytes, such as the members of an `.npz` zip, in the same form. An empty list when there are none. |
+| `remainder` | string | `"(remainder)"`, the name of the last tensor, a `uint8` tensor of every other byte of the file in order. Absent when the file has no other bytes. |
 
 A tensor entry has the fields of `TensorMeta` (`name`, `dtype`, `shape`, `role`) and these:
 
@@ -102,7 +112,7 @@ A chunk entry has `offset` and `length`, the position and size of the encoded ch
 
 - `write_archive` writes to a new temporary file next to the target, named after it with `.<random hex>.tmp` added. The writer creates it so that it cannot replace an existing file. It syncs the file to disk, renames it to the target, and on POSIX syncs the directory. A crash never leaves a partly written archive under the final name. On macOS, `fsync` does not flush the write cache of the drive.
 - `write_archive` accepts a lazy iterable of records, such as a generator. It reads the bytes of each record in place, without a copy. With `threads` above 1, it takes the next record while chunks of earlier records are still being coded. The bytes of a record must not change until `write_archive` returns, so a generator must make a new buffer for each record. A generator that refills one buffer goes undetected: the archive then holds wrong bytes, and no error is raised.
-- `write_archive` refuses, before it creates the file, a `skeleton` or `source` that would not read back, such as JSON nested deeper than the reader's parser accepts. The depth depends on the platform where the archive is written: about 200 levels on Linux and macOS, 97 on Windows, where pydantic-core validates fewer levels of the index that `write_archive` builds to check it. Reading goes deeper, so an archive written on Linux or macOS with a deeper `skeleton` opens on Windows too.
+- `write_archive` refuses, before it creates the file, a `skeleton` or `source` that it cannot store, such as JSON nested deeper than the reader's parser accepts. The depth depends on the platform where the archive is written: about 200 levels on Linux and macOS, 97 on Windows, where pydantic-core validates fewer levels of the index that `write_archive` builds to check it. Reading goes deeper, so an archive written on Linux or macOS with a deeper `skeleton` opens on Windows too.
 - For a lossy tensor, the writer decodes every chunk once, compares it with the input, and records the result in `max_abs_err`. It raises `ValueError` if the error is not finite.
 
 ## Split archives

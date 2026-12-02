@@ -26,7 +26,7 @@ runs/seed-0/checkpoint-2/model.safetensors.jbr: ... -> ... bytes (...% of origin
 runs/seed-0/checkpoint-2/optimizer.pt.jbr: ... -> ... bytes (...% of original)
 ```
 
-`jabara compress` takes one checkpoint directory. Given `runs/seed-0` it prints `jabara: runs/seed-0: no *.safetensors files or optimizer.pt to compress; it holds 2 checkpoint directories (checkpoint-2, checkpoint-4), pass --recursive to take them all` and exits with status 1.
+`jabara compress` takes one checkpoint directory. Given `runs/seed-0` it prints `jabara: runs/seed-0: no checkpoint files to compress (...); it holds 2 checkpoint directories (checkpoint-2, checkpoint-4), pass --recursive to take them all` and exits with status 1.
 
 ## Compress every checkpoint of a run
 

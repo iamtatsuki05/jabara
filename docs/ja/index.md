@@ -1,4 +1,4 @@
-% translated-from: blob 1f7228d62439
+% translated-from: blob 7def279d9ec7
 # Jabara
 
 Jabara は、学習のチェックポイントに含まれるモデルの重みとオプティマイザ状態を圧縮する。可逆圧縮、以前のチェックポイントとの差分、量子化はどれも一つのコーデックインタフェースを実装しているので、どのコーデックも同じ方法で使い、比較し、追加できる。
@@ -9,7 +9,7 @@ Jabara は、残しておいて後で読み込むチェックポイント、つ�
 
 できること:
 
-- **多くのファイル形式を一つのレジストリで扱う。** `jabara compress` は safetensors、`torch.save` のファイル（pickle を実行せずにオペコードから分解し、テンソルの名前は PyTorch の制限付き unpickler から得る）、NumPy、GGUF、Keras と HDF5、ONNX、TensorFlow と MindSpore のチェックポイント、Core ML の重みのファイル、Flax の msgpack ファイルを読み、可逆なアーカイブからは各ファイルがバイト単位で同一に復元される。新しい形式は、`CheckpointFormat` のサブクラスと、ファイルの中でテンソルのバイト列を見つけるコードで足せる。組み込みの形式のモジュールは、それぞれ 87 行から 316 行である（{doc}`reference/formats`）。
+- **多くのファイル形式を一つのレジストリで扱う。** `jabara compress` は safetensors、`torch.save` のファイル（pickle を実行せずにオペコードから分解し、テンソルの名前は PyTorch の制限付き unpickler から得る）、NumPy、GGUF、Keras と HDF5、ONNX、TensorFlow と MindSpore のチェックポイント、Core ML の重みのファイル、Flax の msgpack ファイルを読み、可逆なアーカイブからは各ファイルがバイト単位で同一に復元される。新しい形式は、`CheckpointFormat` のサブクラスと、ファイルの中でテンソルのバイト列を見つけるコードで足せる。組み込みの形式のモジュールは、それぞれ 91 行から 334 行である（{doc}`reference/formats`）。
 - **アーカイブをサイズや個数で分割し、結合して戻す。** `--part-size 2GB` か `--parts 4` で各アーカイブを分割でき、`jabara split` と `jabara join` は、すでにあるアーカイブを符号化し直さずに分割し、結合する（{doc}`how-to/split-archives`）。
 - **学習全体を一度に扱う。** `--recursive` は学習の下にあるチェックポイントのディレクトリをすべて対象にし、`compress --dry-run` は、何も変更する前に実行内容を一覧にする（{doc}`how-to/compress-many-runs`）。
 - **差分で保存する。** `--delta first` は後続の各チェックポイントを最初のものとの差分に、`--delta previous` は直前のものとの差分にする。後者は縮む量が数ポイント増える程度で、復元は遅くなる。`--base` にはディレクトリも渡せ、`jabara.hf.attach(trainer, delta="first")` は `Trainer` から差分を保存する（{doc}`how-to/delta-checkpoints`）。

@@ -28,7 +28,7 @@ import NewTabLink from '../../components/NewTabLink.astro'
 
         <div class="notes">
           <p>Stored / raw is the stored size as a percentage of the raw size: the chunk payloads over the raw tensor bytes. Smaller is better, and 100% means no saving. A role under 1 KiB is listed in a note, not charted.</p>
-          <p>Throughput is raw bytes over the codec's own encode or decode time, in memory, without reading or writing a file. A role under 64 KiB is too short to time. <code>raw/1</code> copies memory, so it is shown as a baseline value and not charted. In a real save and load, a row marked <em>needs base</em> also decodes the whole base tensor, and a row marked <em>check decode</em> also decodes every chunk once more on save. These numbers leave out both costs. A row marked <em>coded losslessly</em> belongs to a lossy candidate that a lossless fallback coded.</p>
+          <p>Throughput is raw bytes over the codec's own encode or decode time, in memory, without reading or writing a file. A role under 64 KiB is too short to time. <code>raw/1</code> copies memory, so it is shown as a baseline value and not charted. In a real save and load, a row marked <em>needs base</em> also decodes, for each chunk, the chunk of the base tensor it refers to (the whole base tensor first when, at more than one thread, the base's codec runs threads of its own, such as <code>zipnn/1</code>), and a row marked <em>check decode</em> also decodes every chunk once more on save. These numbers leave out both costs. A row marked <em>coded losslessly</em> belongs to a lossy candidate that a lossless fallback coded.</p>
         </div>
       </header>
 

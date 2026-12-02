@@ -72,7 +72,7 @@ const samples = [
           <Fragment set:html={install.before} />
           <CodeBlock code={install.code} lang="shell" copy="the install commands" />
           <p>
-            Python 3.10 or newer. An integration needs its extra, for example <code>pip install "jabara[torch]"</code>; the
+            Python 3.10 or newer; its tests run on Linux, macOS, and Windows. An integration needs its extra, for example <code>pip install "jabara[torch]"</code>; the
             extras are <code>torch</code>, <code>hf</code>, <code>lightning</code>, <code>zipnn</code>, <code>yaml</code>, and <code>hdf5</code>.
           </p>
         </div>
@@ -116,7 +116,7 @@ const samples = [
         </div>
         <div>
           <ul>
-            <li><strong>Take many file formats through one registry.</strong> <code>jabara compress</code> reads safetensors, <code>torch.save</code> files (taken apart from the pickle's opcodes without running it; tensor names come from PyTorch's restricted unpickler), NumPy, GGUF, Keras and HDF5, ONNX, TensorFlow and MindSpore checkpoints, Core ML weight files, and Flax msgpack files, and a lossless archive restores each file byte for byte. A new format is one <code>CheckpointFormat</code> subclass plus the code that finds the tensor bytes in the file, and the built-in format modules are 87 to 316 lines each (<NewTabLink href="./docs/reference/formats.html">Checkpoint file formats</NewTabLink>).</li>
+            <li><strong>Take many file formats through one registry.</strong> <code>jabara compress</code> reads safetensors, <code>torch.save</code> files (taken apart from the pickle's opcodes without running it; tensor names come from PyTorch's restricted unpickler), NumPy, GGUF, Keras and HDF5, ONNX, TensorFlow and MindSpore checkpoints, Core ML weight files, and Flax msgpack files, and a lossless archive restores each file byte for byte. A new format is one <code>CheckpointFormat</code> subclass plus the code that finds the tensor bytes in the file, and the built-in format modules are 91 to 334 lines each (<NewTabLink href="./docs/reference/formats.html">Checkpoint file formats</NewTabLink>).</li>
             <li><strong>Split an archive by size or by count, and join it back.</strong> <code>--part-size 2GB</code> or <code>--parts 4</code> cuts each archive, and <code>jabara split</code> and <code>jabara join</code> change an archive that exists without encoding it again (<NewTabLink href="./docs/how-to/split-archives.html">Split an archive into parts and join it back</NewTabLink>).</li>
             <li><strong>Handle a whole run.</strong> <code>--recursive</code> takes every checkpoint directory of a run, and <code>compress --dry-run</code> lists what it would do before it changes anything (<NewTabLink href="./docs/how-to/compress-many-runs.html">Compress the checkpoints of many runs</NewTabLink>).</li>
             <li><strong>Store deltas.</strong> <code>--delta first</code> codes each later checkpoint against the first one and <code>--delta previous</code> against the one before it, which saves only a few points more and restores slower. <code>--base</code> takes a directory too, and <code>jabara.hf.attach(trainer, delta="first")</code> saves deltas from a <code>Trainer</code> (<NewTabLink href="./docs/how-to/delta-checkpoints.html">Delta checkpoints</NewTabLink>).</li>
@@ -131,7 +131,7 @@ const samples = [
     <section class="section" aria-labelledby="h-extend">
       <div class="container section-head">
         <div>
-          <h2 id="h-extend">Three extension points</h2>
+          <h2 id="h-extend">Extension points</h2>
         </div>
         <p>
           Each is an abstract base class, and you extend Jabara by subclassing one. Each sample below is a complete

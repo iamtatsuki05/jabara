@@ -26,12 +26,19 @@ No command prompts or reads standard input, and every command writes to standard
   `codec`). The command line wins over the file. `--show-config` prints the settings that would be used, as JSON, and
   runs nothing. A bad file is a usage error: one `jabara: <file>: ...` line and exit status 2. YAML needs PyYAML
   (`pip install 'jabara[yaml]'`).
-- `PATH` for `compress` is a `*.safetensors`, `*.pt`, `*.pth`, `*.bin`, or `*.ckpt` file, or a directory (its files
-  named as in https://jabara.iamtatsuki05.com/docs/reference/formats.html). For `decompress`, `verify`, and `ls` it is a `.jbr` file or a directory (its `*.jbr` files).
+- `PATH` for `compress` is a checkpoint file of a format that Jabara takes (`*.safetensors`, `*.pt`, `*.pth`, `*.bin`,
+  `*.ckpt`, `*.npy`, `*.gguf`, and the others in https://jabara.iamtatsuki05.com/docs/reference/formats.html), or a
+  directory (its files named as on that page). For `decompress`, `verify`, and `ls` it is a `.jbr` file or a directory (its `*.jbr` files).
 - On a directory, `compress` and `decompress` are all or nothing: when one file fails, the outputs of this call are
   removed and every input stays.
-- `compress` and `decompress` refuse a directory where a file sits next to its own archive, and `decompress` and
-  `export-weights` refuse to overwrite a file. A refusal changes nothing.
+- `compress` and `decompress` refuse a directory where a file sits next to its own archive, except that
+  `compress --keep` skips a file whose archive gives it back and refuses any other pair with a line that says what it
+  found and what to do (see the recovery steps in `SKILL.md`), and `decompress` and `export-weights` refuse to overwrite a file. A refusal changes nothing.
+- `compress` and `decompress` leave a symbolic link or a file with more than one hard link alone, with one
+  `jabara: <path>: ...; left alone` line on stderr; a directory of links only exits 1, and a linked file named on its
+  own is refused, except by `decompress --keep`. To compress such data, name the file that a symbolic link points to,
+  or a copy (for a hard link only a copy works). On Linux and macOS an archive takes the permission bits of the file
+  it replaces, and a restored file those of its archive.
 - `--recursive` (`compress`, `decompress`, `verify`, `ls`; not `bench`) takes `PATH` as a parent whose immediate
   subdirectories are checkpoint directories, such as a Trainer's `output_dir`; it goes one level down only. Run
   `jabara compress --dry-run --recursive PATH` first: it lists the checkpoints in order and the files that would be
@@ -81,7 +88,10 @@ cleanup: they can leave `*.tmp` files and originals beside their archives; see t
 `jabara bench --json PATH` prints one `BenchReport` on one line, `{"bench": 1, "environment": {...}, "rows": [...]}`.
 Its schema is https://jabara.iamtatsuki05.com/docs/reference/schemas.html. Each row has `candidate`, `role`,
 `raw_bytes`, `stored_bytes`, `lossless`, `bit_exact`, `max_abs_err`, `encode_seconds`, and `decode_seconds`. Without
-`--candidates`, the rows cover the lossless codecs that need no base, plus the delta codecs when `--base` is given.
+`--candidates`, the rows cover the lossless codecs that need no base, plus the delta codecs when `--base` is given. A
+candidate whose codec does not take the dtype of a tensor has no row for that tensor's role, and stderr has one line
+`jabara: skipped <candidate> on role <role>: <reason>`; a default codec whose package is missing has none at all
+(`jabara: skipped <id>: <reason>`).
 
 ## Codecs
 
@@ -170,8 +180,10 @@ for info in compress_dir("checkpoint-1000", assign=assign, keep=True):
     print(info.path, info.raw_bytes, info.stored_bytes)
 ```
 
-Signatures: `compress_dir(path, *, keep=False, threads=None, assign=None, allow_lossy=False, base=None)` and
-`compress_file(path, *, keep=False, threads=None, assign=None, allow_lossy=False, base=None)`.
+Signatures:
+`compress_dir(path, *, keep=False, threads=None, assign=None, allow_lossy=False, base=None, part_size=None, parts=None)`
+and
+`compress_file(path, *, keep=False, threads=None, assign=None, allow_lossy=False, base=None, part_size=None, parts=None)`.
 
 - `jabara.files`: `compress_file`, `compress_dir`, `decompress_file`, `decompress_dir`, `export_weights`. They raise
   instead of printing (`FileNotFoundError`, `FileExistsError`, `ValueError`, or a `jabara.errors.JabaraError`). Unlike

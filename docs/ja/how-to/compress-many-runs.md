@@ -1,4 +1,4 @@
-% translated-from: blob 73b0ddd63ce1
+% translated-from: blob 8ae8dae582e5
 # 多数の学習のチェックポイントを圧縮する
 
 シードのスイープやハイパーパラメータの探索を行うと、学習ごとに一つのディレクトリができ、その中にチェックポイントのディレクトリがいくつも残る。このガイドでは、`--recursive` でそれらをすべて圧縮し、アーカイブを検証し、別の学習に対する差分が役に立つかを測る。`jabara compress` と `jabara verify` を知っていることを前提にする（{doc}`../getting-started/tutorial` を参照）。
@@ -27,7 +27,7 @@ runs/seed-0/checkpoint-2/model.safetensors.jbr: ... -> ... bytes (...% of origin
 runs/seed-0/checkpoint-2/optimizer.pt.jbr: ... -> ... bytes (...% of original)
 ```
 
-`jabara compress` が受け取るのは、チェックポイントのディレクトリ一つである。`runs/seed-0` を渡すと、`jabara: runs/seed-0: no *.safetensors files or optimizer.pt to compress; it holds 2 checkpoint directories (checkpoint-2, checkpoint-4), pass --recursive to take them all` を出力し、終了ステータス 1 で終了する。
+`jabara compress` が受け取るのは、チェックポイントのディレクトリ一つである。`runs/seed-0` を渡すと、`jabara: runs/seed-0: no checkpoint files to compress (...); it holds 2 checkpoint directories (checkpoint-2, checkpoint-4), pass --recursive to take them all` を出力し、終了ステータス 1 で終了する。
 
 ## 学習一つのすべてのチェックポイントを圧縮する
 
