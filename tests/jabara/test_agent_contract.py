@@ -117,6 +117,32 @@ def test_a_closed_pipe_ends_the_command_quietly_with_status_141(workspace: Path,
     assert (proc.returncode, err) == (141, b"")
 
 
+@pytest.mark.parametrize("damaged", [False, True], ids=["sound", "damaged-first"])
+def test_a_recursive_compress_into_a_closed_pipe_ends_quietly_or_with_its_failure(
+    tmp_path: Path, damaged: bool
+) -> None:
+    """In a fresh directory, so that the compress changes no file of the shared workspace. Each checkpoint's error is
+    wrapped on its way out, which must not turn a closed output into a failure, or a failure into 141. Unbuffered, so
+    that the first write fails inside the checkpoint's work, where main printed `[Errno 32] Broken pipe` and exited 1."""
+    (tmp_path / "runs").mkdir()
+    for name in ("checkpoint-1", "checkpoint-2"):
+        write_checkpoint(tmp_path / "runs" / name)
+    if damaged:
+        (tmp_path / "runs" / "checkpoint-1" / "model.safetensors").write_bytes(b"not a safetensors file")
+    read, write = os.pipe()
+    os.close(read)
+    argv = [JABARA, "compress", "--keep", "--recursive", "runs"]
+    env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+    with subprocess.Popen(argv, cwd=tmp_path, env=env, stdout=write, stderr=subprocess.PIPE) as proc:
+        os.close(write)
+        _, err = proc.communicate(timeout=60)
+    if damaged:
+        assert proc.returncode == 1
+        assert err.decode().startswith(f"jabara: {Path('runs', 'checkpoint-1')}: ")
+    else:
+        assert (proc.returncode, err) == (141, b"")
+
+
 def test_a_failed_command_keeps_status_1_when_the_pipe_is_closed(workspace: Path) -> None:
     """A verify that finds damage must not read as output that was cut: the command's own status wins over 141."""
     read, write = os.pipe()
