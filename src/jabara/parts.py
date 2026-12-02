@@ -165,17 +165,19 @@ def remove(first: str | os.PathLike[str]) -> None:
 class PartsFile:
     """The bytes of a split archive, read as the one file they were cut from: `seek`, `tell`, `read`, `fileno` and
     `close` as a binary file has them. The parts are checked when it is built (`describe`). The first part stays open;
-    the one that a read last needed is kept open beside it."""
+    the one that a read last needed is kept open beside it. `path` is the path as it was given, for messages; the
+    parts are found by `files`, fixed when it is built, so a later change of the current directory does not move
+    them."""
 
     def __init__(self, path: str) -> None:
         self.path = Path(path)
         self._parts = describe(self.path)
+        #: The file of every part, in order, as an absolute path that resolves no symbolic link.
+        self.files = [part_path(os.path.abspath(path), n) for n in range(1, len(self._parts) + 1)]
         #: The size of the whole archive.
         self.size = self._parts[0].total
         #: The CRC-32 of the archive's index, which every part records.
         self.index_crc = self._parts[0].index_crc
-        #: The number of parts.
-        self.count = len(self._parts)
         self._starts = [p.start for p in self._parts]
         self._first = self.path.open("rb")
         self._other: tuple[int, BinaryIO] | None = None
@@ -222,7 +224,7 @@ class PartsFile:
             return self._first
         if self._other is None or self._other[0] != index:
             self.close_other()
-            self._other = (index, part_path(self.path, index + 1).open("rb"))
+            self._other = (index, self.files[index].open("rb"))
         return self._other[1]
 
     def close_other(self) -> None:

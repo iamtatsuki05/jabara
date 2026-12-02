@@ -594,7 +594,7 @@ def test_a_split_archive_opened_by_a_relative_path_reads_after_the_directory_cha
     monkeypatch.chdir(tmp_path)
     base, nxt, expected = delta_pair(Path("run"))
     whole = tensors(base)
-    assert len(split_archive(base, parts=3)) == 3  # noqa: PLR2004
+    assert len(split_archive(base, parts=3)) == 3
     with Archive.open(base) as b, Archive.open(nxt, base=b) as n:
         monkeypatch.chdir("elsewhere")
         if use == "read":
