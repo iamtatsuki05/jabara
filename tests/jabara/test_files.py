@@ -991,6 +991,40 @@ def test_an_archive_has_its_bits_on_disk_before_its_source_is_deleted(
     assert all(bits(p) == mode for p in tmp_path.iterdir())
 
 
+@posix_only
+@pytest.mark.parametrize("mode", [0o644, 0o400], ids=["0644", "0400"])
+@pytest.mark.parametrize("step", ["compress", "compress in parts", "split", "decompress"])
+def test_every_file_has_its_bits_before_it_takes_its_final_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: int, step: str
+) -> None:
+    # A file under its final name is never at 0o600 when its bits are something else, not even until a crash.
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    src.chmod(mode)
+    if step in ("split", "decompress"):
+        compress_file(src)
+    renamed: list[tuple[str, int]] = []
+    real = os.replace
+
+    def replaced(a: str | os.PathLike[str], b: str | os.PathLike[str], **kwargs: object) -> None:
+        if not os.fspath(b).endswith(".tmp"):  # not an old part set aside
+            renamed.append((Path(b).name, bits(Path(a))))
+        real(a, b, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "replace", replaced)
+    archive = src.with_name(src.name + ".jbr")
+    if step == "compress":
+        compress_file(src)
+    elif step == "compress in parts":
+        compress_file(src, parts=2)
+    elif step == "split":
+        split_archive(archive, parts=2)
+    else:
+        decompress_file(archive)
+    assert len(renamed) == (1 if step in ("compress", "decompress") else 2)
+    assert all(m == mode for _, m in renamed), [(n, oct(m)) for n, m in renamed]
+
+
 @pytest.mark.parametrize("kind", LINKS)
 def test_a_base_directory_with_a_linked_file_and_no_archive_of_it_is_refused(tmp_path: Path, kind: str) -> None:
     snapshot, linked, _ = linked_checkpoint(tmp_path, kind)
