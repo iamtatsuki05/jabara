@@ -52,7 +52,7 @@ from jabara.container import (
     is_reference,
     seal_chunks,
 )
-from jabara.errors import ChecksumError, MissingBaseError, MissingDependencyError
+from jabara.errors import ChecksumError, MissingBaseError, MissingDependencyError, UnsupportedDtypeError
 from jabara.types import TensorMeta, TensorRecord, as_memoryview
 
 #: Untimed rounds that run before the timed ones. In a round, each candidate in turn encodes and then decodes once.
@@ -527,7 +527,9 @@ def compare(
     opt-in; `base` holds the tensors that delta candidates refer to, and a delta tensor with no match in it
     uses the choice's `fallback` or raises `MissingBaseError`. A candidate that chose a delta codec for some
     tensors but found a reference for none of them raises `MissingBaseError` instead of reporting rows that
-    measure only its fallback.
+    measure only its fallback. A candidate whose codec for a tensor does not take its dtype (`Codec.dtypes`) has no
+    row for that tensor's role: it is left out of that role with a `UserWarning` that names the candidate, the role,
+    and the tensor, and still runs on the other roles.
     """
     if repeats < 1:
         raise ValueError(f"repeats must be at least 1, got {repeats}")
@@ -537,10 +539,14 @@ def compare(
         by_role[record.meta.role].append(record)
     base_by_name = {r.meta.name: r for r in base} if base is not None else None
     load = os.getloadavg()[0] if hasattr(os, "getloadavg") else None
-    jobs = {
-        name: {role: _jobs(records, assigner, base_by_name) for role, records in by_role.items()}
-        for name, assigner in candidates.items()
-    }
+    jobs: dict[str, dict[str, list[_Job]]] = {}
+    for name, assigner in candidates.items():
+        jobs[name] = {}
+        for role, records in by_role.items():
+            try:
+                jobs[name][role] = _jobs(records, assigner, base_by_name)
+            except UnsupportedDtypeError as e:
+                warnings.warn(f"compare skipped candidate {name!r} on role {role!r}: {e}", stacklevel=2)
     for name, by_candidate_role in jobs.items():
         _check_reference(name, [j for role_jobs in by_candidate_role.values() for j in role_jobs])
     with _Workers(n_threads) as workers:
@@ -550,11 +556,13 @@ def compare(
         runs = {}
         for role in by_role:
             role_runs = [
-                _Run(name, role, by_candidate_role[role], workers) for name, by_candidate_role in jobs.items()
+                _Run(name, role, by_candidate_role[role], workers)
+                for name, by_candidate_role in jobs.items()
+                if role in by_candidate_role
             ]
             _measure(role_runs, workers, repeats)
             runs.update({(r.name, role): r for r in role_runs})
-        rows = [_row(runs[name, role]) for name in jobs for role in by_role]
+        rows = [_row(runs[name, role]) for name in jobs for role in by_role if (name, role) in runs]
     env = BenchEnvironment(
         jabara=__version__,
         python=platform.python_version(),
