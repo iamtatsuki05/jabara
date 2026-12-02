@@ -51,7 +51,7 @@ class Checksum(NamedTuple):
     crc_at: tuple[int, ...]
 
 
-class Source(BaseModel, frozen=True, extra="ignore"):
+class Source(BaseModel, frozen=True, extra="forbid"):
     """What `join` reads from the archive index."""
 
     size: NonNegativeInt
