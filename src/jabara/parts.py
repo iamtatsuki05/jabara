@@ -165,15 +165,18 @@ def remove(first: str | os.PathLike[str]) -> None:
 class PartsFile:
     """The bytes of a split archive, read as the one file they were cut from: `seek`, `tell`, `read`, `fileno` and
     `close` as a binary file has them. The parts are checked when it is built (`describe`). The first part stays open;
-    the one that a read last needed is kept open beside it. `path` is the path as it was given, for messages; the
-    parts are found by `files`, fixed when it is built, so a later change of the current directory does not move
-    them."""
+    the one that a read last needed is kept open beside it. `path` is the path as it was given, for messages; a read
+    opens the later parts by `files`, fixed when it is built, so a later change of the current directory does not
+    move them, and `holds` tells them by what they were on disk then."""
 
     def __init__(self, path: str) -> None:
         self.path = Path(path)
         self._parts = describe(self.path)
+        # `absolute` keeps `..`: after a symbolic link it does not mean the parent of the link's name.
+        where = Path(path).absolute()
         #: The file of every part, in order, as an absolute path that resolves no symbolic link.
-        self.files = [part_path(os.path.abspath(path), n) for n in range(1, len(self._parts) + 1)]
+        self.files = [part_path(where, n) for n in range(1, len(self._parts) + 1)]
+        self._ids = [_identity(p) for p in self.files]
         #: The size of the whole archive.
         self.size = self._parts[0].total
         #: The CRC-32 of the archive's index, which every part records.
@@ -182,6 +185,18 @@ class PartsFile:
         self._first = self.path.open("rb")
         self._other: tuple[int, BinaryIO] | None = None
         self._pos = 0
+
+    def holds(self, st: os.stat_result) -> bool:
+        """Whether the file that `st` describes is one of the parts after the first, by the device and inode each
+        had when this was built, so neither a change of directory nor a rename hides one; a part whose identity is
+        unknown (no file system inode number) is compared through its path instead."""
+        for path, known in zip(self.files[1:], self._ids[1:], strict=True):
+            if known is not None:
+                if (st.st_dev, st.st_ino) == known:
+                    return True
+            elif path.exists() and os.path.samestat(st, path.stat()):
+                return True
+        return False
 
     def fileno(self) -> int:
         """The descriptor of the first part, which has the path the archive is known by."""
@@ -224,7 +239,18 @@ class PartsFile:
             return self._first
         if self._other is None or self._other[0] != index:
             self.close_other()
-            self._other = (index, self.files[index].open("rb"))
+            try:
+                f = self.files[index].open("rb")
+            except FileNotFoundError:
+                raise ArchiveFormatError(
+                    f"{part_path(self.path, index + 1)}: part {index + 1} of {len(self._parts)} is missing; "
+                    "it was moved or deleted after the archive was opened"
+                ) from None
+            except OSError as e:
+                raise ArchiveFormatError(
+                    f"{part_path(self.path, index + 1)}: cannot read this part ({e.strerror or e})"
+                ) from None
+            self._other = (index, f)
         return self._other[1]
 
     def close_other(self) -> None:
