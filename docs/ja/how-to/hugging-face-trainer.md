@@ -1,4 +1,4 @@
-% translated-from: blob 11ec1fc9c50f
+% translated-from: blob 389b66a4f8cc
 # Hugging Face の Trainer で Jabara を使う
 
 Jabara は、Hugging Face の `Trainer` が保存するすべてのチェックポイントを圧縮し、そこから学習を再開できるようにする。Jabara は、1 プロセスの学習と、複数プロセスによる分散データ並列学習に対応する（後述の「複数プロセス」を参照）。Jabara は `hf` extra 付きでインストールする（{doc}`../getting-started/installation` を参照）。
@@ -236,4 +236,4 @@ print(sorted(n for n in os.listdir("stopped/checkpoint-4") if n.startswith(("mod
 
 ## 互換性
 
-`jabara.hf` は `Trainer` の非公開メソッドを四つ置き換える。transformers は、これらのメソッドの安定性を保証していない。また、チェックポイントのファイル名 `model*.safetensors` と `optimizer.pt` に依存している。テストの対象は transformers 5.20.2 と 5.24.1 である。これらのメソッドのどれかについて名前やシグネチャを変えたリリースでは、`attach` が動かなくなる。
+`jabara.hf` は `Trainer` の非公開メソッドを四つ置き換える。transformers は、これらのメソッドの安定性を保証していない。また、チェックポイントのファイル名 `model*.safetensors` と `optimizer.pt` に依存している。テストの対象は、`hf` extra が許す最も古い transformers 5.10.1 と、5.20.2、5.24.1 である。これらのメソッドのどれかについて名前やシグネチャを変えたリリースでは、`attach` が動かなくなる。

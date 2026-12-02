@@ -8,7 +8,7 @@ A checkpoint that can resume training holds the weights and the optimizer state.
 
 On 12 checkpoints of four fine-tuning runs of SmolLM2-135M, SmolLM2-360M, and Qwen2.5-0.5B, with FP32 weights and optimizer state, the lossless codecs that need no base, apart from `raw/1`, stored the tensors in 82.9% (`zipnn/1`) to 92.1% (`zstd/1`) of their bytes. The default, `bytegroup-zstd/1`, stored 84.1%. The [results viewer](https://jabara.iamtatsuki05.com/results/) shows these reports per role, and {doc}`archivers` compares them with `tar` and `zstd` on the same checkpoints.
 
-Saving and loading take longer than without Jabara. For one 1.6 GB checkpoint of SmolLM2-135M, a save with the `Trainer` adapter took 6.4 s, against 0.8 s for the `Trainer`'s own save and 4.0 s for that save followed by an fsync. A load took 5.0 s against 0.4 s with a warm page cache, and 7.4 s against 4.2 s with a cold one. All of these numbers come from short runs of small models, on one machine for each measurement.
+Saving and loading take longer than without Jabara. For one 1.6 GB checkpoint of SmolLM2-135M, a save with the `Trainer` adapter took 6.4 s, against 0.8 s for the `Trainer`'s own save and 4.0 s for that save followed by an fsync. A load took 5.0 s against 0.4 s with a warm page cache, and 7.4 s against 4.2 s with a cold one. All of these numbers come from short runs of small models, on one machine for each measurement, with Jabara 0.1.0.
 
 ## Many runs: seed sweeps and hyperparameter searches
 
@@ -30,7 +30,7 @@ A release of the weights alone lets others evaluate a model but not resume its t
 
 ## Work on checkpoint compression
 
-To compare a new codec with the built-in ones on real optimizer state, add it with one subclass and run `jabara bench` on your checkpoints (see {doc}`../how-to/extend` and {doc}`../how-to/compare-codecs`). Checkpoint file formats are a registry too, and a format Jabara does not take is one `CheckpointFormat` subclass plus the code that finds the tensor bytes in the file; the built-in format modules are 87 to 316 lines each (see {doc}`../reference/formats`). Every candidate runs on the same tensors with the same chunking and number of threads. For a lossy codec, a small measured error is not enough. In a resume test, the 8-bit quantizer with the smaller measured error raised the training loss, so check a lossy codec by resuming from it (see {doc}`../how-to/lossy`).
+To compare a new codec with the built-in ones on real optimizer state, add it with one subclass and run `jabara bench` on your checkpoints (see {doc}`../how-to/extend` and {doc}`../how-to/compare-codecs`). Checkpoint file formats are a registry too, and a format Jabara does not take is one `CheckpointFormat` subclass plus the code that finds the tensor bytes in the file; the built-in format modules are 91 to 334 lines each (see {doc}`../reference/formats`). Every candidate runs on the same tensors with the same chunking and number of threads. For a lossy codec, a small measured error is not enough. In a resume test, the 8-bit quantizer with the smaller measured error raised the training loss, so check a lossy codec by resuming from it (see {doc}`../how-to/lossy`).
 
 ## Scripts and AI coding agents
 

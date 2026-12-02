@@ -235,4 +235,4 @@ If you replaced one of the four patched methods after `attach`, `detach` raises 
 
 ## Compatibility
 
-`jabara.hf` patches four private methods of `Trainer` that transformers does not keep stable, and relies on the checkpoint file names `model*.safetensors` and `optimizer.pt`. The tests cover transformers 5.20.2 and 5.24.1. A release that renames one of those methods or changes its signature breaks `attach`.
+`jabara.hf` patches four private methods of `Trainer` that transformers does not keep stable, and relies on the checkpoint file names `model*.safetensors` and `optimizer.pt`. The tests cover transformers 5.10.1, the lowest release that the `hf` extra allows, and 5.20.2 and 5.24.1. A release that renames one of those methods or changes its signature breaks `attach`.
