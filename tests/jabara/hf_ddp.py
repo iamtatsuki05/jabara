@@ -2,36 +2,52 @@
 
 Usage: python -m torch.distributed.run --nproc_per_node 2 ... hf_ddp.py OUT [options]
 
-Each process prints JSON lines: `{"rank", "error"}` when training raises, and at the end `{"rank", "step", "params"}`
-with a digest of its parameters. The options inject the faults and the schedules that the tests need.
+Each process prints JSON lines: `{"rank", "at", "t"}` as it passes each stage (seconds since it started), `{"rank",
+"error"}` when training raises, and at the end `{"rank", "step", "params"}` with a digest of its parameters. The
+options inject the faults and the schedules that the tests need.
 """
 
 from __future__ import annotations
 
-import argparse
 import faulthandler
-import hashlib
 import json
 import os
-import signal
 import sys
 import time
-from pathlib import Path
-from typing import Any
 
-import torch
-from transformers import GPT2Config, GPT2LMHeadModel, Trainer, TrainingArguments
-
-import jabara.hf
-from jabara.files import SUFFIX
-
-LOADERS = ("_load_from_checkpoint", "_load_optimizer_and_scheduler", "_load_best_model")
+START = time.monotonic()
 RANK = int(os.environ["RANK"])
 
 
 def emit(**event: object) -> None:
     sys.stdout.write(json.dumps({"rank": RANK, **event}) + "\n")
     sys.stdout.flush()
+
+
+def stage(name: str) -> None:
+    emit(at=name, t=round(time.monotonic() - START, 1))
+
+
+# Armed before the heavy imports, so that a process still importing shows that too.
+for argument in sys.argv:
+    if argument.startswith("--stacks-after="):
+        faulthandler.dump_traceback_later(float(argument.split("=", 1)[1]), exit=False)
+stage("start")
+
+import argparse  # noqa: E402 - after the stack dump is armed
+import hashlib  # noqa: E402
+import signal  # noqa: E402
+from pathlib import Path  # noqa: E402
+from typing import Any  # noqa: E402
+
+import torch  # noqa: E402
+from transformers import GPT2Config, GPT2LMHeadModel, Trainer, TrainingArguments  # noqa: E402
+
+import jabara.hf  # noqa: E402
+from jabara.files import SUFFIX  # noqa: E402
+
+LOADERS = ("_load_from_checkpoint", "_load_optimizer_and_scheduler", "_load_best_model")
+stage("imported")
 
 
 def restored_originals(directory: Path) -> list[Path]:
@@ -70,6 +86,7 @@ def wrap_loaders(trainer: Trainer, options: argparse.Namespace) -> None:
         original = getattr(trainer, name)
 
         def loader(*args: Any, _original: Any = original, _name: str = name) -> None:  # noqa: ANN401 - the loaders' arguments
+            stage(_name)
             if options.late_rank not in (-1, RANK):
                 wait((options.out / f"entered{_name}").exists, options.late_seconds)
             if options.late_rank == RANK:
@@ -102,9 +119,6 @@ def main() -> None:
     parser.add_argument("--ignore-sigterm", action="store_true", help="so each process prints its own error")
     parser.add_argument("--stacks-after", type=float, default=0, help="print every thread's stack after this long")
     options = parser.parse_args()
-    if options.stacks_after:
-        # A process still running then shows where it waits, in the output the test prints when a launch takes too long.
-        faulthandler.dump_traceback_later(options.stacks_after, exit=False)
     if options.ignore_sigterm:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
 
@@ -134,6 +148,7 @@ def main() -> None:
         disable_tqdm=True,
         ddp_backend="gloo",
     )
+    stage("arguments")
     trainer = Trainer(model=model, args=args, train_dataset=data, eval_dataset=data[:8])
     wrap_loaders(trainer, options)
     if options.jabara == "on":
@@ -142,11 +157,13 @@ def main() -> None:
             enter_late(trainer, options)
     if options.no_barriers:
         trainer.accelerator.wait_for_everyone = lambda: None
+    stage("train")
     try:
         trainer.train(resume_from_checkpoint=options.resume)
     except Exception as e:
         emit(error=f"{type(e).__name__}: {e}")
         raise
+    stage("trained")
     assert trainer.model is not None
     digest = hashlib.sha256(b"".join(p.detach().numpy().tobytes() for p in trainer.model.parameters()))
     emit(step=trainer.state.global_step, params=digest.hexdigest())

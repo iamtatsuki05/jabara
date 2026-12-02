@@ -706,10 +706,14 @@ def test_a_model_split_over_processes_is_refused(tmp_path: Path, sharding: str) 
 
 
 def test_a_model_that_transformers_split_at_load_is_refused(tmp_path: Path) -> None:
-    # transformers 5.10 marks a model loaded with a DistributedConfig (FSDP or tensor parallel) only by this attribute
-    # (distributed/utils.py, distribute_model); a DistributedConfig(fsdp_size=2) leaves get_tp_size() at 1.
+    # from_pretrained(distributed_config=...) leaves the DistributedConfig on the model's config, in every supported
+    # transformers; an FSDP-only split leaves get_tp_size() at 1 and, before 5.24, sets no flag on the Trainer.
+    from transformers.distributed.configuration_utils import DistributedConfig
+
     trainer = make_trainer(tmp_path, jabara=False)
-    trainer.model.device_mesh = object()  # type: ignore[union-attr]
+    config: Any = trainer.model.config  # type: ignore[union-attr]
+    assert getattr(config, "distributed_config", None) is None  # an ordinary model is not refused
+    config.distributed_config = DistributedConfig()
     with pytest.raises(ValueError, match="split over its processes"):
         attach(trainer)
     assert "_jabara" not in trainer.__dict__

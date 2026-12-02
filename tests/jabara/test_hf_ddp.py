@@ -29,9 +29,11 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="torchrun cannot
 # 2-process CPU run cannot resume even without Jabara. Only the steps that need a resume to finish are skipped.
 CPU_RESUME = tuple(int(n) for n in transformers.__version__.split(".")[:2]) >= (5, 18)
 NO_CPU_RESUME = "transformers before 5.18 cannot resume a run of more than one CPU process, even without Jabara"
-# A launch took 4 to 11 s on the Linux CI runners and up to 13 s on a loaded laptop. The processes keep the default
-# ddp_timeout (1800 s), so a process that hangs keeps its launch running past this bound, and the test fails.
-LAUNCH_SECONDS = 90
+# A launch took 4 to 11 s on the Linux CI runners and 6 to 13 s on a loaded Mac laptop. On the macOS CI runner two
+# processes start about six times slower (Lightning's 2-process test takes 108 s there, 17 s on Ubuntu), and a launch
+# did not finish within 90 s. The processes keep the default ddp_timeout (1800 s), so a process that hangs keeps its
+# launch running past this bound, and the test fails.
+LAUNCH_SECONDS = 300 if sys.platform == "darwin" else 90
 
 
 @dataclass
@@ -95,27 +97,40 @@ def files(directory: Path) -> dict[str, str]:
     return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(directory.iterdir())}
 
 
+def parameters(run: Launch) -> set[str]:
+    # A resume from the last step reports one step more than the run that saved it (transformers 5.24.1 does so without
+    # Jabara too), so runs are compared by their parameters alone.
+    return {params for _, params in run.ends()}
+
+
 @dataclass
 class Full:
     out: Path
-    ends: set[tuple[int, str]]
+    parameters: set[str]
 
 
 @pytest.fixture(scope="module")
 def full(tmp_path_factory: pytest.TempPathFactory) -> Full:
-    """An uninterrupted 2-process run with Jabara attached: 6 steps, a checkpoint every 2, the best one loaded."""
+    """An uninterrupted 2-process run with Jabara attached and delta checkpoints: 6 steps, a checkpoint every 2, at most
+    2 kept, the best one loaded at the end. Every test resumes from a copy of its last checkpoint, a delta archive."""
     out = tmp_path_factory.mktemp("ddp") / "full"
-    run = launch(out)
+    run = launch(out, "--delta", "--limit=2")
     assert run.returncode == 0, run.output
     assert len(run.ends()) == 1, run.events  # both processes end with the same parameters
-    return Full(out, run.ends())
+    return Full(out, parameters(run))
 
 
-def resume_from(full: Full, tmp_path: Path, *args: str) -> tuple[Launch, Path]:
+def resume_from(full: Full, tmp_path: Path, *args: str, damage: bool = False) -> tuple[Launch, Path, dict[str, str]]:
     out = tmp_path / "resumed"
     shutil.copytree(full.out, out)
-    checkpoint = out / "checkpoint-4"
-    return launch(out, "--resume", str(checkpoint), *args), checkpoint
+    checkpoint = out / "checkpoint-6"
+    if damage:
+        archive = checkpoint / f"optimizer.pt{SUFFIX}"
+        data = bytearray(archive.read_bytes())
+        data[len(data) // 3] ^= 0xFF
+        archive.write_bytes(bytes(data))
+    before = files(checkpoint)
+    return launch(out, "--delta", "--limit=2", "--resume", str(checkpoint), *args), checkpoint, before
 
 
 def assert_compressed(checkpoint: Path) -> None:
@@ -124,30 +139,23 @@ def assert_compressed(checkpoint: Path) -> None:
     assert not names & set(ORIGINALS)
 
 
-def test_checkpoints_of_two_processes_are_compressed(full: Full) -> None:
-    assert sorted(p.name for p in full.out.glob("checkpoint-*")) == ["checkpoint-4", "checkpoint-6"]
+def test_checkpoints_of_two_processes_are_compressed_and_keep_their_base(full: Full) -> None:
+    # The owner alone compressed and rotated: the base (the first checkpoint) and the newest one stay.
+    assert sorted(p.name for p in full.out.glob("checkpoint-*")) == ["checkpoint-2", "checkpoint-6"]
     for checkpoint in full.out.glob("checkpoint-*"):
         assert_compressed(checkpoint)
         assert {"rng_state_0.pth", "rng_state_1.pth"} <= {p.name for p in checkpoint.iterdir()}
 
 
 @pytest.mark.skipif(not CPU_RESUME, reason=NO_CPU_RESUME)
-def test_a_resume_of_two_processes_matches_the_uninterrupted_run(full: Full, tmp_path: Path) -> None:
-    before = files(full.out / "checkpoint-4")
-    run, checkpoint = resume_from(full, tmp_path)
-    assert run.returncode == 0, run.output
-    assert run.ends() == full.ends
-    assert files(checkpoint) == before
-
-
-@pytest.mark.skipif(not CPU_RESUME, reason=NO_CPU_RESUME)
-def test_a_process_late_to_open_the_files_still_finds_them(full: Full, tmp_path: Path) -> None:
+def test_a_resume_matches_the_uninterrupted_run_even_with_a_process_late_to_open_the_files(
+    full: Full, tmp_path: Path
+) -> None:
     # Process 1 waits before each load until the restored files are gone, for at most a second: the owner may not
-    # delete them before every process has loaded.
-    before = files(full.out / "checkpoint-4")
-    run, checkpoint = resume_from(full, tmp_path, "--late-rank=1", "--late-seconds=1")
+    # delete them before every process has loaded. The delta archives are restored over their base.
+    run, checkpoint, before = resume_from(full, tmp_path, "--late-rank=1", "--late-seconds=1")
     assert run.returncode == 0, run.output
-    assert run.ends() == full.ends
+    assert parameters(run) == full.parameters
     assert files(checkpoint) == before
 
 
@@ -155,32 +163,15 @@ def test_without_the_barriers_the_late_process_loses_its_files(full: Full, tmp_p
     # The same schedule with the barriers made no-ops: process 1 enters each loader once the owner has restored the
     # files, and then waits (up to 20 s, ending as soon as they are gone) while the owner loads and deletes them, so
     # process 1 finds nothing to load. This is the race that the barriers prevent.
-    run, _ = resume_from(full, tmp_path, "--late-rank=1", "--late-seconds=20", "--no-barriers")
+    run, checkpoint, _ = resume_from(full, tmp_path, "--late-rank=1", "--late-seconds=20", "--no-barriers")
     assert run.returncode != 0
-    assert run.errors()[1] == f"ValueError: Can't find a valid checkpoint at {tmp_path / 'resumed' / 'checkpoint-4'}"
-
-
-def test_delta_checkpoints_of_two_processes_keep_their_base_and_resume(tmp_path: Path) -> None:
-    out = tmp_path / "delta"
-    run = launch(out, "--delta", "--limit=2")
-    assert run.returncode == 0, run.output
-    # The owner alone rotated: the base and the newest checkpoint stay.
-    assert sorted(p.name for p in out.glob("checkpoint-*")) == ["checkpoint-2", "checkpoint-6"]
-    if not CPU_RESUME:
-        pytest.skip(NO_CPU_RESUME)
-    resumed = tmp_path / "resumed"
-    shutil.copytree(out, resumed)
-    again = launch(resumed, "--delta", "--limit=2", "--resume", str(resumed / "checkpoint-6"))
-    assert again.returncode == 0, again.output
-    # A resume from the last step reports one step more than the run that saved it (transformers 5.24.1 does so
-    # without Jabara too), so only the parameters are compared: those of the delta checkpoint, restored over its base.
-    assert {params for _, params in again.ends()} == {params for _, params in run.ends()}
+    assert run.errors()[1] == f"ValueError: Can't find a valid checkpoint at {checkpoint}"
 
 
 def test_a_process_that_dies_while_loading_leaves_a_checkpoint_the_next_resume_reads(
     full: Full, tmp_path: Path
 ) -> None:
-    run, checkpoint = resume_from(full, tmp_path, "--exit-rank=1")
+    run, checkpoint, _ = resume_from(full, tmp_path, "--exit-rank=1")
     assert run.returncode != 0
     # The owner either deleted what it restored (its barrier failed when the peer went away) or was stopped by the
     # launcher first, leaving restored originals beside their archives. Both are states a resume reads.
@@ -190,22 +181,14 @@ def test_a_process_that_dies_while_loading_leaves_a_checkpoint_the_next_resume_r
     left = names & set(ORIGINALS)
     if not CPU_RESUME:
         pytest.skip(NO_CPU_RESUME)
-    again = launch(checkpoint.parent, "--resume", str(checkpoint))
+    again = launch(checkpoint.parent, "--delta", "--limit=2", "--resume", str(checkpoint))
     assert again.returncode == 0, again.output
-    assert again.ends() == full.ends
+    assert parameters(again) == full.parameters
     assert {p.name for p in checkpoint.iterdir()} & set(ORIGINALS) == left  # a resume never deletes those
 
 
 def test_a_damaged_archive_stops_every_process_with_the_owners_error(full: Full, tmp_path: Path) -> None:
-    out = tmp_path / "resumed"
-    shutil.copytree(full.out, out)
-    checkpoint = out / "checkpoint-4"
-    archive = checkpoint / f"optimizer.pt{SUFFIX}"
-    data = bytearray(archive.read_bytes())
-    data[len(data) // 3] ^= 0xFF
-    archive.write_bytes(bytes(data))
-    before = files(checkpoint)
-    run = launch(out, "--resume", str(checkpoint), "--ignore-sigterm")
+    run, checkpoint, before = resume_from(full, tmp_path, "--ignore-sigterm", damage=True)
     assert run.returncode != 0
     errors = run.errors()
     assert errors[0].startswith("ChecksumError"), run.output
@@ -215,7 +198,7 @@ def test_a_damaged_archive_stops_every_process_with_the_owners_error(full: Full,
 
 
 def test_a_loader_failing_on_one_process_does_not_hang_the_other(full: Full, tmp_path: Path) -> None:
-    run, checkpoint = resume_from(full, tmp_path, "--fail-rank=1")
+    run, checkpoint, _ = resume_from(full, tmp_path, "--fail-rank=1")
     assert run.returncode != 0
     assert run.errors()[1] == "RuntimeError: injected loader failure", run.output
     # Both processes passed the second barrier, so the owner deleted what it restored, unless the launcher stopped it
