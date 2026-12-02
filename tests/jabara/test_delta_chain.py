@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import re
+from contextlib import ExitStack
 from itertools import pairwise
 from pathlib import Path
 
 import pytest
 
-from jabara.container import Archive, write_archive
+from jabara.container import MAX_CHAIN, Archive, write_archive
 from jabara.errors import BaseMismatchError, JabaraError
 from jabara.files import SUFFIX, ParentScan, checkpoint_dirs, compress_dir, decompress_dir, decompress_file
 from tests.jabara.conftest import make_record
@@ -240,3 +241,47 @@ def test_a_chain_longer_than_the_limit_is_refused_before_anything_is_written(
     _, err = fails(capsys, "compress", str(tmp_path / "run"), "--recursive", "--delta", "previous")
     assert "chain of bases" in err
     assert not any(p.suffix == ".jbr" for p in (tmp_path / "run" / NAMES[3]).iterdir())
+
+
+def long_chain(directory: Path, length: int) -> tuple[list[Path], bytes]:
+    """`length` archives written through the library, each a delta of the one before, and the data of the last."""
+    rec = make_record("w", "float32", (64,), seed=1)
+    paths = [directory / f"{i:03d}{SUFFIX}" for i in range(length)]
+    write_archive(paths[0], [rec])
+    with ExitStack() as stack:
+        previous = stack.enter_context(Archive.open(paths[0]))
+        for i, path in enumerate(paths[1:], start=1):
+            rec = perturbed(rec, i)
+            write_archive(path, [rec], assign=delta("xor-delta/1"), base=previous)
+            previous = stack.enter_context(Archive.open(path, base=previous))
+    return paths, bytes(rec.data)
+
+
+def open_chain(stack: ExitStack, paths: list[Path]) -> Archive:
+    archive = stack.enter_context(Archive.open(paths[0]))
+    for path in paths[1:]:
+        archive = stack.enter_context(Archive.open(path, base=archive))
+    return archive
+
+
+def test_an_archive_with_as_many_archives_behind_it_as_the_limit_reads_but_is_no_base(tmp_path: Path) -> None:
+    paths, last = long_chain(tmp_path, MAX_CHAIN + 1)
+    with ExitStack() as stack:
+        archive = open_chain(stack, paths)
+        assert archive.read("w") == last
+        assert archive.read("w", threads=2) == last
+        archive.verify(threads=2)
+        with pytest.raises(BaseMismatchError, match=f"more than the {MAX_CHAIN} "):
+            write_archive(tmp_path / "next.jbr", [make_record("w", "float32", (64,))], base=archive)
+    assert not (tmp_path / "next.jbr").exists()
+
+
+def test_an_archive_further_down_a_chain_than_the_limit_is_refused_when_it_is_opened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths, _ = long_chain(tmp_path, 5)
+    monkeypatch.setattr("jabara.container.MAX_CHAIN", 3, raising=False)
+    with ExitStack() as stack:
+        third = open_chain(stack, paths[:4])
+        with pytest.raises(BaseMismatchError, match=f"{re.escape(str(paths[4]))}: has 4 archives behind it"):
+            Archive.open(paths[4], base=third)
