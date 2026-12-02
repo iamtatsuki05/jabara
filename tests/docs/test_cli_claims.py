@@ -1,12 +1,14 @@
-"""Statements that docs/reference/cli.md makes about export-weights, checked against the command."""
+"""Statements that the pages make about the command (export-weights, and messages they quote), checked against it."""
 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from jabara.schemas import WeightsSchema
@@ -63,3 +65,35 @@ def test_bench_header_and_what_the_seconds_cover(tmp_path: Path) -> None:
     assert [r.split(" ")[0] for r in rows] == ["raw/1", "zstd/1"]
     page = (Path(__file__).parents[2] / "docs" / "reference" / "cli.md").read_text(encoding="utf-8")
     assert "`<n> threads, best of <repeats>, <w> warm-up, chunk <size> bytes`" in page
+
+
+ROOT = Path(__file__).parents[2]
+
+
+def _as_quoted(line: str) -> str:
+    """The line as the pages quote it: the long list of file names in its first parentheses written as `...`."""
+    return re.sub(r" \([^)]*\)", " (...)", line.strip(), count=1)
+
+
+def _write_safetensors(path: Path) -> None:
+    numpy_file = pytest.importorskip("safetensors.numpy")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    numpy_file.save_file({"w": np.zeros(2, dtype="float32")}, str(path))
+
+
+@pytest.mark.parametrize("page", ["docs/how-to/use-from-an-agent.md", "docs/ja/how-to/use-from-an-agent.md"])
+def test_a_keep_rerun_after_the_originals_are_deleted_prints_what_the_page_quotes(tmp_path: Path, page: str) -> None:
+    _write_safetensors(tmp_path / "checkpoint-1000" / "model.safetensors")
+    assert _run("compress", "checkpoint-1000", cwd=tmp_path).returncode == 0  # only the archive is left
+    result = _run("compress", "--keep", "checkpoint-1000", cwd=tmp_path)
+    assert result.returncode == 1
+    assert f"`{_as_quoted(result.stderr)}`" in (ROOT / page).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("page", ["docs/how-to/compress-many-runs.md", "docs/ja/how-to/compress-many-runs.md"])
+def test_compress_on_a_run_prints_what_the_page_quotes(tmp_path: Path, page: str) -> None:
+    for checkpoint in ("checkpoint-2", "checkpoint-4"):
+        _write_safetensors(tmp_path / "runs" / "seed-0" / checkpoint / "model.safetensors")
+    result = _run("compress", "runs/seed-0", cwd=tmp_path)
+    assert result.returncode == 1
+    assert f"`{_as_quoted(result.stderr)}`" in (ROOT / page).read_text(encoding="utf-8")
