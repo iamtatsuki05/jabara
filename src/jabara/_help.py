@@ -156,7 +156,8 @@ TEXTS: dict[str, _Text] = {
             --dry-run prints the files a real run would take and their size on disk, and changes nothing. It checks
             names, links, a file beside its archive, and the --base archives, but reads no tensor and does not take
             a file apart, so a file that the real run cannot read is listed too (such as an np.savez_compressed
-            file or a torch.save file in the legacy format), and the real run then refuses it.
+            file or a torch.save file in the legacy format), and the real run then refuses it. With --keep, it
+            also restores each archive that sits beside its file and compares the two, as the real run does.
 
             It prints one line per archive: 'PATH: RAW -> STORED bytes (P% of original)'. {_SIZES}
         """,

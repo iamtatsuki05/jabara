@@ -49,7 +49,8 @@ changes nothing. It checks names, links, a file beside its archive, and the
 \-\-base archives, but reads no tensor and does not take a file apart, so a file
 that the real run cannot read is listed too (such as an np.savez_compressed
 file or a torch.save file in the legacy format), and the real run then refuses
-it.
+it. With \-\-keep, it also restores each archive that sits beside its file and
+compares the two, as the real run does.
 .PP
 It prints one line per archive: 'PATH: RAW \-> STORED bytes (P% of original)'.
 Sizes count tensor bytes, not file bytes: RAW is the bytes of the tensors and
@@ -79,8 +80,8 @@ take each checkpoint directory in PATH (also \-\-recursive=true or
 keep the input files (also \-\-keep=true or \-\-keep=false).
 .TP
 \fB\-\-dry\-run\fR
-list the files it would take (names, not contents), change nothing (also
-\-\-dry\-run=true or \-\-dry\-run=false).
+list the files it would take, change nothing (\-\-help says what it checks)
+(also \-\-dry\-run=true or \-\-dry\-run=false).
 .TP
 \fB\-\-delta\fR \fIMODE\fR
 with \-\-recursive: base on the first or the previous.

@@ -23,7 +23,7 @@ written as several files, as split does. --dry-run lists the files a real run wo
 | `--base BASE` | an earlier archive, or its directory [path] |
 | `--recursive` | take each checkpoint directory in PATH (also --recursive=true or --recursive=false) |
 | `--keep` | keep the input files (also --keep=true or --keep=false) |
-| `--dry-run` | list the files it would take (names, not contents), change nothing (also --dry-run=true or --dry-run=false) |
+| `--dry-run` | list the files it would take, change nothing (--help says what it checks) (also --dry-run=true or --dry-run=false) |
 | `--delta MODE` | with --recursive: base on the first or the previous |
 | `--part-size SIZE` | parts of at most SIZE, such as 500MiB or 2GB [size] |
 | `--parts N` | N parts of about the same size [positive integer] |

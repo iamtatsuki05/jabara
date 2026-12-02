@@ -462,7 +462,7 @@ class Compress(_Archives):
         self.add_argument("--base", metavar="BASE", help="an earlier archive, or its directory")
         self.switch("recursive", "take each checkpoint directory in PATH")
         self.switch("keep", "keep the input files")
-        self.switch("dry-run", "list the files it would take (names, not contents), change nothing")
+        self.switch("dry-run", "list the files it would take, change nothing (--help says what it checks)")
         self.add_argument("--delta", metavar="MODE", help="with --recursive: base on the first or the previous")
         _layout_arguments(self)
 
