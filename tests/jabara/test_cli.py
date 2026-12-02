@@ -600,7 +600,7 @@ def test_an_empty_path_is_a_usage_error(ckpt: Path, capsys: Capture, argv: list[
 @pytest.mark.parametrize(
     ("argv", "target"),
     [
-        (["compress", "ckpt"], "compress_dir"),
+        (["compress", "ckpt"], "_compress_dir"),  # compress_dir, with the files a --keep rerun leaves alone
         (["compress", "ckpt/model.safetensors"], "compress_file"),
         (["decompress", "arch"], "decompress_dir"),
         (["decompress", "arch/model.safetensors.jbr"], "decompress_file"),
