@@ -154,6 +154,27 @@ def test_every_part_of_a_split_base_is_refused(tmp_path: Path) -> None:
         link.verify()
 
 
+def test_every_part_of_a_split_base_opened_by_a_relative_path_is_refused_after_the_directory_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "run").mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir(tmp_path)
+    a0, a1 = Path("run", "0.jbr"), Path("run", "1.jbr")
+    write_archive(a0, RECORDS, chunk_size=100)
+    parts = [tmp_path / p for p in split_archive(a0, parts=3)]
+    with Archive.open(a0) as base:
+        write_archive(a1, [perturbed(r, 1) for r in RECORDS], assign=delta("xor-delta/1"), base=base)
+    before = {p: digest(p) for p in [*parts, tmp_path / a1]}
+    with Archive.open(a0) as base, Archive.open(a1, base=base) as link:
+        monkeypatch.chdir("elsewhere")
+        for target in parts:
+            for bases in (base, link):
+                with pytest.raises(ValueError, match="would replace the base it needs"):
+                    write_archive(target, RECORDS, base=bases)
+    assert {p: digest(p) for p in [*parts, tmp_path / a1]} == before
+
+
 def safetensors_step(path: Path, step: int) -> None:
     rng = np.random.default_rng(0)
     w, b = rng.standard_normal((64, 32), dtype=np.float32), rng.standard_normal(64, dtype=np.float32)

@@ -584,6 +584,42 @@ def test_a_split_archive_is_a_base_and_has_a_base(tmp_path: Path) -> None:
         assert [n.read(name) for name in n.names()] == expected
 
 
+@pytest.mark.parametrize("use", ["read", "verify", "read through a delta archive"])
+def test_a_split_archive_opened_by_a_relative_path_reads_after_the_directory_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, use: str
+) -> None:
+    # A training script opens an archive by a relative path and changes directory before it reads.
+    (tmp_path / "run").mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir(tmp_path)
+    base, nxt, expected = delta_pair(Path("run"))
+    whole = tensors(base)
+    assert len(split_archive(base, parts=3)) == 3  # noqa: PLR2004
+    with Archive.open(base) as b, Archive.open(nxt, base=b) as n:
+        monkeypatch.chdir("elsewhere")
+        if use == "read":
+            assert {name: b.read(name) for name in b.names()} == whole
+        elif use == "verify":
+            b.verify()
+        else:
+            assert [n.read(name) for name in n.names()] == expected
+        assert b.path == os.fspath(base)
+
+
+def test_a_damaged_part_of_an_archive_opened_by_a_relative_path_is_named_as_it_was_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir(tmp_path)
+    made = split_archive(make(Path()), parts=3)
+    with Archive.open(made[0]) as a:
+        monkeypatch.chdir("elsewhere")
+        second = tmp_path / made[1]
+        second.write_bytes(second.read_bytes()[: HEADER_SIZE + 1])
+        with pytest.raises(ArchiveFormatError, match=f"^{re.escape(os.fspath(made[1]))}: part is shorter"):
+            a.verify()
+
+
 def test_a_split_base_is_not_replaced_while_something_needs_it(tmp_path: Path) -> None:
     first, second = tmp_path / "run" / "checkpoint-1", tmp_path / "run" / "checkpoint-2"
     first.mkdir(parents=True)
