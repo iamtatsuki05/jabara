@@ -585,7 +585,22 @@ class Decompress(_Archives):
         linked = set() if self.keep else {a for d in dirs for a in scan.archives(d) if is_linked(a)}
         _refuse_pairs([(a.with_suffix(""), a) for d in dirs for a in scan.archives(d) if a not in linked])
         if not self.keep and root in dirs:  # the order protects the checkpoints inside PATH, not what sits beside it
-            refuse_to_orphan(root, scan.archives(root))
+            refuse_to_orphan(root, [a for a in scan.archives(root) if a not in linked])
+        # A linked archive is never deleted, so the restore order cannot protect its base: refuse before any change.
+        if needing := scan.needing_deleted(linked):
+            raise ValueError(
+                f"{root}: {', '.join(str(a) for a in needing)} are linked delta archives, which decompress leaves "
+                "alone, written against archives that this would delete; nothing was restored; pass --keep"
+            )
+        only_links = [d for d in dirs if scan.archives(d) and all(a in linked for a in scan.archives(d))]
+        for d in only_links:  # left out, as compress --recursive leaves out a directory of links
+            skip_links(scan.archives(d))
+        dirs = [d for d in dirs if d not in only_links]
+        if not dirs:
+            raise ValueError(
+                f"{root}: no checkpoint directories to restore, only directories of linked archives, which "
+                "decompress leaves alone"
+            )
         try:
             bases = {d: scan.bases(d) for d in dirs}
         except ValueError as e:
@@ -595,8 +610,6 @@ class Decompress(_Archives):
             archives = scan.archives(d)
             if not archives:
                 return None
-            if linked and not self.keep:  # the order counts on deleting a delta archive, which a linked one is not
-                refuse_to_orphan(d, [a for a in archives if a not in linked])
             outs = decompress_dir(d, keep=self.keep, threads=self.threads, base=bases[d], jobs=self.jobs)
             for out in outs:
                 print(out)
@@ -605,7 +618,7 @@ class Decompress(_Archives):
             return len(restored), raw, stored
 
         # Restoring deletes archives, so a directory goes before any directory that holds the bases it needs.
-        _walk(scan.restore_order(), work, "already decompressed")
+        _walk([d for d in scan.restore_order() if d in dirs], work, "already decompressed")
 
 
 class Ls(_Configured):

@@ -9,7 +9,7 @@ import re
 import shutil
 import warnings
 import zlib
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
@@ -644,6 +644,16 @@ class ParentScan:
     def archives(self, directory: Path) -> list[Path]:
         return self._archives[directory]
 
+    def needing_deleted(self, kept: Collection[Path]) -> list[Path]:
+        """The archives of `kept`, which a restore leaves in place, written against a base of which every copy among
+        the directories is an archive the restore deletes (matched by index CRC-32, as `Archive.open` matches)."""
+        crc = {a: i.crc for a, i in self._index.items()}
+        deleted = {crc[a] for d in self.dirs for a in self._archives[d] if a not in kept and a in crc}
+        stays = {crc[a] for a in kept if a in crc}
+        return [
+            a for a in kept if a in self._index and any(r.index_crc in deleted - stays for r in self._index[a].refs)
+        ]
+
     def sizes(self, archives: Iterable[Path]) -> tuple[int, int]:
         """The raw and the stored tensor bytes of the readable ones of `archives`, archives of the directories."""
         found = [self._index[a] for a in archives if a in self._index]
@@ -835,8 +845,10 @@ def decompress_dir(
 def _refuse_to_delete_bases(directory: Path, left: Sequence[Path], deleted: Sequence[Path]) -> None:
     """Raise `ValueError` when a linked delta archive that `decompress_dir` leaves alone is written against one of the
     archives it would delete, before anything changes."""
-    targets = {(a.name, _index_of(a).crc) for a in deleted}
-    if needing := [a for a in left if any((r.name, r.index_crc) in targets for r in _index_of(a).refs)]:
+    # By index CRC-32 alone, as Archive.open finds a base: a renamed base still serves, and so does a copy that stays.
+    left_index = {a: _index_of(a) for a in left}
+    targets = {_index_of(a).crc for a in deleted} - {i.crc for i in left_index.values()}
+    if needing := [a for a, i in left_index.items() if any(r.index_crc in targets for r in i.refs)]:
         raise ValueError(
             f"{directory}: {_names(needing, directory)} are linked delta archives, left alone, written against "
             "archives that this would delete; decompress them first, or pass keep"
