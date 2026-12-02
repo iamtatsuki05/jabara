@@ -24,7 +24,8 @@ On a pull request, CI runs the tests of `tests/jabara_experiments` under Python 
 run under 3.10 there. The run on `main` after a merge, the weekly run and a release run the experiment tests under 3.10
 as well. A break of the experiment code under 3.10 alone therefore shows after the merge, and GitHub notifies only the
 person who started that run: whoever merged, or, for the weekly run, whoever last edited its schedule in
-`.github/workflows/ci.yml`. Check the Actions tab after a merge that touches `src/jabara_experiments/`.
+`.github/workflows/ci.yml`. Check the Actions tab after a merge that can affect the experiment tests under 3.10, such
+as one that touches `src/jabara_experiments/`, `tests/jabara_experiments/`, `uv.lock` or `pyproject.toml`.
 
 Pages and generated files:
 
