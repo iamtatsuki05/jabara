@@ -529,12 +529,21 @@ def test_other_trainer_instances_are_untouched(tmp_path: Path) -> None:
     assert {"model.safetensors", "optimizer.pt"} <= {p.name for p in (run.out / "checkpoint-2").iterdir()}
 
 
-@pytest.mark.parametrize("flag", ["is_deepspeed_enabled", "is_fsdp_enabled"])
-def test_deepspeed_and_fsdp_are_refused_before_anything_changes(tmp_path: Path, flag: str) -> None:
+@pytest.mark.parametrize(
+    ("flag", "reason"),
+    [
+        ("is_deepspeed_enabled", r"^jabara.hf does not support DeepSpeed: .*neither compresses nor restores$"),
+        (
+            "is_fsdp_enabled",
+            r"^jabara.hf does not support FSDP: .*optimizer\.bin.*which the adapter does not restore$",
+        ),
+    ],
+)
+def test_deepspeed_and_fsdp_are_refused_before_anything_changes(tmp_path: Path, flag: str, reason: str) -> None:
     # Trainer.__init__ sets these from the accelerator's plugins; neither engine runs on a CPU test machine.
     trainer = make_trainer(tmp_path, jabara=False)
     setattr(trainer, flag, True)
-    with pytest.raises(ValueError, match=r"DeepSpeed|FSDP"):
+    with pytest.raises(ValueError, match=reason):
         attach(trainer)
     assert "_jabara" not in trainer.__dict__
     assert "_save_checkpoint" not in trainer.__dict__
@@ -543,8 +552,63 @@ def test_deepspeed_and_fsdp_are_refused_before_anything_changes(tmp_path: Path, 
 def test_xla_fsdp_is_refused(tmp_path: Path) -> None:
     trainer = make_trainer(tmp_path, jabara=False, fsdp=True, fsdp_config={"xla": True})
     assert trainer.is_fsdp_xla_enabled
-    with pytest.raises(ValueError, match="FSDP"):
+    with pytest.raises(ValueError, match=r"^jabara.hf does not support FSDP on XLA$"):
         attach(trainer)
+
+
+def _refuse_threads(trainer: Trainer) -> dict[str, Any]:
+    return {"threads": 0}
+
+
+def _refuse_hub_strategy(trainer: Trainer) -> dict[str, Any]:
+    trainer.args.push_to_hub = True
+    trainer.args.hub_strategy = HubStrategy.CHECKPOINT
+    return {}
+
+
+def _refuse_delta_limit(trainer: Trainer) -> dict[str, Any]:
+    trainer.args.save_total_limit = 1
+    return {"delta": "first"}
+
+
+def _refuse_flag(flag: str) -> Callable[[Trainer], dict[str, Any]]:
+    def refuse(trainer: Trainer) -> dict[str, Any]:
+        setattr(trainer, flag, True)  # Trainer.__init__ sets these; neither engine runs on a CPU test machine
+        return {}
+
+    return refuse
+
+
+@pytest.mark.parametrize(
+    "refuse",
+    [
+        _refuse_threads,
+        _refuse_hub_strategy,
+        _refuse_delta_limit,
+        _refuse_flag("is_deepspeed_enabled"),
+        _refuse_flag("is_fsdp_enabled"),
+        _refuse_flag("is_fsdp_xla_enabled"),
+    ],
+    ids=["threads", "hub_strategy", "delta-limit", "deepspeed", "fsdp", "fsdp-xla"],
+)
+def test_a_refused_attach_leaves_the_earlier_attachment_working(
+    tmp_path: Path, refuse: Callable[[Trainer], dict[str, Any]]
+) -> None:
+    # "Raises ValueError, before changing anything": also on a Trainer that already has Jabara attached.
+    trainer = make_trainer(tmp_path, jabara=True, max_steps=2)
+    wrappers = {name: trainer.__dict__[name] for name in ("_save_checkpoint", "_load_from_checkpoint")}
+    attachment = trainer.__dict__["_jabara"]
+    arguments = refuse(trainer)
+    with pytest.raises(ValueError):  # noqa: PT011 - each refusal has its own test of the message
+        attach(trainer, **arguments)
+    assert trainer.__dict__["_jabara"] is attachment
+    assert all(trainer.__dict__[name] is wrapper for name, wrapper in wrappers.items())
+    for flag in ("is_deepspeed_enabled", "is_fsdp_enabled", "is_fsdp_xla_enabled"):
+        setattr(trainer, flag, False)
+    trainer.args.push_to_hub = False
+    trainer.args.save_total_limit = None
+    trainer.train()
+    assert_compressed(tmp_path / "checkpoint-2")
 
 
 @pytest.mark.parametrize("strategy", ["checkpoint", "all_checkpoints"])

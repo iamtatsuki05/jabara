@@ -1,0 +1,3 @@
+### Fixed
+
+- `jabara.hf.attach` gives true reasons when it refuses DeepSpeed and FSDP. DeepSpeed keeps the model and optimizer state in a `global_step*` folder inside the checkpoint, which the adapter neither compresses nor restores. FSDP saves the optimizer state as `optimizer.bin` (the default through the `Trainer`'s arguments) or in a `torch.distributed.checkpoint` folder, which the adapter does not restore: a resume would go on without the optimizer state, without an error. FSDP on XLA gets a message of its own. The old message, "it saves and loads sharded checkpoints itself", was wrong for FSDP.

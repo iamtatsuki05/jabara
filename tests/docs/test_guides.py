@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import re
 import runpy
 import subprocess
@@ -22,11 +23,12 @@ CONTAINER = ROOT / "src" / "jabara" / "container.py"
 def test_trainer_guide_quotes_the_deepspeed_and_fsdp_refusals() -> None:
     # Only a built Trainer reports these, so the guide's messages are checked against the source.
     page = (DOCS / "how-to" / "hugging-face-trainer.md").read_text(encoding="utf-8")
-    source = HF.read_text(encoding="utf-8")
+    # The parsed constants, so that a message the source splits over lines counts as one string.
+    strings = {n.value for n in ast.walk(ast.parse(HF.read_text(encoding="utf-8"))) if isinstance(n, ast.Constant)}
     quoted = re.findall(r"`(jabara\.hf does not support [^`]+)`", page)
-    assert len(quoted) == 2
+    assert len(quoted) == 3
     for message in quoted:
-        assert f'"{message}"' in source
+        assert message in strings
 
 
 def test_export_weights_command_refuses_an_existing_out(tmp_path: Path) -> None:

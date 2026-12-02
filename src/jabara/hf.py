@@ -3,7 +3,7 @@
 This adapter relies on private `Trainer` methods that transformers does not keep stable: `_save_checkpoint`,
 `_load_from_checkpoint`, `_load_optimizer_and_scheduler`, and `_load_best_model`, and on the checkpoint file
 names `model*.safetensors`, `pytorch_model*.bin`, and `optimizer.pt`. The tests cover transformers 5.20.2 (Python 3.10) and 5.24.1;
-`pyproject.toml` allows `>=5.0`, so other releases are untested. A transformers release that renames one of
+`pyproject.toml` allows `>=5.10`, so other releases are untested. A transformers release that renames one of
 these methods or changes its signature breaks `attach`.
 
 An interrupted save (an `Exception`, `KeyboardInterrupt`, or `SystemExit` raised after the Trainer has written
@@ -219,12 +219,22 @@ def attach(
     check_arguments(trainer.args, threads=threads)
     _check_delta(delta, trainer.args)
     # The flags Trainer.__init__ derives from the accelerator's plugins (and, for XLA, from args.fsdp_config).
-    # Both engines save sharded state in their own layouts and load it through their own code, past the loaders
-    # wrapped below, so a resume would meet archives nothing restores.
+    # The adapter handles the top level of a checkpoint directory only. DeepSpeed's state is in a global_step* folder
+    # (deepspeed_load_checkpoint looks for one). FSDP's optimizer state is optimizer.bin, which compress_dir takes but
+    # _OPTIMIZER does not restore, so the Trainer would skip it without an error, or a torch.distributed.checkpoint
+    # folder.
     if trainer.is_deepspeed_enabled:
-        raise ValueError("jabara.hf does not support DeepSpeed: it saves and loads sharded checkpoints itself")
-    if trainer.is_fsdp_enabled or trainer.is_fsdp_xla_enabled:
-        raise ValueError("jabara.hf does not support FSDP: it saves and loads sharded checkpoints itself")
+        raise ValueError(
+            "jabara.hf does not support DeepSpeed: it keeps the model and optimizer state in a global_step* folder "
+            "inside the checkpoint, which the adapter neither compresses nor restores"
+        )
+    if trainer.is_fsdp_enabled:
+        raise ValueError(
+            "jabara.hf does not support FSDP: it saves the optimizer state as optimizer.bin or in a "
+            "torch.distributed.checkpoint folder, which the adapter does not restore"
+        )
+    if trainer.is_fsdp_xla_enabled:
+        raise ValueError("jabara.hf does not support FSDP on XLA")
     detach(trainer)
     save_checkpoint = trainer._save_checkpoint  # noqa: SLF001 - the hooks this adapter wraps (module docstring)
     load_from_checkpoint = trainer._load_from_checkpoint  # noqa: SLF001 - the hooks this adapter wraps (module docstring)
