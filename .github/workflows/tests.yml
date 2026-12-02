@@ -126,9 +126,9 @@ jobs:
           uv sync ${{ inputs.upgrade && '--upgrade' || '--locked' }} --python ${{ matrix.python-version }}
           ${{ matrix.sync-args }}
 
-      # --no-sync: a sync here would install what the step above left out. -rs lists each skipped test with its reason.
+      # --no-sync: a sync here would install what the step above left out. -rfEs lists each failed, erroring and skipped test, with a skip's reason.
       - name: Run tests
-        run: uv run --no-sync tox -e py -- -rs --ignore=tests/jabara_experiments --ignore=tests/integrations
+        run: uv run --no-sync tox -e py -- -rfEs --ignore=tests/jabara_experiments --ignore=tests/integrations
 
   # The experiment tests take most of the suite's time, so they run in shards. Together the shards select every test
   # of tests/jabara_experiments once: test_llm.py is split by -k into a complementary pair, test_report.py is one
