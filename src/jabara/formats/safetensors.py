@@ -7,6 +7,7 @@ import mmap
 import os
 import struct
 from collections.abc import Iterable
+from math import prod
 from pathlib import Path
 from typing import Annotated, BinaryIO
 
@@ -36,6 +37,18 @@ _DTYPES = {
     "F64": "float64",
     "C64": "complex64",
 }
+# The other dtypes of the safetensors specification (`Dtype` in safetensors' tensor.rs), by bits per element. Jabara
+# has no numeric type for them, so their bytes are kept as uint8.
+_BYTES_ONLY_BITS = {
+    "F4": 4,
+    "F6_E2M3": 6,
+    "F6_E3M2": 6,
+    "F8_E5M2": 8,
+    "F8_E4M3": 8,
+    "F8_E8M0": 8,
+    "F8_E4M3FNUZ": 8,
+    "F8_E5M2FNUZ": 8,
+}
 
 # Strict ints: JSON floats and booleans are not sizes, as in the reference parser.
 _Size = Annotated[NonNegativeInt, Strict()]
@@ -50,8 +63,10 @@ class _Entry(BaseModel, frozen=True):
 
 
 def read_safetensors(path: str | os.PathLike[str]) -> tuple[bytes, list[TensorRecord]]:
-    """Return the header bytes of a safetensors file and its tensors in file order, backed by a memory map. Raises
-    `ArchiveFormatError` if the file is not a valid safetensors file or holds a dtype that Jabara does not know.
+    """Return the header bytes of a safetensors file and its tensors in file order, backed by a memory map. A tensor
+    of a dtype in the specification that Jabara has no type for (`F8_E4M3`, `F4`, ...) is a `uint8` record of its
+    bytes with role `other`. Raises `ArchiveFormatError` if the file is not a valid safetensors file or holds a dtype
+    outside the specification.
     """
 
     def bad(msg: str) -> ArchiveFormatError:
@@ -84,11 +99,22 @@ def read_safetensors(path: str | os.PathLike[str]) -> tuple[bytes, list[TensorRe
             entry = _Entry.model_validate(info)
         except ValidationError as e:
             raise bad(f"tensor {name!r} has a malformed entry ({e})") from e
-        if entry.dtype not in _DTYPES:
-            raise bad(f"tensor {name!r} has the unsupported dtype {entry.dtype!r}")
-        meta = TensorMeta(name=name, dtype=_DTYPES[entry.dtype], shape=entry.shape, role="weight")
         begin, end = entry.data_offsets
-        if end - begin != meta.nbytes:
+        if entry.dtype in _DTYPES:
+            meta = TensorMeta(name=name, dtype=_DTYPES[entry.dtype], shape=entry.shape, role="weight")
+            nbytes = meta.nbytes
+        elif entry.dtype in _BYTES_ONLY_BITS:
+            meta = TensorMeta(name=name, dtype="uint8", shape=(end - begin,), role="other")
+            bits = prod(entry.shape) * _BYTES_ONLY_BITS[entry.dtype]
+            if bits % 8:
+                raise bad(f"tensor {name!r}: its {entry.dtype} elements end inside a byte")
+            nbytes = bits // 8
+        else:
+            raise ArchiveFormatError(
+                f"{path}: tensor {name!r} has the dtype {entry.dtype!r}, which is not in the safetensors "
+                "specification that Jabara knows"
+            )
+        if end - begin != nbytes:
             raise bad(f"tensor {name!r}: data_offsets do not match dtype and shape")
         entries.append((begin, end, meta))
     # An empty tensor can share its start with a non-empty one; it must come first for the data to be contiguous.
