@@ -97,3 +97,22 @@ def test_compress_on_a_run_prints_what_the_page_quotes(tmp_path: Path, page: str
     result = _run("compress", "runs/seed-0", cwd=tmp_path)
     assert result.returncode == 1
     assert f"`{_as_quoted(result.stderr)}`" in (ROOT / page).read_text(encoding="utf-8")
+
+
+def test_a_pair_is_checked_by_naming_its_file_and_the_directory_form_passes_over_a_npy_pair(tmp_path: Path) -> None:
+    page = " ".join((ROOT / "docs" / "reference" / "cli.md").read_text(encoding="utf-8").split())
+    assert (
+        "Check the pair before you remove either: `jabara compress --dry-run --keep <file>`, naming the file" in page
+    )
+    assert "passes over a pair such as `x.npy` beside `x.npy.jbr`" in page
+    np.save(tmp_path / "x.npy", np.arange(8, dtype="float32"))
+    assert _run("compress", "--keep", "x.npy", cwd=tmp_path).returncode == 0
+    with (tmp_path / "x.npy").open("ab") as f:  # the file changes after it was compressed
+        f.write(b"x")
+    _write_safetensors(tmp_path / "model.safetensors")
+    directory = _run("compress", "--dry-run", "--keep", ".", cwd=tmp_path)
+    assert directory.returncode == 0
+    assert "x.npy" not in directory.stdout + directory.stderr
+    named = _run("compress", "--dry-run", "--keep", "x.npy", cwd=tmp_path)
+    assert named.returncode == 1
+    assert "holds both x.npy and x.npy.jbr, and x.npy is not what was compressed" in named.stderr
