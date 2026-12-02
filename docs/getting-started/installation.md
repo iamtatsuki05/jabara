@@ -18,14 +18,14 @@ $ uv add "jabara[torch]"
 
 On Windows, run `.venv\Scripts\activate` in place of the `source` line. Later pages assume that the environment is active. With uv, you can instead start each command with `uv run`.
 
-The library's tests run on Linux with Python 3.10 to 3.14 and on macOS (Apple silicon) with Python 3.13, and a change is merged only when they pass. They also run on Windows with Python 3.13, but there a change can be merged while some of them fail. These fail on Windows:
+The library's tests run on Linux with Python 3.10 to 3.14, and on macOS (Apple silicon) and Windows with Python 3.13. A change is merged only when they pass on all three. On Windows, these differ:
 
-- `jabara compress` without `--keep` writes the archive, then exits with status 1 and `[WinError 32]`, because it deletes an input that it still holds open. `compress_file` and `compress_dir` with `keep=False` raise `PermissionError` the same way. With `--keep`, `jabara compress` works.
-- `jabara split`, and `jabara compress` with `--part-size` or `--parts`, exit with status 1 and `[WinError 5]` when the parts replace the archive.
+- The `zipnn` extra does not install (see below), so the `zipnn/1` codec is missing. An archive written with it elsewhere can still be listed, split, and joined; the commands that decode it (`verify`, `decompress`, `export-weights`, `bench`) exit with status 1 and name the extra.
 - The paths that the commands print use `\`, where these pages show `/`.
-- `jabara --help` prints a traceback and exits with status 120 when the program that reads its output has closed the pipe.
-
-Many tests compress a file without `--keep` before they check another command, so on Windows the other commands are tested less than on Linux and macOS.
+- Windows does not let a program replace or delete a file that another program holds open. `compress`, `decompress`, `split`, and `join` then exit with status 1 and the system's message, such as `[WinError 5] Access is denied` or `[WinError 32] The process cannot access the file because it is being used by another process`. When a file could not be replaced, it stays as it was: close the other program and run the command again. When the new file is in place and the old one could not be deleted (the source of `compress` without `--keep`, the archive of `decompress` without `--keep`, or a part after `join`), the new file is complete, and `jabara verify` on the archive confirms it; delete the leftover yourself once the other program has closed it. Running the command again would stop at the leftover.
+- Windows cannot sync a directory to the disk. Jabara syncs a file's contents before it renames the file into place, but after a power loss a rename that the command finished may not have reached the disk, so the old file can be the one you find.
+- `save_state` and `write_archive` refuse a skeleton (the nested structure that `save_state` records) more than 97 levels deep on Windows, about 200 on Linux and macOS. An archive written elsewhere with a deeper one still opens on Windows. Model and optimizer states nest far less.
+- The tests that use symbolic links run on Windows with administrator rights.
 
 The core depends on `numpy`, `zstandard`, and `pydantic`. It does not import torch and needs no GPU.
 

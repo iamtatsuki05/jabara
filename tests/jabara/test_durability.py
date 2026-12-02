@@ -13,10 +13,12 @@ import torch
 from safetensors.numpy import save_file
 
 from jabara._durable import writing
-from jabara.container import write_archive
-from jabara.files import compress_dir, compress_file, decompress_file
+from jabara.container import Archive, write_archive
+from jabara.files import compress_dir, compress_file, decompress_file, split_archive
 from jabara.formats.safetensors import read_safetensors, write_safetensors
 from tests.jabara.conftest import make_record
+from tests.jabara.test_cli import Capture, fails_in_one_line
+from tests.jabara.test_files import write_safetensors_file
 
 
 @pytest.fixture
@@ -140,3 +142,62 @@ def test_compress_lets_go_of_the_original_before_it_deletes_it(tmp_path: Path, n
     compress_file(tmp_path / "file" / name)
     compress_dir(tmp_path / "dir")
     assert sorted(p.name for p in tmp_path.rglob("*") if p.is_file()) == [f"{name}.jbr", f"{name}.jbr"]
+
+
+@pytest.fixture
+def held_by_another_program(monkeypatch: pytest.MonkeyPatch) -> Callable[[Path], None]:
+    """Deleting a file that this returns a function to name fails, as on Windows while another program holds the file
+    open (`PermissionError: [WinError 32]`)."""
+    held: set[Path] = set()
+    unlink = Path.unlink
+
+    def refusing(self: Path, missing_ok: bool = False) -> None:
+        if self.exists() and self.resolve() in held:
+            raise PermissionError(13, "the file is held open by another program", str(self))
+        unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", refusing)
+    return lambda path: held.add(path.resolve())
+
+
+def test_compress_that_cannot_delete_its_source_keeps_it_beside_a_complete_archive(
+    tmp_path: Path, held_by_another_program: Callable[[Path], None], capsys: Capture
+) -> None:
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    before = src.read_bytes()
+    held_by_another_program(src)
+    assert "held open by another program" in fails_in_one_line(capsys, "compress", str(src))
+    assert src.read_bytes() == before
+    with Archive.open(tmp_path / "model.safetensors.jbr") as archive:
+        archive.verify()
+
+
+def test_decompress_that_cannot_delete_its_archive_keeps_it_beside_a_complete_file(
+    tmp_path: Path, held_by_another_program: Callable[[Path], None], capsys: Capture
+) -> None:
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    original = src.read_bytes()
+    compress_file(src)
+    archive = tmp_path / "model.safetensors.jbr"
+    held_by_another_program(archive)
+    assert "held open by another program" in fails_in_one_line(capsys, "decompress", str(archive))
+    assert src.read_bytes() == original
+    with Archive.open(archive) as kept:
+        kept.verify()
+
+
+def test_join_that_cannot_delete_a_part_keeps_it_beside_a_complete_archive(
+    tmp_path: Path, held_by_another_program: Callable[[Path], None], capsys: Capture
+) -> None:
+    path = tmp_path / "x.jbr"
+    write_archive(path, [make_record(f"t{i}", "float32", (256,), seed=i) for i in range(4)], chunk_size=256)
+    split_archive(path, parts=2)
+    second = tmp_path / "x.jbr.002"
+    held_by_another_program(second)
+    assert "held open by another program" in fails_in_one_line(capsys, "join", str(path))
+    assert second.exists()
+    with Archive.open(path) as joined:
+        joined.verify()
+        assert joined.names() == ["t0", "t1", "t2", "t3"]

@@ -16,13 +16,12 @@ from pydantic import TypeAdapter
 from safetensors.torch import load_file, save_file
 
 from jabara import cli
-from jabara.assign import Assigner, CodecChoice, UniformAssigner
+from jabara.assign import Assigner
 from jabara.bench import BenchReport, BenchRow, candidates_for
 from jabara.cli import Listing, _row_line, main
 from jabara.container import Archive
 from jabara.schemas import WeightsSchema
 from jabara.torch import save_state
-from tests.jabara.conftest import require_zipnn
 from tests.jabara.statecmp import assert_same_state
 from tests.jabara.test_files import (
     link,
@@ -1005,14 +1004,9 @@ def test_bench_with_zipnn_prints_nothing_on_stderr(model: Path) -> None:
 
 @pytest.fixture
 def zipnn_archive(tmp_path: Path) -> Path:
-    require_zipnn()
+    # Committed, so that what a user without zipnn sees is tested where zipnn does not install (Windows).
     path = tmp_path / "z.pt.jbr"
-    save_state(
-        {"weight": torch.randn(8, 8)},
-        path,
-        schema=WeightsSchema(),
-        assign=UniformAssigner(CodecChoice(codec_id="zipnn/1")),
-    )
+    shutil.copyfile(Path(__file__).parent / "data" / "zipnn.pt.jbr", path)
     return path
 
 

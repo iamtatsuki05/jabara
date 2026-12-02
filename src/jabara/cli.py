@@ -12,7 +12,7 @@ import warnings
 from argparse import SUPPRESS, Action, ArgumentParser, ArgumentTypeError
 from collections.abc import Callable, Collection
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, NoReturn, TextIO, TypedDict
 
 from pydantic import BaseModel, TypeAdapter
 from tap import Positional, Tap
@@ -86,8 +86,6 @@ def _guard(fn: Callable[..., None]) -> Callable[..., None]:
                 warnings.showwarning = show
                 fn(*args, **kwargs)
         except (JabaraError, OSError, ValueError) as e:
-            if isinstance(e, OSError) and _reader_gone(e):
-                raise  # main ends the command
             print(f"jabara: {_one_line(e)}", file=sys.stderr)
             raise SystemExit(1) from None
 
@@ -99,12 +97,40 @@ def _guard(fn: Callable[..., None]) -> Callable[..., None]:
 CLOSED_OUTPUT = 141
 
 
-def _reader_gone(e: OSError) -> bool:
-    """Whether `e` means that standard output has no reader any more, as after `head` exits. POSIX raises EPIPE.
-    Windows raises EINVAL, which it also raises for a bad file name; that error names the file, a write does not."""
-    if isinstance(e, BrokenPipeError):
-        return True
-    return os.name == "nt" and e.errno == errno.EINVAL and e.filename is None
+_WINDOWS = os.name == "nt"
+
+
+class _ClosedOutput(Exception):  # noqa: N818 - a state, not a failure of the command
+    """Standard output has no reader any more, as after `head` exits. Not an `OSError`, so `_guard` lets it reach
+    `main`."""
+
+
+class _Output:
+    """`sys.stdout` while a command runs. A write or flush that fails because the reader is gone raises
+    `_ClosedOutput`: POSIX says EPIPE, Windows EINVAL, which it also says for a bad file name, so the error is
+    classified here, where it can only come from standard output."""
+
+    def __init__(self, stream: TextIO) -> None:
+        self._stream = stream
+
+    def write(self, text: str) -> int:
+        try:
+            return self._stream.write(text)
+        except OSError as e:
+            raise _closed(e) from e
+
+    def flush(self) -> None:
+        try:
+            self._stream.flush()
+        except OSError as e:
+            raise _closed(e) from e
+
+    def __getattr__(self, name: str) -> Any:  # noqa: ANN401 - whatever the wrapped stream has
+        return getattr(self._stream, name)
+
+
+def _closed(e: OSError) -> Exception:
+    return _ClosedOutput() if isinstance(e, BrokenPipeError) or (_WINDOWS and e.errno == errno.EINVAL) else e
 
 
 def _count(n: int, noun: str) -> str:
@@ -1000,23 +1026,25 @@ def main(argv: list[str] | None = None) -> None:
     itself ended with a status other than 0, which wins: a verify that found damage must not read as cut output.
     """
     status: str | int | None = None
+    stdout = sys.stdout  # None when the process started without descriptor 1
     try:
+        if stdout is not None:
+            sys.stdout = _Output(stdout)
         try:
             _main(argv)
         except SystemExit as e:
             status = e.code
             raise
         finally:
-            # Here, where a closed pipe can be handled; at exit Python reports it and exits 120. sys.stdout is None
-            # when the process started without descriptor 1.
-            if sys.stdout is not None:
+            # Here, where a closed pipe can be handled; at exit Python reports it and exits 120.
+            if stdout is not None:
                 sys.stdout.flush()
-    except OSError as e:
-        if not _reader_gone(e):
-            raise
+    except _ClosedOutput:
         # Python flushes standard output again at exit; the bytes left in it go to the null device instead.
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        os.dup2(os.open(os.devnull, os.O_WRONLY), stdout.fileno())
         raise SystemExit(status or CLOSED_OUTPUT) from None
+    finally:
+        sys.stdout = stdout
 
 
 def _main(argv: list[str] | None) -> None:

@@ -6,7 +6,9 @@ these to agents.
 
 from __future__ import annotations
 
+import errno
 import hashlib
+import io
 import json
 import os
 import re
@@ -19,8 +21,10 @@ import numpy as np
 import pytest
 from pydantic import TypeAdapter
 
+from jabara import cli
 from jabara.bench import BenchReport
 from jabara.cli import COMMANDS, Listing, main
+from jabara.container import Archive
 from jabara.files import compress_file, split_archive
 from jabara.formats.safetensors import write_safetensors
 
@@ -113,6 +117,32 @@ def test_a_closed_pipe_ends_the_command_quietly_with_status_141(workspace: Path,
     assert (proc.returncode, err) == (141, b"")
 
 
+@pytest.mark.parametrize("damaged", [False, True], ids=["sound", "damaged-first"])
+def test_a_recursive_compress_into_a_closed_pipe_ends_quietly_or_with_its_failure(
+    tmp_path: Path, damaged: bool
+) -> None:
+    """In a fresh directory, so that the compress changes no file of the shared workspace. Each checkpoint's error is
+    wrapped on its way out, which must not turn a closed output into a failure, or a failure into 141. Unbuffered, so
+    that the first write fails inside the checkpoint's work, where main printed `[Errno 32] Broken pipe` and exited 1."""
+    (tmp_path / "runs").mkdir()
+    for name in ("checkpoint-1", "checkpoint-2"):
+        write_checkpoint(tmp_path / "runs" / name)
+    if damaged:
+        (tmp_path / "runs" / "checkpoint-1" / "model.safetensors").write_bytes(b"not a safetensors file")
+    read, write = os.pipe()
+    os.close(read)
+    argv = [JABARA, "compress", "--keep", "--recursive", "runs"]
+    env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+    with subprocess.Popen(argv, cwd=tmp_path, env=env, stdout=write, stderr=subprocess.PIPE) as proc:
+        os.close(write)
+        _, err = proc.communicate(timeout=60)
+    if damaged:
+        assert proc.returncode == 1
+        assert err.decode().startswith(f"jabara: {Path('runs', 'checkpoint-1')}: ")
+    else:
+        assert (proc.returncode, err) == (141, b"")
+
+
 def test_a_failed_command_keeps_status_1_when_the_pipe_is_closed(workspace: Path) -> None:
     """A verify that finds damage must not read as output that was cut: the command's own status wins over 141."""
     read, write = os.pipe()
@@ -147,6 +177,41 @@ def exit_code(args: list[str]) -> object:
     except SystemExit as e:
         return e.code
     return None
+
+
+class _Refusing(io.RawIOBase):
+    """The write end of a pipe whose reader is gone, as Windows reports it: EINVAL and no file name."""
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, data: object) -> int:
+        raise OSError(errno.EINVAL, "Invalid argument")
+
+
+@pytest.mark.parametrize("args", [["codecs"], ["--help"], ["codecs", "--long"]], ids=" ".join)
+def test_windows_reports_a_closed_pipe_at_the_write_to_standard_output(
+    monkeypatch: pytest.MonkeyPatch, args: list[str]
+) -> None:
+    monkeypatch.setattr(cli, "_WINDOWS", True)
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BufferedWriter(_Refusing(), buffer_size=64)))
+    monkeypatch.setattr(os, "dup2", lambda fd, fd2: None)  # the stand-in has no descriptor to point elsewhere
+    monkeypatch.setattr(sys.stdout, "fileno", lambda: -1, raising=False)
+    assert exit_code(args) == 141
+
+
+def test_an_einval_that_is_not_a_write_to_standard_output_is_the_commands_error(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Windows raises EINVAL for a bad file name too, and an error that names no file is not therefore a closed pipe."""
+
+    def refused(*args: object, **kwargs: object) -> None:
+        raise OSError(errno.EINVAL, "Invalid argument")
+
+    monkeypatch.setattr(cli, "_WINDOWS", True, raising=False)
+    monkeypatch.setattr(Archive, "open", refused)
+    assert exit_code(["ls", str(workspace / "arch")]) == 1
+    assert capsys.readouterr().err == "jabara: [Errno 22] Invalid argument\n"
 
 
 def test_a_program_that_reads_stdin_would_time_out(tmp_path: Path) -> None:

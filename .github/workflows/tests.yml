@@ -78,20 +78,13 @@ jobs:
   # except tests/integrations (the frameworks' example scripts, which test-uv runs), so that they finish before test-uv.
   # On Windows, Git would otherwise check out text files with CRLF line ends, and the tests that hash a committed file
   # or compare one byte for byte would read other bytes than the repository's. zipnn publishes no Windows wheel, and
-  # its source passes GCC flags to the compiler, which MSVC rejects, so Windows installs everything else.
-  # A matrix entry with outside-ci-ok runs and shows its result, but its failure does not fail the run, so ci-ok passes
-  # without it; its name says so. Each one hides real failures, so each says why and when it comes back:
-  # - Windows: `jabara compress` without --keep unlinks an input it still holds open (WinError 32, files.py:301 and
-  #   :730), `jabara split` replaces an archive it still holds open (WinError 5, parts.py:364), and tests assume zipnn,
-  #   signal.pthread_kill, "/" as the separator in output, and a skeleton depth that pydantic accepts on Windows. Back
-  #   when those are fixed in the library and the tests and this entry passes.
+  # its source passes GCC flags to the compiler, which MSVC rejects, so Windows installs everything else; the tests that
+  # need zipnn skip there (tests/jabara/conftest.py, require_zipnn). Every entry, Windows included, gates ci-ok.
   test-core:
     if: inputs.python
-    name: >-
-      test-core (${{ matrix.os }}, ${{ matrix.python-version }}${{ matrix.outside-ci-ok && ', outside ci-ok' || '' }})
+    name: test-core (${{ matrix.os }}, ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.outside-ci-ok == true }}
-    # ci-ok waits for every job, the one outside it too; a hung runner would hold it for the default six hours.
+    # ci-ok waits for every job; a hung runner would hold it for the default six hours.
     timeout-minutes: 30
     env:
       OMP_NUM_THREADS: 1
@@ -108,7 +101,7 @@ jobs:
           - { os: ubuntu-latest, python-version: "3.12" }
           - { os: ubuntu-latest, python-version: "3.14" }
           - { os: macos-latest, python-version: "3.13" }
-          - { os: windows-latest, python-version: "3.13", sync-args: --no-install-package zipnn, outside-ci-ok: true }
+          - { os: windows-latest, python-version: "3.13", sync-args: --no-install-package zipnn }
     steps:
       - name: Keep LF line ends in the checkout
         if: runner.os == 'Windows'
@@ -133,9 +126,10 @@ jobs:
           uv sync ${{ inputs.upgrade && '--upgrade' || '--locked' }} --python ${{ matrix.python-version }}
           ${{ matrix.sync-args }}
 
-      # --no-sync: a sync here would install what the step above left out.
+      # --no-sync: a sync here would install what the step above left out. -rfEs lists each failed, erroring and
+      # skipped test, with a skip's reason.
       - name: Run tests
-        run: uv run --no-sync tox -e py -- --ignore=tests/jabara_experiments --ignore=tests/integrations
+        run: uv run --no-sync tox -e py -- -rfEs --ignore=tests/jabara_experiments --ignore=tests/integrations
 
   # The experiment tests take most of the suite's time, so they run in shards. Together the shards select every test
   # of tests/jabara_experiments once: test_llm.py is split by -k into a complementary pair, test_report.py is one
