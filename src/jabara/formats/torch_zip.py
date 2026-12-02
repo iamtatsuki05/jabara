@@ -146,9 +146,9 @@ class _Storage(NamedTuple):
     numel: int
 
 
-def _layout(path: Path, raw: mmap.mmap) -> tuple[list[_Storage], list[str]]:
-    """The storage members of a torch zip in file order, and their keys in the order `data.pkl` names them first.
-    Raises `ArchiveFormatError` for a file that is not such a zip."""
+def _layout(path: Path, raw: mmap.mmap) -> tuple[list[_Storage], list[str], bool]:
+    """The storage members of a torch zip in file order, their keys in the order `data.pkl` names them first, and
+    whether the file is big-endian (its storages are then all `uint8`). Raises `ArchiveFormatError` for a file that is not such a zip."""
 
     def bad(msg: str) -> ArchiveFormatError:
         return ArchiveFormatError(f"{path}: not a zip file written by torch.save: {msg}")
@@ -167,12 +167,18 @@ def _layout(path: Path, raw: mmap.mmap) -> tuple[list[_Storage], list[str]]:
     if pkl is None:
         raise bad("no data.pkl")
     ids = _storage_ids(bytes(raw[pkl.start : pkl.end]), bad)
+    # torch 2.1 and later record the byte order of the host that saved the file; torch reads a file without one as
+    # little-endian. Big-endian storages are kept as bytes, since the core reads every dtype as little-endian.
+    order = members.get(f"{prefix}/byteorder")
+    byteorder = bytes(raw[order.start : order.end]) if order is not None else b"little"
+    if byteorder not in {b"little", b"big"}:
+        raise bad(f"its byteorder record names an unknown byte order ({byteorder[:16]!r})")
     storages = []
     for key, cls, numel in ids:
         member = members.get(f"{prefix}/data/{key}")
         if member is None:
             raise bad(f"data.pkl names storage {key!r}, which the zip does not hold")
-        dtype = _STORAGE_DTYPES.get(cls, "uint8")
+        dtype = _STORAGE_DTYPES.get(cls, "uint8") if byteorder == b"little" else "uint8"
         size = member.end - member.start
         if numel * DTYPE_ITEMSIZE[dtype] == size:
             storages.append(_Storage(key, member.start, member.end, member.crc_at, dtype, numel))
@@ -181,7 +187,7 @@ def _layout(path: Path, raw: mmap.mmap) -> tuple[list[_Storage], list[str]]:
     held = {n.rsplit("/", 1)[1] for n in members if n.startswith(f"{prefix}/data/")}
     if extra := held - {s.key for s in storages}:
         raise bad(f"the zip holds storages that data.pkl does not name ({', '.join(sorted(extra)[:3])})")
-    return storages, [key for key, _, _ in ids]
+    return storages, [key for key, _, _ in ids], byteorder == b"big"
 
 
 def _old_torch(version: str) -> str | None:
@@ -289,7 +295,7 @@ class TorchZip(CheckpointFormat):
 
     def split(self, path: Path) -> Split:
         raw = splice.open_map(path, "a zip file written by torch.save")
-        storages, keys = _layout(path, raw)
+        storages, keys, big_endian = _layout(path, raw)
         by_key = {s.key: s.end - s.start for s in storages}
         try:
             named = _names_and_roles(path, {k: by_key[k] for k in keys})
@@ -301,6 +307,8 @@ class TorchZip(CheckpointFormat):
         spans, used = [], set()
         for s in storages:
             name, role, shape = named.get(s.key, (f"storage/{s.key}", "other", None))
+            if big_endian:
+                role = "other"
             if name in used:
                 name = f"{name}#{s.key}"
             used.add(name)

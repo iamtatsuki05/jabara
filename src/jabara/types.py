@@ -83,10 +83,13 @@ class TensorRecord:
 
 
 def as_memoryview(data: Buffer) -> memoryview:
-    """View any supported buffer as flat unsigned bytes without copying."""
+    """View any supported buffer as flat unsigned bytes without copying. Raises `ValueError` for an ndarray that is
+    not C-contiguous or not little-endian."""
     if isinstance(data, np.ndarray):
         if not data.flags.c_contiguous:
             raise ValueError("ndarray buffers must be C-contiguous")
+        if data.dtype.newbyteorder("<") != data.dtype:
+            raise ValueError(f"ndarray buffers must be little-endian, got dtype {data.dtype.str!r}")
         if data.size == 0:
             return memoryview(b"")  # memoryview.cast rejects zero-size shapes
         return data.data.cast("B")
