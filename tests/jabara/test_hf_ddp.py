@@ -54,6 +54,9 @@ def launch(out: Path, *args: str) -> Launch:
     # gloo's default interface fails to accept connections on macOS. Windows has no interface named lo.
     if sys.platform != "win32":
         env["GLOO_SOCKET_IFNAME"] = "lo0" if sys.platform == "darwin" else "lo"
+    else:
+        # torchrun's TCPStore asks for libuv, which the Windows wheels lack; torch's own error names this setting.
+        env["USE_LIBUV"] = "0"
     command = [
         sys.executable,
         "-m",
