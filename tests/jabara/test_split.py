@@ -9,6 +9,7 @@ import random
 import re
 import shutil
 import stat
+import sys
 from collections.abc import Callable
 from itertools import pairwise
 from pathlib import Path
@@ -629,6 +630,20 @@ def test_a_part_that_disappears_after_the_archive_was_opened_is_named_as_it_was_
         (tmp_path / made[1]).unlink()
         with pytest.raises(ArchiveFormatError, match=f"^{re.escape(os.fspath(made[1]))}: part 2 of 3 is missing"):
             a.verify()
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0, reason="needs POSIX permission bits that apply to the caller"
+)
+def test_a_part_that_cannot_be_read_after_the_archive_was_opened_raises_the_system_error(tmp_path: Path) -> None:
+    made = split_archive(make(tmp_path), parts=3)
+    with Archive.open(made[0]) as a:
+        made[1].chmod(0)
+        try:
+            with pytest.raises(PermissionError):
+                a.verify()
+        finally:
+            made[1].chmod(0o644)
 
 
 def test_a_split_base_is_not_replaced_while_something_needs_it(tmp_path: Path) -> None:
