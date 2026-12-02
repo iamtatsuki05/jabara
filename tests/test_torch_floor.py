@@ -1,6 +1,6 @@
-"""Every torch that `pyproject.toml` lets an install pick has the fix for CVE-2025-32434 (GHSA-53q9-r3pm-6pq6): up to
-2.5.1, `torch.load(weights_only=True)` can run code that the file holds, and Jabara calls it on every torch file it
-compresses and on the restored file of a torch-zip archive."""
+"""Every torch that `pyproject.toml` lets an install pick has the fix for CVE-2026-24747 (GHSA-63cw-57p8-fm3p), and so
+for CVE-2025-32434 (GHSA-53q9-r3pm-6pq6): up to 2.9.1, `torch.load(weights_only=True)` can run code that the file
+holds, and Jabara calls it on every torch file it compresses and on the restored file of a torch-zip archive."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ if sys.version_info >= (3, 11):
 else:
     import tomli as tomllib
 
-FIXED = Version("2.6")
+FIXED = Version("2.10")
 
 
 def _torch_requirements() -> list[Requirement]:

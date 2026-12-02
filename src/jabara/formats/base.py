@@ -36,7 +36,7 @@ class CheckpointFormat(ABC):
 
     `join(split(path))` must rebuild the file byte for byte when the tensors come back bit for bit. `split` only
     reads: it never runs code that the file holds. It takes a pickle apart from its opcodes without running it; the only
-    unpickler it may call is PyTorch's restricted one, `torch.load(weights_only=True)`, and only under torch 2.6 or
+    unpickler it may call is PyTorch's restricted one, `torch.load(weights_only=True)`, and only under torch 2.10 or
     later on a file that starts with a zip header.
 
     A format may take a name pattern that another format takes too, such as `*.ckpt`, if one of the two overrides

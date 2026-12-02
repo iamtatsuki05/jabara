@@ -44,9 +44,9 @@ dependencies = [
 jabara = "jabara.cli:main"
 
 [project.optional-dependencies]
-torch = ["torch>=2.6"]
-hf = ["torch>=2.6", "transformers>=5.0", "accelerate>=1.3"]
-lightning = ["torch>=2.10", "lightning>=2.6"]
+torch = ["torch>=2.10"]
+hf = ["torch>=2.10", "transformers>=5.10", "accelerate>=1.3"]
+lightning = ["torch>=2.10", "lightning>=2.6.6"]
 zipnn = ["zipnn>=0.5,<0.6"]
 yaml = ["pyyaml>=6.0"]
 hdf5 = ["h5py>=3.10"]
@@ -65,11 +65,11 @@ dev = [
     "mypy>=1.13",
     "ruff>=0.8",
     "tox>=4.21.2",
-    "torch>=2.6",
+    "torch>=2.10",
     "safetensors>=0.4",
-    "transformers>=5.0",
+    "transformers>=5.10",
     "accelerate>=1.3",
-    "lightning>=2.6",
+    "lightning>=2.6.6",
     "zipnn>=0.5,<0.6",
     "filelock>=3.12",
     "pyyaml>=6.0",
@@ -94,9 +94,10 @@ integrations = [
     "torchvision",
     "jsonargparse[signatures]>=4.27.7",
 ]
-# src/jabara_experiments and scripts/llm need the dev group plus this: torch.optim.Muon arrived in torch 2.9, and the
-# scripts are fire entry points. scripts/vision builds torchvision's resnet18 and reads CIFAR-10 through torchvision.
-experiments = ["torch>=2.9", "torchvision", "fire>=0.7"]
+# src/jabara_experiments and scripts/llm need the dev group plus this: torch.optim.Muon arrived in torch 2.9, below the
+# floor of 2.10, and the scripts are fire entry points. scripts/vision builds torchvision's resnet18 and reads CIFAR-10
+# through torchvision.
+experiments = ["torch>=2.10", "torchvision", "fire>=0.7"]
 
 [tool.uv]
 default-groups = ["dev", "experiments"]

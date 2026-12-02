@@ -31,7 +31,7 @@ and every input stays. Before it changes anything, it refuses a file that sits
 next to its own archive. A torch file is taken apart from the pickle's opcodes
 without running it; tensor names come from PyTorch's restricted unpickler,
 torch.load(weights_only=True). When that does not read the file, or torch is
-older than 2.6, it prints one 'jabara:' line on standard error and stores its
+older than 2.10, it prints one 'jabara:' line on standard error and stores its
 tensors with the role 'other', and the file still comes back byte for byte.
 .PP
 With \-\-part\-size SIZE or \-\-parts N, each archive is written as several files,

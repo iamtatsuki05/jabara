@@ -185,35 +185,38 @@ def _layout(path: Path, raw: mmap.mmap) -> tuple[list[_Storage], list[str]]:
 
 
 def _old_torch(version: str) -> str | None:
-    """Why Jabara does not call `torch.load` under torch `version`, or None when it may. A pre-release of 2.6 is
-    older than 2.6, as it is for the `torch>=2.6` of the extras, and a version it cannot compare counts as older."""
+    """Why Jabara does not call `torch.load` under torch `version`, or None when it may. A pre-release of 2.10 is
+    older than 2.10, as it is for the `torch>=2.10` of the extras, and a version it cannot compare counts as older."""
     from torch.torch_version import TorchVersion
 
-    cve = "its torch.load(weights_only=True) can run code (CVE-2025-32434)"
+    runs_code = "its torch.load(weights_only=True) can run code that a file holds"
+    cve = "CVE-2026-24747"
     try:
         # TorchVersion defines its comparisons at run time, so mypy sees str's.
-        if TorchVersion(version) >= (2, 6):  # type: ignore[operator]
+        if TorchVersion(version) >= (2, 10):  # type: ignore[operator]
             return None
+        before_2_6 = not TorchVersion(version) >= (2, 6)  # type: ignore[operator]
     except (TypeError, ImportError) as e:
         # TypeError: `version` is not PEP 440 ('unknown'). ImportError: torch 2.1 and older compare through
         # `packaging` or `pkg_resources` without depending on either.
         why = "not a version number" if isinstance(e, TypeError) else str(e)
-        return f"cannot tell whether torch {version!r} is 2.6 or later ({why}), and before 2.6 {cve}"
-    return f"torch {version} is older than 2.6, and {cve}"
+        return f"cannot tell whether torch {version!r} is 2.10 or later ({why}), and before 2.10 {runs_code} ({cve})"
+    cves = f"CVE-2025-32434, {cve}" if before_2_6 else cve
+    return f"torch {version} is older than 2.10, and {runs_code} ({cves})"
 
 
 def _names_and_roles(path: Path, sizes: dict[str, int]) -> dict[str, tuple[str, str, tuple[int, ...] | None]]:
     """`sizes` holds the byte size of each storage by key, in the order `data.pkl` names them first. For each key,
     the path of the first tensor that views it (keys joined by `/`, as `save_state` names them), its role by
     `OptimizerSchema`, and the tensor's shape when it covers the whole storage. Raises `RuntimeError` with the reason
-    when torch is older than 2.6, the file does not start as a zip, or `torch.load(weights_only=True)` cannot read
+    when torch is older than 2.10, the file does not start as a zip, or `torch.load(weights_only=True)` cannot read
     it."""
     try:
         import torch
     except ImportError as e:
         raise RuntimeError("torch is not installed") from e
     if reason := _old_torch(torch.__version__):
-        raise RuntimeError(f"{reason}; install torch 2.6 or later to keep the names and roles of its tensors")
+        raise RuntimeError(f"{reason}; install torch 2.10 or later to keep the names and roles of its tensors")
     if not starts_as_zip(path):
         raise RuntimeError("it does not start with a zip header, so it is not handed to torch.load")
 
