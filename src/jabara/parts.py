@@ -187,14 +187,13 @@ class PartsFile:
         self._pos = 0
 
     def holds(self, st: os.stat_result) -> bool:
-        """Whether the file that `st` describes is one of the parts after the first, by the device and inode each
-        had when this was built, so neither a change of directory nor a rename hides one; a part whose identity is
-        unknown (no file system inode number) is compared through its path instead."""
+        """Whether the file that `st` describes is one of the parts after the first: the file each part was when this
+        was built (device and inode, unknown without a file system inode number), which neither a change of
+        directory nor a rename hides, or the file now at its path, which a read would open."""
         for path, known in zip(self.files[1:], self._ids[1:], strict=True):
-            if known is not None:
-                if (st.st_dev, st.st_ino) == known:
-                    return True
-            elif path.exists() and os.path.samestat(st, path.stat()):
+            if known is not None and (st.st_dev, st.st_ino) == known:
+                return True
+            if path.exists() and os.path.samestat(st, path.stat()):
                 return True
         return False
 
@@ -245,10 +244,6 @@ class PartsFile:
                 raise ArchiveFormatError(
                     f"{part_path(self.path, index + 1)}: part {index + 1} of {len(self._parts)} is missing; "
                     "it was moved or deleted after the archive was opened"
-                ) from None
-            except OSError as e:
-                raise ArchiveFormatError(
-                    f"{part_path(self.path, index + 1)}: cannot read this part ({e.strerror or e})"
                 ) from None
             self._other = (index, f)
         return self._other[1]
