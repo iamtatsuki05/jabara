@@ -68,6 +68,7 @@ def launch(out: Path, *args: str) -> Launch:
         f"--master_port={free_port()}",
         str(SCRIPT),
         str(out),
+        f"--stacks-after={LAUNCH_SECONDS - 30}",
         *args,
     ]
     with subprocess.Popen(
@@ -79,10 +80,13 @@ def launch(out: Path, *args: str) -> Launch:
             # SIGTERM, not SIGKILL: torchrun starts each process in a session of its own and stops them only itself.
             process.terminate()
             try:
-                process.communicate(timeout=60)
+                stdout, stderr = process.communicate(timeout=60)
             except subprocess.TimeoutExpired:
                 process.kill()
-            pytest.fail(f"the launch did not end within {LAUNCH_SECONDS} s: a process hangs")
+                stdout, stderr = process.communicate()
+            pytest.fail(
+                f"the launch did not end within {LAUNCH_SECONDS} s: a process hangs\n{stdout[-2000:]}{stderr[-12000:]}"
+            )
     events = [json.loads(line) for line in stdout.splitlines() if line.startswith('{"rank"')]
     return Launch(process.returncode, events, stdout[-2000:] + stderr[-4000:])
 
