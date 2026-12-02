@@ -1180,6 +1180,25 @@ def test_decompress_keeps_the_base_of_a_linked_delta_archive_it_leaves_alone(
     assert not (first / "a.safetensors").exists()
 
 
+@pytest.mark.parametrize("kind", ["symbolic", "hard"])
+@pytest.mark.parametrize("target", ["file", "directory"])
+def test_decompress_keep_restores_through_a_linked_archive(
+    tmp_path: Path, capsys: Capture, kind: str, target: str
+) -> None:
+    (blobs := tmp_path / "blobs").mkdir()
+    write_safetensors_file(blobs / "model.safetensors")
+    digest = sha(blobs / "model.safetensors")
+    run("compress", str(blobs / "model.safetensors"))
+    (snapshot := tmp_path / "snapshot").mkdir()
+    linked = link(blobs / "model.safetensors.jbr", snapshot / "model.safetensors.jbr", kind)
+    capsys.readouterr()
+    run("decompress", "--keep", str(linked if target == "file" else snapshot))
+    out, err = capsys.readouterr()
+    assert (out, err) == (f"{snapshot / 'model.safetensors'}\n", "")
+    assert sha(snapshot / "model.safetensors") == digest
+    assert linked.exists()
+
+
 @pytest.mark.parametrize("dry_run", [False, True], ids=["compress", "--dry-run"])
 def test_compress_refuses_a_linked_file_named_on_its_own(tmp_path: Path, capsys: Capture, dry_run: bool) -> None:
     _, link, blob = linked_checkpoint(tmp_path)

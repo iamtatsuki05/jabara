@@ -916,6 +916,76 @@ def test_decompress_leaves_a_linked_archive_and_its_target_alone(tmp_path: Path,
     assert sha(archive) == digest
 
 
+@posix_only
+@pytest.mark.usefixtures("umask_022")
+@pytest.mark.parametrize("kind", LINKS)
+def test_decompress_with_keep_restores_through_a_linked_archive(tmp_path: Path, kind: str) -> None:
+    # Restoring with keep only reads the archive, as jabara.hf does on resume, so a link changes nothing.
+    (blobs := tmp_path / "blobs").mkdir()
+    write_safetensors_file(blobs / "model.safetensors")
+    digest = sha(blobs / "model.safetensors")
+    compress_file(blobs / "model.safetensors")
+    archive = blobs / "model.safetensors.jbr"
+    archive.chmod(0o640)
+    (snapshot := tmp_path / "snapshot").mkdir()
+    linked = link(archive, snapshot / archive.name, kind)
+    assert decompress_file(linked, keep=True) == snapshot / "model.safetensors"
+    assert sha(snapshot / "model.safetensors") == digest
+    assert bits(snapshot / "model.safetensors") == 0o640
+    (snapshot / "model.safetensors").unlink()
+    assert decompress_dir(snapshot, keep=True) == [snapshot / "model.safetensors"]
+    assert sha(snapshot / "model.safetensors") == digest
+    assert linked.samefile(archive)
+
+
+def test_decompress_dir_refuses_to_delete_the_base_of_a_linked_delta_archive_it_leaves_alone(tmp_path: Path) -> None:
+    (d := tmp_path / "ckpt").mkdir()
+    write_safetensors_file(d / "a.safetensors")
+    write_safetensors_file(d / "b.safetensors")
+    compress_file(d / "a.safetensors")
+    compress_file(d / "b.safetensors", base=d / "a.safetensors.jbr")
+    (tmp_path / "backup").mkdir()
+    link(d / "b.safetensors.jbr", tmp_path / "backup" / "b.safetensors.jbr", "hard")
+    before = {p.name: sha(p) for p in d.iterdir()}
+    with pytest.raises(ValueError, match=re.escape("b.safetensors.jbr")):
+        decompress_dir(d)
+    assert {p.name: sha(p) for p in d.iterdir()} == before
+
+
+@posix_only
+@pytest.mark.parametrize(("mode", "parts"), [(0o640, None), (0o640, 2), (0o444, None)])
+def test_an_archive_has_its_bits_on_disk_before_its_source_is_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: int, parts: int | None
+) -> None:
+    # A power loss after the delete must not leave the archive at 0o600: its bits are synced first.
+    src = tmp_path / "model.safetensors"
+    write_safetensors_file(src)
+    src.chmod(mode)
+    events: list[str] = []
+    chmod, fsync, unlink = os.chmod, os.fsync, Path.unlink
+
+    def chmodded(path: str | os.PathLike[str], m: int, **kwargs: object) -> None:
+        events.append("chmod" if m == mode else "other")
+        chmod(path, m, **kwargs)  # type: ignore[arg-type]
+
+    def synced(fd: int) -> None:
+        events.append("fsync")
+        fsync(fd)
+
+    def unlinked(self: Path, missing_ok: bool = False) -> None:
+        if self == src:
+            events.append("delete")
+        unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(os, "chmod", chmodded)
+    monkeypatch.setattr(os, "fsync", synced)
+    monkeypatch.setattr(Path, "unlink", unlinked)
+    compress_file(src, parts=parts)
+    last_chmod = max(i for i, e in enumerate(events) if e == "chmod")
+    assert "fsync" in events[last_chmod : events.index("delete")]
+    assert all(bits(p) == mode for p in tmp_path.iterdir())
+
+
 @pytest.mark.parametrize("kind", LINKS)
 def test_a_base_directory_with_a_linked_file_and_no_archive_of_it_is_refused(tmp_path: Path, kind: str) -> None:
     snapshot, linked, _ = linked_checkpoint(tmp_path, kind)
