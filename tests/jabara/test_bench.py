@@ -10,20 +10,24 @@ import threading
 import time
 import tracemalloc
 import types
+import warnings
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from importlib.metadata import version
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 import pytest
 from pydantic import BaseModel, ValidationError
+from safetensors.numpy import save_file
 
 from jabara import bench
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, RoleAssigner, UniformAssigner
-from jabara.bench import WARMUP_PASSES, BenchReport, BenchRow, candidates_for, compare
-from jabara.codecs import Codec, register_codec
-from jabara.errors import MissingBaseError, MissingDependencyError
+from jabara.bench import WARMUP_PASSES, BenchReport, BenchRow, CandidateSkippedWarning, candidates_for, compare
+from jabara.cli import main
+from jabara.codecs import Codec, register_codec, registry
+from jabara.errors import MissingBaseError, MissingDependencyError, UnsupportedDtypeError
 from jabara.types import TensorMeta, TensorRecord
 from tests.jabara.conftest import make_record, require_zipnn
 from tests.jabara.threadcodecs import ThreadsInside
@@ -811,3 +815,207 @@ def test_a_loaded_package_without_metadata_does_not_end_the_comparison(monkeypat
     report = compare(one_chunk(), {"raw": uniform("raw/1")})
     assert report.rows[0].bit_exact
     assert "zipnn" not in report.environment.optional_packages
+
+
+class Float32Only(Codec):
+    """Lossless identity that takes float32 only, as `zipnn/1` takes no float64; registered by `float32_only`."""
+
+    id = "test-float32-only/1"
+    lossless = True
+    dtypes = frozenset({"float32"})
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        return bytes(data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        return bytes(payload)
+
+
+@pytest.fixture
+def float32_only(monkeypatch: pytest.MonkeyPatch) -> str:
+    monkeypatch.setitem(registry._CODECS, Float32Only.id, Float32Only)
+    return Float32Only.id
+
+
+def with_float64() -> list[TensorRecord]:
+    return [
+        make_record("w", "float32", (700,), seed=1, role="weight"),
+        make_record("m", "float32", (500,), seed=3, role="adam_m"),
+        make_record("v", "float64", (300,), seed=6, role="adam_v"),
+    ]
+
+
+def test_a_candidate_that_does_not_take_a_dtype_is_left_out_of_that_role_only(float32_only: str) -> None:
+    cands = {"f32": uniform(float32_only), "zstd": uniform("zstd/1")}
+    with pytest.warns(CandidateSkippedWarning, match=r"^skipped f32 on role adam_v: tensor 'v': .* float64"):
+        report = compare(with_float64(), cands)
+    assert [(r.candidate, r.role) for r in report.rows] == [
+        ("f32", "weight"),
+        ("f32", "adam_m"),
+        ("zstd", "weight"),
+        ("zstd", "adam_m"),
+        ("zstd", "adam_v"),
+    ]
+    assert all(r.bit_exact for r in report.rows)
+
+
+def test_a_role_that_every_candidate_refuses_has_no_row_and_a_warning_per_candidate(float32_only: str) -> None:
+    cands = {"a": uniform(float32_only), "b": uniform(float32_only)}
+    with pytest.warns(CandidateSkippedWarning) as caught:
+        report = compare(with_float64(), cands)
+    assert [str(w.message).split(":")[0] for w in caught] == ["skipped a on role adam_v", "skipped b on role adam_v"]
+    assert {r.role for r in report.rows} == {"weight", "adam_m"}
+
+
+def test_a_candidate_left_out_of_every_role_is_reported_like_one_left_out_of_a_role(float32_only: str) -> None:
+    only_float64 = [r for r in with_float64() if r.meta.dtype == "float64"]
+    with pytest.warns(CandidateSkippedWarning, match=r"^skipped f32 on role adam_v: tensor 'v'"):
+        report = compare(only_float64, {"f32": uniform(float32_only), "zstd": uniform("zstd/1")})
+    assert [(r.candidate, r.role) for r in report.rows] == [("zstd", "adam_v")]
+
+
+def test_a_comparison_with_no_row_at_all_is_an_error(float32_only: str) -> None:
+    only_float64 = [r for r in with_float64() if r.meta.dtype == "float64"]
+    with pytest.raises(UnsupportedDtypeError, match=r"^no candidate takes any tensor: f32 on role adam_v: tensor 'v'"):
+        compare(only_float64, {"f32": uniform(float32_only)})
+
+
+def one_file(tmp_path: Path, *dtypes: str) -> Path:
+    """A safetensors file whose tensors `a.weight`, `b.weight`, ... have `dtypes`; all of them have role weight."""
+    path = tmp_path / "model.safetensors"
+    save_file({f"{chr(97 + i)}.weight": np.zeros(16, dtype=d) for i, d in enumerate(dtypes)}, str(path))
+    return path
+
+
+WarningFilter = Literal["default", "ignore", "error"]
+
+
+def bench_command(
+    capsys: pytest.CaptureFixture[str], *argv: str, warning_filter: WarningFilter = "default"
+) -> tuple[int, str, str]:
+    """Run `jabara bench` in this process under `warning_filter`, as `PYTHONWARNINGS` sets it, and return its exit
+    status, standard output, and standard error."""
+    capsys.readouterr()
+    code = 0
+    with warnings.catch_warnings():
+        warnings.simplefilter(warning_filter)
+        try:
+            main(["bench", *argv])
+        except SystemExit as e:
+            code = int(e.code or 0)
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+@pytest.mark.parametrize("warning_filter", ["default", "ignore", "error"])
+def test_the_command_names_a_left_out_candidate_in_one_line_whatever_the_warning_filters(
+    tmp_path: Path, float32_only: str, capsys: pytest.CaptureFixture[str], warning_filter: WarningFilter
+) -> None:
+    path = one_file(tmp_path, "<f4", "<f8")
+    argv = (str(path), "--json", "--repeats", "1", "--candidates", f"{float32_only},zstd/1")
+    code, out, err = bench_command(capsys, *argv, warning_filter=warning_filter)
+    assert code == 0
+    assert err == (
+        f"jabara: skipped {float32_only} on role weight: tensor 'b.weight': codec {float32_only} does not take dtype "
+        "float64; it takes float32\n"
+    )
+    assert [(r.candidate, r.role) for r in BenchReport.model_validate_json(out).rows] == [("zstd/1", "weight")]
+
+
+@pytest.mark.usefixtures("no_zipnn")
+@pytest.mark.parametrize("warning_filter", ["ignore", "error"])
+def test_the_command_names_a_missing_package_in_one_line_whatever_the_warning_filters(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], warning_filter: WarningFilter
+) -> None:
+    path = one_file(tmp_path, "<f4")
+    code, out, err = bench_command(capsys, str(path), "--json", "--repeats", "1", warning_filter=warning_filter)
+    assert code == 0
+    assert err.startswith("jabara: skipped zipnn/1: codec zipnn/1 needs the zipnn package")
+    assert err.count("\n") == 1
+    assert "zipnn/1" not in {r.candidate for r in BenchReport.model_validate_json(out).rows}
+
+
+def test_the_default_candidates_run_on_one_file_with_float32_and_float64(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    require_zipnn()
+    code, out, err = bench_command(capsys, str(one_file(tmp_path, "<f4", "<f8")), "--json", "--repeats", "1")
+    assert code == 0
+    assert err == (
+        "jabara: skipped zipnn/1 on role weight: tensor 'b.weight': codec zipnn/1 does not take dtype float64; "
+        "it takes bfloat16, float16, float32\n"
+    )
+    rows = BenchReport.model_validate_json(out).rows
+    # This module registers lossless test codecs of its own, which the default candidates include.
+    by = {r.candidate: r for r in rows}
+    assert "zipnn/1" not in by
+    for c in ("bytegroup-zstd/1", "raw/1", "zstd/1"):
+        assert by[c].role == "weight"
+        assert by[c].bit_exact
+
+
+def test_the_command_fails_in_one_line_when_no_candidate_takes_any_tensor(
+    tmp_path: Path, float32_only: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = one_file(tmp_path, "<f8")
+    code, out, err = bench_command(
+        capsys, str(path), "--repeats", "1", "--candidates", float32_only, warning_filter="error"
+    )
+    assert (code, out) == (1, "")
+    assert err == (
+        f"jabara: no candidate takes any tensor: {float32_only} on role weight: tensor 'a.weight': codec "
+        f"{float32_only} does not take dtype float64; it takes float32\n"
+    )
+
+
+class WarnsOnEncode(Codec):
+    """Lossless identity whose encode warns from one line on every chunk; registered by `warns_on_encode`."""
+
+    id = "test-warns-on-encode/1"
+    lossless = True
+
+    def encode(self, data: memoryview, meta: TensorMeta, ref: memoryview | None = None) -> bytes:
+        warnings.warn("test codec warns on encode", RuntimeWarning, stacklevel=1)
+        return bytes(data)
+
+    def decode(self, payload: memoryview, meta: TensorMeta, raw_length: int, ref: memoryview | None = None) -> bytes:
+        return bytes(payload)
+
+
+@pytest.fixture
+def warns_on_encode(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Register `WarnsOnEncode` and return a file whose one tensor it codes in 16 chunks."""
+    monkeypatch.setitem(registry._CODECS, WarnsOnEncode.id, WarnsOnEncode)
+    monkeypatch.setattr(bench, "CHUNK_SIZE", 64)
+    return one_file(tmp_path, "<f4")
+
+
+def test_the_command_leaves_a_warning_that_is_not_a_skip_to_the_filters(
+    warns_on_encode: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The default filter shows a warning from one line once, however many chunks reach that line.
+    argv = (str(warns_on_encode), "--repeats", "2", "--candidates", WarnsOnEncode.id)
+    with pytest.warns(RuntimeWarning, match="test codec warns on encode") as seen:
+        code, _, err = bench_command(capsys, *argv)
+    assert code == 0
+    assert err == ""
+    assert len([w for w in seen if issubclass(w.category, RuntimeWarning)]) == 1
+
+
+def test_the_command_raises_a_warning_turned_error_where_it_is_emitted(
+    warns_on_encode: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = (str(warns_on_encode), "--repeats", "1", "--candidates", WarnsOnEncode.id)
+    with pytest.raises(RuntimeWarning, match="test codec warns on encode") as raised:
+        bench_command(capsys, *argv, warning_filter="error")
+    assert raised.traceback[-1].name == "encode"
+
+
+def test_a_skip_counts_the_tensors_of_the_role_it_refuses(float32_only: str) -> None:
+    recs = [make_record(n, "float64", (30,), seed=i, role="adam_v") for i, n in enumerate(("v1", "v2", "v3"))]
+    cands = {"f32": uniform(float32_only), "zstd": uniform("zstd/1")}
+    with pytest.warns(CandidateSkippedWarning) as caught:
+        compare([*with_float64()[:2], *recs], cands)
+    (message,) = [str(w.message) for w in caught]
+    assert message.startswith("skipped f32 on role adam_v: tensor 'v1': ")
+    assert message.endswith(" (and 2 more tensors)")

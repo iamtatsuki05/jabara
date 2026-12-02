@@ -52,7 +52,7 @@ from jabara.container import (
     is_reference,
     seal_chunks,
 )
-from jabara.errors import ChecksumError, MissingBaseError, MissingDependencyError
+from jabara.errors import ChecksumError, MissingBaseError, MissingDependencyError, UnsupportedDtypeError
 from jabara.types import TensorMeta, TensorRecord, as_memoryview
 
 #: Untimed rounds that run before the timed ones. In a round, each candidate in turn encodes and then decodes once.
@@ -71,6 +71,12 @@ _SPIN_BUFFER = bytes(8 << 20)
 _spin_crc32 = zlib.crc32
 _PROBE = TensorMeta(name="probe", dtype="float32", shape=(1,))
 T = TypeVar("T")
+
+
+class CandidateSkippedWarning(UserWarning):
+    """A candidate, or a candidate on one role, that `candidates_for` or `compare` left out. The message is one line,
+    `skipped <id>: <reason>` or `skipped <candidate> on role <role>: <reason>`; `jabara bench` prints it on standard
+    error after the prefix `jabara:`."""
 
 
 class CodecUse(BaseModel, frozen=True, extra="forbid"):
@@ -239,6 +245,14 @@ def _jobs(records: list[TensorRecord], assigner: Assigner, base: Mapping[str, Te
         fell_back = get_codec(choice.codec_id, choice.params).needs_ref and not codec.needs_ref
         jobs.append(_Job(record, codec, data, _chunk_lengths(len(data), CHUNK_SIZE, meta.itemsize), ref, fell_back))
     return jobs
+
+
+def _refuses(assigner: Assigner, record: TensorRecord, base: Mapping[str, TensorRecord] | None) -> bool:
+    try:
+        _jobs([record], assigner, base)
+    except UnsupportedDtypeError:
+        return True
+    return False
 
 
 def _check_reference(name: str, jobs: list[_Job]) -> None:
@@ -481,9 +495,9 @@ def candidates_for(names: Sequence[str] | None = None, *, with_base: bool = Fals
 
     Without `names`, every registered lossless codec that needs no base, plus the delta codecs if `with_base`,
     except a codec whose optional package is missing (its encode of one float32 value raises
-    `MissingDependencyError`): that one is skipped with a `UserWarning` naming it. Named codecs are used as given,
-    lossy ones included, and a missing package raises when `compare` runs them. A delta codec stores a tensor the
-    base lacks with `bytegroup-zstd/1`.
+    `MissingDependencyError`): that one is skipped with a `CandidateSkippedWarning` naming it. Named codecs are used
+    as given, lossy ones included, and a missing package raises when `compare` runs them. A delta codec stores a
+    tensor the base lacks with `bytegroup-zstd/1`.
     """
     if names is not None:
         chosen = list(names)
@@ -496,7 +510,7 @@ def candidates_for(names: Sequence[str] | None = None, *, with_base: bool = Fals
             try:
                 codec.encode(memoryview(bytes(4)), _PROBE, memoryview(bytes(4)))
             except MissingDependencyError as e:
-                warnings.warn(f"candidates_for skipped {i}: {e}", stacklevel=2)
+                warnings.warn(f"skipped {i}: {e}", CandidateSkippedWarning, stacklevel=2)
                 continue
             chosen.append(i)
     fallback = CodecChoice(codec_id="bytegroup-zstd/1")
@@ -527,7 +541,12 @@ def compare(
     opt-in; `base` holds the tensors that delta candidates refer to, and a delta tensor with no match in it
     uses the choice's `fallback` or raises `MissingBaseError`. A candidate that chose a delta codec for some
     tensors but found a reference for none of them raises `MissingBaseError` instead of reporting rows that
-    measure only its fallback.
+    measure only its fallback. A candidate whose codec for a tensor does not take its dtype (`Codec.dtypes`) has no
+    row for that tensor's role: it is left out of that role with a `CandidateSkippedWarning` that names the candidate,
+    the role, and the first tensor refused, with how many more of the role were refused, and still runs on the other
+    roles. A candidate left out of every role, and a role that every candidate is left out of, have no row; those
+    warnings are what says so. When no candidate takes any role, so that the report would hold no row, `compare`
+    raises `UnsupportedDtypeError` instead, before any timing.
     """
     if repeats < 1:
         raise ValueError(f"repeats must be at least 1, got {repeats}")
@@ -537,10 +556,21 @@ def compare(
         by_role[record.meta.role].append(record)
     base_by_name = {r.meta.name: r for r in base} if base is not None else None
     load = os.getloadavg()[0] if hasattr(os, "getloadavg") else None
-    jobs = {
-        name: {role: _jobs(records, assigner, base_by_name) for role, records in by_role.items()}
-        for name, assigner in candidates.items()
-    }
+    jobs: dict[str, dict[str, list[_Job]]] = {name: {} for name in candidates}
+    skipped: list[tuple[str, str, UnsupportedDtypeError]] = []
+    for name, assigner in candidates.items():
+        for role, records in by_role.items():
+            try:
+                jobs[name][role] = _jobs(records, assigner, base_by_name)
+            except UnsupportedDtypeError as e:
+                more = sum(_refuses(assigner, r, base_by_name) for r in records) - 1
+                n = f" (and {more} more tensor{'s' if more > 1 else ''})" if more else ""
+                skipped.append((name, role, UnsupportedDtypeError(f"{e}{n}")))
+    if skipped and not any(jobs.values()):
+        name, role, first = skipped[0]
+        raise UnsupportedDtypeError(f"no candidate takes any tensor: {name} on role {role}: {first}")
+    for name, role, error in skipped:
+        warnings.warn(f"skipped {name} on role {role}: {error}", CandidateSkippedWarning, stacklevel=2)
     for name, by_candidate_role in jobs.items():
         _check_reference(name, [j for role_jobs in by_candidate_role.values() for j in role_jobs])
     with _Workers(n_threads) as workers:
@@ -550,11 +580,13 @@ def compare(
         runs = {}
         for role in by_role:
             role_runs = [
-                _Run(name, role, by_candidate_role[role], workers) for name, by_candidate_role in jobs.items()
+                _Run(name, role, by_candidate_role[role], workers)
+                for name, by_candidate_role in jobs.items()
+                if role in by_candidate_role
             ]
             _measure(role_runs, workers, repeats)
             runs.update({(r.name, role): r for r in role_runs})
-        rows = [_row(runs[name, role]) for name in jobs for role in by_role]
+        rows = [_row(runs[name, role]) for name in jobs for role in by_role if (name, role) in runs]
     env = BenchEnvironment(
         jabara=__version__,
         python=platform.python_version(),

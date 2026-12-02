@@ -12,14 +12,13 @@ import warnings
 from argparse import SUPPRESS, Action, ArgumentParser, ArgumentTypeError
 from collections.abc import Callable, Collection
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, NoReturn, TextIO, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, NoReturn, TextIO, TypedDict, TypeVar
 
 from pydantic import BaseModel, TypeAdapter
 from tap import Positional, Tap
 
 from jabara import __version__, _codec_list, _config, _help, _man
-from jabara.assign import Assigner
-from jabara.bench import BenchReport, BenchRow, candidates_for, compare
+from jabara.bench import BenchReport, BenchRow, CandidateSkippedWarning, candidates_for, compare
 from jabara.codecs import codec_ids
 from jabara.container import Archive, ArchiveInfo, TensorStats
 from jabara.errors import JabaraError, LinkLeftAloneWarning, RolesUnknownWarning
@@ -833,17 +832,21 @@ class ExportWeights(_Configured):
         export_weights(self.archive, self.out)
 
 
-def _candidates(names: list[str] | None, *, with_base: bool) -> dict[str, Assigner]:
-    """`candidates_for`, with each skipped-codec warning printed as a `jabara:` line on stderr."""
+_T = TypeVar("_T")
+
+
+def _skips_as_lines(run: Callable[[], _T]) -> _T:
+    """`run()`, with each `CandidateSkippedWarning` it emits printed as one `jabara:` line on stderr, whatever the
+    warning filters say; any other warning is passed on, after the filters already acted on it where it was raised."""
     with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        found = candidates_for(names, with_base=with_base)
+        warnings.simplefilter("always", CandidateSkippedWarning)
+        result = run()
     for w in caught:
-        if issubclass(w.category, UserWarning) and str(w.message).startswith("candidates_for skipped "):
-            print(f"jabara: {_one_line(w.message).removeprefix('candidates_for ')}", file=sys.stderr)
+        if issubclass(w.category, CandidateSkippedWarning):
+            print(f"jabara: {_one_line(w.message)}", file=sys.stderr)
         else:
             warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
-    return found
+    return result
 
 
 class Bench(_Configured):
@@ -871,12 +874,11 @@ class Bench(_Configured):
 
     @_guard
     def run(self) -> None:
-        report = compare(
-            load_records(self.path, threads=self.threads),
-            _candidates(self.candidates, with_base=self.base is not None),
-            base=load_records(self.base, threads=self.threads) if self.base is not None else None,
-            threads=self.threads,
-            repeats=self.repeats,
+        records = load_records(self.path, threads=self.threads)
+        candidates = _skips_as_lines(lambda: candidates_for(self.candidates, with_base=self.base is not None))
+        base = load_records(self.base, threads=self.threads) if self.base is not None else None
+        report = _skips_as_lines(
+            lambda: compare(records, candidates, base=base, threads=self.threads, repeats=self.repeats)
         )
         if self.json:
             print(report.model_dump_json())
