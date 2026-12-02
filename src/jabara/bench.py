@@ -47,6 +47,7 @@ from jabara.container import (
     _encode_tasks,
     _max_abs_diff,
     _resolve,
+    _spans,
     _thread_count,
     _Workers,
     is_reference,
@@ -69,6 +70,9 @@ OPTIONAL_PACKAGES = ("torch", "zipnn")
 # it is bound here so that a spin never counts as one of the checksums the coding computes.
 _SPIN_BUFFER = bytes(8 << 20)
 _spin_crc32 = zlib.crc32
+# How many items of a tensor that did not decode exactly `_error` widens to float64 at a time: a few MiB of copies per
+# block, where a whole 16 MiB chunk would take about 160 MiB.
+_ERROR_BLOCK_ITEMS = 1 << 18
 _PROBE = TensorMeta(name="probe", dtype="float32", shape=(1,))
 T = TypeVar("T")
 
@@ -447,12 +451,27 @@ class _Run:
             self.judge(decoded)
 
     def judge(self, decoded: list[list[_Decoded]]) -> None:
-        outputs = [b"".join(parts) for parts in decoded]
-        self.exact = all(out == j.data for out, j in zip(outputs, self.jobs, strict=True))
-        self.max_err = max(
-            (_max_abs_diff(j.data, out, j.record.meta.dtype) for out, j in zip(outputs, self.jobs, strict=True)),
-            default=0.0,
-        )
+        errors = [_error(j, chunks) for j, chunks in zip(self.jobs, decoded, strict=True)]
+        self.exact = all(e is None for e in errors)
+        self.max_err = max((e for e in errors if e is not None), default=0.0)
+
+
+def _error(job: _Job, chunks: list[_Decoded]) -> float | None:
+    """`None` when the decoded chunks equal the input byte for byte, otherwise the largest absolute difference.
+
+    The chunks are compared where they lie, as NumPy views: a comparison with a `memoryview` unpacks it item by item,
+    about 70 times slower. The difference is taken over blocks of `_ERROR_BLOCK_ITEMS` items, so that its float64 copies stay
+    small; the largest over the blocks is the largest over the tensor.
+    """
+    spans = [(job.data[lo : lo + n], c) for (lo, n), c in zip(_spans(job.lengths), chunks, strict=True)]
+    if all(np.array_equal(np.frombuffer(a, np.uint8), np.frombuffer(b, np.uint8)) for a, b in spans):
+        return None
+    step = _ERROR_BLOCK_ITEMS * job.record.meta.itemsize
+    return max(
+        _max_abs_diff(a[k : k + step], memoryview(b)[k : k + step], job.record.meta.dtype)
+        for a, b in spans
+        for k in range(0, len(a), step)
+    )
 
 
 def _measure(runs: list[_Run], workers: _Workers, repeats: int) -> None:
