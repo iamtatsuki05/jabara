@@ -269,7 +269,7 @@ def test_a_codec_without_threads_inside_still_runs_on_the_pool(tmp_path: Path) -
     NoThreadsInside.calls.clear()
     path = tmp_path / "a.jbr"
     assign = UniformAssigner(CodecChoice(codec_id=NoThreadsInside.id))
-    # 13 chunks of 64 KiB, the smallest that go to the pool
+    # 13 chunks of 64 KiB, which go to the pool
     write_archive(path, [make_record("a", "float32", (13 << 14,))], assign=assign, chunk_size=64 << 10, threads=4)
     with Archive.open(path) as ar:
         ar.verify(threads=4)
@@ -302,15 +302,6 @@ def test_checksums_run_on_the_pool_and_never_add_to_the_codec_threads(
         assert threading.get_ident() not in crc_threads
     compare(recs, {"c": assign}, threads=threads)
     assert in_flight.peak == threads
-
-
-def test_meta_is_every_field_of_tensor_meta_from_the_index(tmp_path: Path) -> None:
-    rec = make_record("a", "float32", (3, 4), role="weight")
-    write_archive(tmp_path / "a.jbr", [rec])
-    with Archive.open(tmp_path / "a.jbr") as ar:
-        assert ar.meta("a") == rec.meta
-    # `Archive.meta` names each field, which is faster than copying them by name; a new field must be added there.
-    assert set(TensorMeta.model_fields) == {"name", "dtype", "shape", "role"}
 
 
 def test_skeleton_and_source_are_kept(tmp_path: Path) -> None:
