@@ -837,9 +837,9 @@ _T = TypeVar("_T")
 
 def _skips_as_lines(run: Callable[[], _T]) -> _T:
     """`run()`, with each `CandidateSkippedWarning` it emits printed as one `jabara:` line on stderr, whatever the
-    warning filters say; any other warning is passed on."""
+    warning filters say; any other warning is passed on, after the filters already acted on it where it was raised."""
     with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
+        warnings.simplefilter("always", CandidateSkippedWarning)
         result = run()
     for w in caught:
         if issubclass(w.category, CandidateSkippedWarning):

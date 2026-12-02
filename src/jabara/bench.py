@@ -247,6 +247,14 @@ def _jobs(records: list[TensorRecord], assigner: Assigner, base: Mapping[str, Te
     return jobs
 
 
+def _refuses(assigner: Assigner, record: TensorRecord, base: Mapping[str, TensorRecord] | None) -> bool:
+    try:
+        _jobs([record], assigner, base)
+    except UnsupportedDtypeError:
+        return True
+    return False
+
+
 def _check_reference(name: str, jobs: list[_Job]) -> None:
     fell_back = sum(j.fell_back for j in jobs)
     if fell_back and fell_back == sum(j.fell_back or j.codec.needs_ref for j in jobs):
@@ -535,9 +543,10 @@ def compare(
     tensors but found a reference for none of them raises `MissingBaseError` instead of reporting rows that
     measure only its fallback. A candidate whose codec for a tensor does not take its dtype (`Codec.dtypes`) has no
     row for that tensor's role: it is left out of that role with a `CandidateSkippedWarning` that names the candidate,
-    the role, and the tensor, and still runs on the other roles. A candidate left out of every role, and a role that
-    every candidate is left out of, have no row; those warnings are what says so. When no candidate takes any role,
-    so that the report would hold no row, `compare` raises `UnsupportedDtypeError` instead, before any timing.
+    the role, and the first tensor refused, with how many more of the role were refused, and still runs on the other
+    roles. A candidate left out of every role, and a role that every candidate is left out of, have no row; those
+    warnings are what says so. When no candidate takes any role, so that the report would hold no row, `compare`
+    raises `UnsupportedDtypeError` instead, before any timing.
     """
     if repeats < 1:
         raise ValueError(f"repeats must be at least 1, got {repeats}")
@@ -554,10 +563,12 @@ def compare(
             try:
                 jobs[name][role] = _jobs(records, assigner, base_by_name)
             except UnsupportedDtypeError as e:
-                skipped.append((name, role, e))
+                more = sum(_refuses(assigner, r, base_by_name) for r in records) - 1
+                n = f" (and {more} more tensor{'s' if more > 1 else ''})" if more else ""
+                skipped.append((name, role, UnsupportedDtypeError(f"{e}{n}")))
     if skipped and not any(jobs.values()):
         name, role, first = skipped[0]
-        raise UnsupportedDtypeError(f"no candidate takes any tensor: {name} on role {role}: {first}") from first
+        raise UnsupportedDtypeError(f"no candidate takes any tensor: {name} on role {role}: {first}")
     for name, role, error in skipped:
         warnings.warn(f"skipped {name} on role {role}: {error}", CandidateSkippedWarning, stacklevel=2)
     for name, by_candidate_role in jobs.items():
