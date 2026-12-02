@@ -620,6 +620,17 @@ def test_a_damaged_part_of_an_archive_opened_by_a_relative_path_is_named_as_it_w
             a.verify()
 
 
+def test_a_part_that_disappears_after_the_archive_was_opened_is_named_as_it_was_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    made = split_archive(make(Path()), parts=3)
+    with Archive.open(made[0]) as a:
+        (tmp_path / made[1]).unlink()
+        with pytest.raises(ArchiveFormatError, match=f"^{re.escape(os.fspath(made[1]))}: part 2 of 3 is missing"):
+            a.verify()
+
+
 def test_a_split_base_is_not_replaced_while_something_needs_it(tmp_path: Path) -> None:
     first, second = tmp_path / "run" / "checkpoint-1", tmp_path / "run" / "checkpoint-2"
     first.mkdir(parents=True)
