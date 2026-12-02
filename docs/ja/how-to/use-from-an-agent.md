@@ -1,4 +1,4 @@
-% translated-from: blob ce36d5d51753
+% translated-from: blob 4308bdae5f5a
 # AI エージェントから Jabara を使う
 
 コーディングエージェントは、`jabara` をスクリプトと同じように実行する。端末を使わず、出力と終了ステータスを読む。このページでは、Claude Code、Codex、GitHub Copilot、Gemini CLI、Cursor、そのほか Agent Skills の形式を読むエージェントに Jabara のスキルを渡す方法、コマンドを実行するプログラムに対してコマンドが保証すること、エージェントによる作業の例を示す。
@@ -88,7 +88,7 @@ Amp とそのほかのエージェントは確認していない。`SKILL.md` �
 
 ステータス 1 の原因は、ファイルがない、チェックサムが一致しない、ベースがない、出力先がすでにある、などいくつもある。どれかはメッセージを読んで見分ける。
 
-`compress`、`decompress`、`verify`、`ls` は、`--recursive` を付けると、Trainer の `output_dir` のようなチェックポイントディレクトリの親を扱える。再帰的に圧縮する前に、`jabara compress --dry-run --recursive PATH` を実行する。チェックポイントとファイルを順に挙げるだけで、何も変えない。{doc}`compress-many-runs` と {doc}`delta-checkpoints` も参照。
+`compress`、`decompress`、`verify`、`ls` は、`--recursive` を付けると、Trainer の `output_dir` のようなチェックポイントディレクトリの親を扱える。再帰的に圧縮する前に、`jabara compress --dry-run --recursive PATH` を実行する。チェックポイントとファイルを順に挙げるだけで、何も変えない。確認するのは名前で中身ではないので、挙がったファイルが実際の実行で失敗することはある。{doc}`compress-many-runs` と {doc}`delta-checkpoints` も参照。
 
 読み込んだファイルを削除するコマンドは二つだけで、どちらもすべての出力を書き出して検証した後にだけ削除する。
 

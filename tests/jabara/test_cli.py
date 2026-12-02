@@ -1261,3 +1261,19 @@ def test_compress_refuses_a_linked_file_named_on_its_own(tmp_path: Path, capsys:
     assert f"{link}: is a symbolic link" in err
     assert link.is_symlink()
     assert sha(blob) == digest
+
+
+def test_dry_run_checks_names_not_contents(tmp_path: Path, capsys: Capture) -> None:
+    # docs/reference/cli.md: a file that the real run cannot take apart is listed, then fails the whole checkpoint.
+    (d := tmp_path / "ckpt").mkdir()
+    write_safetensors_file(d / "model.safetensors")
+    torch.save({"step": torch.ones(2)}, d / "optimizer.pt", _use_new_zipfile_serialization=False)
+    before = on_disk(tmp_path)
+    capsys.readouterr()
+    run("compress", str(d), "--dry-run")
+    lines = capsys.readouterr().out.splitlines()
+    assert [ln.split(": ")[0] for ln in lines[:-1]] == [str(d / "model.safetensors"), str(d / "optimizer.pt")]
+    assert all(": would compress, " in ln for ln in lines[:-1])
+    err = fails_in_one_line(capsys, "compress", str(d))
+    assert f"{d / 'optimizer.pt'}: a torch.save file in the legacy format" in err
+    assert on_disk(tmp_path) == before
