@@ -32,6 +32,7 @@ jobs:
       python: ${{ steps.paths.outputs.python }}
       experiments: ${{ steps.paths.outputs.experiments }}
       web: ${{ steps.paths.outputs.web }}
+      e2e: ${{ steps.paths.outputs.e2e }}
     steps:
       - name: Checkout repository
         if: github.event_name == 'pull_request'
@@ -52,6 +53,7 @@ jobs:
             echo "python=$run" >> "$GITHUB_OUTPUT"
             echo "experiments=$run" >> "$GITHUB_OUTPUT"
             echo "web=true" >> "$GITHUB_OUTPUT"
+            echo "e2e=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # The checkout is the merge commit, whose first parent is the base. --no-renames lists a moved file's old path.
@@ -59,14 +61,24 @@ jobs:
           python=false
           experiments=false
           web=false
+          e2e=false
           while IFS= read -r path; do
             # Read by neither the web app nor its build: the build reads web/, the library and its packaging files,
             # docs/ and the examples that docs/ includes.
             case "$path" in
               tests/* | src/jabara_experiments/* | scripts/* | config/* | data/* | skills/* | \
                 AGENTS.md | CHANGELOG.md | changelog.d/* | DESIGN.md | README_JA.md | tox.ini) ;;
-              *)
+              # The wheel that the browser tests install ships the manual pages.
+              docs/man/*)
+                web=true
+                e2e=true ;;
+              # Not read by the browser tests: the build puts docs/ and the examples it includes into llms-full.txt
+              # alone, which no browser test opens (the web and site jobs build it), and vitest reads web/tests.
+              docs/* | examples/* | web/tests/* | web/vitest.config.ts | web/README.md)
                 web=true ;;
+              *)
+                web=true
+                e2e=true ;;
             esac
             case "$path" in
               # Read by tests/web, or Python files and settings that the linters read.
@@ -87,6 +99,7 @@ jobs:
           echo "python=$python" | tee -a "$GITHUB_OUTPUT"
           echo "experiments=$experiments" | tee -a "$GITHUB_OUTPUT"
           echo "web=$web" | tee -a "$GITHUB_OUTPUT"
+          echo "e2e=$e2e" | tee -a "$GITHUB_OUTPUT"
 
   tests:
     needs: changes
@@ -95,6 +108,7 @@ jobs:
       python: ${{ needs.changes.outputs.python == 'true' }}
       experiments: ${{ needs.changes.outputs.experiments == 'true' }}
       web: ${{ needs.changes.outputs.web == 'true' }}
+      e2e: ${{ needs.changes.outputs.e2e == 'true' }}
       upgrade: ${{ github.event_name == 'schedule' || inputs.upgrade == true }}
 
   # On every event, whatever the changed paths: test-uv runs the same test only when a pull request changes a path that
