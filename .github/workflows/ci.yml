@@ -5,7 +5,7 @@ name: CI
 # every job on main, and the test jobs install the newest releases of the dependencies instead of uv.lock (tests.yml,
 # input upgrade), so that a release that breaks Jabara shows up even when no pull request is open.
 on:
-  pull_request:
+  # PROBE BRANCH ONLY: the probe pull request runs probe-webkit-stall.yml instead of CI.
   schedule:
     - cron: "17 3 * * 1"
   workflow_dispatch:
