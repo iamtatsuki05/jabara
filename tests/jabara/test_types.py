@@ -54,7 +54,8 @@ def test_a_big_endian_ndarray_is_refused_not_read_as_little_endian(tmp_path: Pat
 
 def test_a_big_endian_memoryview_is_refused_not_read_as_little_endian(tmp_path: Path) -> None:
     meta = TensorMeta(name="x", dtype="float32", shape=(3,))
-    view = memoryview(np.array([1, 2, 3], dtype=">f4"))
+    view = np.array([1, 2, 3], dtype=">f4").data
+    assert view.format == ">f"  # a big-endian view, not plain bytes
     with pytest.raises(ValueError, match="little-endian"):
         write_archive(tmp_path / "x.jbr", [TensorRecord(meta, view)])
     assert not (tmp_path / "x.jbr").exists()
