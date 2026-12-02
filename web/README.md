@@ -23,6 +23,13 @@ time and three browsers take three times as long. `npm run e2e:all` runs the set
 project, for example `npm run build && npx playwright test --project=webkit`. CI runs each browser in a job of its
 own against the build at `/`, the one Pages deploys.
 
+The demo tests answer the page's requests to cdn.jsdelivr.net from `.cache/cdn/` (`e2e/cdn-fixture.ts`). A file missing
+there is downloaded once, from the real address, and kept with its size and SHA-256; a wheel must also match the digest
+in Pyodide's `pyodide-lock.json`. A copy that no longer matches is downloaded again. The page's code is unchanged: it
+still fetches from the CDN, verifies the wheels, and counts the bytes as they arrive. A test that blocks or breaks the
+CDN adds its own route to the page, which runs before the cache. CI keeps the directory between runs under a key of
+`src/demo/pyodide.json` and `e2e/cdn-cache.ts`. Delete the directory to download everything again.
+
 A few tests differ by browser:
 
 - The layout tests read the browser's own layout-shift scores only in Chromium, the one browser that reports them. In

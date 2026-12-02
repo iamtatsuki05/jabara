@@ -53,6 +53,23 @@ def test_the_browser_image_holds_the_playwright_that_the_web_app_locks() -> None
     assert [tagged.group(1)] == list(locked)
 
 
+def test_the_browser_tests_keep_the_cdn_files_under_a_key_of_what_decides_them() -> None:
+    # The demo downloads the Pyodide version and packages that web/src/demo/pyodide.json pins, and the cache holds them
+    # in the form web/e2e/cdn-cache.ts writes: a change to either must miss the cache instead of reusing stale files.
+    steps = workflow("tests.yml")["jobs"]["web-e2e"]["steps"]
+    [cache] = [s for s in steps if s.get("uses", "").startswith("actions/cache@")]
+    key = re.fullmatch(r"e2e-cdn-\$\{\{ hashFiles\((.*)\) \}\}", cache["with"]["key"])
+    assert key is not None
+    assert [p.strip(" '") for p in key.group(1).split(",")] == ["web/src/demo/pyodide.json", "web/e2e/cdn-cache.ts"]
+    assert "from './pyodide.json'" in (ROOT / "web" / "src" / "demo" / "config.ts").read_text(encoding="utf-8")
+    # The directory the fixture reads, restored before the tests run; a failed restore leaves the downloads to the tests.
+    fixture = (ROOT / "web" / "e2e" / "cdn-fixture.ts").read_text(encoding="utf-8")
+    assert cache["with"]["path"] == "web/.cache/cdn"
+    assert "resolve(import.meta.dirname, '..', '.cache', 'cdn')" in fixture
+    assert steps.index(cache) < next(i for i, s in enumerate(steps) if "playwright test" in s.get("run", ""))
+    assert cache["continue-on-error"] is True
+
+
 def test_only_a_pull_request_cancels_its_superseded_ci_run() -> None:
     # Runs on main, scheduled runs and the runs that pages.yml calls each get a group of their own and finish.
     concurrency = workflow("ci.yml")["concurrency"]
