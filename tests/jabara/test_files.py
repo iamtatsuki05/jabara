@@ -938,12 +938,17 @@ def test_decompress_with_keep_restores_through_a_linked_archive(tmp_path: Path, 
     assert linked.samefile(archive)
 
 
-def test_decompress_dir_refuses_to_delete_the_base_of_a_linked_delta_archive_it_leaves_alone(tmp_path: Path) -> None:
+@pytest.mark.parametrize("renamed", [False, True], ids=["base", "renamed base"])
+def test_decompress_dir_refuses_to_delete_the_base_of_a_linked_delta_archive_it_leaves_alone(
+    tmp_path: Path, renamed: bool
+) -> None:
     (d := tmp_path / "ckpt").mkdir()
     write_safetensors_file(d / "a.safetensors")
     write_safetensors_file(d / "b.safetensors")
     compress_file(d / "a.safetensors")
     compress_file(d / "b.safetensors", base=d / "a.safetensors.jbr")
+    if renamed:  # a base is found by its index CRC-32 alone, so the delta archive still reads it under a new name
+        (d / "a.safetensors.jbr").rename(d / "c.safetensors.jbr")
     (tmp_path / "backup").mkdir()
     link(d / "b.safetensors.jbr", tmp_path / "backup" / "b.safetensors.jbr", "hard")
     before = {p.name: sha(p) for p in d.iterdir()}
