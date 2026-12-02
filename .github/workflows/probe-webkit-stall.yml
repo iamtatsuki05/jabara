@@ -16,7 +16,7 @@ jobs:
   probe:
     name: probe (${{ matrix.browser }}, ${{ matrix.kind }}, ${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     container:
       image: mcr.microsoft.com/playwright:v1.65.1-resolute@sha256:dcf385f7a31aa1cbb0a7a0c97a539142bf70480b661f89f26a774ec1fe2edd1d
       options: --user 1001
@@ -24,13 +24,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { browser: webkit, kind: load-stress, shard: 1, stress: 4, slow: 20000, nocache: "", args: "e2e/probe.spec.ts --repeat-each=100" }
-          - { browser: webkit, kind: load-stress, shard: 2, stress: 4, slow: 20000, nocache: "", args: "e2e/probe.spec.ts --repeat-each=100" }
-          - { browser: webkit, kind: load-stress, shard: 3, stress: 8, slow: 20000, nocache: "", args: "e2e/probe.spec.ts --repeat-each=100" }
-          - { browser: webkit, kind: restart, shard: 1, stress: 0, slow: 0, nocache: "", args: "e2e/demo.spec.ts -g never --repeat-each=6" }
-          - { browser: webkit, kind: restart-stress, shard: 1, stress: 4, slow: 0, nocache: "", args: "e2e/demo.spec.ts -g never --repeat-each=6" }
-          - { browser: webkit, kind: restart-stress, shard: 2, stress: 4, slow: 0, nocache: "", args: "e2e/demo.spec.ts -g never --repeat-each=6" }
-          - { browser: webkit, kind: load-realcdn, shard: 1, stress: 0, slow: 20000, nocache: "1", args: "e2e/probe.spec.ts --repeat-each=40" }
+          - { browser: webkit, kind: restart, shard: 1, stress: 0, slow: 20000, nocache: "", args: "e2e/demo.spec.ts -g never --repeat-each=24" }
+          - { browser: webkit, kind: restart, shard: 2, stress: 0, slow: 20000, nocache: "", args: "e2e/demo.spec.ts -g never --repeat-each=24" }
+          - { browser: webkit, kind: restart, shard: 3, stress: 0, slow: 20000, nocache: "", args: "e2e/demo.spec.ts -g never --repeat-each=24" }
+          - { browser: webkit, kind: restart, shard: 4, stress: 0, slow: 20000, nocache: "", args: "e2e/demo.spec.ts -g never --repeat-each=24" }
+          - { browser: webkit, kind: restart, shard: 5, stress: 0, slow: 20000, nocache: "", args: "e2e/demo.spec.ts -g never --repeat-each=24" }
+          - { browser: webkit, kind: restart, shard: 6, stress: 0, slow: 20000, nocache: "", args: "e2e/demo.spec.ts -g never --repeat-each=24" }
+          - { browser: webkit, kind: restart, shard: 7, stress: 0, slow: 20000, nocache: "", args: "e2e/demo.spec.ts -g never --repeat-each=24" }
+          - { browser: webkit, kind: restart, shard: 8, stress: 0, slow: 20000, nocache: "", args: "e2e/demo.spec.ts -g never --repeat-each=24" }
+          - { browser: webkit, kind: suite, shard: 1, stress: 0, slow: 20000, nocache: "", args: "e2e/demo.spec.ts --repeat-each=3" }
+          - { browser: webkit, kind: suite, shard: 2, stress: 0, slow: 20000, nocache: "", args: "e2e/demo.spec.ts --repeat-each=3" }
     defaults:
       run:
         working-directory: web
