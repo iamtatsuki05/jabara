@@ -9,6 +9,7 @@ with a digest of its parameters. The options inject the faults and the schedules
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import hashlib
 import json
 import os
@@ -99,7 +100,11 @@ def main() -> None:
     parser.add_argument("--exit-rank", type=int, default=-1)
     parser.add_argument("--no-barriers", action="store_true", help="make the adapter's barriers no-ops")
     parser.add_argument("--ignore-sigterm", action="store_true", help="so each process prints its own error")
+    parser.add_argument("--stacks-after", type=float, default=0, help="print every thread's stack after this long")
     options = parser.parse_args()
+    if options.stacks_after:
+        # A process still running then shows where it waits, in the output the test prints when a launch takes too long.
+        faulthandler.dump_traceback_later(options.stacks_after, exit=False)
     if options.ignore_sigterm:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
 
