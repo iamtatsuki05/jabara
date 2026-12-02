@@ -13,9 +13,9 @@ from collections.abc import Collection, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, BinaryIO, NamedTuple
+from typing import TYPE_CHECKING, BinaryIO, Literal, NamedTuple
 
-from pydantic import JsonValue
+from pydantic import BaseModel, JsonValue
 
 from jabara import _durable
 from jabara import parts as _parts
@@ -365,39 +365,75 @@ def _check_restore(
         )
 
 
+class Mismatch(BaseModel, frozen=True, extra="forbid"):
+    """Why an archive does not give a file back (`archive_differs`), and which side is at fault."""
+
+    #: `file`: the archive restores, but not to the bytes the file holds now, so the file changed after it was
+    #: compressed and the archive holds the earlier content. `archive`: the archive gives no file back, being damaged,
+    #: a link, or stored lossy. `base`: the base archives of a delta archive are missing or cannot be read.
+    side: Literal["file", "archive", "base"]
+    #: What differs or failed, in a few words.
+    reason: str
+
+
 def archive_differs(
     src: str | os.PathLike[str],
     archive: str | os.PathLike[str],
     *,
     base: str | os.PathLike[str] | Sequence[str | os.PathLike[str]] | None = None,
     threads: int | None = None,
-) -> str | None:
-    """None when the archive at `archive` gives the file `src` back, else why not, in a few words. Gives back means
-    what `compress_file` checks before it deletes an original: the archive, opened with `base` as `decompress_file`
-    opens it, is restored into a sink that keeps only the size and CRC-32, decoding and checking every chunk, and both
-    equal those of `src`. A linked archive does not count, since `decompress` leaves it alone, and neither does one
-    stored lossy, a damaged one, or a delta archive whose base `base` does not hold."""
+) -> Mismatch | None:
+    """None when the archive at `archive` gives the file `src` back, else why not. Gives back means what
+    `compress_file` checks before it deletes an original: the archive, opened with `base` as `decompress_file` opens
+    it, is restored into a sink that keeps only the size and CRC-32, decoding and checking every chunk, and both equal
+    those of `src`. A linked archive does not count, since `decompress` leaves it alone, and neither does one stored
+    lossy, a damaged one, or a delta archive whose base `base` does not hold."""
     src, archive = Path(src), Path(archive)
     if reason := _linked(archive):
-        return f"the archive {reason}, which decompress leaves alone"
+        return Mismatch(side="archive", reason=f"the archive {reason}, which decompress leaves alone")
     sink = _Crc32()
-    try:
-        with open_bases(base) as bases, Archive.open(archive, base=bases) as a:
+    with ExitStack() as stack:
+        try:
+            bases = stack.enter_context(open_bases(base))
+        except (JabaraError, OSError, ValueError) as e:
+            return Mismatch(side="base", reason=_one_line(e))
+        try:
+            a = stack.enter_context(Archive.open(archive, base=bases))
             given = {b.index_crc for b in bases}
             if missing := next((r for r in a.index.base_refs() if r.index_crc not in given), None):
-                return missing_base(missing)
+                return Mismatch(side="base", reason=missing_base(missing))
             if lossy := next((t.name for t in a.index.tensors if t.max_abs_err is not None), None):
-                return f"tensor {lossy!r} is stored lossy, so the archive cannot give the file back"
+                return Mismatch(
+                    side="archive",
+                    reason=f"tensor {lossy!r} is stored lossy, so the archive cannot give the file back",
+                )
             _rebuild(a, sink, name=src, threads=threads)
-    except (JabaraError, OSError, ValueError) as e:
-        return " ".join(str(e).split())
+        except BaseMismatchError as e:
+            return Mismatch(side="base", reason=_one_line(e))
+        except (JabaraError, OSError, ValueError) as e:
+            # A delta archive also reads its bases' chunks: a damaged base is the base's fault, not the archive's.
+            return Mismatch(side="base" if _any_damaged(bases) else "archive", reason=_one_line(e))
     size, crc = _size_and_crc(src)
     if (sink.size, sink.crc) != (size, crc):
-        return (
-            f"it restores {sink.size} bytes with CRC-32 {sink.crc:08x}, not the {size} bytes with CRC-32 {crc:08x} "
-            "of the file"
+        return Mismatch(
+            side="file",
+            reason=f"the archive restores {sink.size} bytes with CRC-32 {sink.crc:08x}, not the {size} bytes with "
+            f"CRC-32 {crc:08x} of the file",
         )
     return None
+
+
+def _one_line(e: BaseException) -> str:
+    return " ".join(str(e).split())
+
+
+def _any_damaged(archives: Iterable[Archive]) -> bool:
+    for b in archives:
+        try:
+            b.verify()
+        except (JabaraError, OSError, ValueError):
+            return True
+    return False
 
 
 def _format_of(archive: Archive) -> tuple[CheckpointFormat, dict[str, JsonValue]]:
@@ -770,26 +806,50 @@ def compress_dir(
     base: str | os.PathLike[str] | None = None,
     part_size: int | str | None = None,
     parts: int | None = None,
-    leave: Collection[str | os.PathLike[str]] = (),
 ) -> list[ArchiveInfo]:
     """Compress each file in the directory that a format takes there (`*.safetensors`, `optimizer.pt`, and the others
     that `jabara.formats` lists), in name order, and return one
     `ArchiveInfo` per file. Other files stay. With `base`, the directory of an earlier compressed checkpoint (or one
     archive of it), each file is delta-coded as `compress_file` codes it: every tensor against the tensor of the same
     name in any archive of the base, so the two checkpoints may split their tensors over files differently.
-    With `part_size` or `parts`, each archive is cut into parts, as `compress_file` does. The files of the directory
-    named in `leave` are left as they are, their archives too: neither compressed nor deleted.
+    With `part_size` or `parts`, each archive is cut into parts, as `compress_file` does.
 
     All or nothing, so the directory stays loadable without Jabara when anything fails: every archive is
     written and verified next to its original first, and the originals are deleted (unless `keep`) only once
     all are. A failure deletes the archives this call put in place, an existing archive it replaced included,
     and re-raises; every original is still in place, and an archive this call did not replace stays.
     """
+    return _compress_dir(
+        path,
+        keep=keep,
+        threads=threads,
+        assign=assign,
+        allow_lossy=allow_lossy,
+        base=base,
+        part_size=part_size,
+        parts=parts,
+        leave=(),
+    )
+
+
+def _compress_dir(
+    path: str | os.PathLike[str],
+    *,
+    keep: bool,
+    threads: int | None,
+    base: str | os.PathLike[str] | None,
+    part_size: int | str | None,
+    parts: int | None,
+    leave: Collection[Path],
+    assign: Assigner | None = None,
+    allow_lossy: bool = False,
+) -> list[ArchiveInfo]:
+    """`compress_dir`, leaving the checkpoint files in `leave` and their archives as they are: the command passes
+    those whose archives already give them back on a rerun with --keep."""
     if base is not None and Path(base).is_dir() and Path(base).samefile(path):
         raise ValueError(f"{base}: is the directory being compressed; a base must be an earlier checkpoint")
     _part_size(part_size, parts)  # before any file is touched
-    left = {Path(p).name for p in leave}
-    sources = [p for p in skip_links(checkpoint_files(path, links=True)) if p.name not in left]
+    sources = [p for p in skip_links(checkpoint_files(path, links=True)) if p not in leave]
     infos: list[ArchiveInfo] = []
     written: list[Path] = []
     try:

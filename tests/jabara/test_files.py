@@ -32,6 +32,7 @@ from jabara.errors import (
     MissingBaseError,
 )
 from jabara.files import (
+    Mismatch,
     archive_differs,
     checkpoint_dirs,
     checkpoint_files,
@@ -1099,9 +1100,12 @@ def test_archive_differs_restores_the_archive(tmp_path: Path) -> None:
     tensors = load_file(src)
     tensors["w"][3, 4] += 1
     save_file(tensors, str(src), metadata={"format": "pt"})
+    changed = archive_differs(src, archive)
+    assert changed is not None
+    assert changed.side == "file"
     assert re.fullmatch(
-        r"it restores \d+ bytes with CRC-32 \w{8}, not the \d+ bytes with CRC-32 \w{8} of the file",
-        str(archive_differs(src, archive)),
+        r"the archive restores \d+ bytes with CRC-32 \w{8}, not the \d+ bytes with CRC-32 \w{8} of the file",
+        changed.reason,
     )
     # A delta archive restores only with its base, and the reason names the base.
     other = tmp_path / "other" / "model.safetensors"
@@ -1111,10 +1115,15 @@ def test_archive_differs_restores_the_archive(tmp_path: Path) -> None:
     assert archive_differs(other, delta, base=archive) is None
     with Archive.open(archive) as a:
         crc = a.index_crc
-    assert archive_differs(other, delta) == f"base {archive.name} (index crc {crc}) is missing or changed"
+    assert archive_differs(other, delta) == Mismatch(
+        side="base", reason=f"base {archive.name} (index crc {crc}) is missing or changed"
+    )
     lossy = UniformAssigner(CodecChoice(codec_id="quant8-linear/1"))
     compress_file(src, keep=True, assign=lossy, allow_lossy=True)
-    assert str(archive_differs(src, archive)).endswith(" is stored lossy, so the archive cannot give the file back")
+    found = archive_differs(src, archive)
+    assert found is not None
+    assert found.side == "archive"
+    assert found.reason.endswith(" is stored lossy, so the archive cannot give the file back")
 
 
 def test_compress_dir_publishes_no_way_to_leave_files_out() -> None:

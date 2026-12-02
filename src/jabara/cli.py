@@ -25,11 +25,11 @@ from jabara.errors import JabaraError, LinkLeftAloneWarning, RolesUnknownWarning
 from jabara.files import (
     SUFFIX,
     ParentScan,
+    _compress_dir,
     archive_differs,
     check_source,
     checkpoint_dirs,
     checkpoint_files,
-    compress_dir,
     compress_file,
     decompress_dir,
     decompress_file,
@@ -199,7 +199,12 @@ def _refuse_pairs(pairs: list[tuple[Path, Path]]) -> None:
 
 
 def _held(
-    targets: list[Path], *, keep: bool, threads: int | None, base_of: Callable[[Path], Sequence[Path] | str | None]
+    targets: list[Path],
+    *,
+    keep: bool,
+    threads: int | None,
+    base_of: Callable[[Path], Sequence[Path] | str | None],
+    recursive: bool,
 ) -> list[Path]:
     """The files of `targets` beside an archive that gives them back (`archive_differs`, with the base `base_of`
     names for that archive): a run with --keep leaves both, so its rerun leaves them as they are. Any other file
@@ -213,9 +218,25 @@ def _held(
         if not (archive.exists() or archive.is_symlink()):
             continue
         if why := archive_differs(original, archive, base=base_of(archive), threads=threads):
+            both = f"{original.parent}: holds both {original.name} and {archive.name}"
+            # Advise only what cannot lose the one good copy: the archive goes only when it gives nothing back.
+            if why.side == "file":
+                raise ValueError(
+                    f"{both}, and {original.name} is not what was compressed: {why.reason}; the archive still holds "
+                    "what was compressed, so delete neither until you have compared them (copy the archive to an "
+                    "empty directory and run jabara decompress there)"
+                )
+            if why.side == "base":
+                advice = (
+                    "compress that checkpoint on its own with --base, or put the checkpoint that holds its base back "
+                    "in the parent"
+                    if recursive
+                    else "pass --base with the archives it was written against"
+                )
+                raise ValueError(f"{both}, and the archive cannot be checked without its base: {why.reason}; {advice}")
             raise ValueError(
-                f"{original.parent}: holds both {original.name} and {archive.name}, and the archive does not give "
-                f"that file back: {why}; remove the archive to compress the file again"
+                f"{both}, and the archive does not give that file back: {why.reason}; remove the archive to compress "
+                "the file again"
             )
         held.append(original)
     return held
@@ -492,7 +513,7 @@ class Compress(_Archives):
             raise ValueError(
                 f"{p}: no checkpoint files to compress ({', '.join(directory_patterns())}){_recursive_hint(p)}"
             )
-        held = _held(targets, keep=self.keep, threads=self.threads, base_of=lambda _: self.base)
+        held = _held(targets, keep=self.keep, threads=self.threads, base_of=lambda _: self.base, recursive=False)
         if not (targets := [t for t in targets if t not in held]):
             if p.is_dir() and not self.dry_run:
                 _links_left_alone(p)
@@ -509,7 +530,7 @@ class Compress(_Archives):
             print(f"total: {_count(len(targets), 'file')}, {sum(sizes)} bytes on disk")
             return
         infos = (
-            compress_dir(p, keep=self.keep, threads=self.threads, base=self.base, leave=held, **self._layout())
+            _compress_dir(p, keep=self.keep, threads=self.threads, base=self.base, leave=held, **self._layout())
             if p.is_dir()
             else [compress_file(p, keep=self.keep, threads=self.threads, base=self.base, **self._layout())]
         )
@@ -536,7 +557,11 @@ class Compress(_Archives):
         scan = ParentScan(dirs) if self.keep else None
         held = {
             d: _held(
-                found, keep=self.keep, threads=self.threads, base_of=lambda a: scan.resolve(a)[0] if scan else None
+                found,
+                keep=self.keep,
+                threads=self.threads,
+                base_of=lambda a: scan.resolve(a)[0] if scan else None,
+                recursive=True,
             )
             for d, found in targets.items()
         }
@@ -563,7 +588,7 @@ class Compress(_Archives):
             if not targets[d]:
                 _links_left_alone(d)
                 return None
-            infos = compress_dir(
+            infos = _compress_dir(
                 d, keep=self.keep, threads=self.threads, base=base_of(d), leave=held[d], **self._layout()
             )
             for info in infos:
