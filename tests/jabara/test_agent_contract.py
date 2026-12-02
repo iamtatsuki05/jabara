@@ -20,7 +20,7 @@ import pytest
 from pydantic import TypeAdapter
 
 from jabara.bench import BenchReport
-from jabara.cli import COMMANDS, Listing
+from jabara.cli import COMMANDS, Listing, main
 from jabara.files import compress_file, split_archive
 from jabara.formats.safetensors import write_safetensors
 
@@ -111,6 +111,42 @@ def test_a_closed_pipe_ends_the_command_quietly_with_status_141(workspace: Path,
         os.close(write)
         _, err = proc.communicate(timeout=60)
     assert (proc.returncode, err) == (141, b"")
+
+
+def test_a_failed_command_keeps_status_1_when_the_pipe_is_closed(workspace: Path) -> None:
+    """A verify that finds damage must not read as output that was cut: the command's own status wins over 141."""
+    read, write = os.pipe()
+    os.close(read)
+    with subprocess.Popen([JABARA, "verify", "mixed"], cwd=workspace, stdout=write, stderr=subprocess.PIPE) as proc:
+        os.close(write)
+        _, err = proc.communicate(timeout=60)
+    assert proc.returncode == 1
+    assert err.decode().startswith(f"jabara: {Path('mixed', 'b.safetensors.jbr')}: ")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="subprocess cannot start a process with descriptor 1 closed there")
+@pytest.mark.parametrize("args", [("codecs",), ("--help",), ("verify", "arch")], ids=" ".join)
+def test_no_standard_output_at_all_is_not_an_error(workspace: Path, args: tuple[str, ...]) -> None:
+    """Started with descriptor 1 closed (`>&-`), Python sets sys.stdout to None; the output goes nowhere."""
+    closing = "import os, sys\nos.close(1)\nos.execv(sys.argv[1], sys.argv[1:])"
+    done = subprocess.run(
+        [sys.executable, "-c", closing, JABARA, *args], cwd=workspace, capture_output=True, timeout=60, check=False
+    )
+    assert (done.returncode, done.stderr) == (0, b"")
+
+
+@pytest.mark.parametrize("args", [["codecs"], ["--help"]], ids=" ".join)
+def test_main_runs_without_a_standard_output(monkeypatch: pytest.MonkeyPatch, args: list[str]) -> None:
+    monkeypatch.setattr(sys, "stdout", None)
+    assert exit_code(args) in (0, None)
+
+
+def exit_code(args: list[str]) -> object:
+    try:
+        main(args)
+    except SystemExit as e:
+        return e.code
+    return None
 
 
 def test_a_program_that_reads_stdin_would_time_out(tmp_path: Path) -> None:
