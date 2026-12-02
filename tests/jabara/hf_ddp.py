@@ -131,7 +131,7 @@ def main() -> None:
     data = [{"input_ids": ids, "labels": ids} for ids in torch.randint(0, 64, (32, 16), generator=g)]
     args = TrainingArguments(
         output_dir=str(options.out),
-        max_steps=6,
+        max_steps=8,
         save_strategy="steps",
         save_steps=2,
         eval_strategy="steps",

@@ -29,10 +29,10 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="torchrun cannot
 # 2-process CPU run cannot resume even without Jabara. Only the steps that need a resume to finish are skipped.
 CPU_RESUME = tuple(int(n) for n in transformers.__version__.split(".")[:2]) >= (5, 18)
 NO_CPU_RESUME = "transformers before 5.18 cannot resume a run of more than one CPU process, even without Jabara"
-# A launch took 4 to 11 s on the Linux CI runners and 8 to 21 s on the macOS CI runner (the first launch of a job is
+# A launch took 4 to 12 s on the Linux CI runners and 8 to 21 s on the macOS CI runner (the first launch of a job is
 # the slowest: it imports torch cold). The bound is four times the slowest launch on a CI runner, rounded up; a Mac
-# laptop that other jobs loaded took 4 to 41 s, within it. The processes keep the default ddp_timeout (1800 s), so a process that hangs keeps its launch running past
-# this bound, and the test fails.
+# laptop that other jobs loaded took 4 to 41 s, within it. The processes keep the default ddp_timeout (1800 s), so a
+# process that hangs keeps its launch running past this bound, and the test fails.
 LAUNCH_SECONDS = 90
 
 
@@ -103,40 +103,37 @@ def files(directory: Path) -> dict[str, str]:
     return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(directory.iterdir())}
 
 
-def parameters(run: Launch) -> set[str]:
-    # A resume from the last step reports one step more than the run that saved it (transformers 5.24.1 does so without
-    # Jabara too), so runs are compared by their parameters alone.
-    return {params for _, params in run.ends()}
-
-
 @dataclass
 class Full:
     out: Path
-    parameters: set[str]
+    ends: set[tuple[int, str]]
 
 
 @pytest.fixture(scope="module")
 def full(tmp_path_factory: pytest.TempPathFactory) -> Full:
-    """An uninterrupted 2-process run with Jabara attached and delta checkpoints: 6 steps, a checkpoint every 2, at most
-    2 kept, the best one loaded at the end. Every test resumes from a copy of its last checkpoint, a delta archive."""
+    """An uninterrupted 2-process run with Jabara attached and delta checkpoints: 8 steps, a checkpoint every 2, at
+    most 3 kept, the best one loaded at the end. Every resume starts from a copy of the delta archive of step 6 and
+    trains two more steps, so its parameters match this run's only if the model, the optimizer and the scheduler were
+    restored."""
     out = tmp_path_factory.mktemp("ddp") / "full"
-    run = launch(out, "--delta", "--limit=2")
+    run = launch(out, "--delta", "--limit=3")
     assert run.returncode == 0, run.output
     assert len(run.ends()) == 1, run.events  # both processes end with the same parameters
-    return Full(out, parameters(run))
+    return Full(out, run.ends())
 
 
 def resume_from(full: Full, tmp_path: Path, *args: str, damage: bool = False) -> tuple[Launch, Path, dict[str, str]]:
     out = tmp_path / "resumed"
     shutil.copytree(full.out, out)
     checkpoint = out / "checkpoint-6"
+    shutil.rmtree(out / "checkpoint-8")  # as a run stopped after step 6 leaves it
     if damage:
         archive = checkpoint / f"optimizer.pt{SUFFIX}"
         data = bytearray(archive.read_bytes())
         data[len(data) // 3] ^= 0xFF
         archive.write_bytes(bytes(data))
     before = files(checkpoint)
-    return launch(out, "--delta", "--limit=2", "--resume", str(checkpoint), *args), checkpoint, before
+    return launch(out, "--delta", "--limit=3", "--resume", str(checkpoint), *args), checkpoint, before
 
 
 def assert_compressed(checkpoint: Path) -> None:
@@ -146,8 +143,9 @@ def assert_compressed(checkpoint: Path) -> None:
 
 
 def test_checkpoints_of_two_processes_are_compressed_and_keep_their_base(full: Full) -> None:
-    # The owner alone compressed and rotated: the base (the first checkpoint) and the newest one stay.
-    assert sorted(p.name for p in full.out.glob("checkpoint-*")) == ["checkpoint-2", "checkpoint-6"]
+    # The owner alone compressed and rotated: checkpoint-4 went; the base (the first checkpoint) and the two newest
+    # stay.
+    assert sorted(p.name for p in full.out.glob("checkpoint-*")) == ["checkpoint-2", "checkpoint-6", "checkpoint-8"]
     for checkpoint in full.out.glob("checkpoint-*"):
         assert_compressed(checkpoint)
         assert {"rng_state_0.pth", "rng_state_1.pth"} <= {p.name for p in checkpoint.iterdir()}
@@ -161,7 +159,7 @@ def test_a_resume_matches_the_uninterrupted_run_even_with_a_process_late_to_open
     # delete them before every process has loaded. The delta archives are restored over their base.
     run, checkpoint, before = resume_from(full, tmp_path, "--late-rank=1", "--late-seconds=1")
     assert run.returncode == 0, run.output
-    assert parameters(run) == full.parameters
+    assert run.ends() == full.ends
     assert files(checkpoint) == before
 
 
@@ -187,9 +185,9 @@ def test_a_process_that_dies_while_loading_leaves_a_checkpoint_the_next_resume_r
     left = names & set(ORIGINALS)
     if not CPU_RESUME:
         pytest.skip(NO_CPU_RESUME)
-    again = launch(checkpoint.parent, "--delta", "--limit=2", "--resume", str(checkpoint))
+    again = launch(checkpoint.parent, "--delta", "--limit=3", "--resume", str(checkpoint))
     assert again.returncode == 0, again.output
-    assert parameters(again) == full.parameters
+    assert again.ends() == full.ends
     assert {p.name for p in checkpoint.iterdir()} & set(ORIGINALS) == left  # a resume never deletes those
 
 
