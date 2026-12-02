@@ -9,6 +9,7 @@ import random
 import re
 import shutil
 import stat
+import sys
 from collections.abc import Callable
 from itertools import pairwise
 from pathlib import Path
@@ -582,6 +583,67 @@ def test_a_split_archive_is_a_base_and_has_a_base(tmp_path: Path) -> None:
     join_archive(nxt)
     with Archive.open(base) as b, Archive.open(nxt, base=b) as n:
         assert [n.read(name) for name in n.names()] == expected
+
+
+@pytest.mark.parametrize("use", ["read", "verify", "read through a delta archive"])
+def test_a_split_archive_opened_by_a_relative_path_reads_after_the_directory_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, use: str
+) -> None:
+    # A training script opens an archive by a relative path and changes directory before it reads.
+    (tmp_path / "run").mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir(tmp_path)
+    base, nxt, expected = delta_pair(Path("run"))
+    whole = tensors(base)
+    assert len(split_archive(base, parts=3)) == 3
+    with Archive.open(base) as b, Archive.open(nxt, base=b) as n:
+        monkeypatch.chdir("elsewhere")
+        if use == "read":
+            assert {name: b.read(name) for name in b.names()} == whole
+        elif use == "verify":
+            b.verify()
+        else:
+            assert [n.read(name) for name in n.names()] == expected
+        assert b.path == os.fspath(base)
+
+
+def test_a_damaged_part_of_an_archive_opened_by_a_relative_path_is_named_as_it_was_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir(tmp_path)
+    made = split_archive(make(Path()), parts=3)
+    with Archive.open(made[0]) as a:
+        monkeypatch.chdir("elsewhere")
+        second = tmp_path / made[1]
+        second.write_bytes(second.read_bytes()[: HEADER_SIZE + 1])
+        with pytest.raises(ArchiveFormatError, match=f"^{re.escape(os.fspath(made[1]))}: part is shorter"):
+            a.verify()
+
+
+def test_a_part_that_disappears_after_the_archive_was_opened_is_named_as_it_was_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    made = split_archive(make(Path()), parts=3)
+    with Archive.open(made[0]) as a:
+        (tmp_path / made[1]).unlink()
+        with pytest.raises(ArchiveFormatError, match=f"^{re.escape(os.fspath(made[1]))}: part 2 of 3 is missing"):
+            a.verify()
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0, reason="needs POSIX permission bits that apply to the caller"
+)
+def test_a_part_that_cannot_be_read_after_the_archive_was_opened_raises_the_system_error(tmp_path: Path) -> None:
+    made = split_archive(make(tmp_path), parts=3)
+    with Archive.open(made[0]) as a:
+        made[1].chmod(0)
+        try:
+            with pytest.raises(PermissionError):
+                a.verify()
+        finally:
+            made[1].chmod(0o644)
 
 
 def test_a_split_base_is_not_replaced_while_something_needs_it(tmp_path: Path) -> None:

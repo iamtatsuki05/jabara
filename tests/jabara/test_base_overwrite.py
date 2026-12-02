@@ -5,7 +5,11 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-from collections.abc import Sequence
+import os
+import re
+import shutil
+import sys
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -13,8 +17,8 @@ import pytest
 from safetensors.numpy import save_file
 
 from jabara.container import Archive, write_archive
-from jabara.errors import BaseMismatchError
-from jabara.files import compress_dir, compress_file, open_bases, split_archive
+from jabara.errors import ArchiveFormatError, BaseMismatchError
+from jabara.files import compress_dir, compress_file, join_archive, open_bases, split_archive
 from jabara.types import TensorMeta, TensorRecord
 from tests.jabara.conftest import make_record
 from tests.jabara.test_delta_archive import delta, perturbed
@@ -152,6 +156,115 @@ def test_every_part_of_a_split_base_is_refused(tmp_path: Path) -> None:
     assert {p: digest(p) for p in [*parts, a1]} == before
     with Archive.open(a0) as base, Archive.open(a1, base=base) as link:
         link.verify()
+
+
+def test_every_part_of_a_split_base_opened_by_a_relative_path_is_refused_after_the_directory_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "run").mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir(tmp_path)
+    a0, a1 = Path("run", "0.jbr"), Path("run", "1.jbr")
+    write_archive(a0, RECORDS, chunk_size=100)
+    parts = [tmp_path / p for p in split_archive(a0, parts=3)]
+    with Archive.open(a0) as base:
+        write_archive(a1, [perturbed(r, 1) for r in RECORDS], assign=delta("xor-delta/1"), base=base)
+    before = {p: digest(p) for p in [*parts, tmp_path / a1]}
+    with Archive.open(a0) as base, Archive.open(a1, base=base) as link:
+        monkeypatch.chdir("elsewhere")
+        for target in parts:
+            for bases in (base, link):
+                with pytest.raises(ValueError, match="would replace the base it needs"):
+                    write_archive(target, RECORDS, base=bases)
+    assert {p: digest(p) for p in [*parts, tmp_path / a1]} == before
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows removes `..` from a path before it follows a link")
+def test_a_split_base_opened_through_a_link_followed_by_dotdot_reads_and_its_parts_are_refused(tmp_path: Path) -> None:
+    (tmp_path / "real" / "sub").mkdir(parents=True)
+    (tmp_path / "x").mkdir()
+    (tmp_path / "x" / "link").symlink_to(tmp_path / "real" / "sub", target_is_directory=True)
+    a0 = tmp_path / "real" / "0.jbr"
+    write_archive(a0, RECORDS, chunk_size=100)
+    parts = split_archive(a0, parts=3)
+    before = {p: digest(p) for p in parts}
+    with Archive.open(tmp_path / "x" / "link" / ".." / "0.jbr") as base:  # the system resolves it to `real/0.jbr`
+        base.verify()
+        for target in parts:
+            with pytest.raises(ValueError, match="would replace the base it needs"):
+                write_archive(target, RECORDS, base=base)
+    assert {p: digest(p) for p in parts} == before
+
+
+def rename_open(directory: Path, to: Path) -> None:
+    try:
+        directory.rename(to)
+    except PermissionError:
+        if sys.platform != "win32":
+            raise
+        pytest.skip("Windows refuses to rename a directory while a file in it is open")
+
+
+@pytest.mark.parametrize("cwd", ["inside", "outside"])
+def test_every_part_of_a_split_base_is_refused_after_its_directory_is_renamed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cwd: str
+) -> None:
+    (tmp_path / "run").mkdir()
+    monkeypatch.chdir(tmp_path / "run" if cwd == "inside" else tmp_path)
+    given = Path("0.jbr") if cwd == "inside" else Path("run", "0.jbr")
+    a1 = tmp_path / "1.jbr"
+    write_archive(given, RECORDS, chunk_size=100)
+    names = [p.name for p in split_archive(given, parts=3)]
+    with Archive.open(given) as base:
+        write_archive(a1, [perturbed(r, 1) for r in RECORDS], assign=delta("xor-delta/1"), base=base)
+    parts = [tmp_path / "moved" / name for name in names]
+    with Archive.open(given) as base, Archive.open(a1, base=base) as link:
+        rename_open(tmp_path / "run", tmp_path / "moved")
+        before = {p: digest(p) for p in [*parts, a1]}
+        for target in parts:
+            for bases in (base, link):
+                with pytest.raises(ValueError, match="would replace the base it needs"):
+                    write_archive(target, RECORDS, base=bases)
+        # A read needs the parts where they were when the archive was opened.
+        with pytest.raises(ArchiveFormatError, match=f"^{re.escape(os.fspath(given))}\\.002: "):
+            link.verify()
+    assert {p: digest(p) for p in [*parts, a1]} == before
+
+
+def restore_from_a_copy(parts: list[Path]) -> None:
+    copy = parts[1].with_name("copy")
+    shutil.copy(parts[1], copy)
+    copy.replace(parts[1])
+
+
+def join_and_split_again(parts: list[Path]) -> None:
+    try:
+        join_archive(parts[0])
+    except PermissionError:
+        if sys.platform != "win32":
+            raise
+        pytest.skip("Windows refuses to replace a file that is open")
+    split_archive(parts[0], parts=len(parts))
+
+
+@pytest.mark.parametrize("replace", [restore_from_a_copy, join_and_split_again])
+def test_a_part_replaced_under_its_name_while_the_base_is_open_is_refused(
+    tmp_path: Path, replace: Callable[[list[Path]], None]
+) -> None:
+    # The first part is read through the handle opened with the base, so only the later parts are read by name.
+    a0, a1 = tmp_path / "0.jbr", tmp_path / "1.jbr"
+    write_archive(a0, RECORDS, chunk_size=100)
+    parts = split_archive(a0, parts=3)
+    with Archive.open(a0) as base:
+        write_archive(a1, [perturbed(r, 1) for r in RECORDS], assign=delta("xor-delta/1"), base=base)
+    with Archive.open(a0) as base, Archive.open(a1, base=base) as link:
+        replace(parts)
+        before = {p: digest(p) for p in [*parts, a1]}
+        for target in parts[1:]:
+            for bases in (base, link):
+                with pytest.raises(ValueError, match="would replace the base it needs"):
+                    write_archive(target, RECORDS, base=bases)
+    assert {p: digest(p) for p in [*parts, a1]} == before
 
 
 def safetensors_step(path: Path, step: int) -> None:
