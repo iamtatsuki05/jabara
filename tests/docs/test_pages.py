@@ -23,7 +23,8 @@ from pathlib import Path
 import pytest
 
 import jabara
-from jabara.codecs import codec_ids, get_codec
+from jabara.codecs import get_codec
+from tests.scripts import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
@@ -51,7 +52,7 @@ NOT_RUN = (
 )
 INSTALL_EXTRAS = set(metadata.metadata("jabara").get_all("Provides-Extra") or [])
 BIN = Path(sys.executable).parent
-BUILT_IN = codec_ids()  # taken before tests/examples registers an example codec in this process
+BUILT_IN = load_script(DOCS / "_ext" / "jabara_reference.py").builtin_codec_ids()
 
 
 def blocks(page: Path) -> list[tuple[str, str]]:

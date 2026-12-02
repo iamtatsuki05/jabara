@@ -628,15 +628,16 @@ def _resolve(meta: TensorMeta, choice: CodecChoice, *, has_base: bool) -> tuple[
 
 
 def _check_reads_back(skeleton: JsonValue, source: JsonValue) -> None:
-    """Raise `ValueError` unless an index holding `skeleton` and `source` serializes and parses back. The reader's
-    JSON parser limits nesting depth, so JSON nested deeper than that would make an archive no reader can open.
+    """Raise `ValueError` unless an index holding `skeleton` and `source` can be built, serialized and parsed back.
+    The reader's JSON parser limits nesting depth, so JSON nested deeper than that would make an archive no reader can
+    open; on Windows, building the index from Python objects stops at fewer levels than reading one does.
     """
     try:
         probe = ArchiveIndex(format=FORMAT, writer="", tensors=[], skeleton=skeleton, source=source, base=None)
         ArchiveIndex.model_validate_json(probe.model_dump_json())
     except ValueError as e:
         reason = e.errors()[0]["msg"] if isinstance(e, ValidationError) else str(e)
-        raise ValueError(f"skeleton or source cannot be stored in an archive that reads back: {reason}") from e
+        raise ValueError(f"skeleton or source cannot be stored in an archive: {reason}") from e
 
 
 def write_archive(
@@ -660,9 +661,9 @@ def write_archive(
     unless `allow_lossy`, `MissingBaseError` for a delta tensor with no base match and no fallback,
     `BaseMismatchError` if a base, or an archive behind one, is a delta archive opened without its own base, and `ValueError` for a `path` that is a base archive itself or an archive behind one (see `_check_base_chain`),
     a duplicate tensor name, a wrong data length, a lossy decode of the wrong length, a `max_abs_err` that is not
-    finite, a `skeleton` or `source` that would not read back, `threads` below 1, or `chunk_size` above
-    `MAX_CHUNK_SIZE`. Raises `UnsupportedDtypeError` for a tensor whose dtype is not in the `dtypes` of the codec that
-    would code it.
+    finite, a `skeleton` or `source` that cannot be stored in an archive, such as JSON nested too deeply, `threads`
+    below 1, or `chunk_size` above `MAX_CHUNK_SIZE`. Raises `UnsupportedDtypeError` for a tensor whose dtype is not in
+    the `dtypes` of the codec that would code it.
     """
     start = time.perf_counter()
     if chunk_size > MAX_CHUNK_SIZE:

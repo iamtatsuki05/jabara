@@ -231,6 +231,11 @@ def _held(
                     "what was compressed, so delete neither until you have compared them (copy the archive to an "
                     "empty directory and run jabara decompress there)"
                 )
+            if why.side == "damaged-base":
+                raise ValueError(
+                    f"{both}, and its base is damaged: {why.reason}; the archive cannot be checked until an intact "
+                    "copy of that base is back in its place; delete neither"
+                )
             if why.side == "base":
                 advice = (
                     "compress that checkpoint on its own with --base, or put the checkpoint that holds its base back "
