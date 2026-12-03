@@ -109,6 +109,10 @@ def save_state(
     Returns the `ArchiveInfo`. Raises `UnsupportedStateError` for a value that cannot be stored without pickle
     (a tensor subclass included) and for a sparse or meta tensor, `UnsupportedDtypeError` for a dtype that Jabara
     does not support, and the errors of `write_archive`.
+
+    The archive is written under a temporary name and renamed over `path`. A `path` that is a symbolic link (dangling
+    or not) or a file with more than one hard link is therefore replaced by the new archive, and the file the link
+    reached keeps its old content; `torch.save` would write into that file instead.
     """
     # flatten calls attrs only on a leaf _is_tensor accepted.
     skeleton, leaves = flatten(obj, _is_tensor, cast("Callable[[object], dict[str, JsonValue]]", _attrs))
@@ -147,13 +151,13 @@ def _device(map_location: object) -> torch.device:
 def _load_torch_zip(archive: Archive, device: torch.device, threads: int | None) -> object:
     import torch
 
-    from jabara.files import _rebuild  # noqa: PLC0415 - jabara.files imports this module
+    from jabara.files import _rebuild as rebuild_file  # noqa: PLC0415 - jabara.files imports this module
 
     if reason := _old_torch(torch.__version__):
         raise ArchiveFormatError(f"{archive.path}: {reason}; install torch 2.10 or later to read the torch file in it")
     # A file without a name, so that no error names it rather than the archive the caller gave.
     with tempfile.TemporaryFile() as out:
-        _rebuild(archive, out, name=Path(archive.path), threads=threads)
+        rebuild_file(archive, out, name=Path(archive.path), threads=threads)
         out.seek(0)
         if out.read(len(_LOCAL_HEADER)) != _LOCAL_HEADER:  # see `starts_as_zip`
             raise ArchiveFormatError(
@@ -162,7 +166,8 @@ def _load_torch_zip(archive: Archive, device: torch.device, threads: int | None)
             )
         out.seek(0)
         try:
-            return torch.load(out, map_location=device, weights_only=True)
+            # mmap needs a path; without False here, torch's global `load.mmap` setting would make it refuse.
+            return torch.load(out, map_location=device, weights_only=True, mmap=False)
         except Exception as e:
             raise ArchiveFormatError(
                 f"{archive.path}: the torch file in it does not load with weights_only=True ({type(e).__name__})"

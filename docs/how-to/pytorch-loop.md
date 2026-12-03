@@ -135,7 +135,7 @@ with Archive.open("training.jbr") as archive:
 
 ## A path that is a link
 
-`save_state` writes the archive under a temporary name and renames it over the path, so a crash never leaves half an archive. When the path is a symbolic link, or a file with more than one hard link, the name becomes a new regular archive, and the file that the link reached keeps its old data under its other name. `torch.save` instead writes through a symbolic link into its target, and into every name of a hard-linked file. Lightning's `TorchCheckpointIO` does what `save_state` does. `load_state` reads through a link.
+`save_state` writes the archive under a temporary name and renames it over the path, so a crash never leaves half an archive. When the path is a symbolic link, or a file with more than one hard link, the name becomes a new regular archive, and the file that the link reached keeps its old data under its other name. A dangling symbolic link is replaced the same way. `torch.save` instead writes through a symbolic link into its target (creating it when the link dangles), and into every name of a hard-linked file. So a "latest" link, or a link meant to send checkpoints to another disk, does not redirect `save_state`: the link becomes an archive at that name, and its old target keeps its old content. `load_state` reads through a link.
 
 ## Other options
 
