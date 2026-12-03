@@ -6,7 +6,7 @@ import zlib
 from collections.abc import Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
-from typing import TYPE_CHECKING, Any, TypeAlias
+from typing import Any, Protocol, TypeAlias
 
 import numpy as np
 
@@ -16,15 +16,19 @@ from jabara.codecs.quant import to_float64
 from jabara.errors import ChecksumError, MissingBaseError, MissingDependencyError
 from jabara.types import TensorMeta
 
-if TYPE_CHECKING:
-    from jabara.container import _BaseSpans
-
-
 _DecodeItem = tuple[int, tuple[int, int], tuple[bytes, int, int]]  # chunk number, span, (payload, length, crc32)
 _Decoded = bytes | bytearray | memoryview
 _Seal = tuple[int, float]  # the CRC-32 a reader must produce, the largest absolute error
+
+
+class _SpanReader(Protocol):
+    """A base tensor decoded span by span, as the chunk functions read a reference."""
+
+    def span(self, lo: int, n: int) -> memoryview: ...
+
+
 # The reference of a delta tensor: the whole base tensor, or the base tensor decoded span by span; None without one.
-_RefAll: TypeAlias = "memoryview | _BaseSpans | None"
+_RefAll: TypeAlias = "memoryview | _SpanReader | None"
 
 
 # A chunk of fewer bytes is coded on the calling thread while no chunk of the call is on the pool: below these sizes,
