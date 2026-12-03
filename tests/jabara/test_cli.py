@@ -394,19 +394,51 @@ def test_decompress_refuses_to_overwrite(model: Path, capsys: Capture) -> None:
     assert sha(model) == digest
 
 
-@pytest.mark.parametrize("command", ["compress", "decompress"])
-def test_a_directory_holding_a_file_and_its_archive(tmp_path: Path, capsys: Capture, command: str) -> None:
+def pair_advice(file: Path) -> str:
+    return (
+        f"jabara: {file.parent}: holds both {file.name} and {file.name}.jbr, which may differ; nothing was changed; to "
+        f"see which to keep, run jabara compress --dry-run --keep {file}, with --base for a delta archive\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["compress"], ["compress", "--dry-run"], ["compress", "FILE"], ["decompress"], ["bench"]],
+    ids=" ".join,
+)
+def test_a_file_beside_its_archive_is_refused_with_the_command_that_tells_which_to_keep(
+    tmp_path: Path, capsys: Capture, argv: list[str]
+) -> None:
+    # Either may be the good copy (the file a later save, the archive damaged), so the refusal names neither to remove.
     for name in ("a", "b"):
         write_safetensors_file(tmp_path / f"{name}.safetensors")
-    run("compress", str(tmp_path / "a.safetensors"), "--keep")
+    pair = tmp_path / "a.safetensors"
+    run("compress", str(pair), "--keep")
     before = {p.name: sha(p) for p in tmp_path.iterdir()}
-    assert "holds both a.safetensors and a.safetensors.jbr" in fails_in_one_line(capsys, command, str(tmp_path))
+    command, *flags = argv
+    target = str(pair) if flags == ["FILE"] else str(tmp_path)
+    assert fails(capsys, command, target, *[f for f in flags if f != "FILE"]) == pair_advice(pair)
+    capsys.readouterr()
+    run("compress", "--dry-run", "--keep", str(pair))
+    assert capsys.readouterr().out == f"{pair}: skipped, already compressed\n"
     assert {p.name: sha(p) for p in tmp_path.iterdir()} == before
 
 
-def test_bench_refuses_a_directory_holding_a_file_and_its_archive(model: Path, capsys: Capture) -> None:
-    run("compress", str(model), "--keep")
-    assert "holds both" in fails_in_one_line(capsys, "bench", str(model.parent))
+def test_the_advice_for_a_delta_archive_beside_its_file_needs_its_base(tmp_path: Path, capsys: Capture) -> None:
+    base, d = tmp_path / "base", tmp_path / "ckpt"
+    for directory in (base, d):
+        directory.mkdir()
+        write_safetensors_file(directory / "model.safetensors")
+    run("compress", str(base))
+    pair = d / "model.safetensors"
+    run("compress", str(pair), "--keep", "--base", str(base))
+    assert fails(capsys, "decompress", str(d), "--base", str(base)) == pair_advice(pair)
+    assert "pass --base with the archives it was written against" in fails(
+        capsys, "compress", "--dry-run", "--keep", str(pair)
+    )
+    capsys.readouterr()
+    run("compress", "--dry-run", "--keep", str(pair), "--base", str(base))
+    assert capsys.readouterr().out == f"{pair}: skipped, already compressed\n"
 
 
 def test_decompress_of_a_directory_with_a_delta_archive_changes_nothing(
