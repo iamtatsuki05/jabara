@@ -239,6 +239,13 @@ def moved_away(t: Templates, root: Path) -> Layout:
     return lay
 
 
+def base_in_parent(t: Templates, root: Path) -> Layout:
+    """The base moved into the parent directory itself, under its own name: the deltas find it one level up."""
+    lay = first(t, root)
+    lay.roles["base"] = lay.given = move(lay.roles["c1"], lay.parent / lay.roles["c1"].name)
+    return lay
+
+
 def beside_target(t: Templates, root: Path) -> Layout:
     """The base moved into the delta archive's own directory, under another name."""
     lay = first(t, root)
@@ -634,6 +641,7 @@ LAYOUTS: dict[str, Callable[[Templates, Path], Layout]] = {
         renamed_case,
         moved_beside,
         moved_away,
+        base_in_parent,
         beside_target,
         hidden,
         other_content,
@@ -1195,6 +1203,25 @@ EXPECTED: dict[str, dict[str, str]] = {
         "cli-decompress-base": "exit 0",
         "compress-over-base": "replaced",
         "hf-restore": "BaseMismatchError: is missing or changed",
+        "hf-save": "ok, against t1; kept 1 999",
+    },
+    "base-in-parent": {
+        "archive-open": "ok",
+        "load-state": "ok",
+        "decompress-file": "ok",
+        "decompress-dir": "ok",
+        "cli-verify": "exit 0",
+        "cli-decompress": "ok",
+        "compress-against": "ok, against base",
+        "cli-verify-recursive": "ok; exit 0",
+        "cli-decompress-recursive": "ok",
+        "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
+        "cli-compress-delta-recursive": "exit 0, against t1",
+        "cli-decompress-base": "exit 0",
+        "compress-over-base": "replaced",
+        "hf-restore": "ok",
         "hf-save": "ok, against t1; kept 1 999",
     },
     "beside-target": {
@@ -2062,6 +2089,14 @@ KNOWN_DEFECTS: dict[tuple[str, str], tuple[str, str]] = {
     ("two-copies-copy-damaged", "compress-over-base"): (
         "replaced",
         "compress replaces the only intact base archive because a copy with damaged chunks has its index CRC-32; every delta against it then depends on the damaged copy",
+    ),
+    ("base-in-parent", "cli-decompress-base"): (
+        "exit 0",
+        "decompress deletes a base in the parent directory that the deltas in its checkpoint directories find one level up: the guard looks beside the base, not below it",
+    ),
+    ("base-in-parent", "compress-over-base"): (
+        "replaced",
+        "compress replaces a base in the parent directory that the deltas in its checkpoint directories find one level up; every delta against it is lost",
     ),
     ("damaged-index", "compress-over-base"): (
         "replaced",
