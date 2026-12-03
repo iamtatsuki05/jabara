@@ -1,9 +1,19 @@
 """Which archive is the base of a delta archive, whether a directory can serve as a base, and which archives may not
 be deleted or replaced because a delta archive needs them. See DESIGN.md, "Files".
 
-Two rules match a recorded base (`BaseRef`) to a file, each under its own name: `base_by_crc`, by index CRC-32 with
-the file name as a tie-break, and the rule of `ParentScan`, by file name and index CRC-32 in another directory. Two
-sets of directories are searched, `Neighbourhood.beside` and `Neighbourhood.of`.
+Where its callers answer a question by different rules, each rule has its own name here:
+
+- Which file is the recorded base (`BaseRef`): `base_by_crc`, by index CRC-32 with the file name as a tie-break,
+  for the bases of a base (`jabara.files.open_bases`); `base_by_name_and_crc`, by file name and index CRC-32 in
+  another directory, for `ParentScan` (`--recursive`, `jabara.hf`), with `damaged_base_by_name_and_crc` for one
+  whose index does not open.
+- Where to look: `Neighbourhood.beside` (a directory, the other subdirectories of its parent, and the parent),
+  `Neighbourhood.of` (the checkpoint directories given), and `run_checkpoints` (the `checkpoint-<n>` directories of
+  a Trainer run).
+- Whether a directory can serve as a base: `refuse_incomplete_base` (to write against `--base`), `is_full_base`
+  (`jabara.hf`), and `refuse_delta_first` (the first checkpoint of `--delta`).
+- What may not be deleted or replaced: `dependants` (a copy that stays serves) and `stranded` (a linked delta
+  archive that stays).
 
 `jabara.files` calls this module, so what these answers depend on lives here too: the archives of a directory, its
 checkpoint files, the checkpoint directories of a parent, and which files are linked. `jabara.files` publishes
