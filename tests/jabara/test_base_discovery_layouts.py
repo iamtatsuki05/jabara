@@ -1735,16 +1735,16 @@ EXPECTED: dict[str, dict[str, str]] = {
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
         "compress-against": "ok, against c2",
-        "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
+        "cli-verify-recursive": "ok; exit 0",
         "cli-decompress-recursive": "exit 1: written against archives that this would delete",
-        "cli-compress-keep-rerun": "exit 1: holds both / cannot be checked without its base / is missing or changed",
+        "cli-compress-keep-rerun": "exit 0; skipped",
         "cli-compress-keep-base": "exit 0; skipped",
         "cli-compress-dry-run-base": "exit 0",
-        "cli-compress-delta-recursive": "exit 1: stopped there / is missing or changed",
+        "cli-compress-delta-recursive": "exit 0, against c3",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
-        "hf-restore": "BaseMismatchError: is missing or changed",
-        "hf-save": "ok, against c1; kept 1 999",
+        "hf-restore": "ok",
+        "hf-save": "ok, against c1; kept 1 2 999",
     },
     "chain-copy-base-damaged": {
         "archive-open": "MissingBaseError: is a delta and needs its base archive",
@@ -1754,16 +1754,16 @@ EXPECTED: dict[str, dict[str, str]] = {
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
         "compress-against": "ok, against c2",
-        "cli-verify-recursive": "FAILED: base is damaged / index checksum mismatch; exit 1: archives failed",
+        "cli-verify-recursive": "ok; exit 0",
         "cli-decompress-recursive": "exit 1: written against archives that this would delete",
-        "cli-compress-keep-rerun": "exit 1: holds both / cannot be checked without its base / base is damaged / index checksum mismatch",
+        "cli-compress-keep-rerun": "exit 0; skipped",
         "cli-compress-keep-base": "exit 0; skipped",
         "cli-compress-dry-run-base": "exit 0",
-        "cli-compress-delta-recursive": "exit 1: stopped there / base is damaged / index checksum mismatch",
+        "cli-compress-delta-recursive": "exit 0, against c3",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
-        "hf-restore": "BaseMismatchError: base is damaged / index checksum mismatch",
-        "hf-save": "ok, against c1; kept 1 999",
+        "hf-restore": "ok",
+        "hf-save": "ok, against c1; kept 1 2 999",
     },
     "chain-copies-unusable": {
         "archive-open": "MissingBaseError: is a delta and needs its base archive",
@@ -2224,38 +2224,6 @@ KNOWN_DEFECTS: dict[tuple[str, str], tuple[str, str]] = {
     ("nearer-copy-intact", "hf-save"): (
         "ChecksumError: decode failed",
         "the same, with an intact copy in run/checkpoint-3/sub",
-    ),
-    ("chain-copy-out-of-reach", "cli-verify-recursive"): (
-        "FAILED: is missing or changed; exit 1: archives failed",
-        "the copy in run/checkpoint-3/sub, searched before run/checkpoint-2, is taken as the base although the base of the base is out of its reach; it hides the usable base, and the run stops where main reads it",
-    ),
-    ("chain-copy-out-of-reach", "cli-compress-keep-rerun"): (
-        "exit 1: holds both / cannot be checked without its base / is missing or changed",
-        "the same",
-    ),
-    ("chain-copy-out-of-reach", "cli-compress-delta-recursive"): (
-        "exit 1: stopped there / is missing or changed",
-        "the same",
-    ),
-    ("chain-copy-out-of-reach", "hf-restore"): (
-        "BaseMismatchError: is missing or changed",
-        "the same",
-    ),
-    ("chain-copy-base-damaged", "cli-verify-recursive"): (
-        "FAILED: base is damaged / index checksum mismatch; exit 1: archives failed",
-        "the same, with the copy's own base damaged in run/checkpoint-3/sub/inner",
-    ),
-    ("chain-copy-base-damaged", "cli-compress-keep-rerun"): (
-        "exit 1: holds both / cannot be checked without its base / base is damaged / index checksum mismatch",
-        "the same",
-    ),
-    ("chain-copy-base-damaged", "cli-compress-delta-recursive"): (
-        "exit 1: stopped there / base is damaged / index checksum mismatch",
-        "the same",
-    ),
-    ("chain-copy-base-damaged", "hf-restore"): (
-        "BaseMismatchError: base is damaged / index checksum mismatch",
-        "the same",
     ),
 }
 

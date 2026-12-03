@@ -220,15 +220,16 @@ class Scan:
     subdirectories of `P` in natural order, and `P`, skipping hidden directories and symbolic links to directories;
     for a `D` reached through a link, both the parent its path names and the parent it is really in. A base `BaseRef`
     of an archive is an archive of its neighbourhood whose index opens and has the recorded index CRC-32, other than
-    the archive itself; the recorded file name only puts first the one that has it, then the search order goes. With
-    none, an archive of the neighbourhood with the recorded name whose index does not open but whose trailer or first
-    part records that CRC is the base, damaged. A guard looks further than a reader: at every directory whose
-    neighbourhood holds the archive, hidden and linked ones included.
+    the archive itself: of several, ordered by the recorded file name first and then by the search order, the first
+    that is usable (its own bases are found in turn, by their indexes), else the first. With none, an archive of the
+    neighbourhood with the recorded name whose index does not open but whose trailer or first part records that CRC is
+    the base, damaged. A guard looks at the same list from the base's side, hidden and linked directories included:
+    every directory whose neighbourhood holds the archive.
     """
 
     def __init__(self) -> None:
         self._subdirs: dict[tuple[Path, bool], list[Path]] = {}
-        self._around: dict[tuple[Path, bool], list[Path]] = {}
+        self._usable: dict[Path, bool] = {}
         self._listed: dict[Path, list[str]] = {}
         self._read: dict[Path, Indexed | _Unreadable] = {}
         self._restores: dict[Path, bool] = {}
@@ -270,24 +271,32 @@ class Scan:
     def known(self, archive: Path) -> bool:
         return Path(os.path.abspath(archive)) in self._read
 
-    def _dirs(self, directory: Path, *, every: bool) -> list[Path]:
-        """The neighbourhood of an archive in `directory`, absolute; with `every`, hidden and linked subdirectories
-        too, which only a guard looks at."""
+    def _groups(self, directory: Path, *, every: bool) -> list[tuple[tuple[Path, bool], list[Path]]]:
+        """The neighbourhood of an archive in `directory`, absolute, in search order, as groups keyed by the
+        directory listed and whether the group is its own: `directory` with its subdirectories, then for each parent
+        its subdirectories with itself, a group that every subdirectory of that parent shares. With `every`, hidden
+        and linked subdirectories too, which only a guard looks at."""
         here = Path(os.path.abspath(directory))
-        if (here, every) not in self._around:
-            dirs = [here, *self._kids(here, every=every)]
-            # abspath normalises `..` without resolving links. Only a `here` that is itself a link has a second parent,
-            # the one it is really in; a link further up leads both parents to the same directory.
-            parents = [here.parent, here.resolve().parent] if here.is_symlink() else [here.parent]
-            for parent in dict.fromkeys(parents):
-                dirs += [*self._kids(parent, every=every), parent]
-            seen, found = set(), []
-            for d in dirs:
-                if (key := self._dir_id(d)) is not None and key not in seen:
-                    seen.add(key)
-                    found.append(d)
-            self._around[here, every] = found
-        return self._around[here, every]
+        # abspath normalises `..` without resolving links. Only a `here` that is itself a link has a second parent,
+        # the one it is really in; a link further up leads both parents to the same directory.
+        parents = [here.parent, here.resolve().parent] if here.is_symlink() else [here.parent]
+        own = ((here, True), [here, *self._kids(here, every=every)])
+        return [own, *(((p, False), [*self._kids(p, every=every), p]) for p in dict.fromkeys(parents))]
+
+    def _watched(self, doomed: Sequence[Path]) -> list[Path]:
+        """The directories, absolute, whose neighbourhood holds one of `doomed`, hidden and linked ones included: the
+        neighbourhood of each one's directory with `every`, which is that list seen from the other side. Each
+        directory and each group is taken once, so a parent of many checkpoints is listed once."""
+        groups: dict[tuple[Path, bool], list[Path]] = {}
+        for d in dict.fromkeys(Path(os.path.abspath(a.parent)) for a in doomed):
+            for key, dirs in self._groups(d, every=True):
+                groups.setdefault(key, dirs)
+        seen, found = set(), []
+        for d in (d for dirs in groups.values() for d in dirs):
+            if (ident := self._dir_id(d)) is not None and ident not in seen:
+                seen.add(ident)
+                found.append(d)
+        return found
 
     def _dir_id(self, directory: Path) -> tuple[int, int] | None:
         """`file_id` of a directory, read once: directories do not move during a command."""
@@ -301,17 +310,12 @@ class Scan:
         return self._subdirs[directory, every]
 
     def near(self, directory: Path) -> list[_Index]:
-        """The archives of the neighbourhood of an archive in `directory`, in search order, as indexes by CRC-32: one
-        of `directory` and its subdirectories, then one per parent of its other subdirectories and itself, which
-        every subdirectory of that parent shares, so a parent of many checkpoints is indexed once. An archive may
-        appear in two of them; the first place counts."""
+        """The archives of the neighbourhood of an archive in `directory`, in search order, as one index by CRC-32 per
+        group of `_groups`, so a parent of many checkpoints is indexed once. An archive may appear in two of them;
+        the first place counts."""
         here = Path(os.path.abspath(directory))
         if here not in self._near:
-            parents = [here.parent, here.resolve().parent] if here.is_symlink() else [here.parent]
-            # Keyed by the directory and whether its subdirectories come first (its own group) or before it (a parent's).
-            indexes = [self._index((here, True), [here, *self._kids(here, every=False)])]
-            indexes += [self._index((p, False), [*self._kids(p, every=False), p]) for p in dict.fromkeys(parents)]
-            self._near[here] = indexes
+            self._near[here] = [self._index(key, dirs) for key, dirs in self._groups(here, every=False)]
         return self._near[here]
 
     def _index(self, key: tuple[Path, bool], dirs: list[Path]) -> _Index:
@@ -327,20 +331,36 @@ class Scan:
             self._indexes[key] = _Index(by_crc, damaged)
         return self._indexes[key]
 
-    def locate(self, archive: Path, ref: BaseRef) -> tuple[Path, str | None] | None:
+    def locate(self, archive: Path, ref: BaseRef, depth: int = 0) -> tuple[Path, str | None] | None:
         """The base `ref` of `archive`, with why it is damaged or None when its index opens; None when it is
-        missing."""
+        missing. `depth` is how far down a chain `archive` is from the archive first asked about."""
         near = self.near(archive.parent)
         me = file_id(archive)
         found: list[Path] = []
         for index in near:
             found += [a for a in index.by_crc.get(ref.index_crc, []) if a not in found and file_id(a) != me]
         if found:
-            return _spelled(next((a for a in found if a.name == ref.name), found[0]), archive), None
+            found.sort(key=lambda a: a.name != ref.name)  # stable: the recorded name first, then the search order
+            return _spelled(next((a for a in found if self.usable(a, depth)), found[0]), archive), None
         for a in (a for index in near for a in index.damaged.get(ref.index_crc, [])):
             if a.name == ref.name:
                 return _spelled(a, archive), cast("_Unreadable", self.read(a)).reason
         return None
+
+    def usable(self, archive: Path, depth: int = 0) -> bool:
+        """Whether every base of `archive` is found in turn, its index opening, down the chain: by indexes alone, no
+        chunk read. A chain that comes back to an archive is not usable. Past the longest chain `Chain` opens, nothing
+        more is looked at; `Chain` refuses the chain there."""
+        key = Path(os.path.abspath(archive))
+        if key not in self._usable:
+            if depth > _container.MAX_CHAIN:
+                return True
+            self._usable[key] = False  # until known: a chain that comes back here
+            index = self.read(key)
+            self._usable[key] = isinstance(index, Indexed) and all(
+                (hit := self.locate(key, r, depth + 1)) is not None and hit[1] is None for r in index.refs
+            )
+        return self._usable[key]
 
     def find(self, archive: Path, ref: BaseRef) -> Path:
         """The base `ref` of `archive`. `BaseMismatchError` when it is missing or damaged."""
@@ -424,8 +444,7 @@ class Scan:
             return []
         gone = {file_id(a) for a in doomed} | {None}  # a file deleted since it was listed is no copy and no dependant
         if among is None:
-            dirs = dict.fromkeys(d for a in doomed for d in self._dirs(a.parent, every=True))
-            among = [y for d in dirs for y in self.archives(d)]
+            among = [y for d in self._watched(doomed) for y in self.archives(d)]
         found: dict[tuple[int, int] | None, Path] = {}
         for y in among:
             index = self.read(y)
