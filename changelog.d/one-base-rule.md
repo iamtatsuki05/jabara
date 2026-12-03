@@ -7,6 +7,7 @@
 - For a missing base, `decompress --recursive` and `verify --recursive` print the message they printed before, `<archive>: base <name> (index crc <c>) is missing or changed`, and for a damaged one the message above; the exit status stays 1. In Python, `decompress_file`, `decompress_dir`, `compress_file` and `open_bases` with `base=`, and the `jabara.hf` resume, raise `BaseMismatchError` for such a base, as in 0.2.1; it is a `JabaraError`, not a `ValueError`. The one 0.2.1 function that raised `ValueError` for it, `jabara.files.ParentScan.bases`, is removed.
 - Compressing against a base that has 100 archives behind it, `compress --recursive --delta previous` included, is refused with `write_archive`'s message (`would have 101 archives behind it in its chain of bases, more than the 100 Jabara writes`) instead of `is more than 100 archives down a chain of bases`, which now names only a chain that cannot be read; `compress --dry-run --base` refuses it as the real run does.
 - `jabara.hf` with `delta="first"` never uses a `checkpoint-<n>` directory that is a symbolic link as a base, and its rotation neither counts nor deletes one.
+- `decompress --recursive` without `--keep` refuses a parent that holds a copy of a delta archive below a checkpoint, such as `checkpoint-4/sub`, when the base that copy would read once the parent is restored does not restore, where 0.2.1 restored the parent and left the copy without a base it could restore from; pass `--keep`, or remove the stray copy.
 
 ### Fixed
 

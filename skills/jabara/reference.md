@@ -53,7 +53,8 @@ No command prompts or reads standard input, and every command writes to standard
   `--delta` needs `--recursive` and cannot go with `--base`.
 - `decompress` without `--keep` is refused, before it changes anything, when a delta archive that stays (in a sibling
   checkpoint, in the parent, or below) needs an archive it would delete, a damaged one included. Decompress the
-  dependants first, or pass `--keep`. A copy of the base lifts the refusal only once Jabara has decoded all of it.
+  dependants first, or pass `--keep`. A copy of the base lifts the refusal only if the delta archive would read it in
+  the base's place, and only once Jabara has decoded all of it.
 - A delta archive finds its base by the index CRC-32 it records, in its own directory and the directories around it,
   so a renamed or moved base is still found. `base <name> (index crc <c>) is missing or changed`: no archive there has
   that CRC; put the base back or pass `--base`. `base <name> (index crc <c>) is damaged: <reason>`: the base is there
