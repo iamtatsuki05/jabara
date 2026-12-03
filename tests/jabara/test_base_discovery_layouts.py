@@ -376,6 +376,31 @@ def chain_replaced_renamed_copy(t: Templates, root: Path) -> Layout:
     return lay
 
 
+def chain_unreadable_neighbour(t: Templates, root: Path) -> Layout:
+    """`--delta previous` with an unrelated archive that does not open in another directory of the parent."""
+    lay = previous(t, root)
+    junk = lay.parent / "junk" / f"junk.safetensors{SUFFIX}"
+    junk.parent.mkdir()
+    shutil.copyfile(lay.roles["c3"], junk)
+    junk.write_bytes(junk.read_bytes()[: junk.stat().st_size // 2])
+    lay.roles["junk"] = junk
+    return lay
+
+
+def chain_base_in_parent(t: Templates, root: Path) -> Layout:
+    """`--delta previous` with the base of the base moved into the parent directory itself."""
+    lay = previous(t, root)
+    lay.roles["c1"] = move(lay.roles["c1"], lay.parent / lay.roles["c1"].name)
+    return lay
+
+
+def chain_hidden(t: Templates, root: Path) -> Layout:
+    """`--delta previous` with the base of the base moved into a hidden directory of the parent."""
+    lay = previous(t, root)
+    lay.roles["c1"] = move(lay.roles["c1"], lay.parent / ".store" / lay.roles["c1"].name)
+    return lay
+
+
 def linked_delta_beside_base(t: Templates, root: Path) -> Layout:
     """The base moved into the delta's directory, and the delta there is a symbolic link to the archive kept
     outside the parent: `decompress` leaves the link alone, so it must not delete the base the link needs."""
@@ -451,6 +476,16 @@ def base_file_and_archive(t: Templates, root: Path) -> Layout:
     return lay
 
 
+def base_decompressed(t: Templates, root: Path) -> Layout:
+    """The base restored to the file it was made from, and its archive gone; the base named by its directory."""
+    lay = first(t, root)
+    base = lay.roles.pop("base")
+    shutil.copyfile(lay.sources["c1"] / NAME, base.with_suffix(""))
+    base.unlink()
+    lay.given = base.parent
+    return lay
+
+
 def given_directory(t: Templates, root: Path) -> Layout:
     """The base named by its directory, as `--delta first` writes against it."""
     lay = first(t, root)
@@ -501,6 +536,15 @@ def format2(t: Templates, root: Path) -> Layout:
 def format2_one_missing(t: Templates, root: Path) -> Layout:
     lay = format2(t, root)
     lay.roles.pop("base2").unlink()
+    return lay
+
+
+def format2_bases_beside(t: Templates, root: Path) -> Layout:
+    """A format 2 archive with both its bases moved into its own directory, under their own names."""
+    lay = format2(t, root)
+    for role in ("base", "base2"):
+        lay.roles[role] = move(lay.roles[role], lay.target.with_name(lay.roles[role].name))
+    lay.given = lay.target.parent
     return lay
 
 
@@ -573,6 +617,9 @@ LAYOUTS: dict[str, Callable[[Templates, Path], Layout]] = {
         chain_renamed,
         chain_decoy,
         chain_replaced_renamed_copy,
+        chain_unreadable_neighbour,
+        chain_base_in_parent,
+        chain_hidden,
         linked_delta_beside_base,
         symlinked,
         hardlinked,
@@ -581,12 +628,14 @@ LAYOUTS: dict[str, Callable[[Templates, Path], Layout]] = {
         top_level,
         file_and_archive,
         base_file_and_archive,
+        base_decompressed,
         given_directory,
         given_wrong,
         given_wrong_directory,
         given_missing,
         format2,
         format2_one_missing,
+        format2_bases_beside,
         chain_at_limit,
         chain_beyond_limit,
     )
@@ -630,6 +679,7 @@ REASONS = (
     "remove one",
     "No such file or directory",
     "the archive is a symbolic link",
+    "base directory holds model.safetensors without an archive",
     "archives failed",
 )
 
@@ -1422,6 +1472,63 @@ EXPECTED: dict[str, dict[str, str]] = {
         "hf-restore": "ok",
         "hf-save": "ok, against c1; kept 1 2 999",
     },
+    "chain-unreadable-neighbour": {
+        "archive-open": "MissingBaseError: is a delta and needs its base archive",
+        "open-bases": "ok",
+        "load-state": "MissingBaseError: is a delta and needs its base archive",
+        "decompress-file": "ok",
+        "decompress-dir": "ok",
+        "cli-verify": "exit 0",
+        "cli-decompress": "ok",
+        "export-weights": "MissingBaseError: is a delta and needs its base archive",
+        "compress-against": "ok, against c2",
+        "cli-verify-recursive": "ok; exit 1: archives failed",
+        "cli-decompress-recursive": "exit 1: stopped there / bad end magic; target restored",
+        "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-delta-recursive": "exit 0, against c3",
+        "cli-decompress-base": "exit 1: written against archives that this would delete",
+        "compress-over-base": "ValueError: is the base of",
+        "hf-restore": "ok",
+        "hf-save": "ok, against c1; kept 1 2 999",
+    },
+    "chain-base-in-parent": {
+        "archive-open": "MissingBaseError: is a delta and needs its base archive",
+        "open-bases": "ok",
+        "load-state": "MissingBaseError: is a delta and needs its base archive",
+        "decompress-file": "ok",
+        "decompress-dir": "ok",
+        "cli-verify": "exit 0",
+        "cli-decompress": "ok",
+        "export-weights": "MissingBaseError: is a delta and needs its base archive",
+        "compress-against": "ok, against c2",
+        "cli-verify-recursive": "ok; exit 0",
+        "cli-decompress-recursive": "ok",
+        "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-delta-recursive": "exit 0, against c3",
+        "cli-decompress-base": "exit 1: written against archives that this would delete",
+        "compress-over-base": "ValueError: is the base of",
+        "hf-restore": "ok",
+        "hf-save": "ok, against t1; kept 1 2 999",
+    },
+    "chain-hidden": {
+        "archive-open": "MissingBaseError: is a delta and needs its base archive",
+        "open-bases": "BaseMismatchError: which is not among the archives beside it",
+        "load-state": "MissingBaseError: is a delta and needs its base archive",
+        "decompress-file": "BaseMismatchError: which is not among the archives beside it",
+        "decompress-dir": "BaseMismatchError: which is not among the archives beside it",
+        "cli-verify": "exit 1: which is not among the archives beside it",
+        "cli-decompress": "exit 1: which is not among the archives beside it",
+        "export-weights": "MissingBaseError: is a delta and needs its base archive",
+        "compress-against": "BaseMismatchError: which is not among the archives beside it",
+        "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
+        "cli-decompress-recursive": "exit 1: nothing was restored / is missing or changed",
+        "cli-compress-keep-rerun": "exit 1: holds both / cannot be checked without its base / which is not among the archives beside it",
+        "cli-compress-delta-recursive": "exit 1: stopped there / which is not among the archives beside it",
+        "cli-decompress-base": "exit 1: written against archives that this would delete",
+        "compress-over-base": "ValueError: is the base of",
+        "hf-restore": "BaseMismatchError: which is not among the archives beside it",
+        "hf-save": "ok, against t1; kept 1 2 999",
+    },
     "linked-delta-beside-base": {
         "archive-open": "ok",
         "open-bases": "ok",
@@ -1574,6 +1681,25 @@ EXPECTED: dict[str, dict[str, str]] = {
         "hf-restore": "ok",
         "hf-save": "ok, against c1; kept 1 999",
     },
+    "base-decompressed": {
+        "archive-open": "BaseMismatchError: written against base",
+        "open-bases": "BaseMismatchError: written against base",
+        "load-state": "BaseMismatchError: written against base",
+        "decompress-file": "BaseMismatchError: written against base",
+        "decompress-dir": "BaseMismatchError: written against base",
+        "cli-verify": "exit 1: written against base",
+        "cli-decompress": "exit 1: written against base",
+        "export-weights": "MissingBaseError: is a delta and needs its base archive",
+        "compress-against": "ValueError: base directory holds model.safetensors without an archive",
+        "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
+        "cli-decompress-recursive": "exit 1: nothing was restored / is missing or changed",
+        "cli-compress-keep-rerun": "exit 1: holds both / cannot be checked without its base / is missing or changed",
+        "cli-compress-delta-recursive": "exit 0, against c1",
+        "cli-decompress-base": "n/a",
+        "compress-over-base": "n/a",
+        "hf-restore": "BaseMismatchError: is missing or changed",
+        "hf-save": "ok, full; kept 1 999",
+    },
     "given-directory": {
         "archive-open": "ok",
         "open-bases": "ok",
@@ -1688,6 +1814,25 @@ EXPECTED: dict[str, dict[str, str]] = {
         "hf-restore": "BaseMismatchError: is missing or changed",
         "hf-save": "ok, against base; kept 1 999",
     },
+    "format2-bases-beside": {
+        "archive-open": "ok",
+        "open-bases": "ok",
+        "load-state": "ok",
+        "decompress-file": "ok",
+        "decompress-dir": "ok",
+        "cli-verify": "exit 0",
+        "cli-decompress": "ok",
+        "export-weights": "MissingBaseError: is a delta and needs its base archive",
+        "compress-against": "ok, against base, base2",
+        "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
+        "cli-decompress-recursive": "exit 1: nothing was restored / is missing or changed",
+        "cli-compress-keep-rerun": "exit 1: holds both / cannot be checked without its base / is missing or changed",
+        "cli-compress-delta-recursive": "exit 1: is a delta archive; the first checkpoint is the base of the others",
+        "cli-decompress-base": "exit 1: written against archives that this would delete",
+        "compress-over-base": "ValueError: is the base of",
+        "hf-restore": "BaseMismatchError: is missing or changed",
+        "hf-save": "ok, full; kept 1 999",
+    },
     "chain-at-limit": {
         "archive-open": "MissingBaseError: is a delta and needs its base archive",
         "open-bases": "ok",
@@ -1742,6 +1887,10 @@ KNOWN_DIVERGENCES: dict[tuple[str, str, str], str] = {
     ("beside-target", "cli-decompress", "cli-verify-recursive"): (
         "a base in the delta's own directory under another name: decompress of that directory refuses to delete it; "
         "verify --recursive calls it missing (it looks only in the other directories)"
+    ),
+    ("format2-bases-beside", "cli-decompress-base", "cli-verify-recursive"): (
+        "both bases of a format 2 archive in its own directory, under their own names: decompress of one refuses "
+        "because the delta needs it; verify --recursive calls them missing"
     ),
     ("linked-delta-beside-base", "decompress-dir", "cli-verify-recursive"): (
         "the same, through decompress_dir's refusal for a linked delta archive left alone"
