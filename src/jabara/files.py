@@ -637,11 +637,32 @@ def decompress_file(
     base: str | os.PathLike[str] | Sequence[str | os.PathLike[str]] | None = None,
 ) -> Path:
     """Restore the file an archive was made from. A delta archive needs `base`, the archive it was written against or
-    a directory that holds the archives it was written against."""
+    a directory that holds the archives it was written against.
+
+    Without `keep` the archive is deleted, so a delta archive that needs it would be left without its base: then
+    `ValueError` is raised before anything changes, unless a copy of the archive that restores is where that delta
+    finds its base (DESIGN.md, "Base archives"). That check reads the index of every archive in each directory whose
+    neighbourhood holds this one, its sibling checkpoints included, so restoring a run archive by archive this way
+    reads the run's indexes once per call: use `decompress_dir` for a directory, or `keep=True`, which deletes nothing
+    and does not look."""
+    return _decompress_file(path, keep=keep, threads=threads, base=base, guard="keep=True")
+
+
+def _decompress_file(
+    path: str | os.PathLike[str],
+    *,
+    keep: bool,
+    threads: int | None,
+    base: str | os.PathLike[str] | Sequence[str | os.PathLike[str]] | None,
+    guard: str,
+) -> Path:
+    """`decompress_file`, whose refusal to delete a base spells keeping the archive as `guard`: the command passes
+    `--keep`."""
     src = Path(path)
     if src.suffix != SUFFIX:
         raise ValueError(f"{src}: not a {SUFFIX} archive")
     if not keep:  # with keep the archive is only read, so another name of it loses nothing
+        _bases.refuse_to_delete(src.parent, [src], _bases.Scan(), keep=guard)
         _refuse_linked_archive(src)
     out = src.with_suffix("")
     if out.exists():
@@ -846,11 +867,44 @@ def decompress_dir(
     are skipped, and the error raised is the one of the first failing archive in name order, as with `jobs=1`.
 
     All or nothing, like `compress_dir`: every file is restored and checked first, and the archives are deleted (unless
-    `keep`) only once all are. A failure deletes the files this call restored and re-raises; every archive stays.
+    `keep`) only once all are, each delta archive before the archives of the directory it is written against, so a
+    stop between two deletes leaves no delta archive without its base. A failure deletes the files this call restored
+    and re-raises; every archive stays.
+
+    Without `keep`, `ValueError` is raised before anything changes when a delta archive that stays, in this directory
+    or in any directory whose neighbourhood holds it, needs an archive this call would delete, as `decompress_file`
+    raises it. Delta archives of this directory go with their bases. That check reads the indexes of the
+    neighbourhood once per call, its sibling checkpoints included.
     """
     if jobs < 1:
         raise ValueError(f"jobs must be at least 1, got {jobs}")
+    return _decompress_dir(
+        path, keep=keep, threads=threads, base=base, jobs=jobs, guard="keep=True", scan=_bases.Scan()
+    )
+
+
+def _decompress_dir(
+    path: str | os.PathLike[str],
+    *,
+    keep: bool,
+    threads: int | None,
+    base: str | os.PathLike[str] | Sequence[str | os.PathLike[str]] | None,
+    jobs: int,
+    guard: str | None,
+    scan: _bases.Scan,
+) -> list[Path]:
+    """`decompress_dir`, whose refusal to delete a base spells keeping the archives as `guard`; with None it makes no
+    such check, for `decompress --recursive`, which checked the whole parent with `scan` before it changed anything."""
     every = archive_files(Path(path))
+    if guard is not None and not keep:
+        here = Path(os.path.abspath(path))
+        _bases.refuse_to_delete(
+            Path(path),
+            [a for a in every if _linked_part(a) is None],
+            scan,
+            linked=lambda a: a.parent == here and _linked_part(a) is not None,
+            keep=guard,
+        )
     archives = every if keep else _skip_linked_archives(every)
     if left := [a for a in every if a not in archives]:
         _bases.refuse_to_delete_bases(Path(path), left, archives)
@@ -868,9 +922,29 @@ def decompress_dir(
             out.unlink(missing_ok=True)
         raise
     if not keep:
-        for p in archives:
+        for p in _dependants_first(archives, scan):
             _parts.remove(p)
     return [p.with_suffix("") for p in archives]
+
+
+def _dependants_first(archives: list[Path], scan: _bases.Scan) -> list[Path]:
+    """`archives`, each after every one of them that records its index CRC-32 as a base, name order otherwise."""
+    index = {a: i for a in archives if isinstance(i := scan.read(a), _bases.Indexed)}
+    users: dict[int, list[Path]] = {}
+    for a, i in index.items():
+        for r in i.refs:
+            users.setdefault(r.index_crc, []).append(a)
+    rank: dict[Path, int] = {}
+
+    def after(a: Path) -> int:
+        """How many archives, one written against the next, stand above `a`."""
+        if a not in rank:
+            rank[a] = 0  # until known: an archive written against itself through others, which no CRC allows
+            above = users.get(index[a].crc, []) if a in index else []
+            rank[a] = max((after(u) + 1 for u in above if u != a), default=0)
+        return rank[a]
+
+    return sorted(archives, key=after)
 
 
 def _restore_together(

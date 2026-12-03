@@ -653,22 +653,28 @@ def refuse_to_replace(archive: Path) -> None:
 
 
 def refuse_to_delete(
-    path: Path, doomed: Sequence[Path], scan: Scan, linked: Callable[[Path], bool] | None = None
+    path: Path,
+    doomed: Sequence[Path],
+    scan: Scan,
+    linked: Callable[[Path], bool] | None = None,
+    *,
+    keep: str = "--keep",
 ) -> None:
-    """Raise `ValueError` when deleting `doomed`, which `decompress` does without --keep, would leave a delta archive
+    """Raise `ValueError` when deleting `doomed`, which `decompress` does without keep, would leave a delta archive
     that stays without its base (`Scan.dependants`): first for one that `linked` says decompress leaves alone, which
-    no order of the restore can save, then for any other. `path` is what the command was given."""
+    no order of the restore can save, then for any other. `path` is what the caller was given, and `keep` how the
+    caller spells keeping the archives (`--keep` on the command line, `keep=True` in Python)."""
     needing = scan.dependants(doomed)
     if linked and (stays := [a for a in needing if linked(a)]):
         shown = ", ".join(str(a if path.is_absolute() else os.path.relpath(a)) for a in stays)
         raise ValueError(
             f"{path}: {shown} are linked delta archives, which decompress leaves alone, written against archives "
-            "that this would delete; nothing was restored; pass --keep" + scan.failed_copy(stays, path)
+            f"that this would delete; nothing was restored; pass {keep}" + scan.failed_copy(stays, path)
         )
     if needing:
         raise ValueError(
             f"{path}: {names(needing, path)} are delta archives written against archives that this would delete; "
-            "decompress those first, or pass --keep" + scan.failed_copy(needing, path)
+            f"decompress those first, or pass {keep}" + scan.failed_copy(needing, path)
         )
 
 

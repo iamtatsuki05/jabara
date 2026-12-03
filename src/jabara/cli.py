@@ -32,6 +32,8 @@ from jabara.errors import BaseMismatchError, JabaraError, LinkLeftAloneWarning, 
 from jabara.files import (
     SUFFIX,
     _compress_dir,
+    _decompress_dir,
+    _decompress_file,
     _linked_part,
     _pair_refusal,
     _skip_linked_archives,
@@ -40,8 +42,6 @@ from jabara.files import (
     checkpoint_dirs,
     checkpoint_files,
     compress_file,
-    decompress_dir,
-    decompress_file,
     export_weights,
     is_linked,
     join_archive,
@@ -684,21 +684,15 @@ class Decompress(_Archives):
             # Without --keep, decompress_dir leaves a linked archive alone.
             archives = [a for a in _archives(p) if self.keep or _linked_part(a) is None]
             _refuse_pairs([(a.with_suffix(""), a) for a in archives], self.base)
-            if not self.keep:
-                # A linked archive of this directory stays; one elsewhere is any other delta archive that stays.
-                here = Path(os.path.abspath(p))
-                refuse_to_delete(
-                    p, archives, Scan(), linked=lambda a: a.parent == here and _linked_part(a) is not None
-                )
-            outs = decompress_dir(p, keep=self.keep, threads=self.threads, base=self.base, jobs=self.jobs)
+            outs = _decompress_dir(
+                p, keep=self.keep, threads=self.threads, base=self.base, jobs=self.jobs, guard="--keep", scan=Scan()
+            )
             if not outs:  # every archive is linked: decompress_dir left them alone
                 raise ValueError(f"{p}: no archives to restore, only links to them, which decompress leaves alone")
         else:
             if p.suffix == SUFFIX:
                 _refuse_pairs([(p.with_suffix(""), p)], self.base)
-            if not self.keep and p.suffix == SUFFIX:
-                refuse_to_delete(p.parent, [p], Scan())
-            outs = [decompress_file(p, keep=self.keep, threads=self.threads, base=self.base)]
+            outs = [_decompress_file(p, keep=self.keep, threads=self.threads, base=self.base, guard="--keep")]
         for out in outs:
             print(out)
 
@@ -733,7 +727,10 @@ class Decompress(_Archives):
             archives = scan.archives(d)
             if not archives:
                 return None
-            outs = decompress_dir(d, keep=self.keep, threads=self.threads, base=bases[d], jobs=self.jobs)
+            # Checked above for the whole parent, and dependants go first, so each directory is not checked again.
+            outs = _decompress_dir(
+                d, keep=self.keep, threads=self.threads, base=bases[d], jobs=self.jobs, guard=None, scan=scan
+            )
             for out in outs:
                 print(out)
             restored = [a for a in archives if a.with_suffix("") in outs]  # not the linked ones, left alone

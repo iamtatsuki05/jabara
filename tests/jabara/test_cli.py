@@ -696,8 +696,8 @@ def test_an_empty_path_is_a_usage_error(ckpt: Path, capsys: Capture, argv: list[
     [
         (["compress", "ckpt"], "_compress_dir"),  # compress_dir, with the files a --keep rerun leaves alone
         (["compress", "ckpt/model.safetensors"], "compress_file"),
-        (["decompress", "arch"], "decompress_dir"),
-        (["decompress", "arch/model.safetensors.jbr"], "decompress_file"),
+        (["decompress", "arch"], "_decompress_dir"),  # decompress_dir, with the command's spelling of --keep
+        (["decompress", "arch/model.safetensors.jbr"], "_decompress_file"),
     ],
 )
 def test_threads_reaches_the_library(
