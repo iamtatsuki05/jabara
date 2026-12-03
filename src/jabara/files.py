@@ -31,6 +31,7 @@ import zlib
 from collections.abc import Collection, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager
+from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Literal
 
@@ -46,6 +47,7 @@ from jabara._bases import (
     missing_base,
     why_linked,
 )
+from jabara._chunks import _Decoded
 from jabara._pool import _thread_count
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, UniformAssigner
 from jabara.container import (
@@ -76,7 +78,7 @@ from jabara.formats import (
     format_of_kind,
 )
 from jabara.formats.base import TensorBytes
-from jabara.formats.safetensors import _DTYPES, write_safetensors
+from jabara.formats.safetensors import _DTYPES, _write_file
 from jabara.torch import load_state
 from jabara.types import TensorMeta, TensorRecord, as_memoryview
 
@@ -634,9 +636,27 @@ def _rebuild(archive: Archive, out: BinaryIO, *, name: Path, threads: int | None
     if source.remainder is not None:
         with closing(archive._read_many([source.remainder], threads=threads)) as decoded:  # noqa: SLF001 - package-internal: Archive keeps its batched read out of the public API
             remainder = b"".join(next(decoded)[1])
-    with closing(archive._read_many(names, threads=threads)) as decoded:  # noqa: SLF001 - package-internal: Archive keeps its batched read out of the public API
-        tensors = (TensorBytes(b"".join(parts)) for _, parts in decoded)
-        _join(fmt, source.fields, remainder, tensors, out, exact=_exact(archive), name=name)
+    with closing(archive._read_chunks(names, threads=threads)) as decoded:  # noqa: SLF001 - package-internal: Archive keeps its batched read out of the public API
+        _join(
+            fmt,
+            source.fields,
+            remainder,
+            _tensor_bytes(archive, names, decoded),
+            out,
+            exact=_exact(archive),
+            name=name,
+        )
+
+
+def _tensor_bytes(archive: Archive, names: Sequence[str], decoded: Iterator[_Decoded | None]) -> Iterator[TensorBytes]:
+    """The tensors `names` of `archive` as `join` takes them, from `decoded` (`Archive._read_chunks` of `names`): each
+    tensor's chunks are decoded as `join` takes its buffers. When `join` takes the next tensor before every buffer of
+    this one, the rest of this one is kept in memory for it."""
+    for nbytes in [archive.index_by_name[n].nbytes for n in names]:
+        chunks: Iterator[_Decoded] = iter(decoded.__next__, None)  # this tensor's, up to the None that ends it
+        kept: list[_Decoded] = []
+        yield TensorBytes._streamed(nbytes, chain(chunks, kept))  # noqa: SLF001 - package-internal: a restore makes the tensors that join takes
+        kept.extend(chunks)
 
 
 def restore(archive: Archive, out: Path, *, threads: int | None = None) -> None:
@@ -948,8 +968,8 @@ def export_weights(archive_path: str | os.PathLike[str], out: str | os.PathLike[
             }
             offset += meta.nbytes
         blob = json.dumps(header, separators=(",", ":")).encode("utf-8")
-        with closing(archive._read_many(names, threads=None)) as decoded:  # noqa: SLF001 - package-internal: Archive keeps its batched read out of the public API
-            write_safetensors(out, blob + b" " * (-len(blob) % 8), (b"".join(parts) for _, parts in decoded))
+        with closing(archive._read_chunks(names, threads=None)) as decoded:  # noqa: SLF001 - package-internal: Archive keeps its batched read out of the public API
+            _write_file(out, blob + b" " * (-len(blob) % 8), _tensor_bytes(archive, names, decoded))
 
 
 def _file_records(p: Path, threads: int | None) -> list[TensorRecord]:

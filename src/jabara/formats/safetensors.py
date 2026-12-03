@@ -143,10 +143,14 @@ def write_safetensors(path: str | os.PathLike[str], header: bytes, tensors: Iter
     temporary file next to `path`, synced to stable storage, and renamed at the end. Raises `ValueError` if the
     tensor bytes do not add up to the header's offsets.
     """
+    _write_file(path, header, (TensorBytes(t) for t in tensors))
+
+
+def _write_file(path: str | os.PathLike[str], header: bytes, tensors: Iterable[TensorBytes]) -> None:
+    """`write_safetensors` of tensors that come buffer by buffer."""
     expected = _data_size(header)
     with _durable.writing(path) as tmp, tmp.open("wb") as f:
-        written = _write(f, header, (TensorBytes(t) for t in tensors))
-        if written != expected:
+        if (written := _write(f, header, tensors)) != expected:
             raise ValueError(_mismatch(written, expected))
 
 
