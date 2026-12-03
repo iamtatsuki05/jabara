@@ -642,9 +642,10 @@ def decompress_file(
     Without `keep` the archive is deleted, so a delta archive that needs it would be left without its base: then
     `ValueError` is raised before anything changes, unless a copy of the archive that restores is where that delta
     finds its base (DESIGN.md, "Base archives"). That check reads the index of every archive in each directory whose
-    neighbourhood holds this one, its sibling checkpoints included, so restoring a run archive by archive this way
-    reads the run's indexes once per call: use `decompress_dir` for a directory, or `keep=True`, which deletes nothing
-    and does not look."""
+    neighbourhood holds this one, its sibling checkpoints included, once per call. Restoring the archives of a
+    directory one by one reads them once per archive, where `decompress_dir` reads them once; restoring every
+    checkpoint of a run one call at a time reads the whole run once per call, where the command
+    `jabara decompress PARENT --recursive` reads it once. `keep=True` deletes nothing and does not look."""
     return _decompress_file(path, keep=keep, threads=threads, base=base, guard="keep=True")
 
 
@@ -874,7 +875,8 @@ def decompress_dir(
     Without `keep`, `ValueError` is raised before anything changes when a delta archive that stays, in this directory
     or in any directory whose neighbourhood holds it, needs an archive this call would delete, as `decompress_file`
     raises it. Delta archives of this directory go with their bases. That check reads the indexes of the
-    neighbourhood once per call, its sibling checkpoints included.
+    neighbourhood once per call, its sibling checkpoints included, so a loop over the checkpoints of a run reads the
+    whole run once per checkpoint; `jabara decompress PARENT --recursive` reads it once.
     """
     if jobs < 1:
         raise ValueError(f"jobs must be at least 1, got {jobs}")
