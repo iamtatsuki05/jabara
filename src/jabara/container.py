@@ -38,7 +38,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Annotated, Any, BinaryIO, Generic, Literal, NamedTuple, TypeAlias, TypeVar
 
 import numpy as np
-from pydantic import BaseModel, Field, JsonValue, NonNegativeInt, ValidationError, model_validator
+from pydantic import BaseModel, Field, JsonValue, NonNegativeInt, StrictInt, ValidationError, model_validator
 
 from jabara import __version__, _durable
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner
@@ -711,10 +711,11 @@ def _check_base_chain(path: str | os.PathLike[str], bases: Sequence[Archive]) ->
     `BaseMismatchError` when more than `MAX_CHAIN` archives would stand behind the new one, for a delta
     archive among them that was opened without its own base, which decoding it needs, and `ValueError` when `path`
     is the file of one of them, or of any part of one that is split: the new archive would replace a base it needs.
-    Files are compared by device and inode, so neither a symlink nor another spelling of the path gets past it. A
-    first part is compared through the base's open file; a later part with the identity it had when the base was
-    opened and with the file now at its name (`PartsFile.holds`), so neither a change of the current directory nor a
-    rename of a directory since, nor a part replaced under its name, hides it.
+    Files are compared by device and inode, so neither a symlink nor another spelling of the path gets past it. Every
+    file of the chain, an archive of one file and each part of a split one alike, is compared with the identity it had
+    when the archive was opened (for the archive's own path, the open file) and with the file now at its name (for a
+    later part, `PartsFile.holds`), so neither a change of the current directory nor a rename of a directory since,
+    nor a file replaced under its name, hides it.
     """
     behind = _behind(bases)
     if behind > MAX_CHAIN:
@@ -734,14 +735,24 @@ def _check_base_chain(path: str | os.PathLike[str], bases: Sequence[Archive]) ->
             raise BaseMismatchError(
                 f"{b.path}: a delta archive is a base only when it was opened with its own base, which decoding it needs"
             )
-        f = b._f  # noqa: SLF001 - Archive and write_archive share this module
-        if target is not None and os.path.samestat(target, os.fstat(f.fileno())):
+        f, file = b._f, b._file  # noqa: SLF001 - Archive and write_archive share this module
+        if target is not None and (_is_file(target, os.fstat(f.fileno())) or _is_now(target, file)):
             raise ValueError(f"{path}: is the base archive {b.path}; the new archive would replace the base it needs")
         if target is not None and isinstance(f, PartsFile) and f.holds(target):
             raise ValueError(
                 f"{path}: is a part of the base archive {b.path}; the new archive would replace the base it needs"
             )
         stack.extend(b._bases)  # noqa: SLF001 - Archive and write_archive share this module
+
+
+def _is_file(target: os.stat_result, known: os.stat_result) -> bool:
+    """Whether `target` is the file that `known` describes; never when the file system gives no inode number (0)."""
+    return known.st_ino != 0 and os.path.samestat(target, known)
+
+
+def _is_now(target: os.stat_result, path: Path) -> bool:
+    """Whether `target` is the file now at `path`, which a later read by that name would open."""
+    return path.exists() and os.path.samestat(target, path.stat())
 
 
 def _behind(bases: Sequence[Archive]) -> int:
@@ -929,6 +940,8 @@ class Archive:
         size: int,
     ) -> None:
         self.path = path
+        # Fixed now, as `PartsFile` fixes its parts: a later change of the current directory does not move it.
+        self._file = Path(path).absolute()
         self.index = index
         self.index_crc = index_crc
         self._f = f
@@ -988,6 +1001,11 @@ class Archive:
         try:
             index = ArchiveIndex.model_validate_json(blob)
         except ValidationError as e:
+            if (number := _newer_format(blob)) is not None:
+                raise ArchiveFormatError(
+                    f"{p}: index format {number} is newer than this version of Jabara reads (formats {FORMAT} and "
+                    f"{FORMAT_BASES}); a newer version of Jabara may have written it"
+                ) from e
             raise ArchiveFormatError(f"{p}: malformed index ({e})") from e
         # The writer puts chunks back to back, so each byte of the data area belongs to at most one chunk. Without
         # this, chunks pointing at one payload would let a small file decode to any size.
@@ -1196,6 +1214,20 @@ class _BaseSpans:
         out = memoryview(parts[0] if len(parts) == 1 else b"".join(parts))
         skip = lo - self.starts[first]
         return out[skip : skip + n]
+
+
+class _Format(BaseModel, frozen=True, extra="ignore"):
+    format: StrictInt
+
+
+def _newer_format(blob: bytes) -> int | None:
+    """The `format` of an index that failed to validate, when it is a number above the formats this version reads.
+    Only that field is read, so whatever else a newer format changed does not decide the message."""
+    try:
+        number = _Format.model_validate_json(blob).format
+    except ValidationError:
+        return None
+    return number if number > FORMAT_BASES else None
 
 
 def _built_codec(path: str, entry: TensorEntry) -> Codec:
