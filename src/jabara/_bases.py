@@ -92,6 +92,17 @@ def refuse_incomplete_base(directory: Path) -> None:
         )
 
 
+def refuse_delta_first(directory: Path) -> None:
+    """Raise `ValueError` when an archive of `directory`, the first checkpoint of `compress --recursive --delta`, is a
+    delta archive: the first checkpoint is the base of the others. An index that does not open raises its error."""
+    for a in archive_files(directory):
+        with Archive.open(a) as archive:
+            if archive.index.base_refs():
+                raise ValueError(
+                    f"{a}: is a delta archive; the first checkpoint is the base of the others, so it must hold full archives"
+                )
+
+
 class Indexed(NamedTuple):
     """What a scan reads of an archive: its index CRC-32, the bases it records, and its raw and stored tensor bytes."""
 

@@ -23,7 +23,7 @@ from pydantic import BaseModel, TypeAdapter
 from tap import Positional, Tap
 
 from jabara import __version__, _codec_list, _config, _help, _man
-from jabara._bases import ParentScan, missing_base, refuse_to_orphan, refuse_to_strand
+from jabara._bases import ParentScan, missing_base, refuse_delta_first, refuse_to_orphan, refuse_to_strand
 from jabara.bench import BenchReport, BenchRow, CandidateSkippedWarning, candidates_for, compare
 from jabara.codecs import codec_ids
 from jabara.container import Archive, ArchiveInfo, TensorStats
@@ -599,12 +599,7 @@ class Compress(_Archives):
         targets = {d: [t for t in found if t not in held[d]] for d, found in targets.items()}
         first = dirs[0] if self.delta is not None else None
         if first is not None:
-            for a in _archives_in(first):
-                with Archive.open(a) as archive:
-                    if archive.index.base_refs():
-                        raise ValueError(
-                            f"{a}: is a delta archive; the first checkpoint is the base of the others, so it must hold full archives"
-                        )
+            refuse_delta_first(first)
 
         def base_of(d: Path) -> Path | None:
             if self.delta is None or d == first:
