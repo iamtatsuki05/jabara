@@ -541,11 +541,15 @@ def _differs(kind: str, split: Split, index: ArchiveIndex) -> str | None:
     covers the bytes outside the tensors, so together they cover the file."""
     records = _records(split)
     for t in index.tensors:
+        if t.name not in records:  # the tensors agree, so this is the remainder: the file has none
+            return "it differs outside its tensors"
         data, at = as_memoryview(records[t.name].data), 0
         for c in t.chunks:
             if zlib.crc32(data[at : at + c.raw_length]) != c.crc32:
                 return "it differs outside its tensors" if t.name == REMAINDER else f"tensor {t.name!r} differs"
             at += c.raw_length
+        if at != len(data):  # bytes past what the chunks cover
+            return "it differs outside its tensors"
     if index.source != _make_source(kind, split.source, REMAINDER if split.remainder else None):
         return "it differs outside its tensors"
     return None
@@ -1256,8 +1260,11 @@ def _pair_refusal(file: Path, base: str | os.PathLike[str] | None = None) -> Val
 
 def _shell_word(path: str | os.PathLike[str]) -> str:
     """`path` as one word of a command to paste into a shell: as it is when it needs no quoting, else quoted for a
-    POSIX shell, or on Windows in double quotes, which cmd and PowerShell both read and no Windows path can contain."""
+    POSIX shell, or on Windows in double quotes, which cmd and PowerShell both read and no Windows path can contain.
+    A relative path that starts with "-" gets "./" (".\\" on Windows) in front."""
     text = os.fspath(path)
+    if text.startswith("-"):
+        text = os.curdir + os.sep + text
     if os.name != "nt":
         return shlex.quote(text)
     return text if re.fullmatch(r"[\w@%+=:,./\\-]+", text) else f'"{text}"'

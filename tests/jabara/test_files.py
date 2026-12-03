@@ -1216,7 +1216,8 @@ def test_compress_dir_publishes_no_way_to_leave_files_out() -> None:
 def test_a_remainder_on_one_side_only_differs_and_raises_nothing(tmp_path: Path, name: str, change: str) -> None:
     # No format makes this today (a torch zip always has a remainder, a safetensors file never has one), so the
     # comparison is given the state directly: a missing or grown remainder must read as a difference, not a KeyError.
-    from jabara.files import _differs, format_of_file
+    from jabara.files import _differs
+    from jabara.formats import format_of_file
 
     src = tmp_path / name
     if name == "optimizer.pt":
