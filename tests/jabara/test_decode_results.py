@@ -291,7 +291,7 @@ def test_a_codec_with_threads_of_its_own_gets_the_same_check(
 
 
 def test_the_result_check_copies_nothing() -> None:
-    from jabara.container import _checked_result
+    from jabara._chunks import _checked_result
 
     codec = get_codec("zstd/1")
     n = 8 << 20

@@ -42,8 +42,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from jabara._pool import _check_threads
 from jabara.assign import Assigner
-from jabara.container import Archive, _check_threads
+from jabara.container import Archive
 from jabara.errors import BaseMismatchError, JabaraError
 from jabara.files import (
     SUFFIX,

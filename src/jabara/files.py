@@ -40,6 +40,7 @@ from pydantic import BaseModel, JsonValue
 from jabara import _durable
 from jabara import container as _container
 from jabara import parts as _parts
+from jabara._pool import _thread_count
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, UniformAssigner
 from jabara.container import (
     _TRAILER,
@@ -53,7 +54,6 @@ from jabara.container import (
     _make_source,
     _read_source,
     _Source,
-    _thread_count,
     write_archive,
 )
 from jabara.errors import (

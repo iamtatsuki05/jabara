@@ -50,22 +50,11 @@ import zstandard
 from pydantic import BaseModel, JsonValue, model_validator
 
 from jabara import __version__
+from jabara._chunks import _chunk_lengths, _decode_tasks, _Decoded, _encode_tasks, _max_abs_diff, _spans, seal_chunks
+from jabara._pool import _thread_count, _Workers
 from jabara.assign import Assigner, CodecChoice, UniformAssigner
 from jabara.codecs import Codec, codec_ids, get_codec
-from jabara.container import (
-    CHUNK_SIZE,
-    _chunk_lengths,
-    _decode_tasks,
-    _Decoded,
-    _encode_tasks,
-    _max_abs_diff,
-    _resolve,
-    _spans,
-    _thread_count,
-    _Workers,
-    is_reference,
-    seal_chunks,
-)
+from jabara.container import CHUNK_SIZE, _resolve, is_reference
 from jabara.errors import ChecksumError, MissingBaseError, MissingDependencyError, UnsupportedDtypeError
 from jabara.types import TensorMeta, TensorRecord, as_memoryview
 
