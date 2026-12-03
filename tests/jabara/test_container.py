@@ -503,6 +503,47 @@ def test_unknown_format_version(tmp_path: Path) -> None:
         Archive.open(path)
 
 
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda index: index.update(format=3),
+        lambda index: index.update(format=10**30),
+        # What a newer format changed elsewhere in the index is not reported: only the number is read.
+        lambda index: index.update(format=3, surprise=1, tensors=[{"name": 1}]),
+    ],
+    ids=["3", "huge", "3-and-other-changes"],
+)
+def test_an_index_of_a_newer_format_is_refused_as_newer_not_as_malformed(
+    tmp_path: Path, edit: Callable[[dict[str, Any]], object]
+) -> None:
+    path = tmp_path / "a.jbr"
+    write_archive(path, records()[:1])
+    rewrite_index(path, edit)
+    number = json.loads(index_bytes(path))["format"]
+    message = (
+        f"^{re.escape(str(path))}: index format {number} is newer than this version of Jabara reads "
+        r"\(formats 1 and 2\); a newer version of Jabara may have written it$"
+    )
+    with pytest.raises(ArchiveFormatError, match=message), Archive.open(path):
+        pytest.fail("opened an archive of a newer format")
+
+
+@pytest.mark.parametrize("number", [0, -1, 2.5, 3.0, "3", None, "missing"])
+def test_a_format_that_is_not_a_positive_integer_is_malformed(tmp_path: Path, number: object) -> None:
+    path = tmp_path / "a.jbr"
+    write_archive(path, records()[:1])
+    rewrite_index(path, lambda index: index.pop("format") if number == "missing" else index.update(format=number))
+    with pytest.raises(ArchiveFormatError, match="malformed index"), Archive.open(path):
+        pytest.fail(f"format {number!r}: opened a malformed archive")
+
+
+def index_bytes(path: Path) -> bytes:
+    raw = path.read_bytes()
+    n = struct.unpack("<Q", raw[-len(MAGIC_END) - 12 : -len(MAGIC_END) - 4])[0]
+    start = len(raw) - len(MAGIC_END) - 12 - n
+    return raw[start : start + n]
+
+
 def test_malformed_index_is_an_archive_format_error(tmp_path: Path) -> None:
     path = tmp_path / "a.jbr"
     for name, edit in {
