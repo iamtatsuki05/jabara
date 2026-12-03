@@ -314,3 +314,24 @@ def test_a_base_that_decompress_deletes_leaves_every_delta_that_read_it_readable
         return
     assert not b.exists()
     assert [y for y in readers if not verifies(y)] == []
+
+
+def test_a_refusal_for_a_linked_delta_names_no_copy_that_another_delta_would_read(
+    templates: Templates, tmp_path: Path
+) -> None:
+    """`decompress run/checkpoint-1` is refused for a linked delta archive there, which decompress leaves alone and
+    which has no copy of its base within reach; the copy with damaged data in `run/checkpoint-2/sub`, which only the
+    deltas of checkpoint-2 would read, is no part of that refusal."""
+    lay = first(templates, tmp_path / "tree")
+    stored = lay.root / "store" / ("later.safetensors" + SUFFIX)
+    stored.parent.mkdir()
+    shutil.copyfile(lay.roles["c2"], stored)
+    symlink(base(lay).parent / stored.name, stored)
+    copy = lay.parent / "checkpoint-2" / "sub" / base(lay).name
+    copy.parent.mkdir()
+    shutil.copyfile(base(lay), copy)
+    layouts.damage_data(copy)
+    c = command("decompress", base(lay).parent)
+    assert c.status == 1
+    assert "are linked delta archives" in c.err, c.err
+    assert "does not count" not in c.err, c.err
