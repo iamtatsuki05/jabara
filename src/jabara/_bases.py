@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import os
 import struct
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -179,6 +179,10 @@ class Neighbourhood:
             by_crc.setdefault(index.crc, []).append(a)
         return cls(archives, indexes, by_crc, unreadable)
 
+    def every(self) -> Iterator[Path]:
+        """Every archive, in search order."""
+        return (a for found in self.archives.values() for a in found)
+
 
 def base_by_crc(archive: Path, ref: BaseRef, near: Neighbourhood) -> Path:
     """The archive of `near` that is the base `ref` of `archive`: one with its index CRC-32 that is not `archive`
@@ -243,18 +247,6 @@ class ParentScan:
 
     def archives(self, directory: Path) -> list[Path]:
         return self.near.archives[directory]
-
-    def needing_deleted(self, kept: Collection[Path]) -> list[Path]:
-        """The archives of `kept`, which a restore leaves in place, written against a base of which every copy among
-        the directories is an archive the restore deletes (matched by index CRC-32, as `Archive.open` matches). An
-        archive of `kept` that reaches one of those deleted (a symbolic link to it) is no copy of it."""
-        index = self.near.indexes
-        crc = {a: i.crc for a, i in index.items()}
-        doomed = [a for d in self.dirs for a in self.near.archives[d] if a not in kept and a in crc]
-        gone = {file_id(a) for a in doomed}
-        deleted = {crc[a] for a in doomed}
-        stays = {crc[a] for a in kept if a in crc and file_id(a) not in gone}
-        return [a for a in kept if a in index and any(r.index_crc in deleted - stays for r in index[a].refs)]
 
     def sizes(self, archives: Iterable[Path]) -> tuple[int, int]:
         """The raw and the stored tensor bytes of the readable ones of `archives`, archives of the directories."""
@@ -328,3 +320,78 @@ class ParentScan:
             left.remove(free)
             order.append(free)
         return order
+
+
+def dependants(directory: Path, archives: Sequence[Path]) -> list[Path]:
+    """The delta archives that cannot be read once `archives`, which are in `directory`, are gone: those written
+    against one of them, among the archives of `Neighbourhood.beside(directory)`. Bases match by index CRC-32 alone,
+    as `Archive.open` matches (a renamed base still decodes), so an archive with the same index CRC-32 that stays among
+    them is a copy that serves, and no archive depends on that CRC. An archive that cannot be read names no base and is
+    nobody's."""
+    doomed = set()
+    for a in archives:
+        try:
+            doomed.add(index_of(a).crc)
+        except (JabaraError, OSError):
+            continue
+    if not doomed:
+        return []
+    gone = {file_id(a) for a in archives}
+    near = Neighbourhood.beside(directory)
+    staying = [(a, near.indexes[a]) for a in near.every() if file_id(a) not in gone and a in near.indexes]
+    lost = doomed - {index.crc for _, index in staying}
+    return [a for a, index in staying if any(r.index_crc in lost for r in index.refs)]
+
+
+def refuse_to_orphan(directory: Path, archives: Sequence[Path]) -> None:
+    """Raise `ValueError` when deleting `archives`, which `decompress` does unless told to keep them, would leave a
+    delta archive of a sibling checkpoint directory without its base. Decompress those first, or keep the archives."""
+    if found := dependants(directory, archives):
+        raise ValueError(
+            f"{directory}: {names(found, directory)} are delta archives written against archives that this would delete; "
+            "decompress those first, or pass --keep"
+        )
+
+
+def refuse_to_replace(archive: Path) -> None:
+    """Raise `ValueError` when `archive`, which `compress_file` would write over, exists and a delta archive beside it
+    (`dependants`) is written against it."""
+    if archive.exists() and (needing := dependants(archive.parent, [archive])):
+        raise ValueError(
+            f"{archive}: is the base of {names(needing, archive)}; replacing it would make them unreadable"
+        )
+
+
+def stranded(kept: Collection[Path], doomed: Iterable[Path], indexes: Mapping[Path, Indexed]) -> list[Path]:
+    """The archives of `kept`, which stay, written against a base of which every copy is among `doomed`, which go.
+    Bases match by index CRC-32 alone, as `Archive.open` matches, so a renamed base counts and a copy that stays
+    serves; an archive of `kept` that reaches one that goes (a symbolic link to it) is no copy, which `file_id` tells.
+    An archive missing from `indexes` (its index does not open) is neither."""
+    going = [a for a in doomed if a in indexes]
+    gone = {file_id(a) for a in going}
+    deleted = {indexes[a].crc for a in going}
+    stays = {indexes[a].crc for a in kept if a in indexes and file_id(a) not in gone}
+    return [a for a in kept if a in indexes and any(r.index_crc in deleted - stays for r in indexes[a].refs)]
+
+
+def refuse_to_strand(path: Path, scan: ParentScan, linked: Collection[Path]) -> None:
+    """Refuse a restore of the directories of `scan` without --keep that would delete the only copy of a base of a
+    linked archive, which stays (`stranded`)."""
+    near = scan.near
+    if needing := stranded(linked, (a for a in near.every() if a not in linked), near.indexes):
+        raise ValueError(
+            f"{path}: {', '.join(str(a) for a in needing)} are linked delta archives, which decompress leaves "
+            "alone, written against archives that this would delete; nothing was restored; pass --keep"
+        )
+
+
+def refuse_to_delete_bases(directory: Path, left: Sequence[Path], deleted: Sequence[Path]) -> None:
+    """Raise `ValueError` when a linked delta archive that `decompress_dir` leaves alone (`left`) is written against
+    one of the archives it would delete (`deleted`), before anything changes (`stranded`). An index that does not
+    open raises its error here."""
+    indexes = {a: index_of(a) for a in [*left, *deleted]}
+    if needing := stranded(left, deleted, indexes):
+        raise ValueError(
+            f"{directory}: {names(needing, directory)} are linked delta archives, left alone, written against "
+            "archives that this would delete; decompress them first, or pass keep"
+        )

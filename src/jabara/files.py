@@ -40,12 +40,10 @@ from jabara import _bases, _durable
 from jabara import container as _container
 from jabara import parts as _parts
 from jabara._bases import (
-    Indexed,
     archive_files,
     file_id,
     index_of,
     missing_base,
-    names,
     why_linked,
 )
 from jabara._pool import _thread_count
@@ -287,8 +285,7 @@ def compress_file(
     fmt = check_source(src)
     mode = _durable.bits(src)
     out = src.with_name(src.name + SUFFIX)
-    if out.exists() and (needing := dependants(src.parent, [out])):
-        raise ValueError(f"{out}: is the base of {names(needing, src)}; replacing it would make them unreadable")
+    _bases.refuse_to_replace(out)
     with open_bases(base, to_write=True) as bases:
         if bases and assign is None:
             assign = UniformAssigner(DELTA_CODEC)
@@ -770,70 +767,6 @@ def checkpoint_dirs(path: str | os.PathLike[str], *, links: bool = False) -> lis
     return [*found, root] if _is_checkpoint_dir(root, links=links) else found
 
 
-def _scanned_archives(directory: Path) -> list[Path]:
-    """The archives of `directory`, of the other subdirectories of its parent, and of the parent itself. Skips hidden
-    and linked subdirectories, and what it may not read: the parent can be any directory. A `directory` reached
-    through a link has two parents, the one its path names and the one it is in, and both are read."""
-    seen = {file_id(directory)}
-    dirs = [directory]
-    # abspath normalises `..` without resolving links; resolve() finds where the directory really is.
-    for parent in [Path(os.path.abspath(directory)).parent, directory.resolve().parent]:
-        try:
-            beside = sorted(
-                d for d in parent.iterdir() if not d.name.startswith(".") and not d.is_symlink() and d.is_dir()
-            )
-        except OSError:
-            beside = []
-        for d in [*beside, parent]:
-            if (key := file_id(d)) not in seen:
-                seen.add(key)
-                dirs.append(d)
-    found = []
-    for d in dirs:
-        try:
-            found += archive_files(d)
-        except OSError:
-            continue
-    return found
-
-
-def dependants(directory: Path, archives: Sequence[Path]) -> list[Path]:
-    """The delta archives that cannot be read once `archives`, which are in `directory`, are gone: those written
-    against one of them, among the archives of `directory`, of the other subdirectories of its parent, and of the
-    parent. Bases match by index CRC-32 alone, as `Archive.open` matches (a renamed base still decodes), so an
-    archive with the same index CRC-32 that stays among them is a copy that serves, and no archive depends on that
-    CRC. An archive that cannot be read names no base and is nobody's."""
-    doomed = set()
-    for a in archives:
-        try:
-            doomed.add(index_of(a).crc)
-        except (JabaraError, OSError):
-            continue
-    if not doomed:
-        return []
-    gone = {file_id(a) for a in archives}
-    staying: list[tuple[Path, Indexed]] = []
-    for a in _scanned_archives(directory):
-        if file_id(a) in gone:
-            continue
-        try:
-            staying.append((a, index_of(a)))
-        except (JabaraError, OSError):
-            continue
-    lost = doomed - {index.crc for _, index in staying}
-    return [a for a, index in staying if any(r.index_crc in lost for r in index.refs)]
-
-
-def refuse_to_orphan(directory: Path, archives: Sequence[Path]) -> None:
-    """Raise `ValueError` when deleting `archives`, which `decompress` does unless told to keep them, would leave a
-    delta archive of a sibling checkpoint directory without its base. Decompress those first, or keep the archives."""
-    if found := dependants(directory, archives):
-        raise ValueError(
-            f"{directory}: {names(found, directory)} are delta archives written against archives that this would delete; "
-            "decompress those first, or pass --keep"
-        )
-
-
 def compress_dir(
     path: str | os.PathLike[str],
     *,
@@ -952,7 +885,7 @@ def decompress_dir(
     every = archive_files(Path(path))
     archives = every if keep else _skip_linked_archives(every)
     if left := [a for a in every if a not in archives]:
-        _refuse_to_delete_bases(Path(path), left, archives)
+        _bases.refuse_to_delete_bases(Path(path), left, archives)
     # decompress_file refuses an existing file, which is then not this call's to delete
     restored = [out for out in (p.with_suffix("") for p in archives) if not out.exists()]
     try:
@@ -970,22 +903,6 @@ def decompress_dir(
         for p in archives:
             _parts.remove(p)
     return [p.with_suffix("") for p in archives]
-
-
-def _refuse_to_delete_bases(directory: Path, left: Sequence[Path], deleted: Sequence[Path]) -> None:
-    """Raise `ValueError` when a linked delta archive that `decompress_dir` leaves alone is written against one of the
-    archives it would delete, before anything changes."""
-    # By index CRC-32 alone, as Archive.open finds a base: a renamed base still serves, and so does a copy that stays,
-    # but not a symbolic link to an archive that goes (a deleted archive has no other hard link: it is not linked).
-    left_index = {a: index_of(a) for a in left}
-    gone = {file_id(a) for a in deleted}
-    copies = {i.crc for a, i in left_index.items() if file_id(a) not in gone}
-    targets = {index_of(a).crc for a in deleted} - copies
-    if needing := [a for a, i in left_index.items() if any(r.index_crc in targets for r in i.refs)]:
-        raise ValueError(
-            f"{directory}: {names(needing, directory)} are linked delta archives, left alone, written against "
-            "archives that this would delete; decompress them first, or pass keep"
-        )
 
 
 def _restore_together(
