@@ -230,6 +230,7 @@ class Scan:
     def __init__(self) -> None:
         self._subdirs: dict[tuple[Path, bool], list[Path]] = {}
         self._usable: dict[Path, bool] = {}
+        self._located: dict[tuple[Path, str, int], tuple[Path, str | None] | None] = {}
         self._listed: dict[Path, list[str]] = {}
         self._read: dict[Path, Indexed | _Unreadable] = {}
         self._restores: dict[Path, str | None] = {}
@@ -333,7 +334,16 @@ class Scan:
 
     def locate(self, archive: Path, ref: BaseRef, depth: int = 0) -> tuple[Path, str | None] | None:
         """The base `ref` of `archive`, with why it is damaged or None when its index opens; None when it is
-        missing. `depth` is how far down a chain `archive` is from the archive first asked about."""
+        missing. `depth` is how far down a chain `archive` is from the archive first asked about. Each answer is
+        kept: a chain is looked up once by `usable` and again as `Chain` opens it."""
+        here = Path(os.path.abspath(archive))
+        key = (here, ref.name, ref.index_crc)
+        if key not in self._located:
+            self._located[key] = self._locate(here, ref, depth)
+        hit = self._located[key]
+        return None if hit is None else (_spelled(hit[0], archive), hit[1])
+
+    def _locate(self, archive: Path, ref: BaseRef, depth: int) -> tuple[Path, str | None] | None:
         near = self.near(archive.parent)
         me = file_id(archive)
         found: list[Path] = []
@@ -341,10 +351,10 @@ class Scan:
             found += [a for a in index.by_crc.get(ref.index_crc, []) if a not in found and file_id(a) != me]
         if found:
             found.sort(key=lambda a: a.name != ref.name)  # stable: the recorded name first, then the search order
-            return _spelled(next((a for a in found if self.usable(a, depth)), found[0]), archive), None
+            return next((a for a in found if self.usable(a, depth)), found[0]), None
         for a in (a for index in near for a in index.damaged.get(ref.index_crc, [])):
             if a.name == ref.name:
-                return _spelled(a, archive), cast("_Unreadable", self.read(a)).reason
+                return a, cast("_Unreadable", self.read(a)).reason
         return None
 
     def usable(self, archive: Path, depth: int = 0) -> bool:
