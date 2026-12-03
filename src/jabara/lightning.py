@@ -14,8 +14,8 @@ from typing import TYPE_CHECKING, Any, cast
 from fsspec.core import split_protocol
 from lightning.pytorch.plugins.io import CheckpointIO, TorchCheckpointIO
 
+from jabara._pool import _check_threads
 from jabara.assign import Assigner
-from jabara.container import _check_threads
 from jabara.schemas import OptimizerSchema
 from jabara.torch import load_state, save_state
 from jabara.types import Role

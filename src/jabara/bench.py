@@ -50,6 +50,7 @@ import zstandard
 from pydantic import BaseModel, JsonValue, model_validator
 
 from jabara import __version__
+from jabara._pool import _thread_count, _Workers
 from jabara.assign import Assigner, CodecChoice, UniformAssigner
 from jabara.codecs import Codec, codec_ids, get_codec
 from jabara.container import (
@@ -61,8 +62,6 @@ from jabara.container import (
     _max_abs_diff,
     _resolve,
     _spans,
-    _thread_count,
-    _Workers,
     is_reference,
     seal_chunks,
 )

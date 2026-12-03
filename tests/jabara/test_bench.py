@@ -22,11 +22,12 @@ from pydantic import BaseModel, ValidationError
 from safetensors.numpy import save_file
 
 from jabara import bench
+from jabara._pool import _Workers
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, RoleAssigner, UniformAssigner
 from jabara.bench import WARMUP_PASSES, BenchReport, BenchRow, CandidateSkippedWarning, candidates_for, compare
 from jabara.cli import main
 from jabara.codecs import Codec, get_codec, register_codec, registry
-from jabara.container import CHUNK_SIZE, _Workers
+from jabara.container import CHUNK_SIZE
 from jabara.errors import MissingBaseError, MissingDependencyError, UnsupportedDtypeError
 from jabara.types import TensorMeta, TensorRecord, as_memoryview
 from tests.jabara.conftest import make_record, require_zipnn

@@ -55,7 +55,7 @@ INTERNAL: dict[str, set[str]] = {
     "jabara.codecs.quant": {"Array", "to_float64"},
     "jabara.codecs.registry": {"C"},
     "jabara.codecs.zipnn": {"ZIPNN_DTYPES"},
-    "jabara.container": {"FORMAT", "K", "R", "T", "is_reference", "seal_chunks"},
+    "jabara.container": {"FORMAT", "is_reference", "seal_chunks"},
     "jabara.errors": set(),
     "jabara.files": {
         "BASE_FALLBACK",
