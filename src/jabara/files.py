@@ -511,9 +511,10 @@ def _no_file_back(src: Path, archive: Path, reason: str) -> Mismatch:
             return Mismatch(side="unchecked", reason=f"{reason}, and {why}")
         if any(t.max_abs_err is not None for t in index.tensors):
             return Mismatch(side="unchecked", reason=f"{reason}, and {src} cannot be compared with a lossy archive")
-        # Another layout (a torch file read without torch names its storages otherwise) leaves nothing to compare.
-        layout = {n: (r.meta.dtype, tuple(r.meta.shape)) for n, r in _records(split).items()}
-        if layout != {t.name: (t.dtype, tuple(t.shape)) for t in index.tensors}:
+        # Other tensors (a torch file read without torch names its storages otherwise) leave nothing to compare. The
+        # remainder is left out: its length is that of the bytes outside the tensors, which `_differs` compares.
+        layout = {r.meta.name: (r.meta.dtype, tuple(r.meta.shape)) for r in split.records}
+        if layout != {t.name: (t.dtype, tuple(t.shape)) for t in index.tensors if t.name != REMAINDER}:
             why = f"{src} is taken apart into other tensors than the archive records, so it cannot be compared"
             return Mismatch(side="unchecked", reason=f"{reason}, and {why}")
         if differs := _differs(fmt.kind, split, index):
@@ -534,11 +535,14 @@ def _records(split: Split) -> dict[str, TensorRecord]:
 
 def _differs(kind: str, split: Split, index: ArchiveIndex) -> str | None:
     """What of the file that `split` took apart differs from what `index`, the index of a lossless archive of a
-    `kind` file with the same tensors (names, dtypes, shapes), records, in a few words; None when nothing does. The
-    CRC-32 of every chunk is that of the bytes it restores, and `source` with the remainder covers the bytes outside
-    the tensors, so together they cover the file."""
+    `kind` file with the same tensors (names, dtypes, shapes) outside the remainder, records, in a few words; None
+    when nothing does. The CRC-32 of every chunk is that of the bytes it restores, and `source` with the remainder
+    covers the bytes outside the tensors, so together they cover the file."""
     records = _records(split)
     for t in index.tensors:
+        # The other tensors agree, so only the remainder can be missing or of another length.
+        if t.name not in records or tuple(t.shape) != tuple(records[t.name].meta.shape):
+            return "it differs outside its tensors"
         data, at = as_memoryview(records[t.name].data), 0
         for c in t.chunks:
             if zlib.crc32(data[at : at + c.raw_length]) != c.crc32:
