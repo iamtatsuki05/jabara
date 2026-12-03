@@ -245,6 +245,9 @@ class PartsFile:
                     f"{part_path(self.path, index + 1)}: part {index + 1} of {len(self._parts)} is missing; "
                     "it was moved or deleted after the archive was opened"
                 ) from None
+            except OSError as e:
+                e.filename = os.fspath(part_path(self.path, index + 1))
+                raise
             self._other = (index, f)
         return self._other[1]
 

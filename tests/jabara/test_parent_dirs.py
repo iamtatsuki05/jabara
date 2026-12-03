@@ -592,7 +592,10 @@ def test_a_keep_rerun_of_one_directory_or_one_file(tmp_path: Path, capsys: Captu
     # Without --keep, a file beside its archive is refused as before.
     _, err = fails(capsys, "compress", str(d))
     assert err.startswith(f"jabara: {d}: holds both ")
-    assert err.endswith("; remove one\n")
+    first = min(d.glob("*.safetensors"))
+    assert err.endswith(
+        f"; to see which to keep, run jabara compress --dry-run --keep {first}, with --base for a delta archive\n"
+    )
 
 
 def test_a_keep_rerun_leaves_linked_files_alone(tmp_path: Path, capsys: Capture) -> None:
@@ -683,7 +686,7 @@ def change_tensor_bytes(path: Path) -> None:
     path.write_bytes(raw)
 
 
-@pytest.mark.parametrize("change", ["truncated", "empty", "tensor bytes"])
+@pytest.mark.parametrize("change", ["truncated", "empty", "tensor bytes", "a byte appended"])
 @pytest.mark.parametrize("name", [SHARD, "optimizer.pt"])
 @pytest.mark.parametrize("recursive", [False, True], ids=["directory", "--recursive"])
 def test_a_keep_rerun_deletes_neither_when_the_file_is_damaged_too(
@@ -700,14 +703,17 @@ def test_a_keep_rerun_deletes_neither_when_the_file_is_damaged_too(
     archive.write_bytes(raw)
     if change == "tensor bytes":
         change_tensor_bytes(original)  # the file still reads as its format, but is not what was compressed
+    elif change == "a byte appended":
+        original.write_bytes(original.read_bytes() + b"\0")  # its tensors are as they were, its bytes outside them not
     else:
         original.write_bytes(original.read_bytes()[: original.stat().st_size // 2] if change == "truncated" else b"")
     target = [str(parent), "--recursive"] if recursive else [str(d)]
     for extra in ([], ["--dry-run"]):
         why = refused(capsys, tmp_path, original, *target, *extra, middle=NEITHER, advice=KEEP_BOTH)
-        file_why = re.escape(f"{original}") + (
-            r" is not what was compressed: tensor '.+' differs" if change == "tensor bytes" and name == SHARD else ".+"
-        )
+        file_why = re.escape(f"{original}") + {
+            ("tensor bytes", SHARD): r" is not what was compressed: tensor '.+' differs",
+            ("a byte appended", "optimizer.pt"): r" is not what was compressed: it differs outside its tensors",
+        }.get((change, name), ".+")
         assert re.fullmatch(re.escape(f"{archive}: tensor ") + r".+, and " + file_why, why), why
     assert archive_differs(original, archive) == Mismatch(side="both", reason=why)
     # Deleting neither keeps what can still be read: the archive gives back every tensor but the damaged one.

@@ -1,0 +1,4 @@
+### Fixed
+
+- Opening an archive whose index has a `format` above 2, or whose magic number ends in a layout version above 1, says that the format or layout is newer than this version of Jabara reads and that a newer Jabara may have written it; before, `Archive.open` and every command called the index malformed or the magic bad, as if the file were damaged.
+- `write_archive`, `save_state`, `compress_file` and `compress_dir` refuse to write over a file that now stands at the path of an open base archive, or of any part of one, even when it is not the file that was opened; before, a base restored from a copy under its name while it was open could be overwritten, and the delta archives written against it lost their base. Every file of the chain of bases is now compared both with the file opened and with the file now at its name.

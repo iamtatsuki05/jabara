@@ -432,3 +432,127 @@ def test_device_map_location_keeps_every_dtype(tmp_path: Path, map_location: str
     assert isinstance(back, dict)
     assert {k: v.dtype for k, v in back.items()} == {k: v.dtype for k, v in state.items()}
     assert_same_state(back, state)
+
+
+# --- the archive of a torch file: errors name the archive ---
+
+
+def archive_of_torch_file(tmp_path: Path, obj: object) -> Path:
+    import warnings
+
+    from jabara.files import compress_file
+
+    torch.save(obj, tmp_path / "optimizer.pt")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # roles unknown for a file that does not load with weights_only=True
+        compress_file(tmp_path / "optimizer.pt")
+    return tmp_path / "optimizer.pt.jbr"
+
+
+def without_first_tensor(archive: Path) -> Path:
+    """The archive of a torch file rewritten without its first tensor, as a damaged or crafted archive would be."""
+    import numpy as np
+
+    from jabara.types import TensorRecord
+
+    with Archive.open(archive) as a:
+        names = a.names()
+        records = [TensorRecord(a.meta(n), np.frombuffer(a.read(n), dtype=np.uint8)) for n in names[1:]]
+        source = a.index.source
+    out = archive.with_name("missing.pt.jbr")
+    write_archive(out, records, source=source)
+    return out
+
+
+def messages(e: BaseException) -> str:
+    """The text of `e` and of every exception it was raised from or during."""
+    seen: list[str] = []
+    while e is not None:
+        seen.append(str(e))
+        e = e.__cause__ or e.__context__  # type: ignore[assignment]
+    return "\n".join(seen)
+
+
+@pytest.mark.parametrize("case", ["missing tensor", "refused pickle", "changed bytes"])
+def test_errors_on_the_archive_of_a_torch_file_name_the_archive_and_no_temporary_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    import argparse
+    import tempfile
+
+    (scratch := tmp_path / "scratch").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    (given := tmp_path / "given").mkdir()
+    if case == "missing tensor":
+        archive = without_first_tensor(archive_of_torch_file(given, {"w": torch.ones(100), "v": torch.zeros(100)}))
+        expected = f"{archive}: a stored tensor does not fit its place in the file"
+    elif case == "refused pickle":
+        archive = archive_of_torch_file(given, {"w": torch.ones(3), "ns": argparse.Namespace(a=1)})
+        expected = f"{archive}: the torch file in it does not load with weights_only=True (UnpicklingError)"
+    else:
+        archive = archive_of_torch_file(given, {"w": torch.ones(3)})
+        with Archive.open(archive) as a:
+            from jabara.types import TensorRecord
+
+            remainder = a.read("(remainder)")
+            records = [TensorRecord(a.meta("(remainder)"), b"XX" + remainder[2:])]
+            others = [TensorRecord(a.meta(n), a.read(n)) for n in a.names() if n != "(remainder)"]
+            source = a.index.source
+        archive = given / "changed.pt.jbr"
+        write_archive(archive, others + records, source=source)
+        expected = f"{archive}: the rebuilt file does not match the CRC-32 of the original"
+    with pytest.raises(ArchiveFormatError) as raised:
+        load_state(archive)
+    assert str(raised.value) == expected
+    assert str(scratch) not in messages(raised.value)
+    assert list(scratch.iterdir()) == []
+
+
+# --- a path that is a link ---
+
+
+@pytest.mark.parametrize("kind", ["symbolic", "hard"])
+def test_save_state_through_a_link_replaces_the_name_and_leaves_the_other_alone(tmp_path: Path, kind: str) -> None:
+    """`save_state` writes a new archive under a temporary name and renames it over `path`, as Lightning's
+    `TorchCheckpointIO` does (not through the link, as `torch.save` does): the name becomes a regular archive, and the
+    file that the link reached keeps its data under its other name."""
+    import hashlib
+    import os
+
+    other = tmp_path / "other.jbr"
+    save_state({"w": torch.zeros(3)}, other)
+    digest, inode = hashlib.sha256(other.read_bytes()).hexdigest(), other.stat().st_ino
+    name = tmp_path / "name.jbr"
+    if kind == "symbolic":
+        name.symlink_to(other)
+    else:
+        os.link(other, name)
+    assert_same_state(load_state(name), {"w": torch.zeros(3)})
+    save_state({"w": torch.ones(3)}, name)
+    assert not name.is_symlink()
+    assert name.stat().st_nlink == 1
+    assert name.stat().st_ino != inode
+    assert_same_state(load_state(name), {"w": torch.ones(3)})
+    assert (other.stat().st_ino, other.stat().st_nlink) == (inode, 1)
+    assert hashlib.sha256(other.read_bytes()).hexdigest() == digest
+
+
+def test_save_state_replaces_a_dangling_link_by_an_archive_and_creates_no_target(tmp_path: Path) -> None:
+    name = tmp_path / "latest.jbr"
+    name.symlink_to(tmp_path / "elsewhere" / "step-100.jbr")
+    save_state({"w": torch.ones(3)}, name)
+    assert not name.is_symlink()
+    assert not (tmp_path / "elsewhere").exists()
+    assert_same_state(load_state(name), {"w": torch.ones(3)})
+
+
+def test_the_archive_of_a_torch_file_loads_when_torch_maps_files_by_default(tmp_path: Path) -> None:
+    from torch.utils.serialization import config
+
+    archive = archive_of_torch_file(tmp_path, {"w": torch.arange(4.0)})
+    before = config.load.mmap
+    config.load.mmap = True
+    try:
+        assert_same_state(load_state(archive), {"w": torch.arange(4.0)})
+    finally:
+        config.load.mmap = before

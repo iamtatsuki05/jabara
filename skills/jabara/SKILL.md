@@ -101,15 +101,13 @@ beside their archives. First make sure that no `jabara` process and no training 
    (`model.safetensors.jbr.1a2b3c4d.tmp`, `model.safetensors.1a2b3c4d.tmp`,
    `model.safetensors.jbr.1a2b3c4d.tmp.5e6f7a8b.tmp`). They are unfinished writes that never got their final name; no
    archive depends on them, and an archive beside one is still complete.
-2. `<dir>: holds both X and X.jbr; remove one`: run `jabara verify DIR/X.jbr`, with the `--base` it was written
-   with if it is a delta archive. If it fails, keep both and ask the user. If the pair was left by an interrupted
-   `jabara compress` or `decompress`, both hold the same tensors: after `ok`, delete `X`. If the archive could be
-   older than `X` (for example, a Trainer saved that step again), copy `X.jbr` to an empty directory, run
-   `jabara decompress --keep` on the copy there (with the same `--base`), and compare the result with `X`; delete `X`
-   only if they match, and ask the user otherwise. `jabara compress --dry-run --keep DIR/X`, naming the file, makes
-   that comparison without changing anything and prints `DIR/X: skipped, already compressed` when they match; on a
-   directory it checks only the files that `compress` takes from a directory. When it refuses, the line says what
-   differs:
+2. `<dir>: holds both X and X.jbr, which may differ; nothing was changed; to see which to keep, run jabara compress --dry-run --keep DIR/X, ...`:
+   run `jabara compress --dry-run --keep DIR/X`, naming the file, with the `--base` the archive was written with if
+   it is a delta archive. It restores the archive in memory, compares the result with `X`, and changes nothing; on a
+   directory it checks only the files that `compress` takes from a directory. When it prints
+   `DIR/X: skipped, already compressed`, the archive gives `X` back: delete `X`, and nothing is lost. A pair that an
+   interrupted `jabara compress` or `decompress` left prints that line; an archive older than `X` (for example, a
+   Trainer saved that step again) is refused. When it refuses, the line says what differs:
    - `... and X is not what was compressed: ...; the archive still holds what was compressed, ...`: `X` changed after
      it was compressed. A crash can cut it short or empty it, and a later save can overwrite it on purpose under the
      same name. The archive holds the earlier content and `X` holds something else; which to keep is the user's

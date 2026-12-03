@@ -344,7 +344,13 @@ def test_the_error_messages_the_skill_quotes_are_what_the_cli_prints(workspace: 
     shutil.copy(workspace / "arch" / "model.safetensors.jbr", both)
     (tmp_path / "empty").mkdir()
     cases = [
-        (("compress", str(both)), "holds both model.safetensors and model.safetensors.jbr; remove one"),
+        (
+            ("compress", str(both)),
+            (
+                "holds both model.safetensors and model.safetensors.jbr, which may differ; nothing was changed; to see "
+                "which to keep, run jabara compress --dry-run --keep"
+            ),
+        ),
         (("compress", "arch"), "no checkpoint files to compress"),
         (("ls", str(tmp_path / "empty")), "no *.jbr archives"),
         (("verify", "torn"), "part 2 of 2 is missing"),
