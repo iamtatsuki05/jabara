@@ -238,7 +238,6 @@ def decoy_below(lay: Layout, step: int, links: int) -> None:
     layouts.copies_down(dataclasses.replace(lay, target=lay.roles[f"c{step}"], roles=dict(lay.roles)), links)
 
 
-@pytest.mark.xfail(strict=True, reason="a candidate counts as usable when its direct base is found")
 def test_a_lookup_cut_off_deep_in_a_chain_is_not_kept_for_a_shallow_one(
     templates: Templates, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

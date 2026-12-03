@@ -203,6 +203,16 @@ class _Unreadable(NamedTuple):
     reason: str
 
 
+class _Found(NamedTuple):
+    """A base found for a recorded `BaseRef`: the archive, why it is damaged (None when its index opens), and whether
+    it is usable (`Scan._usable`). One that is not usable is the base only for want of another: reading through it
+    fails further down."""
+
+    path: Path
+    damaged: str | None
+    usable: bool
+
+
 class _Index(NamedTuple):
     """The archives of some directories, in search order: the readable ones by index CRC-32, and the others by the
     index CRC-32 they record."""
@@ -221,16 +231,17 @@ class Scan:
     for a `D` reached through a link, both the parent its path names and the parent it is really in. A base `BaseRef`
     of an archive is an archive of its neighbourhood whose index opens and has the recorded index CRC-32, other than
     the archive itself: of several, ordered by the recorded file name first and then by the search order, the first
-    that is usable (its own bases are found in turn, by their indexes), else the first. With none, an archive of the
-    neighbourhood with the recorded name whose index does not open but whose trailer or first part records that CRC is
-    the base, damaged. A guard looks at the same list from the base's side, hidden and linked directories included:
+    that is usable (every base down its chain is found in turn, each usable, by indexes alone), else the first. With
+    none, an archive of the neighbourhood with the recorded name whose index does not open but whose trailer or first
+    part records that CRC is the base, damaged. A guard looks at the same list from the base's side, hidden and linked directories included:
     every directory whose neighbourhood holds the archive.
     """
 
     def __init__(self) -> None:
         self._subdirs: dict[tuple[Path, bool], list[Path]] = {}
-        self._usable: dict[Path, bool] = {}
-        self._located: dict[tuple[Path, str, int], tuple[Path, str | None] | None] = {}
+        self._usable_known: dict[Path, bool] = {}
+        self._resolving: set[Path] = set()
+        self._located: dict[tuple[Path, str, int], _Found | None] = {}
         self._listed: dict[Path, list[str]] = {}
         self._read: dict[Path, Indexed | _Unreadable] = {}
         self._restores: dict[Path, str | None] = {}
@@ -332,54 +343,90 @@ class Scan:
             self._indexes[key] = _Index(by_crc, damaged)
         return self._indexes[key]
 
-    def locate(self, archive: Path, ref: BaseRef, depth: int = 0) -> tuple[Path, str | None] | None:
-        """The base `ref` of `archive`, with why it is damaged or None when its index opens; None when it is
-        missing. `depth` is how far down a chain `archive` is from the archive first asked about. Each answer is
-        kept: a chain is looked up once by `usable` and again as `Chain` opens it."""
-        here = Path(os.path.abspath(archive))
-        key = (here, ref.name, ref.index_crc)
-        if key not in self._located:
-            self._located[key] = self._locate(here, ref, depth)
-        hit = self._located[key]
-        return None if hit is None else (_spelled(hit[0], archive), hit[1])
+    def locate(self, archive: Path, ref: BaseRef) -> _Found | None:
+        """The base `ref` of `archive`, spelled as `archive` is; None when it is missing."""
+        hit = self._locate(Path(os.path.abspath(archive)), ref, 0)[0]
+        return None if hit is None else hit._replace(path=_spelled(hit.path, archive))
 
-    def _locate(self, archive: Path, ref: BaseRef, depth: int) -> tuple[Path, str | None] | None:
-        near = self.near(archive.parent)
+    def _locate(self, archive: Path, ref: BaseRef, depth: int) -> tuple[_Found | None, bool]:
+        """`locate` for `archive`, absolute, `depth` links below the archive first asked about, and whether the
+        answer holds whatever that depth (`_usable`). Only such an answer is kept: a chain is looked up once to choose
+        and again as `Chain` opens it."""
+        key = (archive, ref.name, ref.index_crc)
+        if key in self._located:
+            return self._located[key], True
+        found = self._candidates(archive, ref)
+        hit, settled = None, True
+        for a in found:
+            usable, sure = self._usable(a, depth)
+            settled = settled and sure
+            if usable:
+                hit = _Found(a, None, usable=True)
+                break
+        else:
+            hit = _Found(found[0], None, usable=False) if found else self._damaged(archive, ref)
+        if settled:
+            self._located[key] = hit
+        return hit, settled
+
+    def _candidates(self, archive: Path, ref: BaseRef) -> list[Path]:
+        """The archives of the neighbourhood of `archive`, absolute, whose index opens with the index CRC-32 of
+        `ref`, other than `archive` itself: the recorded name first, then the search order."""
         me = file_id(archive)
         found: list[Path] = []
-        for index in near:
+        for index in self.near(archive.parent):
             found += [a for a in index.by_crc.get(ref.index_crc, []) if a not in found and file_id(a) != me]
-        if found:
-            found.sort(key=lambda a: a.name != ref.name)  # stable: the recorded name first, then the search order
-            return next((a for a in found if self.usable(a, depth)), found[0]), None
-        for a in (a for index in near for a in index.damaged.get(ref.index_crc, [])):
+        found.sort(key=lambda a: a.name != ref.name)  # stable: the search order among those of one name
+        return found
+
+    def _damaged(self, archive: Path, ref: BaseRef) -> _Found | None:
+        for a in (a for index in self.near(archive.parent) for a in index.damaged.get(ref.index_crc, [])):
             if a.name == ref.name:
-                return a, cast("_Unreadable", self.read(a)).reason
+                return _Found(a, cast("_Unreadable", self.read(a)).reason, usable=False)
         return None
 
-    def usable(self, archive: Path, depth: int = 0) -> bool:
-        """Whether every base of `archive` is found in turn, its index opening, down the chain: by indexes alone, no
-        chunk read. A chain that comes back to an archive is not usable. Past the longest chain `Chain` opens, nothing
-        more is looked at; `Chain` refuses the chain there. `archive` is absolute, as `near` lists it: the lookup
-        runs once per candidate of every lookup, so it does not normalise the path again."""
-        if archive not in self._usable:
-            if depth > _container.MAX_CHAIN:
-                return True
-            self._usable[archive] = False  # until known: a chain that comes back here
-            index = self.read(archive)
-            self._usable[archive] = isinstance(index, Indexed) and all(
-                (hit := self.locate(archive, r, depth + 1)) is not None and hit[1] is None for r in index.refs
-            )
-        return self._usable[archive]
+    def _usable(self, archive: Path, depth: int) -> tuple[bool, bool]:
+        """Whether `archive`, absolute, `depth` links below the archive first asked about, can serve as a base: its
+        index opens and each of its bases is found, usable in turn, down the chain. Indexes only; no chunk is read.
+        And whether that answer holds whatever the depth, which only such an answer is kept for.
+
+        Past the longest chain that `Chain` opens, a candidate counts as usable without a look: `Chain` refuses the
+        chain for its length before it reaches that link, whichever candidates it takes, since an index CRC-32 fixes
+        the bases behind it. That answer depends on where the lookup started, so it is not kept, nor any answer it
+        decided; a break found within the limit holds from wherever the lookup starts. A chain that comes back to an
+        archive, which only a forged index CRC-32 makes, is not usable."""
+        if archive in self._usable_known:
+            return self._usable_known[archive], True
+        if depth > _container.MAX_CHAIN:
+            return True, False
+        if archive in self._resolving:
+            return False, True
+        index = self.read(archive)
+        usable, settled = isinstance(index, Indexed), True
+        if isinstance(index, Indexed):
+            self._resolving.add(archive)
+            try:
+                for r in index.refs:
+                    hit, sure = self._locate(archive, r, depth + 1)
+                    if hit is None or not hit.usable:
+                        usable, settled = False, True
+                        break
+                    settled = settled and sure
+            finally:
+                self._resolving.discard(archive)
+        if settled:
+            self._usable_known[archive] = usable
+        return usable, settled
 
     def find(self, archive: Path, ref: BaseRef) -> Path:
-        """The base `ref` of `archive`. `BaseMismatchError` when it is missing or damaged."""
+        """The base `ref` of `archive`: the usable one, else the first candidate, whose chain gives the error as
+        `Chain` opens it. `BaseMismatchError` when it is missing or damaged."""
         hit = self.locate(archive, ref)
         if hit is None:
             raise BaseMismatchError(f"{archive}: {missing_base(ref)}")
-        if hit[1] is not None:
-            raise BaseMismatchError(f"{archive}: {damaged_base(ref, hit[1])}")
-        return hit[0]
+        if hit.damaged is not None:
+            raise BaseMismatchError(f"{archive}: {damaged_base(ref, hit.damaged)}")
+        return hit.path
 
     def bases(self, archive: Path) -> list[Path]:
         """The archives that `archive` is written against (`find`); none for an archive whose index does not open,
@@ -392,7 +439,7 @@ class Scan:
         damaged base is blamed as damaged and a missing one as missing."""
         index = self.read(archive)
         hits = [self.locate(archive, r) for r in index.refs] if isinstance(index, Indexed) else []
-        return [h[0] for h in hits if h is not None]
+        return [h.path for h in hits if h is not None]
 
     def chain(self, archive: Path) -> list[Path]:
         """The archives that `archive` needs, its bases and theirs in turn, nearest first, each once.
