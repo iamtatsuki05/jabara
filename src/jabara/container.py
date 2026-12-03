@@ -715,6 +715,19 @@ class Archive:
         with _within_stack(self.path, self._bases), _Workers(_thread_count(threads)) as workers:
             yield from self._decoded(names, workers)
 
+    def _read_chunks(self, names: Sequence[str], *, threads: int | None) -> Generator[_Decoded | None, None, None]:
+        """As `_read_many`, but each decoded chunk on its own, in order, and None at the end of each tensor. It holds a
+        chunk only until the caller has taken the chunks decoded with it, so the caller holds what it keeps and the
+        pool's window holds the rest; the pool decodes ahead only as the caller takes chunks. Close the iterator when
+        stopping early, so that its pool shuts down.
+        """
+        with _within_stack(self.path, self._bases), _Workers(_thread_count(threads)) as workers:
+            for _, results in workers.ordered(self._read_tasks(names, workers)):
+                if results is None:
+                    yield None
+                else:
+                    yield from results
+
     def _read_with(self, name: str, workers: _Workers) -> bytes:
         # A tensor read by itself has nothing to share the pool with, so one chunk is decoded on the calling thread:
         # handing it to a pool thread would only add the cost of the handoff.
