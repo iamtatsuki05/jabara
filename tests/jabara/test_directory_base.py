@@ -138,7 +138,7 @@ def test_a_base_directory_missing_one_archive_fails_clearly(old: Path, tmp_path:
         ("uncompressed", ValueError, "without an archive"),
         ("itself", ValueError, "is the directory being compressed"),
         ("itself-compressed", ValueError, "is the directory being compressed"),
-        ("delta", BaseMismatchError, "not among the archives beside it"),
+        ("delta", BaseMismatchError, "is missing or changed"),
         ("empty", FileNotFoundError, "no \\*\\.jbr archives"),
         ("dangling", FileNotFoundError, "symbolic link to nothing"),
     ],

@@ -41,7 +41,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from jabara._bases import ParentScan, is_full_base, run_checkpoints, sibling_bases
+from jabara._bases import Scan, full_base, run_checkpoint_dirs
 from jabara._pool import _check_threads
 from jabara.assign import Assigner
 from jabara.errors import JabaraError
@@ -83,6 +83,7 @@ def _restored(directory: str | None, patterns: tuple[str, ...], threads: int | N
         yield
         return
     restored: list[Path] = []
+    scan = Scan()
     with _keep_mtime(directory):
         try:
             for archive in sorted(a for pattern in patterns for a in Path(directory).glob(pattern)):
@@ -92,7 +93,7 @@ def _restored(directory: str | None, patterns: tuple[str, ...], threads: int | N
                 if not original.exists():
                     # Registered before the restore starts: an interrupt after its rename must still remove it.
                     restored.append(original)
-                    decompress_file(archive, keep=True, threads=threads, base=sibling_bases(archive))
+                    decompress_file(archive, keep=True, threads=threads, base=scan.bases(archive))
             yield
         finally:
             # Remove every restored file even if one removal fails, so none is left to be mistaken for a crash leftover.
@@ -151,21 +152,27 @@ def _step(directory: Path) -> int:
 
 def _first_base(run_dir: str, directory: Path) -> Path | None:
     """The oldest earlier checkpoint that is a usable base; None when there is none, and the new one is then written
-    in full and becomes the base of the later ones."""
+    in full and becomes the base of the later ones. A checkpoint directory that is a symbolic link is none: a resume
+    would not find a base there."""
     return next(
-        (d for d in sorted(run_checkpoints(run_dir), key=_step) if _step(d) < _step(directory) and is_full_base(d)),
+        (d for d in sorted(run_checkpoint_dirs(run_dir), key=_step) if _step(d) < _step(directory) and full_base(d)),
         None,
     )
 
 
 def _rotate(run_dir: str, limit: int | None, newest: Path, best: str | None) -> None:
     """The Trainer's rotation, except that a checkpoint that a kept one needs as its base is kept too, and counts
-    toward `limit`. Like the Trainer, it keeps the newest and the best checkpoint, and keeps at least that many."""
+    toward `limit`, a damaged one included. Like the Trainer, it keeps the newest and the best checkpoint, and keeps
+    at least that many. A checkpoint directory that is a symbolic link is neither counted nor deleted, and a
+    checkpoint is deleted only by the guard of `decompress` (`Scan.dependants`): when every delta archive written
+    against one of its archives, in a kept checkpoint or anywhere else the guard looks, would read in its place a
+    copy that is shown to restore. A delta in a checkpoint this rotation has deleted already is gone with it."""
     if limit is None or limit <= 0:
         return
-    dirs = sorted(run_checkpoints(run_dir), key=lambda d: (d.stat().st_mtime_ns, _step(d)))
-    scan = ParentScan(dirs)
-    needs = {d: scan.needs(d) for d in dirs}
+    dirs = sorted(run_checkpoint_dirs(run_dir), key=lambda d: (d.stat().st_mtime_ns, _step(d)))
+    scan = Scan()
+    spelled = {Path(os.path.abspath(d)): d for d in dirs}
+    needs = {d: {spelled[n] for n in scan.needs(d) if n in spelled} for d in dirs}
     protected: set[Path] = set()
     best_dir = next((d for d in dirs if best and d.resolve() == Path(best).resolve()), None)
     pending = [d for d in (newest, best_dir) if d in dirs]
@@ -174,13 +181,23 @@ def _rotate(run_dir: str, limit: int | None, newest: Path, best: str | None) -> 
         if d not in protected:
             protected.add(d)
             pending += needs[d]
-    remaining = list(dirs)
-    for d in dirs:
-        if len(remaining) <= max(limit, len(protected)):
-            break
-        if d not in protected and not any(d in needs[o] for o in remaining if o != d):
+    remaining, look = list(dirs), list(dirs)
+    while look:
+        held: list[Path] = []
+        before = len(remaining)
+        for d in look:
+            if len(remaining) <= max(limit, len(protected)):
+                return
+            if d in protected or any(d in needs[o] for o in remaining if o != d):
+                continue
+            gone = Path(os.path.abspath(d))
+            if any(not y.is_relative_to(gone) for y in scan.dependants(scan.archives(d))):
+                held.append(d)
+                continue
             shutil.rmtree(d, ignore_errors=True)
             remaining.remove(d)
+        # A checkpoint held for a delta in a checkpoint that this rotation deleted after it is looked at again.
+        look = held if len(remaining) < before else []
 
 
 def check_arguments(args: TrainingArguments, *, threads: int | None = None) -> None:

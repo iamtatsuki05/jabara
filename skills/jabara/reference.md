@@ -51,8 +51,13 @@ No command prompts or reads standard input, and every command writes to standard
   a chain: restoring the checkpoint at position k decodes k archives per tensor, and one lost archive loses every
   checkpoint after it. Do not delete or move any checkpoint of a chain while a later one is compressed.
   `--delta` needs `--recursive` and cannot go with `--base`.
-- `decompress` without `--keep` is refused, before it changes anything, when a sibling checkpoint holds a delta archive
-  that needs an archive it would delete. Decompress the dependants first, or pass `--keep`.
+- `decompress` without `--keep` is refused, before it changes anything, when a delta archive that stays (in a sibling
+  checkpoint, in the parent, or below) needs an archive it would delete, a damaged one included. Decompress the
+  dependants first, or pass `--keep`. A copy of the base lifts the refusal only once Jabara has decoded all of it.
+- A delta archive finds its base by the index CRC-32 it records, in its own directory and the directories around it,
+  so a renamed or moved base is still found. `base <name> (index crc <c>) is missing or changed`: no archive there has
+  that CRC; put the base back or pass `--base`. `base <name> (index crc <c>) is damaged: <reason>`: the base is there
+  but its index does not open. Delete and replace nothing, and ask the user for an intact copy of that base.
 - `--base` names an archive of an earlier checkpoint or that checkpoint's directory, for a file and for a directory
   alike. An archive written with `compress --base` needs a `--base` that holds the archives it was written against for
   `decompress` and `verify`.

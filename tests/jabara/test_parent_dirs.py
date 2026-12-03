@@ -16,7 +16,7 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 
-from jabara._bases import ParentScan
+from jabara._bases import Scan
 from jabara.assign import CodecChoice, UniformAssigner
 from jabara.cli import main
 from jabara.container import Archive
@@ -424,10 +424,14 @@ def test_the_restore_order_puts_dependants_first_whatever_their_names(tmp_path: 
     compress_dir(b)
     compress_dir(a, base=b)
     compress_dir(c, base=b)
-    scan = ParentScan([a, b, c])
-    assert scan.restore_order() == [a, c, b]
-    assert scan.bases(a) == scan.bases(c)
-    assert {p.parent for p in scan.bases(a)} == {b}
+    scan = Scan()
+    assert scan.restore_order([a, b, c]) == [a, c, b]
+
+    def bases(d: Path) -> list[Path]:
+        return [x for y in scan.archives(d) for x in scan.bases(y)]
+
+    assert sorted(bases(a)) == sorted(bases(c))
+    assert {p.parent for p in bases(a)} == {b}
 
 
 def test_recursive_decompress_protects_what_sits_beside_its_own_directory(tmp_path: Path, capsys: Capture) -> None:

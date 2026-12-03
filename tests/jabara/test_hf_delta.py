@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from jabara import hf
-from jabara._bases import ParentScan
+from jabara._bases import Scan
 from jabara.container import Archive
 from jabara.files import SUFFIX, checkpoint_dirs, compress_dir
 from jabara.hf import attach
@@ -47,10 +47,10 @@ def refs(directory: Path) -> list[int]:
 
 
 def assert_no_orphans(out: Path) -> None:
-    scan = ParentScan(checkpoint_dirs(out))
-    for d in scan.dirs:
+    scan = Scan()
+    for d in checkpoint_dirs(out):
         for a in scan.archives(d):
-            assert not scan.resolve(a)[1], a
+            scan.chain(a)  # raises for a base that is missing or damaged
 
 
 @pytest.fixture(scope="module")

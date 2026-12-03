@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from jabara._bases import ParentScan
+from jabara._bases import Scan
 from jabara.container import MAX_CHAIN, Archive, write_archive
 from jabara.errors import BaseMismatchError, JabaraError
 from jabara.files import SUFFIX, checkpoint_dirs, compress_dir, decompress_dir, decompress_file
@@ -172,14 +172,11 @@ def test_nothing_is_deleted_when_a_link_in_the_middle_is_damaged(chain: Path, ca
 
 
 def test_restore_order_is_the_reverse_of_the_chain(chain: Path) -> None:
-    scan = ParentScan(checkpoint_dirs(chain))
-    assert scan.restore_order() == [chain / n for n in reversed(NAMES)]
+    assert Scan().restore_order(checkpoint_dirs(chain)) == [chain / n for n in reversed(NAMES)]
 
 
 def test_the_chain_of_an_archive_is_listed_oldest_last(chain: Path) -> None:
-    scan = ParentScan(checkpoint_dirs(chain))
-    found, missing = scan.chain(chain / NAMES[3] / SHARD)
-    assert missing is None
+    found = Scan().chain(chain / NAMES[3] / SHARD)
     assert found == [chain / n / SHARD for n in (NAMES[2], NAMES[1], NAMES[0])]
 
 
@@ -198,7 +195,7 @@ def test_a_missing_link_is_named_when_compressing_against_a_delta_directory(tmp_
     compress_dir(dirs[1], base=dirs[0])
     (dirs[0] / SHARD).unlink()
     before = snapshot(tmp_path)
-    with pytest.raises(JabaraError, match=r"checkpoint-2.*written against base 'model-00001-of-00004.*index crc"):
+    with pytest.raises(JabaraError, match=r"checkpoint-2.*base model-00001-of-00004\S* \(index crc \d+\) is missing"):
         compress_dir(dirs[2], base=dirs[1])
     assert snapshot(tmp_path) == before
 
@@ -242,7 +239,7 @@ def test_a_first_checkpoint_that_holds_a_delta_archive_is_refused_for_previous_t
 def test_a_chain_longer_than_the_limit_is_refused_before_anything_is_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Capture
 ) -> None:
-    monkeypatch.setattr("jabara.files.MAX_CHAIN", 2)
+    monkeypatch.setattr("jabara.container.MAX_CHAIN", 2)
     make(tmp_path / "run", NAMES)
     _, err = fails(capsys, "compress", str(tmp_path / "run"), "--recursive", "--delta", "previous")
     assert "chain of bases" in err

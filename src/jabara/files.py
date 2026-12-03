@@ -104,9 +104,8 @@ def open_bases(
     must hold an archive, and every checkpoint file in it must have its archive beside it, so that no tensor silently
     loses its reference.
 
-    A base that is itself a delta archive (a chain, `--delta previous`) is opened with its own bases, which are the
-    archives with the recorded index CRC-32 among those beside it: in its directory, in the other subdirectories of
-    its parent, and in the parent. `BaseMismatchError` names the one that is missing."""
+    A base that is itself a delta archive (a chain, `--delta previous`) is opened with its own bases, found around it
+    by index CRC-32 (`jabara._bases.Scan`). `BaseMismatchError` names one that is missing or damaged."""
     if base is None:
         yield []
         return
@@ -117,7 +116,7 @@ def open_bases(
     b = Path(base)
     if not b.is_dir():
         with ExitStack() as stack:
-            yield [_Chain(stack).open(b)]
+            yield [_bases.Chain(stack, writing=to_write).open(b)]
         return
     dangling = [p.name for p in sorted(b.glob(f"*{SUFFIX}")) if p.is_symlink() and not p.exists()]
     if dangling:
@@ -128,49 +127,13 @@ def open_bases(
     if to_write:
         _bases.refuse_incomplete_base(b)
     with ExitStack() as stack:
-        chain = _Chain(stack)
+        chain = _bases.Chain(stack, writing=to_write)
         yield [chain.open(p) for p in paths]
 
 
 #: The longest chain of bases that is read or written: at most this many archives behind one. Decoding recurses once
 #: per link. The same number as `jabara.container.MAX_CHAIN`, which `write_archive` enforces.
 MAX_CHAIN = _container.MAX_CHAIN
-
-
-class _Chain:
-    """Opens archives together with the archives they are written against, found beside them
-    (`jabara._bases.base_by_crc` among `Neighbourhood.beside`), and closes all of them with `stack`. An archive is
-    opened once, however many others are written against it."""
-
-    def __init__(self, stack: ExitStack) -> None:
-        self.stack = stack
-        self._opened: dict[str, Archive] = {}
-        self._beside: dict[Path, _bases.Neighbourhood] = {}
-
-    def open(self, path: Path, trail: tuple[str, ...] = ()) -> Archive:
-        key = os.path.realpath(path)
-        if key in self._opened:
-            return self._opened[key]
-        if key in trail:
-            raise BaseMismatchError(f"{path}: is, through its bases, written against itself")
-        # `path` is a base, so the archive it is opened for has one more behind it than `trail` holds.
-        if len(trail) >= MAX_CHAIN:
-            raise BaseMismatchError(
-                f"{path}: is more than {MAX_CHAIN} archives down a chain of bases; keep a long run as several parents"
-            )
-        bases = [
-            self.open(_bases.base_by_crc(path, ref, self._near(path)), (*trail, key)) for ref in index_of(path).refs
-        ]
-        archive = self.stack.enter_context(Archive.open(path, base=bases))
-        self._opened[key] = archive
-        return archive
-
-    def _near(self, path: Path) -> _bases.Neighbourhood:
-        # Every directory of one parent sees the same archives beside it, so one read serves the whole chain.
-        directory = Path(os.path.abspath(path.parent)).parent
-        if directory not in self._beside:
-            self._beside[directory] = _bases.Neighbourhood.beside(path.parent)
-        return self._beside[directory]
 
 
 def check_source(src: Path) -> CheckpointFormat:
@@ -288,12 +251,12 @@ def compress_file(
     fmt = check_source(src)
     mode = _durable.bits(src)
     out = src.with_name(src.name + SUFFIX)
-    _bases.refuse_to_replace(out)
     with open_bases(base, to_write=True) as bases:
         if bases and assign is None:
             assign = UniformAssigner(DELTA_CODEC)
         # write_archive runs this walk on its temporary file, not on `out`.
         _check_base_chain(out, bases)
+        _bases.refuse_to_replace(out)
         _refuse_linked_archive(out)  # replacing it deletes every part
         split = fmt.split(src)
         source = _make_source(fmt.kind, split.source, REMAINDER if split.remainder else None)
