@@ -232,7 +232,7 @@ class Scan:
         self._usable: dict[Path, bool] = {}
         self._listed: dict[Path, list[str]] = {}
         self._read: dict[Path, Indexed | _Unreadable] = {}
-        self._restores: dict[Path, bool] = {}
+        self._restores: dict[Path, str | None] = {}
         self._near: dict[Path, list[_Index]] = {}
         self._indexes: dict[tuple[Path, bool], _Index] = {}
         self._ids: dict[Path, tuple[int, int] | None] = {}
@@ -420,11 +420,19 @@ class Scan:
         if key not in self._restores:
             try:
                 with ExitStack() as stack:
-                    Chain(stack, self).open(archive).verify()
-                self._restores[key] = True
-            except (JabaraError, OSError, ValueError):
-                self._restores[key] = False
-        return self._restores[key]
+                    Chain(stack, self).open(key).verify()
+                self._restores[key] = None
+            except (JabaraError, OSError, ValueError) as e:
+                self._restores[key] = " ".join(str(e).split()).removeprefix(f"{key}: ")
+        return self._restores[key] is None
+
+    def failed_copy(self, like: Path) -> str:
+        """For a refusal: the first copy that `restores` found not to restore, spelled as `names` spells paths, and
+        why, as a clause to append; empty when there is none."""
+        copy, why = next(((a, why) for a, why in self._restores.items() if why is not None), (None, None))
+        if copy is None:
+            return ""
+        return f"; the copy {names([copy], like)} does not count, since it does not restore: {why}"
 
     def dependants(self, doomed: Sequence[Path], among: Iterable[Path] | None = None) -> list[Path]:
         """The delta archives that cannot be read once `doomed` are gone: written against one of them, by index
@@ -559,9 +567,11 @@ def full_base(directory: Path) -> bool:
 def refuse_to_replace(archive: Path) -> None:
     """Raise `ValueError` when `archive`, which `compress_file` would write over, exists and a delta archive needs it
     (`Scan.dependants`): a damaged one too, which its name and the index CRC-32 it records still tell."""
-    if archive.exists() and (needing := Scan().dependants([archive])):
+    scan = Scan()
+    if archive.exists() and (needing := scan.dependants([archive])):
         raise ValueError(
             f"{archive}: is the base of {names(needing, archive)}; replacing it would make them unreadable"
+            + scan.failed_copy(archive)
         )
 
 
@@ -576,12 +586,12 @@ def refuse_to_delete(
         shown = ", ".join(str(a if path.is_absolute() else os.path.relpath(a)) for a in stays)
         raise ValueError(
             f"{path}: {shown} are linked delta archives, which decompress leaves alone, written against archives "
-            "that this would delete; nothing was restored; pass --keep"
+            "that this would delete; nothing was restored; pass --keep" + scan.failed_copy(path)
         )
     if needing:
         raise ValueError(
             f"{path}: {names(needing, path)} are delta archives written against archives that this would delete; "
-            "decompress those first, or pass --keep"
+            "decompress those first, or pass --keep" + scan.failed_copy(path)
         )
 
 
@@ -591,8 +601,9 @@ def refuse_to_delete_bases(directory: Path, left: Sequence[Path], deleted: Seque
     index of `left` that does not open raises its error here: that archive might be written against them."""
     for a in left:
         index_of(a)
-    if needing := Scan().dependants(deleted, among=left):
+    scan = Scan()
+    if needing := scan.dependants(deleted, among=left):
         raise ValueError(
             f"{directory}: {names(needing, directory)} are linked delta archives, left alone, written against "
-            "archives that this would delete; decompress them first, or pass keep"
+            "archives that this would delete; decompress them first, or pass keep" + scan.failed_copy(directory)
         )

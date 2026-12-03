@@ -87,7 +87,6 @@ def copy_does_not_restore(message: str, copy: Path) -> None:
     assert re.search(want, message), message
 
 
-@pytest.mark.xfail(strict=True, reason="a refusal does not yet name a copy that fails its check")
 def test_a_copy_that_does_not_restore_is_named_in_the_refusal(templates: Templates, tmp_path: Path) -> None:
     from jabara.files import compress_file
 
