@@ -16,6 +16,7 @@ import sys
 import warnings
 from argparse import SUPPRESS, Action, ArgumentParser, ArgumentTypeError
 from collections.abc import Callable, Sequence
+from contextlib import ExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, TextIO, TypedDict, TypeVar
 
@@ -23,11 +24,11 @@ from pydantic import BaseModel, TypeAdapter
 from tap import Positional, Tap
 
 from jabara import __version__, _codec_list, _config, _help, _man
-from jabara._bases import ParentScan, missing_base, refuse_delta_first, refuse_to_orphan, refuse_to_strand
+from jabara._bases import Chain, Scan, refuse_delta_first, refuse_to_delete
 from jabara.bench import BenchReport, BenchRow, CandidateSkippedWarning, candidates_for, compare
 from jabara.codecs import codec_ids
-from jabara.container import Archive, ArchiveInfo, TensorStats
-from jabara.errors import JabaraError, LinkLeftAloneWarning, RolesUnknownWarning
+from jabara.container import Archive, ArchiveInfo, TensorStats, _check_base_chain
+from jabara.errors import BaseMismatchError, JabaraError, LinkLeftAloneWarning, RolesUnknownWarning
 from jabara.files import (
     SUFFIX,
     _compress_dir,
@@ -552,8 +553,10 @@ class Compress(_Archives):
         if self.dry_run:
             if not p.is_dir():
                 check_source(p)
-            with open_bases(self.base, to_write=True):  # as a real run opens it: refuses an unusable base
-                pass
+            # As a real run opens the base and checks the chain behind it: refuses an unusable base or chain.
+            with open_bases(self.base, to_write=True) as bases:
+                for t in targets:
+                    _check_base_chain(t.with_name(t.name + SUFFIX), bases)
             sizes = [t.stat().st_size for t in targets]
             for t, n in zip(targets, sizes, strict=True):
                 print(f"{t}: would compress, {n} bytes on disk")
@@ -584,14 +587,14 @@ class Compress(_Archives):
             )
         if not dirs:
             raise _no_checkpoint_dirs(root)
-        scan = ParentScan(dirs) if self.keep else None
+        scan = Scan()
         held = {
             d: _held(
                 found,
                 keep=self.keep,
                 threads=self.threads,
                 # A base whose index cannot be read is still given, so that it is blamed as damaged, not missing.
-                base_of=lambda a: [*scan.resolve(a)[0], *scan.damaged_bases(a)] if scan else None,
+                base_of=scan.candidates,
                 recursive=True,
             )
             for d, found in targets.items()
@@ -682,9 +685,11 @@ class Decompress(_Archives):
             archives = [a for a in _archives(p) if self.keep or _linked_part(a) is None]
             _refuse_pairs([(a.with_suffix(""), a) for a in archives], self.base)
             if not self.keep:
-                if linked := [a for a in _archives(p) if a not in archives]:
-                    refuse_to_strand(p, ParentScan([p]), linked)
-                refuse_to_orphan(p, archives)
+                # A linked archive of this directory stays; one elsewhere is any other delta archive that stays.
+                here = Path(os.path.abspath(p))
+                refuse_to_delete(
+                    p, archives, Scan(), linked=lambda a: a.parent == here and _linked_part(a) is not None
+                )
             outs = decompress_dir(p, keep=self.keep, threads=self.threads, base=self.base, jobs=self.jobs)
             if not outs:  # every archive is linked: decompress_dir left them alone
                 raise ValueError(f"{p}: no archives to restore, only links to them, which decompress leaves alone")
@@ -692,20 +697,22 @@ class Decompress(_Archives):
             if p.suffix == SUFFIX:
                 _refuse_pairs([(p.with_suffix(""), p)], self.base)
             if not self.keep and p.suffix == SUFFIX:
-                refuse_to_orphan(p.parent, [p])
+                refuse_to_delete(p.parent, [p], Scan())
             outs = [decompress_file(p, keep=self.keep, threads=self.threads, base=self.base)]
         for out in outs:
             print(out)
 
     def _decompress_parent(self, root: Path) -> None:
         dirs = _parent_dirs(root)
-        scan = ParentScan(dirs)
+        scan = Scan()
         linked = set() if self.keep else {a for d in dirs for a in scan.archives(d) if _linked_part(a) is not None}
         _refuse_pairs([(a.with_suffix(""), a) for d in dirs for a in scan.archives(d) if a not in linked])
-        if not self.keep and root in dirs:  # the order protects the checkpoints inside PATH, not what sits beside it
-            refuse_to_orphan(root, [a for a in scan.archives(root) if a not in linked])
-        # A linked archive is never deleted, so the restore order cannot protect its base: refuse before any change.
-        refuse_to_strand(root, scan, linked)
+        if not self.keep:
+            # The order protects the archives it restores; a delta that stays, a linked one or one outside the
+            # checkpoints, is protected only by refusing before any change.
+            doomed = [a for d in dirs for a in scan.archives(d) if a not in linked]
+            left = {os.path.abspath(a) for a in linked}
+            refuse_to_delete(root, doomed, scan, linked=lambda a: os.path.abspath(a) in left)
         only_links = [d for d in dirs if scan.archives(d) and all(a in linked for a in scan.archives(d))]
         for d in only_links:  # left out, as compress --recursive leaves out a directory of links
             _skip_linked_archives(scan.archives(d))
@@ -716,9 +723,11 @@ class Decompress(_Archives):
                 "decompress leaves alone"
             )
         try:
-            bases = {d: scan.bases(d) for d in dirs}
-        except ValueError as e:
-            raise ValueError(f"{e}; nothing was restored") from e
+            for a in (a for d in dirs for a in scan.archives(d)):
+                scan.chain(a)
+        except BaseMismatchError as e:
+            raise BaseMismatchError(f"{e}; nothing was restored") from e
+        bases = {d: list(dict.fromkeys(b for a in scan.archives(d) for b in scan.bases(a))) for d in dirs}
 
         def work(d: Path) -> tuple[int, int, int] | None:
             archives = scan.archives(d)
@@ -732,7 +741,7 @@ class Decompress(_Archives):
             return len(restored), raw, stored
 
         # Restoring deletes archives, so a directory goes before any directory that holds the bases it needs.
-        _walk([d for d in scan.restore_order() if d in dirs], work, "already decompressed")
+        _walk(scan.restore_order(dirs), work, "already decompressed")
 
 
 class Ls(_Configured):
@@ -810,18 +819,17 @@ class Verify(_Archives):
                     archive.verify(threads=self.threads)
                 print(f"ok {p}")
 
-    def _verify_in(self, scan: ParentScan, archive: Path) -> None:
-        _, missing = scan.chain(archive)
-        if missing:
-            owner, ref = missing
-            raise ValueError(missing_base(ref) if owner == archive else f"{owner}: {missing_base(ref)}")
-        with open_bases(scan.resolve(archive)[0]) as bases, Archive.open(archive, base=bases) as opened:
-            opened.verify(threads=self.threads)
+    def _verify_in(self, scan: Scan, archive: Path) -> None:
+        scan.chain(archive)  # names a missing or damaged link before anything is decoded
+        with ExitStack() as stack:
+            chain = Chain(stack, scan)
+            bases = [chain.open(b) for b in scan.bases(archive)]
+            stack.enter_context(Archive.open(archive, base=bases)).verify(threads=self.threads)
 
     def _verify_parent(self, root: Path) -> None:
-        scan = ParentScan(_parent_dirs(root))
+        scan = Scan()
         checked = failed = 0
-        for a in (a for d in scan.dirs for a in scan.archives(d)):
+        for a in (a for d in _parent_dirs(root) for a in scan.archives(d)):
             checked += 1
             try:
                 self._verify_in(scan, a)

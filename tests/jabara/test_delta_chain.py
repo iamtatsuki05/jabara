@@ -198,7 +198,7 @@ def test_a_missing_link_is_named_when_compressing_against_a_delta_directory(tmp_
     compress_dir(dirs[1], base=dirs[0])
     (dirs[0] / SHARD).unlink()
     before = snapshot(tmp_path)
-    with pytest.raises(JabaraError, match=r"checkpoint-2.*written against base 'model-00001-of-00004.*index crc"):
+    with pytest.raises(JabaraError, match=r"checkpoint-2.*base model-00001-of-00004\S* \(index crc \d+\) is missing"):
         compress_dir(dirs[2], base=dirs[1])
     assert snapshot(tmp_path) == before
 
@@ -242,7 +242,7 @@ def test_a_first_checkpoint_that_holds_a_delta_archive_is_refused_for_previous_t
 def test_a_chain_longer_than_the_limit_is_refused_before_anything_is_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Capture
 ) -> None:
-    monkeypatch.setattr("jabara.files.MAX_CHAIN", 2)
+    monkeypatch.setattr("jabara.container.MAX_CHAIN", 2)
     make(tmp_path / "run", NAMES)
     _, err = fails(capsys, "compress", str(tmp_path / "run"), "--recursive", "--delta", "previous")
     assert "chain of bases" in err

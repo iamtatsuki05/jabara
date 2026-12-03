@@ -747,7 +747,7 @@ def test_source_is_kept_when_the_base_is_missing_or_a_delta_archive_without_its_
     lonely = tmp_path / "x" / "y" / delta.name  # no archive of its own base lies beside it
     lonely.parent.mkdir(parents=True)
     shutil.copy(delta, lonely)
-    with pytest.raises(BaseMismatchError, match="not among the archives beside it"):
+    with pytest.raises(BaseMismatchError, match="is missing or changed"):
         compress_file(nxt, base=lonely)
     assert sha(nxt) == before
     assert [p.name for p in nxt.parent.iterdir()] == ["model.safetensors"]
@@ -1205,6 +1205,7 @@ def test_archive_differs_restores_the_archive(tmp_path: Path) -> None:
         side="base", reason=f"base {archive.name} (index crc {crc}) is missing or changed"
     )
     lossy = UniformAssigner(CodecChoice(codec_id="quant8-linear/1"))
+    delta.unlink()  # it needs the archive that the next line replaces, which compress_file would refuse
     compress_file(src, keep=True, assign=lossy, allow_lossy=True)
     found = archive_differs(src, archive)
     assert found is not None
