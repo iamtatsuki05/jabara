@@ -55,7 +55,7 @@ INTERNAL: dict[str, set[str]] = {
     "jabara.codecs.quant": {"Array", "to_float64"},
     "jabara.codecs.registry": {"C"},
     "jabara.codecs.zipnn": {"ZIPNN_DTYPES"},
-    "jabara.container": {"FORMAT", "is_reference", "seal_chunks"},
+    "jabara.container": {"FORMAT", "is_reference"},
     "jabara.errors": set(),
     "jabara.files": {
         "BASE_FALLBACK",
@@ -99,6 +99,12 @@ INTERNAL: dict[str, set[str]] = {
     "jabara.skeleton": set(),
     "jabara.torch": {"SOURCE"},
     "jabara.types": {"Buffer", "JSON", "Role", "as_memoryview"},
+}
+
+# Public-looking names that an earlier release's reference published from a module that no longer defines them: they
+# stay importable there, from the module that defines them now.
+MOVED: dict[str, dict[str, str]] = {
+    "jabara.container": {"seal_chunks": "jabara._chunks"},
 }
 
 
@@ -161,6 +167,13 @@ def test_all_is_the_documented_api_and_every_other_public_name_is_listed_as_inte
     assert not INTERNAL[name] & set(exported)
     undecided = public - set(exported) - INTERNAL[name]
     assert not undecided, f"{name}: put {sorted(undecided)} in __all__ with a docstring, or in INTERNAL"
+
+
+@pytest.mark.parametrize(("name", "item"), [(n, i) for n, moved in MOVED.items() for i in moved])
+def test_a_moved_name_stays_importable_where_it_was_published(name: str, item: str) -> None:
+    home = MOVED[name][item]
+    assert getattr(importlib.import_module(name), item) is getattr(importlib.import_module(home), item)
+    assert item not in importlib.import_module(name).__all__
 
 
 def _definers(item: str, obj: object) -> list[str]:
