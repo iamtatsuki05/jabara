@@ -2,11 +2,18 @@
 
 A delta archive records its base by file name and index CRC-32, and several entry points find that base, or decide
 that a file needs one or may serve as one, each in its own way. This module builds a table of directory layouts from
-real archives and runs every entry point that applies on each, recording what a user observes: the bytes restored or
-the archive verified, or the exception type, or the command's exit status, with a key phrase of the message. The
-outcomes in `EXPECTED` are those of the code as it is; where two entry points answer the same layout differently for
-no reason their purposes give, the pair is listed in `KNOWN_DIVERGENCES`. A change that unifies the resolvers
-updates both tables, and `test_each_known_divergence_still_differs` fails until it does.
+real archives and runs every entry point on each, recording what a user observes: the bytes restored or the archive
+verified, or the exception type, or the command's exit status, with a key phrase of the message. It uses only the
+public API, the command, the documented index fields, and the Trainer hooks that `jabara.hf` wraps.
+
+`EXPECTED` is what the code does, not what it should do. Two tables say where the two differ: `KNOWN_DIVERGENCES`,
+pairs of entry points that answer one question differently, and `KNOWN_DEFECTS`, outcomes that lose data or stop
+work. A change of behaviour must update the rows of `EXPECTED` it changes and remove the rows of those tables that it
+resolves; the tests fail until it does.
+
+The table is updated by hand, row by row, and the diff of `EXPECTED` is reviewed as the list of behaviour changes. No
+mode re-records it from a run: a re-record would make whatever the code does the expected outcome, including a
+regression, and the table's purpose is to make each change of outcome a decision someone reads.
 """
 
 from __future__ import annotations
@@ -35,7 +42,6 @@ from jabara.files import (
     decompress_dir,
     decompress_file,
     export_weights,
-    open_bases,
 )
 
 NAME = "model.safetensors"
@@ -186,14 +192,17 @@ def hardlink(link: Path, target: Path) -> None:
 
 
 def first(t: Templates, root: Path) -> Layout:
+    """`--delta first`: three checkpoints, the second and third written against the first; nothing changed."""
     return copy_run(t, root, "first")
 
 
 def previous(t: Templates, root: Path) -> Layout:
+    """`--delta previous`: three checkpoints, each written against the one before; nothing changed."""
     return copy_run(t, root, "previous")
 
 
 def missing(t: Templates, root: Path) -> Layout:
+    """The base archive deleted; nothing to name as `--base`."""
     lay = first(t, root)
     lay.roles.pop("base").unlink()
     lay.given = None
@@ -201,8 +210,18 @@ def missing(t: Templates, root: Path) -> Layout:
 
 
 def renamed(t: Templates, root: Path) -> Layout:
+    """The base archive renamed in its own directory."""
     lay = first(t, root)
     lay.roles["base"] = lay.given = move(lay.roles["c1"], lay.roles["c1"].with_name(f"renamed.safetensors{SUFFIX}"))
+    return lay
+
+
+def renamed_case(t: Templates, root: Path) -> Layout:
+    """The base archive renamed to a name that differs from the recorded one in case only (`Model.safetensors.jbr`).
+    File systems that ignore case (macOS and Windows by default) may answer otherwise than Linux."""
+    lay = first(t, root)
+    old = lay.roles.pop("c1")  # its old spelling still opens where case is ignored; only the new one is a role
+    lay.roles["base"] = lay.given = move(old, old.with_name(f"Model.safetensors{SUFFIX}"))
     return lay
 
 
@@ -255,18 +274,21 @@ def rewritten(t: Templates, root: Path) -> Layout:
 
 
 def damaged_data(t: Templates, root: Path) -> Layout:
+    """The base archive with a byte of its first chunk flipped; its index still opens."""
     lay = first(t, root)
     damage_data(lay.roles["base"])
     return lay
 
 
 def damaged_index(t: Templates, root: Path) -> Layout:
+    """The base archive with a byte of its index flipped; its trailer still records the index CRC-32."""
     lay = first(t, root)
     damage_index(lay.roles["base"])
     return lay
 
 
 def truncated(t: Templates, root: Path) -> Layout:
+    """The base archive cut to half its length: no trailer, no index."""
     lay = first(t, root)
     base = lay.roles["base"]
     base.write_bytes(base.read_bytes()[: base.stat().st_size // 2])
@@ -284,6 +306,7 @@ def split(t: Templates, root: Path) -> Layout:
 
 
 def split_part_missing(t: Templates, root: Path) -> Layout:
+    """The base split into three parts, the second set aside."""
     lay = split(t, root)
     lay.roles.pop("part2").unlink()
     return lay
@@ -323,6 +346,7 @@ def two_copies_original_damaged(t: Templates, root: Path) -> Layout:
 
 
 def two_copies_copy_damaged(t: Templates, root: Path) -> Layout:
+    """Two copies with the right CRC-32; the copy in `run/copy` has damaged data, the original is intact."""
     lay = two_copies(t, root)
     damage_data(lay.roles["copy"])
     return lay
@@ -373,6 +397,18 @@ def chain_replaced_renamed_copy(t: Templates, root: Path) -> Layout:
     lay.roles["copy"] = move(c1, lay.parent / "store" / f"renamed.safetensors{SUFFIX}")
     write_source(c1.with_suffix(""), 7)
     compress_file(c1.with_suffix(""))
+    return lay
+
+
+def chain_two_copies_later_damaged(t: Templates, root: Path) -> Layout:
+    """`--delta previous`: a second copy of the base of the base, same name and CRC-32, in `run/z-copy`, which every
+    scan reaches after `checkpoint-1`, with damaged data. Which of the two is read shows."""
+    lay = previous(t, root)
+    copy = lay.parent / "z-copy" / lay.roles["c1"].name
+    copy.parent.mkdir()
+    shutil.copyfile(lay.roles["c1"], copy)
+    damage_data(copy)
+    lay.roles["copy"] = copy
     return lay
 
 
@@ -501,6 +537,7 @@ def given_wrong(t: Templates, root: Path) -> Layout:
 
 
 def given_wrong_directory(t: Templates, root: Path) -> Layout:
+    """The directory of the wrong checkpoint named as the base, while the right one sits where it was written."""
     lay = first(t, root)
     lay.given = lay.roles["c2"].parent
     return lay
@@ -534,6 +571,7 @@ def format2(t: Templates, root: Path) -> Layout:
 
 
 def format2_one_missing(t: Templates, root: Path) -> Layout:
+    """A format 2 archive with one of its two base shards deleted."""
     lay = format2(t, root)
     lay.roles.pop("base2").unlink()
     return lay
@@ -554,21 +592,16 @@ def chain_of(t: Templates, root: Path, behind: int) -> Layout:
 
     def build(home: Path) -> None:
         run, sources = home / "run", home / "sources"
-        previous: list[Archive] = []
-        with pytest.MonkeyPatch.context() as m, contextlib.ExitStack() as opened:
+        # The two public constants that hold the limit, lifted to write the link past it. If the limit comes to be
+        # read from elsewhere, this lift does nothing and the build stops with the limit's own error: loudly.
+        with pytest.MonkeyPatch.context() as m:
             m.setattr("jabara.container.MAX_CHAIN", 10**6)
             m.setattr("jabara.files.MAX_CHAIN", 10**6)
-            # For speed only: each link gets its base open, instead of opening the whole chain behind it again.
-            # Without this the same archives are written, in seconds more.
-            m.setattr(
-                "jabara.files.open_bases", lambda base, **_: contextlib.nullcontext(previous[-1:]), raising=False
-            )
             for step in range(MAX_CHAIN + 2):
                 write_checkpoint(sources / str(step), step, with_torch=False)
                 shutil.copytree(sources / str(step), run / f"checkpoint-{step}")
                 src = run / f"checkpoint-{step}" / NAME
-                compress_file(src, base=run / f"checkpoint-{step - 1}" if step else None)
-                previous.append(opened.enter_context(Archive.open(f"{src}{SUFFIX}", base=previous[-1:])))
+                compress_file(src, base=run / f"checkpoint-{step - 1}" / f"{NAME}{SUFFIX}" if step else None)
 
     shutil.copytree(t.get("chain", build), root)
     run = root / "run"
@@ -582,10 +615,12 @@ def chain_of(t: Templates, root: Path, behind: int) -> Layout:
 
 
 def chain_at_limit(t: Templates, root: Path) -> Layout:
+    """`--delta previous` with exactly `MAX_CHAIN` archives behind the last one."""
     return chain_of(t, root, MAX_CHAIN)
 
 
 def chain_beyond_limit(t: Templates, root: Path) -> Layout:
+    """`--delta previous` with one archive more than `MAX_CHAIN` behind the last one."""
     return chain_of(t, root, MAX_CHAIN + 1)
 
 
@@ -596,6 +631,7 @@ LAYOUTS: dict[str, Callable[[Templates, Path], Layout]] = {
         previous,
         missing,
         renamed,
+        renamed_case,
         moved_beside,
         moved_away,
         beside_target,
@@ -617,6 +653,7 @@ LAYOUTS: dict[str, Callable[[Templates, Path], Layout]] = {
         chain_renamed,
         chain_decoy,
         chain_replaced_renamed_copy,
+        chain_two_copies_later_damaged,
         chain_unreadable_neighbour,
         chain_base_in_parent,
         chain_hidden,
@@ -776,16 +813,6 @@ def entry_archive_open(lay: Layout, scratch: Path) -> str:
     return "ok"
 
 
-def entry_open_bases(lay: Layout, scratch: Path) -> str:
-    """`files.open_bases(given)`, which opens a delta base with the bases found beside it, then `verify`."""
-    try:
-        with open_bases(lay.given) as bases, Archive.open(lay.target, base=bases) as a:
-            a.verify()
-    except Exception as e:  # noqa: BLE001 - the outcome is the exception, whatever it is
-        return failure(e, lay)
-    return "ok"
-
-
 def entry_load_state(lay: Layout, scratch: Path) -> str:
     """`jabara.torch.load_state` of the torch file's archive beside the target, which has the same base, with the
     archives the user names, each opened on its own."""
@@ -882,6 +909,25 @@ def entry_cli_compress_keep_rerun(lay: Layout, scratch: Path) -> str:
     return "exit 0" + ("; skipped" if any(ln.endswith("skipped, already compressed") for ln in c.out) else "")
 
 
+def entry_cli_compress_keep_base(lay: Layout, scratch: Path) -> str:
+    """`jabara compress <the delta's directory> --keep --base <given>` with the delta archive's original back beside
+    it: the rerun of one directory checks the archive against the base the user names."""
+    original = lay.target.with_suffix("")
+    if not original.exists():
+        shutil.copyfile(lay.sources[target_role(lay)] / original.name, original)
+    c = command("compress", lay.target.parent, "--keep", *with_base(lay))
+    if c.status:
+        return said(c, lay)
+    return "exit 0" + ("; skipped" if any(ln.endswith("skipped, already compressed") for ln in c.out) else "")
+
+
+def entry_cli_compress_dry_run_base(lay: Layout, scratch: Path) -> str:
+    """`jabara compress <a new checkpoint> --dry-run --base <given>`: the dry run opens the base as a real run would."""
+    new = scratch / "new" / NAME
+    write_source(new, 8)
+    return said(command("compress", new.parent, "--dry-run", *with_base(lay)), lay)
+
+
 def entry_cli_compress_delta_recursive(lay: Layout, scratch: Path) -> str:
     """`jabara compress PARENT --recursive --delta MODE` after a new checkpoint is added: which base does it take?"""
     new = lay.parent / f"checkpoint-{NEW}" / NAME
@@ -967,7 +1013,6 @@ ENTRIES: dict[str, Entry] = {
     f.__name__.removeprefix("entry_").replace("_", "-"): f
     for f in (
         entry_archive_open,
-        entry_open_bases,
         entry_load_state,
         entry_decompress_file,
         entry_decompress_dir,
@@ -978,6 +1023,8 @@ ENTRIES: dict[str, Entry] = {
         entry_cli_verify_recursive,
         entry_cli_decompress_recursive,
         entry_cli_compress_keep_rerun,
+        entry_cli_compress_keep_base,
+        entry_cli_compress_dry_run_base,
         entry_cli_compress_delta_recursive,
         entry_cli_decompress_base,
         entry_compress_over_base,
@@ -997,6 +1044,14 @@ def saved_in_step_order(parent: Path) -> None:
             os.utime(d, ns=(ns, ns))
 
 
+#: Entry points that run on some layouts only. `export-weights` never takes a base, so one layout shows all it does.
+ONLY_ON: dict[str, set[str]] = {"export-weights": {"first"}}
+
+
+def applies(layout: str, entry: str) -> bool:
+    return layout in ONLY_ON.get(entry, {layout})
+
+
 def outcome(t: Templates, layout: str, entry: str, scratch: Path) -> str:
     lay = LAYOUTS[layout](t, scratch / "tree")
     saved_in_step_order(lay.parent)
@@ -1010,7 +1065,6 @@ def outcome(t: Templates, layout: str, entry: str, scratch: Path) -> str:
 EXPECTED: dict[str, dict[str, str]] = {
     "first": {
         "archive-open": "ok",
-        "open-bases": "ok",
         "load-state": "ok",
         "decompress-file": "ok",
         "decompress-dir": "ok",
@@ -1021,6 +1075,8 @@ EXPECTED: dict[str, dict[str, str]] = {
         "cli-verify-recursive": "ok; exit 0",
         "cli-decompress-recursive": "ok",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against c1",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1029,17 +1085,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "previous": {
         "archive-open": "MissingBaseError: is a delta and needs its base archive",
-        "open-bases": "ok",
         "load-state": "MissingBaseError: is a delta and needs its base archive",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against c2",
         "cli-verify-recursive": "ok; exit 0",
         "cli-decompress-recursive": "ok",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against c3",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1048,17 +1104,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "missing": {
         "archive-open": "MissingBaseError: is a delta and needs its base archive",
-        "open-bases": "MissingBaseError: is a delta and needs its base archive",
         "load-state": "MissingBaseError: is a delta and needs its base archive",
         "decompress-file": "MissingBaseError: is a delta and needs its base archive",
         "decompress-dir": "MissingBaseError: is a delta and needs its base archive",
         "cli-verify": "exit 1: is a delta and needs its base archive",
         "cli-decompress": "exit 1: is a delta and needs its base archive",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, full",
         "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: nothing was restored / is missing or changed",
         "cli-compress-keep-rerun": "exit 1: holds both / cannot be checked without its base / is missing or changed",
+        "cli-compress-keep-base": "exit 1: holds both / cannot be checked without its base / is missing or changed",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against t1",
         "cli-decompress-base": "n/a",
         "compress-over-base": "n/a",
@@ -1067,36 +1123,55 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "renamed": {
         "archive-open": "ok",
-        "open-bases": "ok",
         "load-state": "ok",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against base",
         "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: nothing was restored / is missing or changed",
         "cli-compress-keep-rerun": "exit 1: holds both / cannot be checked without its base / is missing or changed",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against t1",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
         "hf-restore": "BaseMismatchError: is missing or changed",
         "hf-save": "ok, against t1; kept 1 999",
     },
-    "moved-beside": {
+    "renamed-case": {
         "archive-open": "ok",
-        "open-bases": "ok",
         "load-state": "ok",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
+        "compress-against": "ok, against base",
+        "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
+        "cli-decompress-recursive": "exit 1: nothing was restored / is missing or changed",
+        "cli-compress-keep-rerun": "exit 1: holds both / cannot be checked without its base / is missing or changed",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
+        "cli-compress-delta-recursive": "exit 0, against base",
+        "cli-decompress-base": "exit 1: written against archives that this would delete",
+        "compress-over-base": "ValueError: is the base of",
+        "hf-restore": "BaseMismatchError: is missing or changed",
+        "hf-save": "ok, against base; kept 1 999",
+    },
+    "moved-beside": {
+        "archive-open": "ok",
+        "load-state": "ok",
+        "decompress-file": "ok",
+        "decompress-dir": "ok",
+        "cli-verify": "exit 0",
+        "cli-decompress": "ok",
         "compress-against": "ok, against base",
         "cli-verify-recursive": "ok; exit 0",
         "cli-decompress-recursive": "ok",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against t1",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1105,17 +1180,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "moved-away": {
         "archive-open": "ok",
-        "open-bases": "ok",
         "load-state": "ok",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against base",
         "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: nothing was restored / is missing or changed",
         "cli-compress-keep-rerun": "exit 1: holds both / cannot be checked without its base / is missing or changed",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against t1",
         "cli-decompress-base": "exit 0",
         "compress-over-base": "replaced",
@@ -1124,17 +1199,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "beside-target": {
         "archive-open": "ok",
-        "open-bases": "ok",
         "load-state": "ok",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "exit 1: written against archives that this would delete",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against base",
         "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: nothing was restored / is missing or changed",
         "cli-compress-keep-rerun": "exit 1: holds both / cannot be checked without its base / is missing or changed",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against t1",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1143,17 +1218,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "hidden": {
         "archive-open": "ok",
-        "open-bases": "ok",
         "load-state": "ok",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against base",
         "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: nothing was restored / is missing or changed",
         "cli-compress-keep-rerun": "exit 1: holds both / cannot be checked without its base / is missing or changed",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against t1",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1162,17 +1237,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "other-content": {
         "archive-open": "BaseMismatchError: written against base",
-        "open-bases": "BaseMismatchError: written against base",
         "load-state": "BaseMismatchError: written against base",
         "decompress-file": "BaseMismatchError: written against base",
         "decompress-dir": "BaseMismatchError: written against base",
         "cli-verify": "exit 1: written against base",
         "cli-decompress": "exit 1: written against base",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against c1",
         "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: nothing was restored / is missing or changed",
         "cli-compress-keep-rerun": "exit 1: holds both / cannot be checked without its base / is missing or changed",
+        "cli-compress-keep-base": "exit 1: holds both / cannot be checked without its base / written against base",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against c1",
         "cli-decompress-base": "exit 0",
         "compress-over-base": "replaced",
@@ -1181,17 +1256,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "rewritten": {
         "archive-open": "ok",
-        "open-bases": "ok",
         "load-state": "ok",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against c1",
         "cli-verify-recursive": "ok; exit 0",
         "cli-decompress-recursive": "ok",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against c1",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1200,17 +1275,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "damaged-data": {
         "archive-open": "ChecksumError: decode failed",
-        "open-bases": "ChecksumError: decode failed",
         "load-state": "ChecksumError: decode failed",
         "decompress-file": "ChecksumError: decode failed",
         "decompress-dir": "ChecksumError: decode failed",
         "cli-verify": "exit 1: decode failed",
         "cli-decompress": "exit 1: decode failed",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ChecksumError: decode failed",
         "cli-verify-recursive": "FAILED: decode failed; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: stopped there / decode failed",
         "cli-compress-keep-rerun": "exit 1: holds both / its base is damaged / decode failed",
+        "cli-compress-keep-base": "exit 1: holds both / its base is damaged / decode failed",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 1: stopped there / decode failed",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1219,17 +1294,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "damaged-index": {
         "archive-open": "ArchiveFormatError: index checksum mismatch",
-        "open-bases": "ArchiveFormatError: index checksum mismatch",
         "load-state": "ArchiveFormatError: index checksum mismatch",
         "decompress-file": "ArchiveFormatError: index checksum mismatch",
         "decompress-dir": "ArchiveFormatError: index checksum mismatch",
         "cli-verify": "exit 1: index checksum mismatch",
         "cli-decompress": "exit 1: index checksum mismatch",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ArchiveFormatError: index checksum mismatch",
         "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: nothing was restored / is missing or changed",
         "cli-compress-keep-rerun": "exit 1: holds both / its base is damaged / index checksum mismatch",
+        "cli-compress-keep-base": "exit 1: holds both / its base is damaged / index checksum mismatch",
+        "cli-compress-dry-run-base": "exit 1: index checksum mismatch",
         "cli-compress-delta-recursive": "exit 1: index checksum mismatch",
         "cli-decompress-base": "exit 1: index checksum mismatch",
         "compress-over-base": "replaced",
@@ -1238,17 +1313,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "truncated": {
         "archive-open": "ArchiveFormatError: bad end magic",
-        "open-bases": "ArchiveFormatError: bad end magic",
         "load-state": "ArchiveFormatError: bad end magic",
         "decompress-file": "ArchiveFormatError: bad end magic",
         "decompress-dir": "ArchiveFormatError: bad end magic",
         "cli-verify": "exit 1: bad end magic",
         "cli-decompress": "exit 1: bad end magic",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ArchiveFormatError: bad end magic",
         "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: nothing was restored / is missing or changed",
         "cli-compress-keep-rerun": "exit 1: holds both / cannot be checked without its base / is missing or changed",
+        "cli-compress-keep-base": "exit 1: holds both / its base is damaged / bad end magic",
+        "cli-compress-dry-run-base": "exit 1: bad end magic",
         "cli-compress-delta-recursive": "exit 1: bad end magic",
         "cli-decompress-base": "exit 1: bad end magic",
         "compress-over-base": "replaced",
@@ -1257,17 +1332,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "split": {
         "archive-open": "ok",
-        "open-bases": "ok",
         "load-state": "ok",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against c1",
         "cli-verify-recursive": "ok; exit 0",
         "cli-decompress-recursive": "ok",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against c1",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1276,17 +1351,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "split-part-missing": {
         "archive-open": "ArchiveFormatError: part 2 of 3 is missing",
-        "open-bases": "ArchiveFormatError: part 2 of 3 is missing",
         "load-state": "ArchiveFormatError: part 2 of 3 is missing",
         "decompress-file": "ArchiveFormatError: part 2 of 3 is missing",
         "decompress-dir": "ArchiveFormatError: part 2 of 3 is missing",
         "cli-verify": "exit 1: part 2 of 3 is missing",
         "cli-decompress": "exit 1: part 2 of 3 is missing",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ArchiveFormatError: part 2 of 3 is missing",
         "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: nothing was restored / is missing or changed",
         "cli-compress-keep-rerun": "exit 1: holds both / its base is damaged / part 2 of 3 is missing",
+        "cli-compress-keep-base": "exit 1: holds both / its base is damaged / part 2 of 3 is missing",
+        "cli-compress-dry-run-base": "exit 1: part 2 of 3 is missing",
         "cli-compress-delta-recursive": "exit 1: part 2 of 3 is missing",
         "cli-decompress-base": "exit 1: part 2 of 3 is missing",
         "compress-over-base": "replaced",
@@ -1295,17 +1370,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "split-part-damaged": {
         "archive-open": "ChecksumError: checksum mismatch",
-        "open-bases": "ChecksumError: checksum mismatch",
         "load-state": "ChecksumError: checksum mismatch",
         "decompress-file": "ChecksumError: checksum mismatch",
         "decompress-dir": "ChecksumError: checksum mismatch",
         "cli-verify": "exit 1: checksum mismatch",
         "cli-decompress": "exit 1: checksum mismatch",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ChecksumError: checksum mismatch",
         "cli-verify-recursive": "FAILED: checksum mismatch; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: stopped there / checksum mismatch",
         "cli-compress-keep-rerun": "exit 1: holds both / its base is damaged / checksum mismatch",
+        "cli-compress-keep-base": "exit 1: holds both / its base is damaged / checksum mismatch",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 1: stopped there / checksum mismatch",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1314,17 +1389,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "later-part-given": {
         "archive-open": "ArchiveFormatError: is part 2 of 3 of a split archive",
-        "open-bases": "ArchiveFormatError: is part 2 of 3 of a split archive",
         "load-state": "ArchiveFormatError: is part 2 of 3 of a split archive",
         "decompress-file": "ArchiveFormatError: is part 2 of 3 of a split archive",
         "decompress-dir": "ArchiveFormatError: is part 2 of 3 of a split archive",
         "cli-verify": "exit 1: is part 2 of 3 of a split archive",
         "cli-decompress": "exit 1: is part 2 of 3 of a split archive",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ArchiveFormatError: is part 2 of 3 of a split archive",
         "cli-verify-recursive": "ok; exit 0",
         "cli-decompress-recursive": "ok",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 1: holds both / cannot be checked without its base / is part 2 of 3 of a split archive",
+        "cli-compress-dry-run-base": "exit 1: is part 2 of 3 of a split archive",
         "cli-compress-delta-recursive": "exit 0, against c1",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1333,17 +1408,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "two-copies": {
         "archive-open": "ok",
-        "open-bases": "ok",
         "load-state": "ok",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against c1",
         "cli-verify-recursive": "ok; exit 0",
         "cli-decompress-recursive": "ok",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against c1",
         "cli-decompress-base": "exit 0",
         "compress-over-base": "replaced",
@@ -1352,17 +1427,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "two-copies-original-damaged": {
         "archive-open": "ChecksumError: decode failed",
-        "open-bases": "ChecksumError: decode failed",
         "load-state": "ChecksumError: decode failed",
         "decompress-file": "ChecksumError: decode failed",
         "decompress-dir": "ChecksumError: decode failed",
         "cli-verify": "exit 1: decode failed",
         "cli-decompress": "exit 1: decode failed",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ChecksumError: decode failed",
         "cli-verify-recursive": "FAILED: decode failed; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: stopped there / decode failed",
         "cli-compress-keep-rerun": "exit 1: holds both / its base is damaged / decode failed",
+        "cli-compress-keep-base": "exit 1: holds both / its base is damaged / decode failed",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 1: stopped there / decode failed",
         "cli-decompress-base": "exit 1: decode failed",
         "compress-over-base": "replaced",
@@ -1371,17 +1446,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "two-copies-copy-damaged": {
         "archive-open": "ok",
-        "open-bases": "ok",
         "load-state": "ok",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against c1",
         "cli-verify-recursive": "ok; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: stopped there / decode failed; target restored",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against c1",
         "cli-decompress-base": "exit 0",
         "compress-over-base": "replaced",
@@ -1390,17 +1465,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "renamed-copy-original-damaged": {
         "archive-open": "ChecksumError: decode failed",
-        "open-bases": "ChecksumError: decode failed",
         "load-state": "ChecksumError: decode failed",
         "decompress-file": "ChecksumError: decode failed",
         "decompress-dir": "ChecksumError: decode failed",
         "cli-verify": "exit 1: decode failed",
         "cli-decompress": "exit 1: decode failed",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ChecksumError: decode failed",
         "cli-verify-recursive": "FAILED: decode failed; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: stopped there / decode failed",
         "cli-compress-keep-rerun": "exit 1: holds both / its base is damaged / decode failed",
+        "cli-compress-keep-base": "exit 1: holds both / its base is damaged / decode failed",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 1: stopped there / decode failed",
         "cli-decompress-base": "exit 1: decode failed",
         "compress-over-base": "replaced",
@@ -1409,17 +1484,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "chain-base-missing": {
         "archive-open": "MissingBaseError: is a delta and needs its base archive",
-        "open-bases": "BaseMismatchError: which is not among the archives beside it",
         "load-state": "MissingBaseError: is a delta and needs its base archive",
         "decompress-file": "BaseMismatchError: which is not among the archives beside it",
         "decompress-dir": "BaseMismatchError: which is not among the archives beside it",
         "cli-verify": "exit 1: which is not among the archives beside it",
         "cli-decompress": "exit 1: which is not among the archives beside it",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "BaseMismatchError: which is not among the archives beside it",
         "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: nothing was restored / is missing or changed",
         "cli-compress-keep-rerun": "exit 1: holds both / cannot be checked without its base / which is not among the archives beside it",
+        "cli-compress-keep-base": "exit 1: holds both / cannot be checked without its base / which is not among the archives beside it",
+        "cli-compress-dry-run-base": "exit 1: which is not among the archives beside it",
         "cli-compress-delta-recursive": "exit 1: stopped there / which is not among the archives beside it",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1428,17 +1503,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "chain-renamed": {
         "archive-open": "MissingBaseError: is a delta and needs its base archive",
-        "open-bases": "ok",
         "load-state": "MissingBaseError: is a delta and needs its base archive",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against c2",
         "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: nothing was restored / is missing or changed",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against c3",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1447,17 +1522,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "chain-decoy": {
         "archive-open": "MissingBaseError: is a delta and needs its base archive",
-        "open-bases": "ok",
         "load-state": "MissingBaseError: is a delta and needs its base archive",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against c2",
         "cli-verify-recursive": "ok; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: stopped there / decode failed",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against c3",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1466,17 +1541,36 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "chain-replaced-renamed-copy": {
         "archive-open": "MissingBaseError: is a delta and needs its base archive",
-        "open-bases": "ok",
         "load-state": "MissingBaseError: is a delta and needs its base archive",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against c2",
         "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: nothing was restored / is missing or changed",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
+        "cli-compress-delta-recursive": "exit 0, against c3",
+        "cli-decompress-base": "exit 1: written against archives that this would delete",
+        "compress-over-base": "ValueError: is the base of",
+        "hf-restore": "ok",
+        "hf-save": "ok, against c1; kept 1 2 999",
+    },
+    "chain-two-copies-later-damaged": {
+        "archive-open": "MissingBaseError: is a delta and needs its base archive",
+        "load-state": "MissingBaseError: is a delta and needs its base archive",
+        "decompress-file": "ok",
+        "decompress-dir": "ok",
+        "cli-verify": "exit 0",
+        "cli-decompress": "ok",
+        "compress-against": "ok, against c2",
+        "cli-verify-recursive": "ok; exit 1: archives failed",
+        "cli-decompress-recursive": "exit 1: stopped there / decode failed; target restored",
+        "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against c3",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1485,17 +1579,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "chain-unreadable-neighbour": {
         "archive-open": "MissingBaseError: is a delta and needs its base archive",
-        "open-bases": "ok",
         "load-state": "MissingBaseError: is a delta and needs its base archive",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against c2",
         "cli-verify-recursive": "ok; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: stopped there / bad end magic; target restored",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against c3",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1504,17 +1598,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "chain-base-in-parent": {
         "archive-open": "MissingBaseError: is a delta and needs its base archive",
-        "open-bases": "ok",
         "load-state": "MissingBaseError: is a delta and needs its base archive",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against c2",
         "cli-verify-recursive": "ok; exit 0",
         "cli-decompress-recursive": "ok",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against c3",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1523,17 +1617,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "chain-hidden": {
         "archive-open": "MissingBaseError: is a delta and needs its base archive",
-        "open-bases": "BaseMismatchError: which is not among the archives beside it",
         "load-state": "MissingBaseError: is a delta and needs its base archive",
         "decompress-file": "BaseMismatchError: which is not among the archives beside it",
         "decompress-dir": "BaseMismatchError: which is not among the archives beside it",
         "cli-verify": "exit 1: which is not among the archives beside it",
         "cli-decompress": "exit 1: which is not among the archives beside it",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "BaseMismatchError: which is not among the archives beside it",
         "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: nothing was restored / is missing or changed",
         "cli-compress-keep-rerun": "exit 1: holds both / cannot be checked without its base / which is not among the archives beside it",
+        "cli-compress-keep-base": "exit 1: holds both / cannot be checked without its base / which is not among the archives beside it",
+        "cli-compress-dry-run-base": "exit 1: which is not among the archives beside it",
         "cli-compress-delta-recursive": "exit 1: stopped there / which is not among the archives beside it",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1542,17 +1636,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "linked-delta-beside-base": {
         "archive-open": "ok",
-        "open-bases": "ok",
         "load-state": "ok",
         "decompress-file": "ok",
         "decompress-dir": "ValueError: written against archives that this would delete",
         "cli-verify": "exit 0",
         "cli-decompress": "exit 1: nothing was restored / written against archives that this would delete",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against base",
         "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: nothing was restored / written against archives that this would delete",
         "cli-compress-keep-rerun": "exit 1: holds both / the archive is a symbolic link",
+        "cli-compress-keep-base": "exit 1: holds both / the archive is a symbolic link",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against t1",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1561,17 +1655,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "symlinked": {
         "archive-open": "ok",
-        "open-bases": "ok",
         "load-state": "ok",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against c1",
         "cli-verify-recursive": "ok; exit 0",
         "cli-decompress-recursive": "ok",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against c1",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "n/a",
@@ -1580,17 +1674,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "hardlinked": {
         "archive-open": "ok",
-        "open-bases": "ok",
         "load-state": "ok",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against c1",
         "cli-verify-recursive": "ok; exit 0",
         "cli-decompress-recursive": "ok",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against c1",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1599,17 +1693,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "symlinked-dir": {
         "archive-open": "ok",
-        "open-bases": "ok",
         "load-state": "ok",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against c1",
         "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: nothing was restored / is missing or changed",
         "cli-compress-keep-rerun": "exit 1: holds both / cannot be checked without its base / is missing or changed",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 1: is a delta archive; the first checkpoint is the base of the others",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1618,17 +1712,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "nested": {
         "archive-open": "ok",
-        "open-bases": "ok",
         "load-state": "ok",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against n1",
         "cli-verify-recursive": "not listed; exit 0",
         "cli-decompress-recursive": "exit 0; target not restored",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against c1",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1637,17 +1731,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "top-level": {
         "archive-open": "ok",
-        "open-bases": "ok",
         "load-state": "ok",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against c1",
         "cli-verify-recursive": "ok; exit 0",
         "cli-decompress-recursive": "ok",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against c1",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1656,17 +1750,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "file-and-archive": {
         "archive-open": "ok",
-        "open-bases": "ok",
         "load-state": "ok",
         "decompress-file": "FileExistsError: already exists",
         "decompress-dir": "FileExistsError: already exists",
         "cli-verify": "exit 0",
         "cli-decompress": "exit 1: holds both / remove one",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against c1",
         "cli-verify-recursive": "ok; exit 0",
         "cli-decompress-recursive": "exit 1: holds both / remove one; target restored",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 1: holds both / remove one",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1675,17 +1769,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "base-file-and-archive": {
         "archive-open": "ok",
-        "open-bases": "ok",
         "load-state": "ok",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against c1",
         "cli-verify-recursive": "ok; exit 0",
         "cli-decompress-recursive": "exit 1: holds both / remove one",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 1: holds both / remove one",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1694,17 +1788,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "base-decompressed": {
         "archive-open": "BaseMismatchError: written against base",
-        "open-bases": "BaseMismatchError: written against base",
         "load-state": "BaseMismatchError: written against base",
         "decompress-file": "BaseMismatchError: written against base",
         "decompress-dir": "BaseMismatchError: written against base",
         "cli-verify": "exit 1: written against base",
         "cli-decompress": "exit 1: written against base",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ValueError: base directory holds model.safetensors without an archive",
         "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: nothing was restored / is missing or changed",
         "cli-compress-keep-rerun": "exit 1: holds both / cannot be checked without its base / is missing or changed",
+        "cli-compress-keep-base": "exit 1: holds both / cannot be checked without its base / written against base",
+        "cli-compress-dry-run-base": "exit 1: base directory holds model.safetensors without an archive",
         "cli-compress-delta-recursive": "exit 0, against c1",
         "cli-decompress-base": "n/a",
         "compress-over-base": "n/a",
@@ -1713,17 +1807,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "given-directory": {
         "archive-open": "ok",
-        "open-bases": "ok",
         "load-state": "ok",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against c1",
         "cli-verify-recursive": "ok; exit 0",
         "cli-decompress-recursive": "ok",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against c1",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1732,17 +1826,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "given-wrong": {
         "archive-open": "BaseMismatchError: written against base",
-        "open-bases": "BaseMismatchError: written against base",
         "load-state": "BaseMismatchError: written against base",
         "decompress-file": "BaseMismatchError: written against base",
         "decompress-dir": "BaseMismatchError: written against base",
         "cli-verify": "exit 1: written against base",
         "cli-decompress": "exit 1: written against base",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against c2",
         "cli-verify-recursive": "ok; exit 0",
         "cli-decompress-recursive": "ok",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 1: holds both / cannot be checked without its base / written against base",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against c1",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1751,17 +1845,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "given-wrong-directory": {
         "archive-open": "BaseMismatchError: given base archives has that index crc",
-        "open-bases": "BaseMismatchError: given base archives has that index crc",
         "load-state": "BaseMismatchError: given base archives has that index crc",
         "decompress-file": "BaseMismatchError: given base archives has that index crc",
         "decompress-dir": "BaseMismatchError: given base archives has that index crc",
         "cli-verify": "exit 1: given base archives has that index crc",
         "cli-decompress": "exit 1: given base archives has that index crc",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against c2",
         "cli-verify-recursive": "ok; exit 0",
         "cli-decompress-recursive": "ok",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 1: holds both / cannot be checked without its base / given base archives has that index crc",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against c1",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1770,17 +1864,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "given-missing": {
         "archive-open": "FileNotFoundError: No such file or directory",
-        "open-bases": "FileNotFoundError: No such file or directory",
         "load-state": "FileNotFoundError: No such file or directory",
         "decompress-file": "FileNotFoundError: No such file or directory",
         "decompress-dir": "FileNotFoundError: No such file or directory",
         "cli-verify": "exit 1: No such file or directory",
         "cli-decompress": "exit 1: No such file or directory",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "FileNotFoundError: No such file or directory",
         "cli-verify-recursive": "ok; exit 0",
         "cli-decompress-recursive": "ok",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 1: holds both / cannot be checked without its base / No such file or directory",
+        "cli-compress-dry-run-base": "exit 1: No such file or directory",
         "cli-compress-delta-recursive": "exit 0, against c1",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1789,17 +1883,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "format2": {
         "archive-open": "ok",
-        "open-bases": "ok",
         "load-state": "ok",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against base, base2",
         "cli-verify-recursive": "ok; exit 0",
         "cli-decompress-recursive": "ok",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against base, base2",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1808,17 +1902,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "format2-one-missing": {
         "archive-open": "BaseMismatchError: written against base",
-        "open-bases": "BaseMismatchError: written against base",
         "load-state": "BaseMismatchError: written against base",
         "decompress-file": "BaseMismatchError: written against base",
         "decompress-dir": "BaseMismatchError: written against base",
         "cli-verify": "exit 1: written against base",
         "cli-decompress": "exit 1: written against base",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against base",
         "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: nothing was restored / is missing or changed",
         "cli-compress-keep-rerun": "exit 1: holds both / cannot be checked without its base / written against base",
+        "cli-compress-keep-base": "exit 1: holds both / cannot be checked without its base / written against base",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against base",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1827,17 +1921,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "format2-bases-beside": {
         "archive-open": "ok",
-        "open-bases": "ok",
         "load-state": "ok",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against base, base2",
         "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: nothing was restored / is missing or changed",
         "cli-compress-keep-rerun": "exit 1: holds both / cannot be checked without its base / is missing or changed",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 1: is a delta archive; the first checkpoint is the base of the others",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1846,17 +1940,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "chain-at-limit": {
         "archive-open": "MissingBaseError: is a delta and needs its base archive",
-        "open-bases": "ok",
         "load-state": "n/a",
         "decompress-file": "ok",
         "decompress-dir": "ok",
         "cli-verify": "exit 0",
         "cli-decompress": "ok",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "ok, against base",
         "cli-verify-recursive": "ok; exit 0",
         "cli-decompress-recursive": "ok",
         "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 1: stopped there / is more than 100 archives down a chain of bases",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1865,17 +1959,17 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
     "chain-beyond-limit": {
         "archive-open": "MissingBaseError: is a delta and needs its base archive",
-        "open-bases": "BaseMismatchError: is more than 100 archives down a chain of bases",
         "load-state": "n/a",
         "decompress-file": "BaseMismatchError: is more than 100 archives down a chain of bases",
         "decompress-dir": "BaseMismatchError: is more than 100 archives down a chain of bases",
         "cli-verify": "exit 1: is more than 100 archives down a chain of bases",
         "cli-decompress": "exit 1: is more than 100 archives down a chain of bases",
-        "export-weights": "MissingBaseError: is a delta and needs its base archive",
         "compress-against": "BaseMismatchError: is more than 100 archives down a chain of bases",
         "cli-verify-recursive": "FAILED: is more than 100 archives down a chain of bases; exit 1: archives failed",
         "cli-decompress-recursive": "exit 1: stopped there / is more than 100 archives down a chain of bases",
         "cli-compress-keep-rerun": "exit 1: holds both / cannot be checked without its base / is more than 100 archives down a chain of bases",
+        "cli-compress-keep-base": "exit 1: holds both / cannot be checked without its base / is more than 100 archives down a chain of bases",
+        "cli-compress-dry-run-base": "exit 1: is more than 100 archives down a chain of bases",
         "cli-compress-delta-recursive": "exit 1: stopped there / is more than 100 archives down a chain of bases",
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
@@ -1884,48 +1978,121 @@ EXPECTED: dict[str, dict[str, str]] = {
     },
 }
 
-#: Pairs of entry points that answer the same layout differently, one reading it and the other refusing, for no
-#: reason their purposes give: (layout, entry, entry) -> what a user sees.
-KNOWN_DIVERGENCES: dict[tuple[str, str, str], str] = {
+#: Pairs of entry points that answer the same question about one layout differently, for no reason their purposes
+#: give: (layout, entry, entry) -> (the first one's outcome, the second one's outcome, what a user sees). Both
+#: outcomes must still be the ones in `EXPECTED`: a change that makes them agree, or that changes either, must
+#: update this entry or remove it.
+KNOWN_DIVERGENCES: dict[tuple[str, str, str], tuple[str, str, str]] = {
     ("renamed", "cli-decompress-base", "cli-decompress-recursive"): (
-        "decompress of the renamed base refuses because deltas need it (index CRC-32 alone); decompress --recursive "
-        "calls the same base missing (name and index CRC-32)"
+        "exit 1: written against archives that this would delete",
+        "exit 1: nothing was restored / is missing or changed",
+        "decompress of the renamed base refuses because deltas need it (index CRC-32 alone); decompress --recursive calls the same base missing (name and index CRC-32)",
     ),
     ("hidden", "cli-decompress-base", "cli-verify-recursive"): (
-        "a base in a hidden directory of the parent: decompress of it refuses because deltas need it; verify "
-        "--recursive calls it missing"
+        "exit 1: written against archives that this would delete",
+        "FAILED: is missing or changed; exit 1: archives failed",
+        "documented exception (lead decision: guards may protect more than readers find, never less): a base in a hidden directory is protected by decompress and not found by verify --recursive",
     ),
     ("beside-target", "cli-decompress", "cli-verify-recursive"): (
-        "a base in the delta's own directory under another name: decompress of that directory refuses to delete it; "
-        "verify --recursive calls it missing (it looks only in the other directories)"
+        "exit 1: written against archives that this would delete",
+        "FAILED: is missing or changed; exit 1: archives failed",
+        "a base in the delta's own directory under another name: decompress of that directory refuses to delete it; verify --recursive calls it missing (it looks only in the other directories)",
     ),
     ("format2-bases-beside", "cli-decompress-base", "cli-verify-recursive"): (
-        "both bases of a format 2 archive in its own directory, under their own names: decompress of one refuses "
-        "because the delta needs it; verify --recursive calls them missing"
+        "exit 1: written against archives that this would delete",
+        "FAILED: is missing or changed; exit 1: archives failed",
+        "both bases of a format 2 archive in its own directory, under their own names: decompress of one refuses because the delta needs it; verify --recursive calls them missing",
     ),
     ("linked-delta-beside-base", "decompress-dir", "cli-verify-recursive"): (
-        "the same, through decompress_dir's refusal for a linked delta archive left alone"
+        "ValueError: written against archives that this would delete",
+        "FAILED: is missing or changed; exit 1: archives failed",
+        "a base beside a linked delta: decompress_dir refuses to delete it for the link; verify --recursive calls it missing",
     ),
     ("damaged-index", "cli-compress-keep-rerun", "cli-verify-recursive"): (
-        "a base whose index does not open: the --keep rerun calls it damaged (by the CRC-32 its trailer records); "
-        "verify --recursive, decompress --recursive and jabara.hf call it missing or changed"
+        "exit 1: holds both / its base is damaged / index checksum mismatch",
+        "FAILED: is missing or changed; exit 1: archives failed",
+        "a base whose index does not open: the --keep rerun calls it damaged (by the CRC-32 its trailer records); verify --recursive calls it missing or changed",
     ),
     ("split-part-missing", "cli-compress-keep-rerun", "cli-verify-recursive"): (
-        "a split base missing a part: damaged to the --keep rerun, missing or changed to verify --recursive"
+        "exit 1: holds both / its base is damaged / part 2 of 3 is missing",
+        "FAILED: is missing or changed; exit 1: archives failed",
+        "a split base missing a part: damaged to the --keep rerun, missing or changed to verify --recursive",
     ),
     ("chain-renamed", "cli-compress-keep-rerun", "cli-verify-recursive"): (
-        "--delta previous with the base of the base renamed: the --keep rerun reads it (found by index CRC-32 beside "
-        "the base); verify --recursive and decompress --recursive call it missing (name and index CRC-32)"
+        "exit 0; skipped",
+        "FAILED: is missing or changed; exit 1: archives failed",
+        "--delta previous with the base of the base renamed: the --keep rerun reads it (found by index CRC-32 beside the base); verify --recursive calls it missing (name and index CRC-32)",
     ),
     ("chain-replaced-renamed-copy", "cli-compress-keep-rerun", "cli-verify-recursive"): (
-        "--delta previous with the base of the base replaced under its name and kept under another: the same split"
+        "exit 0; skipped",
+        "FAILED: is missing or changed; exit 1: archives failed",
+        "--delta previous with the base of the base replaced under its name and kept under another: the same split",
     ),
     ("symlinked-dir", "hf-save", "hf-restore"): (
-        "a base checkpoint that is a symbolic link to a directory: jabara.hf saves new checkpoints against it, and "
-        "its resume cannot find it"
+        "ok, against c1; kept 1 999",
+        "BaseMismatchError: is missing or changed",
+        "a base checkpoint that is a symbolic link to a directory: jabara.hf saves new checkpoints against it, and its own resume cannot find it",
+    ),
+    ("symlinked-dir", "cli-compress-delta-recursive", "hf-save"): (
+        "exit 1: is a delta archive; the first checkpoint is the base of the others",
+        "ok, against c1; kept 1 999",
+        "which is the first full checkpoint: compress --recursive --delta first skips the linked one and refuses the delta checkpoint-2 as first; jabara.hf takes the linked checkpoint-1 as the base",
     ),
 }
 
+#: Outcomes pinned because they are what the code does, although they lose data or stop work: they are defects,
+#: not the specification. (layout, entry) -> (the defective outcome, what is lost). A fix changes the outcome in
+#: `EXPECTED` and must remove its row here.
+KNOWN_DEFECTS: dict[tuple[str, str], tuple[str, str]] = {
+    ("two-copies-copy-damaged", "cli-decompress-base"): (
+        "exit 0",
+        "decompress deletes the only intact base archive because a copy with damaged chunks has its index CRC-32; recoverable only by compressing the restored file again with the same settings",
+    ),
+    ("two-copies-copy-damaged", "compress-over-base"): (
+        "replaced",
+        "compress replaces the only intact base archive because a copy with damaged chunks has its index CRC-32; every delta against it then depends on the damaged copy",
+    ),
+    ("damaged-index", "compress-over-base"): (
+        "replaced",
+        "compress replaces a base whose index does not open, without a word: the base and every delta against it are lost, though a damaged index may be repairable",
+    ),
+    ("truncated", "compress-over-base"): (
+        "replaced",
+        "compress replaces a truncated base without a word: whatever of it could be recovered, and every delta against it, is lost",
+    ),
+    ("split-part-missing", "compress-over-base"): (
+        "replaced",
+        "compress replaces the first part of a split base with a part set aside and removes the third: the base's content and every delta against it are unrecoverable even when the missing part comes back",
+    ),
+    ("damaged-index", "hf-save"): (
+        "ok, full; kept 3 999",
+        "jabara.hf rotation deletes checkpoint-1, whose base archive's index does not open, and checkpoint-2, and keeps checkpoint-3, a delta that now has no base on disk",
+    ),
+    ("truncated", "hf-save"): (
+        "ok, full; kept 3 999",
+        "jabara.hf rotation deletes checkpoint-1 with its truncated base, and keeps checkpoint-3, a delta that now has no base on disk",
+    ),
+    ("split-part-missing", "hf-save"): (
+        "ok, full; kept 3 999",
+        "jabara.hf rotation deletes checkpoint-1 with the parts of its split base that remain, and keeps checkpoint-3, a delta that now has no base on disk",
+    ),
+    ("base-decompressed", "hf-save"): (
+        "ok, full; kept 3 999",
+        "jabara.hf rotation deletes checkpoint-1 with the restored file that could rebuild the base, and keeps checkpoint-3, a delta that now has no base on disk",
+    ),
+    ("symlinked-dir", "hf-save"): (
+        "ok, against c1; kept 1 999",
+        "jabara.hf saves the new checkpoint against a base in a linked checkpoint directory, which its own resume cannot find: the checkpoint restores only with jabara decompress --base",
+    ),
+    ("damaged-data", "hf-save"): (
+        "ChecksumError: decode failed",
+        "a base with damaged chunks stops training with ChecksumError at the next save, instead of that checkpoint being written in full (lead decision: a defect, fixed after S4)",
+    ),
+    ("split-part-damaged", "hf-save"): (
+        "ChecksumError: checksum mismatch",
+        "the same, with the damage in a later part of a split base",
+    ),
+}
 
 CASES = [(layout, entry) for layout, row in EXPECTED.items() for entry in row]
 
@@ -1937,37 +2104,19 @@ def test_outcome(templates: Templates, layout: str, entry: str, tmp_path: Path) 
     assert outcome(templates, layout, entry, tmp_path) == EXPECTED[layout][entry]
 
 
-VERDICTS = {
-    "missing": (
-        "is missing or changed",
-        "not among the archives beside it",
-        "has that index crc",
-        "written against base",
-    ),
-    "needed": ("written against archives that this would delete", "are linked delta archives", "is the base of"),
-    "damaged": (
-        "its base is damaged",
-        "decode failed",
-        "checksum mismatch",
-        "bad end magic",
-        "part 2 of 3 is missing",
-    ),
-}
-
-
-def verdict(result: str) -> str:
-    """What an outcome says about the base: `reads` (found and read), `missing`, `needed` (a deletion refused
-    because a delta needs it), `damaged`, or `other`."""
-    if result == "ok" or result.startswith(("ok,", "ok;", "exit 0")):
-        return "reads"
-    return next((v for v, phrases in VERDICTS.items() if any(p in result for p in phrases)), "other")
-
-
 @pytest.mark.parametrize(("layout", "a", "b"), list(KNOWN_DIVERGENCES), ids=[":".join(k) for k in KNOWN_DIVERGENCES])
-def test_each_known_divergence_still_differs(layout: str, a: str, b: str) -> None:
-    assert verdict(EXPECTED[layout][a]) != verdict(EXPECTED[layout][b]), KNOWN_DIVERGENCES[layout, a, b]
+def test_each_known_divergence_is_still_there(layout: str, a: str, b: str) -> None:
+    outcome_a, outcome_b, why = KNOWN_DIVERGENCES[layout, a, b]
+    assert outcome_a != outcome_b, why
+    assert (EXPECTED[layout][a], EXPECTED[layout][b]) == (outcome_a, outcome_b), why
+
+
+@pytest.mark.parametrize(("layout", "entry"), list(KNOWN_DEFECTS), ids=[":".join(k) for k in KNOWN_DEFECTS])
+def test_each_known_defect_is_still_the_outcome(layout: str, entry: str) -> None:
+    defective, lost = KNOWN_DEFECTS[layout, entry]
+    assert EXPECTED[layout][entry] == defective, lost
 
 
 def test_every_layout_and_entry_point_is_in_the_table() -> None:
     assert sorted(EXPECTED) == sorted(LAYOUTS)
-    assert all(sorted(row) == sorted(ENTRIES) for row in EXPECTED.values())
+    assert all(sorted(row) == sorted(e for e in ENTRIES if applies(layout, e)) for layout, row in EXPECTED.items())
