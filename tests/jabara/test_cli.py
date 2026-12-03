@@ -480,19 +480,24 @@ def test_the_library_refuses_a_file_beside_its_archive_naming_the_check(tmp_path
         assert str(e.value) == message
 
 
-@pytest.mark.parametrize("name", ["my ckpt", "it's"])
-def test_the_advised_command_runs_as_printed_through_a_shell(tmp_path: Path, capsys: Capture, name: str) -> None:
-    pair = tmp_path / name / "model.safetensors"
+@pytest.mark.parametrize("name", ["my ckpt", "it's", "-dash"])
+def test_the_advised_command_runs_as_printed_through_a_shell(
+    tmp_path: Path, capsys: Capture, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    # Relative, as typed: `./-dash` prints as `-dash/...`, which a command would read as an option.
+    monkeypatch.chdir(tmp_path)
+    pair = Path(name) / "model.safetensors"
     pair.parent.mkdir()
     write_safetensors_file(pair)
-    run("compress", str(pair), "--keep")
-    command = fails(capsys, "decompress", str(pair.parent)).split("; to see which to keep, run ", 1)[1]
+    run("compress", f"./{pair}", "--keep")
+    command = fails(capsys, "decompress", f"./{pair.parent}").split("; to see which to keep, run ", 1)[1]
     command = command.removesuffix(", with --base for a delta archive\n")
     path = os.pathsep.join([str(Path(sys.executable).parent), os.environ.get("PATH", "")])
     done = subprocess.run(
         command, shell=True, env={**os.environ, "PATH": path}, capture_output=True, text=True, timeout=120, check=False
     )
-    assert (done.returncode, done.stdout, done.stderr) == (0, f"{pair}: skipped, already compressed\n", "")
+    assert (done.returncode, done.stderr) == (0, "")
+    assert done.stdout.endswith(f"{pair}: skipped, already compressed\n")
 
 
 def test_decompress_of_a_directory_with_a_delta_archive_changes_nothing(

@@ -1207,3 +1207,27 @@ def test_compress_dir_publishes_no_way_to_leave_files_out() -> None:
         "part_size",
         "parts",
     ]
+
+
+@pytest.mark.parametrize(
+    ("name", "change"),
+    [("optimizer.pt", "no remainder"), ("optimizer.pt", "a longer remainder"), ("model.safetensors", "a remainder")],
+)
+def test_a_remainder_on_one_side_only_differs_and_raises_nothing(tmp_path: Path, name: str, change: str) -> None:
+    # No format makes this today (a torch zip always has a remainder, a safetensors file never has one), so the
+    # comparison is given the state directly: a missing or grown remainder must read as a difference, not a KeyError.
+    from jabara.files import _differs, format_of_file
+
+    src = tmp_path / name
+    if name == "optimizer.pt":
+        torch.save({"state": {0: {"m": torch.arange(64, dtype=torch.float32)}}}, src)
+    else:
+        write_safetensors_file(src)
+    compress_file(src, keep=True)
+    fmt = format_of_file(src)
+    split = fmt.split(src)
+    with Archive.open(f"{src}.jbr") as a:
+        index = a.index
+    assert _differs(fmt.kind, split, index) is None
+    remainder = {"no remainder": b"", "a longer remainder": split.remainder + b"\0", "a remainder": b"\0"}[change]
+    assert _differs(fmt.kind, split._replace(remainder=remainder), index) == "it differs outside its tensors"
