@@ -22,8 +22,9 @@ from jabara.assign import Assigner
 from jabara.bench import BenchReport, BenchRow, candidates_for
 from jabara.cli import Listing, _row_line, main
 from jabara.container import Archive
+from jabara.errors import LinkLeftAloneWarning
 from jabara.files import compress_dir, compress_file, decompress_dir, decompress_file
-from jabara.parts import part_path
+from jabara.parts import continuation_paths, part_path
 from jabara.schemas import WeightsSchema
 from jabara.torch import save_state
 from tests.jabara.statecmp import assert_same_state
@@ -1445,6 +1446,63 @@ def test_compress_does_not_replace_a_split_archive_with_a_linked_later_part(tmp_
         with pytest.raises(ValueError, match=f"^{re.escape(f'{linked}: is ')}.*; compress and decompress leave such"):
             call()
         assert linked_state(tmp_path) == before
+
+
+def two_split_archives(d: Path, blobs: Path, kind: str) -> tuple[Path, Path]:
+    """`a.safetensors.jbr` and `b.safetensors.jbr` in `d`, each in two parts, with part 2 of `b` a link into `blobs`:
+    the linked archive comes second in name order. Returns their first parts."""
+    d.mkdir(parents=True)
+    blobs.mkdir(exist_ok=True)
+    for name in ("a", "b"):
+        write_safetensors_file(d / f"{name}.safetensors")
+        run("compress", str(d / f"{name}.safetensors"), "--keep", "--parts", "2")
+    a, b = d / "a.safetensors.jbr", d / "b.safetensors.jbr"
+    part = part_path(b, 2)
+    link(part.replace(blobs / f"{d.name}-{part.name}"), part, kind)
+    return a, b
+
+
+def parts_on_disk(*archives: Path) -> dict[str, tuple[bool, int, str]]:
+    return {str(p): (p.is_symlink(), p.stat().st_ino, sha(p)) for a in archives for p in (a, *continuation_paths(a))}
+
+
+@pytest.mark.parametrize("kind", ["symbolic", "hard"])
+def test_compress_dir_refuses_a_linked_archive_before_it_replaces_any_other(tmp_path: Path, kind: str) -> None:
+    # Checked after `a` was written, the refusal at `b` would roll back `a`'s new archive and leave `a` without one.
+    a, b = two_split_archives(tmp_path / "ckpt", tmp_path / "blobs", kind)
+    before = parts_on_disk(a, b)
+    with pytest.raises(ValueError, match=f"^{re.escape(f'{part_path(b, 2)}: is ')}"):
+        compress_dir(a.parent, keep=True, parts=2)
+    assert parts_on_disk(a, b) == before
+
+
+@pytest.mark.parametrize("form", ["decompress_dir", "directory", "--recursive"])
+@pytest.mark.parametrize("kind", ["symbolic", "hard"])
+def test_decompress_restores_the_others_when_the_linked_archive_is_not_first(
+    tmp_path: Path, capsys: Capture, kind: str, form: str
+) -> None:
+    first = tmp_path / "run" / "ckpt-1"
+    first.mkdir(parents=True)
+    write_safetensors_file(first / "a.safetensors")
+    run("compress", str(first / "a.safetensors"))
+    a, b = two_split_archives(tmp_path / "run" / "ckpt-2", tmp_path / "blobs", kind)
+    for f in (a, b):
+        f.with_suffix("").unlink()
+    before = parts_on_disk(b)
+    capsys.readouterr()
+    if form == "decompress_dir":
+        with pytest.warns(LinkLeftAloneWarning, match=re.escape(f"{part_path(b, 2)}: is ")):
+            assert decompress_dir(a.parent) == [a.with_suffix("")]
+    else:
+        run("decompress", *([str(a.parent)] if form == "directory" else [str(a.parent.parent), "--recursive"]))
+        assert re.fullmatch(
+            re.escape(f"jabara: {part_path(b, 2)}: is ") + r".*; left alone\n", capsys.readouterr().err
+        )
+    assert a.with_suffix("").exists()
+    assert not a.exists()
+    assert not b.with_suffix("").exists()
+    assert parts_on_disk(b) == before
+    assert (first / "a.safetensors").exists() == (form == "--recursive")
 
 
 def test_dry_run_checks_names_not_contents(tmp_path: Path, capsys: Capture) -> None:
