@@ -279,7 +279,7 @@ def _encode(jobs: list[_Job], workers: _Workers) -> list[list[bytes]]:
     tasks = (
         task
         for k, j in enumerate(jobs)
-        for task in _encode_tasks(k, j.codec, j.record.meta, j.data, j.lengths, j.ref, workers, seal=False)
+        for task in _encode_tasks(k, j.codec, j.record.meta, j.data, j.lengths, j.ref, workers)
     )
     return _per_tensor(len(jobs), workers.ordered(tasks))
 
