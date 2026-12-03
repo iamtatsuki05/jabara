@@ -203,8 +203,8 @@ class _Unreadable(NamedTuple):
     reason: str
 
 
-class _Near(NamedTuple):
-    """The archives of one neighbourhood, in search order: the readable ones by index CRC-32, and the others by the
+class _Index(NamedTuple):
+    """The archives of some directories, in search order: the readable ones by index CRC-32, and the others by the
     index CRC-32 they record."""
 
     by_crc: dict[int, list[Path]]
@@ -232,7 +232,8 @@ class Scan:
         self._listed: dict[Path, list[str]] = {}
         self._read: dict[Path, Indexed | _Unreadable] = {}
         self._restores: dict[Path, bool] = {}
-        self._near: dict[Path, _Near] = {}
+        self._near: dict[Path, list[_Index]] = {}
+        self._indexes: dict[tuple[Path, bool], _Index] = {}
         self._ids: dict[Path, tuple[int, int] | None] = {}
 
     def archives(self, directory: Path) -> list[Path]:
@@ -299,32 +300,44 @@ class Scan:
             self._subdirs[directory, every] = _subdirs(directory, every=every)
         return self._subdirs[directory, every]
 
-    def near(self, directory: Path) -> _Near:
-        """The archives of the neighbourhood of an archive in `directory`, in search order, by index CRC-32: the
-        readable ones by the CRC of their index and the others by the CRC they record."""
+    def near(self, directory: Path) -> list[_Index]:
+        """The archives of the neighbourhood of an archive in `directory`, in search order, as indexes by CRC-32: one
+        of `directory` and its subdirectories, then one per parent of its other subdirectories and itself, which
+        every subdirectory of that parent shares, so a parent of many checkpoints is indexed once. An archive may
+        appear in two of them; the first place counts."""
         here = Path(os.path.abspath(directory))
         if here not in self._near:
-            every = [a for d in self._dirs(here, every=False) for a in self.archives(d)]
+            parents = [here.parent, here.resolve().parent] if here.is_symlink() else [here.parent]
+            # Keyed by the directory and whether its subdirectories come first (its own group) or before it (a parent's).
+            indexes = [self._index((here, True), [here, *self._kids(here, every=False)])]
+            indexes += [self._index((p, False), [*self._kids(p, every=False), p]) for p in dict.fromkeys(parents)]
+            self._near[here] = indexes
+        return self._near[here]
+
+    def _index(self, key: tuple[Path, bool], dirs: list[Path]) -> _Index:
+        if key not in self._indexes:
             by_crc: dict[int, list[Path]] = {}
             damaged: dict[int, list[Path]] = {}
-            for a in every:
+            for a in (a for d in dirs for a in self.archives(d)):
                 read = self.read(a)
                 if isinstance(read, Indexed):
                     by_crc.setdefault(read.crc, []).append(a)
                 elif read.crc is not None:
                     damaged.setdefault(read.crc, []).append(a)
-            self._near[here] = _Near(by_crc, damaged)
-        return self._near[here]
+            self._indexes[key] = _Index(by_crc, damaged)
+        return self._indexes[key]
 
     def locate(self, archive: Path, ref: BaseRef) -> tuple[Path, str | None] | None:
         """The base `ref` of `archive`, with why it is damaged or None when its index opens; None when it is
         missing."""
         near = self.near(archive.parent)
         me = file_id(archive)
-        found = [a for a in near.by_crc.get(ref.index_crc, []) if file_id(a) != me]
+        found: list[Path] = []
+        for index in near:
+            found += [a for a in index.by_crc.get(ref.index_crc, []) if a not in found and file_id(a) != me]
         if found:
             return _spelled(next((a for a in found if a.name == ref.name), found[0]), archive), None
-        for a in near.damaged.get(ref.index_crc, []):
+        for a in (a for index in near for a in index.damaged.get(ref.index_crc, [])):
             if a.name == ref.name:
                 return _spelled(a, archive), cast("_Unreadable", self.read(a)).reason
         return None
@@ -429,15 +442,15 @@ class Scan:
         return list(found.values())
 
     def _lost(self, archive: Path, ref: BaseRef, gone: set[tuple[int, int] | None]) -> bool:
-        copies = (a for a in self.near(archive.parent).by_crc.get(ref.index_crc, []) if file_id(a) not in gone)
+        near = self.near(archive.parent)
+        copies = (a for index in near for a in index.by_crc.get(ref.index_crc, []) if file_id(a) not in gone)
         return not any(self.restores(a) for a in copies)
 
     def restore_order(self, dirs: Sequence[Path]) -> list[Path]:
         """`dirs`, dependants first: a directory is restored before any directory that holds an archive it needs,
         because restoring deletes its archives. Natural order otherwise. `ValueError` for a cycle."""
-        absolute = {d: Path(os.path.abspath(d)) for d in dirs}
-        need = {d: self.needs(d) for d in dirs}
-        needs = {d: {o for o in dirs if absolute[o] in need[d] and o != d} for d in dirs}
+        spelled = {Path(os.path.abspath(d)): d for d in dirs}
+        needs = {d: {spelled[n] for n in self.needs(d) if n in spelled} - {d} for d in dirs}
         left, order = list(dirs), []
         while left:
             free = next((d for d in left if not any(d in needs[o] for o in left)), None)

@@ -170,9 +170,9 @@ def _rotate(run_dir: str, limit: int | None, newest: Path, best: str | None) -> 
         return
     dirs = sorted(run_checkpoint_dirs(run_dir), key=lambda d: (d.stat().st_mtime_ns, _step(d)))
     scan = Scan()
-    rotated = {Path(os.path.abspath(d)) for d in dirs}
-    need = {d: scan.needs(d) for d in dirs}
-    needs = {d: {o for o in dirs if Path(os.path.abspath(o)) in need[d]} for d in dirs}
+    spelled = {Path(os.path.abspath(d)): d for d in dirs}
+    rotated = set(spelled)
+    needs = {d: {spelled[n] for n in scan.needs(d) if n in spelled} for d in dirs}
     protected: set[Path] = set()
     best_dir = next((d for d in dirs if best and d.resolve() == Path(best).resolve()), None)
     pending = [d for d in (newest, best_dir) if d in dirs]
