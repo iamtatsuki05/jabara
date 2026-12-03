@@ -4,6 +4,7 @@ __all__ = [
     "ArchiveFormatError",
     "BaseMismatchError",
     "ChecksumError",
+    "DamagedBaseWarning",
     "JabaraError",
     "LinkLeftAloneWarning",
     "LossyNotAllowedError",
@@ -83,3 +84,9 @@ class RolesUnknownWarning(UserWarning):
 class LinkLeftAloneWarning(UserWarning):
     """`compress_dir` or `decompress_dir` left a file alone because another name reaches its data: a symbolic link, or
     a file with more than one hard link. Replacing it would free nothing and could break that name."""
+
+
+class DamagedBaseWarning(UserWarning):
+    """`jabara.hf` wrote a checkpoint in full instead of as a delta, because a chunk of the earlier checkpoint it
+    would be written against does not decode: an old checkpoint that rotted does not stop training. Named once per
+    damaged base; the later checkpoints are written against another one."""

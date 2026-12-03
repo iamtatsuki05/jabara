@@ -433,7 +433,6 @@ def test_the_adapter_rotation_keeps_the_base_unless_the_copy_read_in_its_place_r
     assert command("verify", lay.parent, "--recursive").status == 0
 
 
-@pytest.mark.xfail(strict=True, reason="the fallback is the next commit")
 @pytest.mark.parametrize("layout", ["damaged-data", "split-part-damaged", "two-copies-original-damaged"])
 def test_a_base_with_damaged_chunks_does_not_stop_training(templates: Templates, tmp_path: Path, layout: str) -> None:
     """The save writes that checkpoint in full and names the damaged base once; the next one is a delta again."""

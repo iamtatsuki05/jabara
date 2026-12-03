@@ -35,7 +35,8 @@ __all__ = [
 
 import os
 import shutil
-from collections.abc import Callable, Iterator
+import warnings
+from collections.abc import Callable, Collection, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,11 +45,12 @@ from typing import TYPE_CHECKING, Literal
 from jabara._bases import Scan, full_base, run_checkpoint_dirs
 from jabara._pool import _check_threads
 from jabara.assign import Assigner
-from jabara.errors import JabaraError
+from jabara.errors import ChecksumError, DamagedBaseWarning, JabaraError
 from jabara.files import (
     SUFFIX,
     compress_dir,
     decompress_file,
+    open_bases,
 )
 
 if TYPE_CHECKING:
@@ -150,12 +152,27 @@ def _step(directory: Path) -> int:
     return int(directory.name.split("-")[1])
 
 
-def _first_base(run_dir: str, directory: Path) -> Path | None:
+def _damage(base: Path) -> str | None:
+    """Why a chunk of an archive of the checkpoint `base` does not decode, in one line; None when every one does."""
+    try:
+        with open_bases(base) as archives:
+            for archive in archives:
+                archive.verify()
+    except ChecksumError as e:
+        return " ".join(str(e).split())
+    return None
+
+
+def _first_base(run_dir: str, directory: Path, damaged: Collection[Path] = ()) -> Path | None:
     """The oldest earlier checkpoint that is a usable base; None when there is none, and the new one is then written
     in full and becomes the base of the later ones. A checkpoint directory that is a symbolic link is none: a resume
     would not find a base there."""
     return next(
-        (d for d in sorted(run_checkpoint_dirs(run_dir), key=_step) if _step(d) < _step(directory) and full_base(d)),
+        (
+            d
+            for d in sorted(run_checkpoint_dirs(run_dir), key=_step)
+            if _step(d) < _step(directory) and d not in damaged and full_base(d)
+        ),
         None,
     )
 
@@ -294,6 +311,7 @@ def attach(
     load_from_checkpoint = trainer._load_from_checkpoint  # noqa: SLF001 - the hooks this adapter wraps (module docstring)
     load_optimizer_and_scheduler = trainer._load_optimizer_and_scheduler  # noqa: SLF001 - the hooks this adapter wraps (module docstring)
     load_best_model = trainer._load_best_model  # noqa: SLF001 - the hooks this adapter wraps (module docstring)
+    damaged: set[Path] = set()  # bases of this run found damaged, named once and not written against again
 
     def _save_checkpoint(model: torch.nn.Module, trial: object) -> None:
         run_dir = trainer._get_output_dir(trial=trial)  # noqa: SLF001 - where Trainer._save_checkpoint saves
@@ -312,8 +330,21 @@ def attach(
         # Joined as Trainer._save_checkpoint joins it, so the path is spelled as the Trainer spelled it.
         directory = os.path.join(run_dir, f"{PREFIX_CHECKPOINT_DIR}-{trainer.state.global_step}")  # noqa: PTH118 - see above
         with _keep_mtime(directory):
-            base = _first_base(run_dir, Path(directory)) if delta is not None else None
-            compress_dir(directory, threads=threads, assign=assign, allow_lossy=allow_lossy, base=base)
+            base = _first_base(run_dir, Path(directory), damaged) if delta is not None else None
+            try:
+                compress_dir(directory, threads=threads, assign=assign, allow_lossy=allow_lossy, base=base)
+            except ChecksumError:
+                # compress_dir left the originals as they were. Only a base whose own chunks fail is passed over.
+                if base is None or (why := _damage(base)) is None:
+                    raise
+                damaged.add(base)
+                warnings.warn(
+                    DamagedBaseWarning(
+                        f"{directory}: written in full, not as a delta, because its base {base} is damaged: {why}"
+                    ),
+                    stacklevel=2,
+                )
+                compress_dir(directory, threads=threads, assign=assign, allow_lossy=allow_lossy)
         if delta is not None:
             _rotate(run_dir, limit, Path(directory), trainer.state.best_model_checkpoint)
 

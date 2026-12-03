@@ -1447,7 +1447,7 @@ EXPECTED: dict[str, dict[str, str]] = {
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
         "hf-restore": "ChecksumError: decode failed",
-        "hf-save": "ChecksumError: decode failed",
+        "hf-save": "ok, full; kept 1 999",
     },
     "damaged-index": {
         "archive-open": "ArchiveFormatError: index checksum mismatch",
@@ -1542,7 +1542,7 @@ EXPECTED: dict[str, dict[str, str]] = {
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
         "hf-restore": "ChecksumError: checksum mismatch",
-        "hf-save": "ChecksumError: checksum mismatch",
+        "hf-save": "ok, full; kept 1 999",
     },
     "later-part-given": {
         "archive-open": "ArchiveFormatError: is part 2 of 3 of a split archive",
@@ -1599,7 +1599,7 @@ EXPECTED: dict[str, dict[str, str]] = {
         "cli-decompress-base": "exit 1: decode failed",
         "compress-over-base": "replaced",
         "hf-restore": "ChecksumError: decode failed",
-        "hf-save": "ChecksumError: decode failed",
+        "hf-save": "ok, full; kept 1 999",
     },
     "two-copies-copy-damaged": {
         "archive-open": "ok",
@@ -1637,7 +1637,7 @@ EXPECTED: dict[str, dict[str, str]] = {
         "cli-decompress-base": "exit 1: decode failed",
         "compress-over-base": "replaced",
         "hf-restore": "ChecksumError: decode failed",
-        "hf-save": "ChecksumError: decode failed",
+        "hf-save": "ok, full; kept 1 999",
     },
     "chain-base-missing": {
         "archive-open": "MissingBaseError: is a delta and needs its base archive",
@@ -1979,7 +1979,7 @@ EXPECTED: dict[str, dict[str, str]] = {
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
         "hf-restore": "ok",
-        "hf-save": "ChecksumError: decode failed",
+        "hf-save": "ok, full; kept 1 999",
     },
     "linked-delta-beside-base": {
         "archive-open": "ok",
@@ -2364,26 +2364,6 @@ KNOWN_DEFECTS: dict[tuple[str, str], tuple[str, str]] = {
         "ok, full; kept 3 999",
         "jabara.hf rotation deletes checkpoint-1 with the restored file that could rebuild the base, and keeps checkpoint-3, a delta that now has no base on disk. The base is no archive any more, so no rule finds it; the layout arises only when its archive was removed by hand or by a tool that does not check (decompress refuses it while deltas need it, and --keep keeps the archive)",
     ),
-    ("damaged-data", "hf-save"): (
-        "ChecksumError: decode failed",
-        "a base with damaged chunks stops training with ChecksumError at the next save, instead of that checkpoint being written in full (lead decision: a defect, fixed after S4)",
-    ),
-    ("split-part-damaged", "hf-save"): (
-        "ChecksumError: checksum mismatch",
-        "the same, with the damage in a later part of a split base",
-    ),
-    ("two-copies-original-damaged", "hf-save"): (
-        "ChecksumError: decode failed",
-        "the same, with an intact copy of the base in run/copy: the save takes checkpoint-1, whose base has damaged chunks, and stops training",
-    ),
-    ("renamed-copy-original-damaged", "hf-save"): (
-        "ChecksumError: decode failed",
-        "the same, with an intact copy under another name in run/copy",
-    ),
-    ("nearer-copy-intact", "hf-save"): (
-        "ChecksumError: decode failed",
-        "the same, with an intact copy in run/checkpoint-3/sub",
-    ),
     ("chain-copy-deep-unreachable", "cli-decompress-recursive"): (
         "exit 1: does not count, since it does not restore / written against archives that this would delete",
         "the same: decompress --recursive takes the copy for the base it would delete, and refuses",
@@ -2397,8 +2377,10 @@ KNOWN_DEFECTS: dict[tuple[str, str], tuple[str, str]] = {
 CASES = [(layout, entry) for layout, row in EXPECTED.items() for entry in row]
 
 
-# decompress_dir warns for the linked archive it leaves alone; what it then does is the outcome.
+# decompress_dir warns for the linked archive it leaves alone, and jabara.hf for a damaged base it writes in full
+# instead of against; what each then does is the outcome.
 @pytest.mark.filterwarnings("ignore::jabara.errors.LinkLeftAloneWarning")
+@pytest.mark.filterwarnings("ignore::jabara.errors.DamagedBaseWarning")
 @pytest.mark.parametrize(("layout", "entry"), CASES, ids=[f"{layout}:{entry}" for layout, entry in CASES])
 def test_outcome(templates: Templates, layout: str, entry: str, tmp_path: Path) -> None:
     assert outcome(templates, layout, entry, tmp_path) == EXPECTED[layout][entry]
