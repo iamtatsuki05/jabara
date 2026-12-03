@@ -29,7 +29,7 @@ from jabara.files import (
 )
 from jabara.parts import HEADER_SIZE, PART_MAGIC, parse_size, part_path, plan_cuts
 from tests.jabara.conftest import make_record
-from tests.jabara.test_cli import Capture, fails_in_one_line, run
+from tests.jabara.test_cli import Capture, fails, fails_in_one_line, run
 from tests.jabara.test_delta_archive import delta, perturbed
 from tests.jabara.test_files import write_safetensors_file
 
@@ -875,6 +875,185 @@ def test_split_on_a_directory_reports_a_torn_first_part_as_an_error(tmp_path: Pa
     made = three_parts(tmp_path)
     made[0].write_bytes(made[0].read_bytes()[:-3])
     assert "truncated or changed" in fails_in_one_line(capsys, "split", str(tmp_path), "--parts", "2")
+
+
+# --- linked archives ---
+
+LINKS = ["symbolic", "hard"]
+
+
+def link(target: Path, name: Path, kind: str) -> Path:
+    if kind == "symbolic":
+        name.symlink_to(target)
+    else:
+        os.link(target, name)
+    return name
+
+
+def disk(directory: Path) -> dict[str, tuple[bool, int, str]]:
+    """Every name under `directory`: whether it is a symbolic link, the inode it reaches, and its data's SHA-256."""
+    return {
+        os.fspath(p.relative_to(directory)): (p.is_symlink(), p.stat().st_ino, sha(p))
+        for p in sorted(directory.rglob("*"))
+        if p.is_file()
+    }
+
+
+def linked_whole(tmp_path: Path, kind: str) -> Path:
+    """An archive in one file reached by a link `snapshot/x.jbr`: to a blob in another directory for a symbolic
+    link, or with a second name in that directory for a hard link."""
+    (tmp_path / "blobs").mkdir()
+    (tmp_path / "snapshot").mkdir()
+    return link(make(tmp_path / "blobs"), tmp_path / "snapshot" / "x.jbr", kind)
+
+
+def linked_parts(tmp_path: Path, kind: str, numbers: tuple[int, ...]) -> Path:
+    """A split archive of three parts in `snapshot/`, where the parts `numbers` are links (symbolic, to a blob in
+    another directory, or hard, with a second name there) and the others regular files. Returns the first part."""
+    (blobs := tmp_path / "blobs").mkdir()
+    (snapshot := tmp_path / "snapshot").mkdir()
+    made = three_parts(blobs)
+    for number, part in enumerate(made, start=1):
+        name = snapshot / part.name
+        if number in numbers:
+            link(part, name, kind)
+        else:
+            part.replace(name)
+    return snapshot / made[0].name
+
+
+@pytest.mark.parametrize("kind", LINKS)
+@pytest.mark.parametrize("request_", [{"parts": 3}, {"part_size": 1600}])
+def test_split_refuses_a_linked_archive_and_changes_nothing(
+    tmp_path: Path, kind: str, request_: dict[str, int]
+) -> None:
+    archive = linked_whole(tmp_path, kind)
+    before = disk(tmp_path)
+    reason = "a symbolic link" if kind == "symbolic" else "one of 2 hard links to its data"
+    with pytest.raises(ValueError, match=f"^{re.escape(f'{archive}: is {reason}; split and join leave such a file')}"):
+        split_archive(archive, **request_)
+    assert disk(tmp_path) == before
+
+
+@pytest.mark.parametrize("kind", LINKS)
+@pytest.mark.parametrize("numbers", [(1,), (2,), (3,), (1, 3)], ids=["first", "second", "last", "first and last"])
+def test_join_refuses_a_split_archive_with_a_linked_part_and_changes_nothing(
+    tmp_path: Path, kind: str, numbers: tuple[int, ...]
+) -> None:
+    """A linked later part is refused as well: join deletes it, which would leave its target behind or keep its data
+    under the other name, and the joined archive would duplicate the data."""
+    first = linked_parts(tmp_path, kind, numbers)
+    before = disk(tmp_path)
+    named = part_path(first, numbers[0])
+    with pytest.raises(ValueError, match=f"^{re.escape(f'{named}: is ')}.*; split and join leave such a file alone$"):
+        join_archive(first)
+    assert disk(tmp_path) == before
+    tensors(first)
+
+
+@pytest.mark.parametrize("kind", LINKS)
+def test_split_and_join_commands_refuse_a_linked_archive_in_one_line(
+    tmp_path: Path, kind: str, capsys: Capture
+) -> None:
+    archive = linked_whole(tmp_path, kind)
+    before = disk(tmp_path)
+    for layout in (["--parts", "2"], ["--part-size", "1600"]):
+        err = fails_in_one_line(capsys, "split", str(archive), *layout)
+        assert err.endswith("; split and join leave such a file alone\n")
+    assert disk(tmp_path) == before
+    (tmp_path / "parts").mkdir()
+    first = linked_parts(tmp_path / "parts", kind, (2,))
+    before = disk(tmp_path)
+    err = fails_in_one_line(capsys, "join", str(first))
+    assert err.startswith(f"jabara: {part_path(first, 2)}: is ")
+    assert disk(tmp_path) == before
+
+
+@pytest.mark.parametrize("kind", LINKS)
+def test_split_and_join_on_a_directory_leave_a_linked_archive_alone_and_say_so(
+    tmp_path: Path, kind: str, capsys: Capture
+) -> None:
+    """As `compress` on a directory of links beside regular files: one line for each link, the rest taken, exit 0."""
+    archive = linked_whole(tmp_path, kind)
+    other = make(archive.parent, "y.jbr", seed=5)
+    left = disk(tmp_path / "blobs")
+    run("split", str(archive.parent), "--parts", "2")
+    out, err = capsys.readouterr()
+    assert out == f"{other}: 2 parts\n"
+    assert re.fullmatch(re.escape(f"jabara: {archive}: is ") + r".*; left alone\n", err)
+    assert is_split_file(other)
+    assert archive.is_symlink() == (kind == "symbolic")
+    assert disk(tmp_path / "blobs") == left
+    (tmp_path / "parts").mkdir()
+    first = linked_parts(tmp_path / "parts", kind, (3,))
+    other = split_archive(make(first.parent, "y.jbr", seed=5), parts=2)[0]
+    before = {k: v for k, v in disk(tmp_path / "parts").items() if "y.jbr" not in k}
+    run("join", str(first.parent))
+    out, err = capsys.readouterr()
+    assert out == f"{other}: joined 2 parts\n"
+    assert re.fullmatch(re.escape(f"jabara: {part_path(first, 3)}: is ") + r".*; left alone\n", err)
+    assert {k: v for k, v in disk(tmp_path / "parts").items() if "y.jbr" not in k} == before
+    assert not is_split_file(other)
+
+
+@pytest.mark.parametrize("kind", LINKS)
+def test_split_and_join_on_a_directory_of_linked_archives_only_fail_and_change_nothing(
+    tmp_path: Path, kind: str, capsys: Capture
+) -> None:
+    """As `compress` on a directory whose checkpoint files are all links: the lines, then an error, exit 1."""
+    archive = linked_whole(tmp_path, kind)
+    before = disk(tmp_path)
+    err = fails(capsys, "split", str(archive.parent), "--parts", "2")
+    assert re.fullmatch(
+        re.escape(f"jabara: {archive}: is ")
+        + r".*; left alone\n"
+        + re.escape(f"jabara: {archive.parent}: no archives to split, only links to them, which split leaves alone\n"),
+        err,
+    )
+    assert disk(tmp_path) == before
+    (tmp_path / "parts").mkdir()
+    first = linked_parts(tmp_path / "parts", kind, (2,))
+    before = disk(tmp_path)
+    err = fails(capsys, "join", str(first.parent))
+    assert re.fullmatch(
+        re.escape(f"jabara: {part_path(first, 2)}: is ")
+        + r".*; left alone\n"
+        + re.escape(f"jabara: {first.parent}: no archives to join, only links to them, which join leaves alone\n"),
+        err,
+    )
+    assert disk(tmp_path) == before
+
+
+@pytest.mark.parametrize("kind", LINKS)
+def test_compress_and_decompress_keep_their_message_for_a_linked_file(tmp_path: Path, kind: str) -> None:
+    archive = linked_whole(tmp_path, kind)
+    reason = "a symbolic link" if kind == "symbolic" else "one of 2 hard links to its data"
+    message = f"{archive}: is {reason}; compress and decompress leave such a file alone"
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        decompress_file(archive)
+
+
+def is_split_file(path: Path) -> bool:
+    return path.read_bytes()[: len(PART_MAGIC)] == PART_MAGIC
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0, reason="needs POSIX permission bits that apply to the caller"
+)
+def test_a_part_that_cannot_be_read_after_the_archive_was_opened_is_named_as_it_was_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    made = split_archive(make(Path()), parts=3)
+    with Archive.open(made[0]) as a:
+        made[1].chmod(0)
+        try:
+            with pytest.raises(PermissionError) as raised:
+                a.verify()
+        finally:
+            made[1].chmod(0o644)
+    assert raised.value.filename == os.fspath(made[1])
+    assert str(raised.value) == f"[Errno {errno.EACCES}] {os.strerror(errno.EACCES)}: {os.fspath(made[1])!r}"
 
 
 # --- a failure or an interrupt at every step ---
