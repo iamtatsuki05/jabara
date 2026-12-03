@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from jabara._bases import ParentScan
+from jabara._bases import Scan
 from jabara.container import MAX_CHAIN, Archive, write_archive
 from jabara.errors import BaseMismatchError, JabaraError
 from jabara.files import SUFFIX, checkpoint_dirs, compress_dir, decompress_dir, decompress_file
@@ -172,14 +172,11 @@ def test_nothing_is_deleted_when_a_link_in_the_middle_is_damaged(chain: Path, ca
 
 
 def test_restore_order_is_the_reverse_of_the_chain(chain: Path) -> None:
-    scan = ParentScan(checkpoint_dirs(chain))
-    assert scan.restore_order() == [chain / n for n in reversed(NAMES)]
+    assert Scan().restore_order(checkpoint_dirs(chain)) == [chain / n for n in reversed(NAMES)]
 
 
 def test_the_chain_of_an_archive_is_listed_oldest_last(chain: Path) -> None:
-    scan = ParentScan(checkpoint_dirs(chain))
-    found, missing = scan.chain(chain / NAMES[3] / SHARD)
-    assert missing is None
+    found = Scan().chain(chain / NAMES[3] / SHARD)
     assert found == [chain / n / SHARD for n in (NAMES[2], NAMES[1], NAMES[0])]
 
 
