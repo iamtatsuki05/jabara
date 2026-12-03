@@ -396,3 +396,36 @@ def test_an_intact_copy_that_the_deltas_read_first_releases_the_base_once_decode
     assert act(lay) == ""
     assert verified.count(os.fspath(lay.roles["copy"])) == 1, verified
     assert command("verify", lay.parent, "--recursive").status == 0
+
+
+@pytest.mark.parametrize("damaged", [True, False], ids=["damaged copy", "intact copy"])
+def test_the_adapter_rotation_keeps_the_base_unless_the_copy_read_in_its_place_restores(
+    templates: Templates, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damaged: bool
+) -> None:
+    """`jabara.hf` with `save_total_limit=2` rotates by the guard of `decompress`: the deltas of the kept checkpoints
+    read the copy in `run/backup` first, so `checkpoint-1` goes only once that copy is decoded and restores. The new
+    checkpoint then verifies, at once with an intact copy, and once the damaged copy is moved away otherwise."""
+    from jabara.container import Archive
+    from jabara.hf import attach
+
+    lay = backup_twin(templates, tmp_path / "tree", damaged=damaged)
+    layouts.saved_in_step_order(lay.parent)
+    verified: list[str] = []
+    real = Archive.verify
+
+    def counted(self: Archive, *args: Any, **kwargs: Any) -> Any:  # noqa: ANN401 - Archive.verify, passed through
+        verified.append(os.path.abspath(self.path))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Archive, "verify", counted)
+    new = lay.parent / f"checkpoint-{layouts.NEW}" / NAME
+    trainer = layouts.hf_trainer(lay.parent, save_total_limit=2)
+    trainer.__dict__["_save_checkpoint"] = lambda model, trial: layouts.write_source(new, 8)
+    attach(trainer, delta="first")
+    trainer.state.global_step = layouts.NEW
+    trainer._save_checkpoint(trainer.model, None)
+    assert base(lay).exists() is damaged
+    assert verified.count(os.path.abspath(lay.roles["copy"])) == 1, verified
+    if damaged:
+        move(lay.roles["copy"], lay.root / "moved-away" / lay.roles["copy"].name)
+    assert command("verify", lay.parent, "--recursive").status == 0

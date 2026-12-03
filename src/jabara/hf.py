@@ -164,14 +164,14 @@ def _rotate(run_dir: str, limit: int | None, newest: Path, best: str | None) -> 
     """The Trainer's rotation, except that a checkpoint that a kept one needs as its base is kept too, and counts
     toward `limit`, a damaged one included. Like the Trainer, it keeps the newest and the best checkpoint, and keeps
     at least that many. A checkpoint directory that is a symbolic link is neither counted nor deleted, and a
-    checkpoint that a delta archive outside the rotated ones needs (in such a link, in a hidden directory, in the run
-    directory itself) is never deleted (`Scan.dependants`, the guard of `decompress`)."""
+    checkpoint is deleted only by the guard of `decompress` (`Scan.dependants`): when every delta archive written
+    against one of its archives, in a kept checkpoint or anywhere else the guard looks, would read in its place a
+    copy that is shown to restore. A delta in a checkpoint this rotation has deleted already is gone with it."""
     if limit is None or limit <= 0:
         return
     dirs = sorted(run_checkpoint_dirs(run_dir), key=lambda d: (d.stat().st_mtime_ns, _step(d)))
     scan = Scan()
     spelled = {Path(os.path.abspath(d)): d for d in dirs}
-    rotated = set(spelled)
     needs = {d: {spelled[n] for n in scan.needs(d) if n in spelled} for d in dirs}
     protected: set[Path] = set()
     best_dir = next((d for d in dirs if best and d.resolve() == Path(best).resolve()), None)
@@ -181,17 +181,23 @@ def _rotate(run_dir: str, limit: int | None, newest: Path, best: str | None) -> 
         if d not in protected:
             protected.add(d)
             pending += needs[d]
-    remaining = list(dirs)
-    for d in dirs:
-        if len(remaining) <= max(limit, len(protected)):
-            break
-        if d in protected or any(d in needs[o] for o in remaining if o != d):
-            continue
-        gone = Path(os.path.abspath(d))
-        if any(y.parent not in rotated and not y.is_relative_to(gone) for y in scan.dependants(scan.archives(d))):
-            continue
-        shutil.rmtree(d, ignore_errors=True)
-        remaining.remove(d)
+    remaining, look = list(dirs), list(dirs)
+    while look:
+        held: list[Path] = []
+        before = len(remaining)
+        for d in look:
+            if len(remaining) <= max(limit, len(protected)):
+                return
+            if d in protected or any(d in needs[o] for o in remaining if o != d):
+                continue
+            gone = Path(os.path.abspath(d))
+            if any(not y.is_relative_to(gone) for y in scan.dependants(scan.archives(d))):
+                held.append(d)
+                continue
+            shutil.rmtree(d, ignore_errors=True)
+            remaining.remove(d)
+        # A checkpoint held for a delta in a checkpoint that this rotation deleted after it is looked at again.
+        look = held if len(remaining) < before else []
 
 
 def check_arguments(args: TrainingArguments, *, threads: int | None = None) -> None:

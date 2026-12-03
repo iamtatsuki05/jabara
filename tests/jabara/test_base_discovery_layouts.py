@@ -1941,7 +1941,7 @@ EXPECTED: dict[str, dict[str, str]] = {
         "cli-decompress-base": "exit 1: does not count, since it does not restore / written against archives that this would delete",
         "compress-over-base": "ValueError: does not count, since it does not restore / is the base of",
         "hf-restore": "ChecksumError: decode failed",
-        "hf-save": "ok, against copy; kept 3 999",
+        "hf-save": "ok, against c1; kept 1 999",
     },
     "nearer-copy-damaged": {
         "archive-open": "ok",
@@ -2391,10 +2391,6 @@ KNOWN_DEFECTS: dict[tuple[str, str], tuple[str, str]] = {
     ("chain-copy-deeper-unreachable", "cli-decompress-recursive"): (
         "exit 1: does not count, since it does not restore / written against archives that this would delete",
         "the same: decompress --recursive takes the copy for the base it would delete, and refuses",
-    ),
-    ("backup-copy-damaged", "hf-save"): (
-        "ok, against copy; kept 3 999",
-        "jabara.hf rotation deletes checkpoint-1, the only intact base, because checkpoint-3 reads the copy in run/backup, which comes first and has damaged data: the rotation keeps what a kept checkpoint's readers take, and it verifies no copy for a delta inside the rotated checkpoints. Moving the damaged copy away would have repaired checkpoint-3; main keeps checkpoint-1",
     ),
 }
 
