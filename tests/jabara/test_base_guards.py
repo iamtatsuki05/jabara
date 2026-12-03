@@ -9,6 +9,7 @@ import dataclasses
 import os
 import re
 import shutil
+import warnings
 from collections.abc import Callable
 from contextlib import ExitStack
 from pathlib import Path
@@ -17,6 +18,7 @@ from typing import Any
 import pytest
 
 from jabara._bases import Chain, Indexed, Scan
+from jabara.container import Archive
 from jabara.errors import JabaraError
 from jabara.files import SUFFIX, compress_dir
 from tests.jabara import test_base_discovery_layouts as layouts
@@ -429,3 +431,77 @@ def test_the_adapter_rotation_keeps_the_base_unless_the_copy_read_in_its_place_r
     if damaged:
         move(lay.roles["copy"], lay.root / "moved-away" / lay.roles["copy"].name)
     assert command("verify", lay.parent, "--recursive").status == 0
+
+
+@pytest.mark.xfail(strict=True, reason="the fallback is the next commit")
+@pytest.mark.parametrize("layout", ["damaged-data", "split-part-damaged", "two-copies-original-damaged"])
+def test_a_base_with_damaged_chunks_does_not_stop_training(templates: Templates, tmp_path: Path, layout: str) -> None:
+    """The save writes that checkpoint in full and names the damaged base once; the next one is a delta again."""
+    from jabara.errors import DamagedBaseWarning
+    from jabara.hf import attach
+
+    lay = layouts.LAYOUTS[layout](templates, tmp_path / "tree")
+    layouts.saved_in_step_order(lay.parent)
+    trainer = layouts.hf_trainer(lay.parent, save_total_limit=3)
+    step = {"n": layouts.NEW}
+    written = {s: lay.root / "written" / str(s) / NAME for s in (layouts.NEW, layouts.NEW + 1)}
+    for s, path in written.items():
+        layouts.write_source(path, s % 97)
+
+    def saved() -> Path:
+        return lay.parent / f"checkpoint-{step['n']}"
+
+    trainer.__dict__["_save_checkpoint"] = lambda model, trial: shutil.copytree(written[step["n"]].parent, saved())
+    attach(trainer, delta="first")
+
+    trainer.state.global_step = step["n"]
+    with pytest.warns(DamagedBaseWarning) as caught:
+        trainer._save_checkpoint(trainer.model, None)
+    assert len(caught) == 1
+    message = str(caught[0].message)
+    assert message.startswith(
+        f"{saved()}: written in full, not as a delta, because its base {base(lay).parent} is damaged: "
+    )
+    first_save = saved()
+    assert sorted(p.name for p in first_save.iterdir()) == [NAME + SUFFIX]  # nothing partial, original deleted
+    assert layouts.bases_of(lay, first_save / (NAME + SUFFIX)) == "full"
+
+    step["n"] += 1
+    trainer.state.global_step = step["n"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DamagedBaseWarning)
+        trainer._save_checkpoint(trainer.model, None)
+    with Archive.open(saved() / (NAME + SUFFIX)) as second, Archive.open(first_save / (NAME + SUFFIX)) as full:
+        assert [r.index_crc for r in second.index.base_refs()] == [full.index_crc]
+
+    seen: list[bytes] = []
+    resume = layouts.hf_trainer(tmp_path / "resume")
+    resume.__dict__["_load_from_checkpoint"] = lambda path, model=None: seen.append((Path(path) / NAME).read_bytes())
+    attach(resume, delta="first")
+    resume._load_from_checkpoint(os.fspath(first_save))
+    resume._load_from_checkpoint(os.fspath(saved()))
+    assert seen == [written[layouts.NEW].read_bytes(), written[layouts.NEW + 1].read_bytes()]
+
+
+def test_a_failure_that_is_not_the_base_s_still_stops_the_save(
+    templates: Templates, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a base whose own chunks fail is passed over: a checksum error with an intact base propagates."""
+    from jabara.errors import ChecksumError
+    from jabara.hf import attach
+
+    lay = first(templates, tmp_path / "tree")
+    layouts.saved_in_step_order(lay.parent)
+    new = lay.parent / f"checkpoint-{layouts.NEW}" / NAME
+    trainer = layouts.hf_trainer(lay.parent, save_total_limit=3)
+    trainer.__dict__["_save_checkpoint"] = lambda model, trial: layouts.write_source(new, 8)
+    attach(trainer, delta="first")
+
+    def broken(*args: object, **kwargs: object) -> None:
+        raise ChecksumError("a chunk of the new archive does not decode")
+
+    monkeypatch.setattr("jabara.files.write_archive", broken)
+    trainer.state.global_step = layouts.NEW
+    with pytest.raises(ChecksumError, match="new archive"):
+        trainer._save_checkpoint(trainer.model, None)
+    assert sorted(p.name for p in new.parent.iterdir()) == [NAME]
