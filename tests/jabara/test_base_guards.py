@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import errno
 import os
 import re
 import shutil
@@ -20,7 +21,7 @@ import pytest
 
 from jabara._bases import Chain, Indexed, Scan
 from jabara.container import Archive
-from jabara.errors import JabaraError
+from jabara.errors import ChecksumError, JabaraError
 from jabara.files import SUFFIX, compress_dir
 from tests.jabara import test_base_discovery_layouts as layouts
 from tests.jabara.test_base_discovery_layouts import NAME, Layout, Templates, command, first, move, symlink
@@ -483,28 +484,84 @@ def test_a_base_with_damaged_chunks_does_not_stop_training(templates: Templates,
     assert seen == [written[layouts.NEW].read_bytes(), written[layouts.NEW + 1].read_bytes()]
 
 
-def test_a_failure_that_is_not_the_base_s_still_stops_the_save(
-    templates: Templates, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Only a base whose own chunks fail is passed over: a checksum error with an intact base propagates."""
-    from jabara.errors import ChecksumError
+def failing(monkeypatch: pytest.MonkeyPatch, call: int, failure: BaseException) -> None:
+    """Make the `call`-th `write_archive` raise `failure` and let every other one run. A checkpoint of one file takes
+    one call per attempt: the first against the base, the second the full rewrite."""
+    from jabara.container import write_archive as real
+
+    calls = [0]
+
+    def write_archive(*args: Any, **kwargs: Any) -> object:  # noqa: ANN401 - write_archive's own arguments
+        calls[0] += 1
+        if calls[0] == call:
+            raise failure
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("jabara.files.write_archive", write_archive)
+
+
+def saving(lay: Layout) -> Any:  # noqa: ANN401 - a transformers Trainer, imported lazily
+    """A trainer of the layout's run, attached with `delta="first"` as a new training process attaches it, whose save
+    writes `model.safetensors` into `checkpoint-<global_step>` as the Trainer would (`written`)."""
     from jabara.hf import attach
 
-    lay = first(templates, tmp_path / "tree")
     layouts.saved_in_step_order(lay.parent)
-    new = lay.parent / f"checkpoint-{layouts.NEW}" / NAME
     trainer = layouts.hf_trainer(lay.parent, save_total_limit=3)
-    trainer.__dict__["_save_checkpoint"] = lambda model, trial: layouts.write_source(new, 8)
+    trainer.__dict__["_save_checkpoint"] = lambda model, trial: layouts.write_source(
+        lay.parent / f"checkpoint-{trainer.state.global_step}" / NAME, trainer.state.global_step % 97
+    )
     attach(trainer, delta="first")
+    return trainer
 
-    def broken(*args: object, **kwargs: object) -> None:
-        raise ChecksumError("a chunk of the new archive does not decode")
 
-    monkeypatch.setattr("jabara.files.write_archive", broken)
+def written(lay: Layout, step: int) -> bytes:
+    """The bytes the save of `saving` writes at `step`."""
+    path = lay.root / "written" / str(step) / NAME
+    layouts.write_source(path, step % 97)
+    return path.read_bytes()
+
+
+def damaged_base_warnings(caught: list[warnings.WarningMessage]) -> list[str]:
+    from jabara.errors import DamagedBaseWarning
+
+    return [str(w.message) for w in caught if issubclass(w.category, DamagedBaseWarning)]
+
+
+def files_in(directory: Path) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in sorted(directory.iterdir())}
+
+
+@pytest.mark.parametrize(
+    ("layout", "failure"),
+    [
+        pytest.param("damaged-data", lambda: OSError(errno.ENOSPC, "No space left on device"), id="damaged-disk-full"),
+        pytest.param("damaged-data", KeyboardInterrupt, id="damaged-interrupt"),
+        pytest.param("damaged-data", MemoryError, id="damaged-out-of-memory"),
+        pytest.param("first", lambda: ChecksumError("a new chunk does not decode"), id="intact-checksum"),
+    ],
+)
+def test_only_a_checksum_error_of_a_damaged_base_writes_the_checkpoint_in_full(
+    templates: Templates,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    layout: str,
+    failure: Callable[[], BaseException],
+) -> None:
+    """Any other failure of the attempt against the base propagates, with no warning and every original as the
+    Trainer wrote it: a full disk, an interrupt, or running out of memory with a damaged base, and a checksum error
+    with an intact one. Only that attempt fails, so a full rewrite after it would succeed and hide the failure."""
+    lay = layouts.LAYOUTS[layout](templates, tmp_path / "tree")
+    trainer = saving(lay)
     trainer.state.global_step = layouts.NEW
-    with pytest.raises(ChecksumError, match="new archive"):
-        trainer._save_checkpoint(trainer.model, None)
-    assert sorted(p.name for p in new.parent.iterdir()) == [NAME]
+    error = failure()
+    failing(monkeypatch, 1, error)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(type(error)) as raised:
+            trainer._save_checkpoint(trainer.model, None)
+    assert raised.value is error
+    assert damaged_base_warnings(caught) == []
+    assert files_in(lay.parent / f"checkpoint-{layouts.NEW}") == {NAME: written(lay, layouts.NEW)}
 
 
 def test_the_full_save_starts_after_the_failed_one_let_go_of_every_file(
