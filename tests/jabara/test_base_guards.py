@@ -5,6 +5,7 @@ linked checkpoint directory. The layouts are built with that module's helpers.""
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import os
 import re
@@ -504,3 +505,40 @@ def test_a_failure_that_is_not_the_base_s_still_stops_the_save(
     with pytest.raises(ChecksumError, match="new archive"):
         trainer._save_checkpoint(trainer.model, None)
     assert sorted(p.name for p in new.parent.iterdir()) == [NAME]
+
+
+def test_the_full_save_starts_after_the_failed_one_let_go_of_every_file(
+    templates: Templates, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows refuses to delete or replace a file that is still open or mapped, so the full save after a damaged
+    base must start with nothing of the failed attempt open: no temporary file left, no handle or map of any file of
+    the run (a traceback kept alive would hold the failed attempt's frames, and with them its map of the original)."""
+    psutil = pytest.importorskip("psutil")
+    from jabara import hf
+    from jabara.errors import DamagedBaseWarning
+
+    lay = layouts.damaged_data(templates, tmp_path / "tree")
+    layouts.saved_in_step_order(lay.parent)
+    run = os.path.realpath(lay.parent)
+    held: list[list[str]] = []
+    real = compress_dir
+
+    def recording(directory: str, **kwargs: Any) -> object:  # noqa: ANN401 - compress_dir's own keywords
+        if kwargs.get("base") is None:  # the full save
+            process = psutil.Process()
+            paths = [f.path for f in process.open_files()]
+            with contextlib.suppress(AttributeError, psutil.AccessDenied):  # memory maps: Linux and Windows
+                paths += [m.path for m in process.memory_maps()]
+            held.append([p for p in paths if os.path.realpath(p).startswith(run)])
+            held.append([str(p) for p in Path(directory).glob("*.tmp")])
+        return real(directory, **kwargs)
+
+    monkeypatch.setattr(hf, "compress_dir", recording)
+    new = lay.parent / f"checkpoint-{layouts.NEW}" / NAME
+    trainer = layouts.hf_trainer(lay.parent, save_total_limit=3)
+    trainer.__dict__["_save_checkpoint"] = lambda model, trial: layouts.write_source(new, 8)
+    hf.attach(trainer, delta="first")
+    trainer.state.global_step = layouts.NEW
+    with pytest.warns(DamagedBaseWarning):
+        trainer._save_checkpoint(trainer.model, None)
+    assert held == [[], []]

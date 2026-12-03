@@ -331,12 +331,16 @@ def attach(
         directory = os.path.join(run_dir, f"{PREFIX_CHECKPOINT_DIR}-{trainer.state.global_step}")  # noqa: PTH118 - see above
         with _keep_mtime(directory):
             base = _first_base(run_dir, Path(directory), damaged) if delta is not None else None
+            why = None
             try:
                 compress_dir(directory, threads=threads, assign=assign, allow_lossy=allow_lossy, base=base)
             except ChecksumError:
                 # compress_dir left the originals as they were. Only a base whose own chunks fail is passed over.
                 if base is None or (why := _damage(base)) is None:
                     raise
+            if base is not None and why is not None:
+                # Outside the except block: its traceback holds the failed attempt's map of each original, and
+                # Windows would refuse to delete a mapped original after the full save.
                 damaged.add(base)
                 warnings.warn(
                     DamagedBaseWarning(
