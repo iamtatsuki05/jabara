@@ -5,13 +5,17 @@ linked checkpoint directory. The layouts are built with that module's helpers.""
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import re
 import shutil
+from contextlib import ExitStack
 from pathlib import Path
 
 import pytest
 
+from jabara._bases import Chain, Indexed, Scan
+from jabara.errors import JabaraError
 from jabara.files import SUFFIX, compress_dir
 from tests.jabara import test_base_discovery_layouts as layouts
 from tests.jabara.test_base_discovery_layouts import NAME, Layout, Templates, command, first, move, symlink
@@ -202,3 +206,113 @@ def test_a_relative_parent_names_the_bases_relative(
     c = command("verify", "run", "--recursive")
     delta, damaged = (str(Path("run") / f"checkpoint-{n}" / (NAME + SUFFIX)) for n in (2, 1))
     assert any(ln.startswith(f"FAILED {delta}: {damaged}: ") for ln in c.out), c.out
+
+
+@pytest.mark.xfail(strict=True, reason="the refusal names the first copy of the scan that failed, of any base")
+def test_a_refusal_names_only_a_copy_of_a_base_it_is_about(templates: Templates, tmp_path: Path) -> None:
+    """`decompress run/checkpoint-1` is refused for `other.safetensors.jbr`, the base of a delta in checkpoint-5,
+    which has no copy. The model's archive has an intact copy under its own name, which its deltas would read, and a
+    damaged one under another name, which none would read: that copy is no part of the refusal."""
+    from jabara.files import compress_file
+
+    lay = first(templates, tmp_path / "tree")
+    for where, name in (("copy-a", "backup.safetensors" + SUFFIX), ("copy-b", base(lay).name)):
+        (lay.parent / where).mkdir()
+        shutil.copyfile(base(lay), lay.parent / where / name)
+    layouts.damage_data(lay.parent / "copy-a" / ("backup.safetensors" + SUFFIX))
+    other = base(lay).parent / "other.safetensors"
+    layouts.write_source(other, 7, names=("x",))
+    compress_file(other)
+    later = lay.parent / "checkpoint-5" / other.name
+    layouts.write_source(later, 8, names=("x",))
+    compress_file(later, base=other.with_name(other.name + SUFFIX))
+    c = command("decompress", base(lay).parent)
+    assert c.status == 1
+    assert later.name + SUFFIX in c.err, c.err
+    assert "does not count" not in c.err, c.err
+
+
+def decoy_below(lay: Layout, step: int, links: int) -> None:
+    """Copies of the archive before `checkpoint-<step>` and of the `links - 1` before it, below that checkpoint
+    (`layouts.copies_down`): a nearer candidate for its base whose chain breaks `links` links down."""
+    layouts.copies_down(dataclasses.replace(lay, target=lay.roles[f"c{step}"], roles=dict(lay.roles)), links)
+
+
+@pytest.mark.xfail(strict=True, reason="a candidate counts as usable when its direct base is found")
+def test_a_lookup_cut_off_deep_in_a_chain_is_not_kept_for_a_shallow_one(
+    templates: Templates, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Asked from the top of a chain longer than the limit, the candidates for checkpoint-4's base are looked at
+    near the limit, where the decoy's chain is cut off before it breaks. Asked from checkpoint-4 itself, in the same
+    scan, the decoy's chain breaks within the limit: checkpoint-3's archive is the base, as a fresh scan finds."""
+    lay = layouts.copy_run(templates, tmp_path / "tree", "previous", (1, 2, 3, 4, 5, 6))
+    decoy_below(lay, 4, 2)
+    monkeypatch.setattr("jabara.container.MAX_CHAIN", 2)
+    c4 = lay.roles["c4"]
+    ref = Scan().read(c4)
+    assert isinstance(ref, Indexed)
+    assert Scan().find(c4, ref.refs[0]) == lay.roles["c3"]
+    scan = Scan()
+    scan.chain(lay.roles["c6"])
+    assert scan.find(c4, ref.refs[0]) == lay.roles["c3"]
+
+
+def test_a_chain_longer_than_the_limit_is_refused_for_its_length_beside_a_decoy(
+    templates: Templates, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A nearer candidate for checkpoint-4's base whose own base is out of reach, and the base where it was written,
+    whose chain goes past the limit: the readers take the base and refuse the chain for its length, not the decoy as
+    missing."""
+    lay = layouts.copy_run(templates, tmp_path / "tree", "previous", (1, 2, 3, 4, 5, 6))
+    decoy_below(lay, 5, 1)
+    monkeypatch.setattr("jabara.container.MAX_CHAIN", 2)
+    c = command("verify", lay.roles["c6"], "--base", lay.roles["c5"])
+    assert c.status == 1
+    assert "is more than 2 archives down a chain of bases" in c.err, c.err
+
+
+def reads(scan: Scan, delta: Path, archive: Path) -> bool:
+    try:
+        return os.path.abspath(archive) in {os.path.abspath(b) for b in scan.chain(delta)}
+    except JabaraError:
+        return False
+
+
+def verifies(delta: Path) -> bool:
+    """Whether `delta` restores with the bases readers find for it (`--recursive` opens each archive so)."""
+    try:
+        with ExitStack() as stack:
+            Chain(stack, Scan()).open(delta).verify()
+    except JabaraError:
+        return False
+    return True
+
+
+#: Layouts whose base `decompress` deletes today although a delta that read it then fails: known defects.
+LETS_GO_TOO_EARLY = {layout for layout, entry in layouts.KNOWN_DEFECTS if entry == "cli-decompress-base"}
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [
+        pytest.param(name, marks=[pytest.mark.xfail(strict=True)] if name in LETS_GO_TOO_EARLY else [])
+        for name in layouts.LAYOUTS
+    ],
+)
+def test_a_base_that_decompress_deletes_leaves_every_delta_that_read_it_readable(
+    templates: Templates, tmp_path: Path, layout: str
+) -> None:
+    """`decompress <base>` without --keep deletes the base only when every delta that verified with it still
+    verifies afterwards, with the copy it then finds."""
+    lay = layouts.LAYOUTS[layout](templates, tmp_path / "tree")
+    layouts.saved_in_step_order(lay.parent)
+    b = lay.base
+    if b is None or not b.is_file() or b.is_symlink():
+        pytest.skip("no base archive to decompress")
+    scan = Scan()
+    deltas = [y for y in sorted(tmp_path.rglob(f"*{SUFFIX}")) if y != b and reads(scan, y, b)]
+    readers = [y for y in deltas if verifies(y)]
+    if command("decompress", b).status:
+        return
+    assert not b.exists()
+    assert [y for y in readers if not verifies(y)] == []
