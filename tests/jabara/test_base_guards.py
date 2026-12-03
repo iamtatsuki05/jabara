@@ -81,6 +81,37 @@ def test_a_copy_in_a_hidden_directory_does_not_lift_the_protection(templates: Te
     refused_and_kept(lay)
 
 
+def copy_does_not_restore(message: str, copy: Path) -> None:
+    """The refusal names the copy that was tried and why it does not count: it fails its check."""
+    want = rf"; the copy {re.escape(os.fspath(copy))} does not count, since it does not restore: .*decode failed.*"
+    assert re.search(want, message), message
+
+
+@pytest.mark.xfail(strict=True, reason="a refusal does not yet name a copy that fails its check")
+def test_a_copy_that_does_not_restore_is_named_in_the_refusal(templates: Templates, tmp_path: Path) -> None:
+    from jabara.files import compress_file
+
+    lay = layouts.two_copies_copy_damaged(templates, tmp_path / "tree")
+    copy = lay.roles["copy"]
+    c = command("decompress", base(lay))
+    assert c.status == 1
+    copy_does_not_restore(c.err, copy)
+    layouts.write_source(base(lay).with_suffix(""), 7)
+    with pytest.raises(ValueError, match="is the base of") as e:
+        compress_file(base(lay).with_suffix(""), keep=True)
+    copy_does_not_restore(str(e.value), copy)
+
+
+def test_the_error_of_a_damaged_nearer_copy_names_that_copy(templates: Templates, tmp_path: Path) -> None:
+    """Of two candidates with the CRC, the nearer is read without probing its chunks; the error says which file it
+    was, so the user can move it away."""
+    lay = layouts.nearer_copy_damaged(templates, tmp_path / "tree")
+    c = command("verify", lay.parent, "--recursive")
+    line = next(ln for ln in c.out if ln.startswith(f"FAILED {lay.target}: "))
+    assert line.startswith(f"FAILED {lay.target}: {lay.roles['copy']}: "), line
+    assert "decode failed" in line, line
+
+
 def test_a_base_whose_index_does_not_open_is_called_damaged(templates: Templates, tmp_path: Path) -> None:
     lay = layouts.damaged_index(templates, tmp_path / "tree")
     c = command("verify", lay.parent, "--recursive")

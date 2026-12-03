@@ -444,6 +444,63 @@ def chain_hidden(t: Templates, root: Path) -> Layout:
     return lay
 
 
+def chain_copy_out_of_reach(t: Templates, root: Path) -> Layout:
+    """`--delta previous`: an intact copy of the base, itself a delta against `checkpoint-1`, in a subdirectory of
+    the delta's own directory (`run/checkpoint-3/sub`), which is searched before the base's directory. From there the
+    base of the base is out of reach: the copy cannot be used, and the base where it was written can."""
+    lay = previous(t, root)
+    copy = lay.target.parent / "sub" / lay.roles["c2"].name
+    copy.parent.mkdir()
+    shutil.copyfile(lay.roles["c2"], copy)
+    lay.roles["copy"] = copy
+    return lay
+
+
+def chain_copy_base_damaged(t: Templates, root: Path) -> Layout:
+    """`chain-copy-out-of-reach`, with a copy of the base of the base, its index damaged, below the copy
+    (`run/checkpoint-3/sub/inner`): the copy's own base is there but damaged, so the copy cannot be used either."""
+    lay = chain_copy_out_of_reach(t, root)
+    bad = lay.roles["copy"].parent / "inner" / lay.roles["c1"].name
+    bad.parent.mkdir()
+    shutil.copyfile(lay.roles["c1"], bad)
+    damage_index(bad)
+    lay.roles["bad"] = bad
+    return lay
+
+
+def chain_copies_unusable(t: Templates, root: Path) -> Layout:
+    """`chain-copy-out-of-reach`, with the base of the base damaged in its index where it was written: neither
+    candidate for the base can be used, the copy's base out of its reach and the base's own damaged. The first
+    candidate, the copy, gives the error."""
+    lay = chain_copy_out_of_reach(t, root)
+    damage_index(lay.roles["c1"])
+    return lay
+
+
+def nearer_copy_damaged(t: Templates, root: Path) -> Layout:
+    """A copy of the base with damaged data in a subdirectory of the delta's own directory (`run/checkpoint-3/sub`),
+    searched before the base's directory. Chunks are not probed, so the copy is the base of the delta under test."""
+    lay = first(t, root)
+    copy = lay.target.parent / "sub" / lay.roles["c1"].name
+    copy.parent.mkdir()
+    shutil.copyfile(lay.roles["c1"], copy)
+    damage_data(copy)
+    lay.roles["copy"] = copy
+    return lay
+
+
+def nearer_copy_intact(t: Templates, root: Path) -> Layout:
+    """An intact copy of the base in `run/checkpoint-3/sub`, and the base where it was written damaged in its data:
+    the copy, searched first, is the base of the delta under test."""
+    lay = first(t, root)
+    copy = lay.target.parent / "sub" / lay.roles["c1"].name
+    copy.parent.mkdir()
+    shutil.copyfile(lay.roles["c1"], copy)
+    damage_data(lay.roles["c1"])
+    lay.roles["copy"] = copy
+    return lay
+
+
 def linked_delta_beside_base(t: Templates, root: Path) -> Layout:
     """The base moved into the delta's directory, and the delta there is a symbolic link to the archive kept
     outside the parent: `decompress` leaves the link alone, so it must not delete the base the link needs."""
@@ -665,6 +722,11 @@ LAYOUTS: dict[str, Callable[[Templates, Path], Layout]] = {
         chain_unreadable_neighbour,
         chain_base_in_parent,
         chain_hidden,
+        chain_copy_out_of_reach,
+        chain_copy_base_damaged,
+        chain_copies_unusable,
+        nearer_copy_damaged,
+        nearer_copy_intact,
         linked_delta_beside_base,
         symlinked,
         hardlinked,
@@ -1665,6 +1727,101 @@ EXPECTED: dict[str, dict[str, str]] = {
         "hf-restore": "BaseMismatchError: is missing or changed",
         "hf-save": "ok, against t1; kept 1 2 999",
     },
+    "chain-copy-out-of-reach": {
+        "archive-open": "MissingBaseError: is a delta and needs its base archive",
+        "load-state": "MissingBaseError: is a delta and needs its base archive",
+        "decompress-file": "ok",
+        "decompress-dir": "ok",
+        "cli-verify": "exit 0",
+        "cli-decompress": "ok",
+        "compress-against": "ok, against c2",
+        "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
+        "cli-decompress-recursive": "exit 1: written against archives that this would delete",
+        "cli-compress-keep-rerun": "exit 1: holds both / cannot be checked without its base / is missing or changed",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
+        "cli-compress-delta-recursive": "exit 1: stopped there / is missing or changed",
+        "cli-decompress-base": "exit 1: written against archives that this would delete",
+        "compress-over-base": "ValueError: is the base of",
+        "hf-restore": "BaseMismatchError: is missing or changed",
+        "hf-save": "ok, against c1; kept 1 999",
+    },
+    "chain-copy-base-damaged": {
+        "archive-open": "MissingBaseError: is a delta and needs its base archive",
+        "load-state": "MissingBaseError: is a delta and needs its base archive",
+        "decompress-file": "ok",
+        "decompress-dir": "ok",
+        "cli-verify": "exit 0",
+        "cli-decompress": "ok",
+        "compress-against": "ok, against c2",
+        "cli-verify-recursive": "FAILED: base is damaged / index checksum mismatch; exit 1: archives failed",
+        "cli-decompress-recursive": "exit 1: written against archives that this would delete",
+        "cli-compress-keep-rerun": "exit 1: holds both / cannot be checked without its base / base is damaged / index checksum mismatch",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
+        "cli-compress-delta-recursive": "exit 1: stopped there / base is damaged / index checksum mismatch",
+        "cli-decompress-base": "exit 1: written against archives that this would delete",
+        "compress-over-base": "ValueError: is the base of",
+        "hf-restore": "BaseMismatchError: base is damaged / index checksum mismatch",
+        "hf-save": "ok, against c1; kept 1 999",
+    },
+    "chain-copies-unusable": {
+        "archive-open": "MissingBaseError: is a delta and needs its base archive",
+        "load-state": "MissingBaseError: is a delta and needs its base archive",
+        "decompress-file": "BaseMismatchError: base is damaged / index checksum mismatch",
+        "decompress-dir": "BaseMismatchError: base is damaged / index checksum mismatch",
+        "cli-verify": "exit 1: base is damaged / index checksum mismatch",
+        "cli-decompress": "exit 1: base is damaged / index checksum mismatch",
+        "compress-against": "BaseMismatchError: base is damaged / index checksum mismatch",
+        "cli-verify-recursive": "FAILED: is missing or changed; exit 1: archives failed",
+        "cli-decompress-recursive": "exit 1: written against archives that this would delete",
+        "cli-compress-keep-rerun": "exit 1: holds both / cannot be checked without its base / is missing or changed",
+        "cli-compress-keep-base": "exit 1: holds both / cannot be checked without its base / base is damaged / index checksum mismatch",
+        "cli-compress-dry-run-base": "exit 1: base is damaged / index checksum mismatch",
+        "cli-compress-delta-recursive": "exit 1: index checksum mismatch",
+        "cli-decompress-base": "exit 1: written against archives that this would delete",
+        "compress-over-base": "ValueError: is the base of",
+        "hf-restore": "BaseMismatchError: is missing or changed",
+        "hf-save": "ok, full; kept 1 999",
+    },
+    "nearer-copy-damaged": {
+        "archive-open": "ok",
+        "load-state": "ok",
+        "decompress-file": "ok",
+        "decompress-dir": "ok",
+        "cli-verify": "exit 0",
+        "cli-decompress": "ok",
+        "compress-against": "ok, against c1",
+        "cli-verify-recursive": "FAILED: decode failed; exit 1: archives failed",
+        "cli-decompress-recursive": "exit 1: stopped there / decode failed",
+        "cli-compress-keep-rerun": "exit 1: holds both / its base is damaged / decode failed",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
+        "cli-compress-delta-recursive": "exit 0, against c1",
+        "cli-decompress-base": "exit 1: written against archives that this would delete",
+        "compress-over-base": "ValueError: is the base of",
+        "hf-restore": "ChecksumError: decode failed",
+        "hf-save": "ok, against c1; kept 1 999",
+    },
+    "nearer-copy-intact": {
+        "archive-open": "ChecksumError: decode failed",
+        "load-state": "ChecksumError: decode failed",
+        "decompress-file": "ChecksumError: decode failed",
+        "decompress-dir": "ChecksumError: decode failed",
+        "cli-verify": "exit 1: decode failed",
+        "cli-decompress": "exit 1: decode failed",
+        "compress-against": "ChecksumError: decode failed",
+        "cli-verify-recursive": "ok; exit 1: archives failed",
+        "cli-decompress-recursive": "exit 1: stopped there / decode failed",
+        "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 1: holds both / its base is damaged / decode failed",
+        "cli-compress-dry-run-base": "exit 0",
+        "cli-compress-delta-recursive": "exit 1: stopped there / decode failed",
+        "cli-decompress-base": "exit 1: written against archives that this would delete",
+        "compress-over-base": "ValueError: is the base of",
+        "hf-restore": "ok",
+        "hf-save": "ChecksumError: decode failed",
+    },
     "linked-delta-beside-base": {
         "archive-open": "ok",
         "load-state": "ok",
@@ -2063,6 +2220,42 @@ KNOWN_DEFECTS: dict[tuple[str, str], tuple[str, str]] = {
     ("renamed-copy-original-damaged", "hf-save"): (
         "ChecksumError: decode failed",
         "the same, with an intact copy under another name in run/copy",
+    ),
+    ("nearer-copy-intact", "hf-save"): (
+        "ChecksumError: decode failed",
+        "the same, with an intact copy in run/checkpoint-3/sub",
+    ),
+    ("chain-copy-out-of-reach", "cli-verify-recursive"): (
+        "FAILED: is missing or changed; exit 1: archives failed",
+        "the copy in run/checkpoint-3/sub, searched before run/checkpoint-2, is taken as the base although the base of the base is out of its reach; it hides the usable base, and the run stops where main reads it",
+    ),
+    ("chain-copy-out-of-reach", "cli-compress-keep-rerun"): (
+        "exit 1: holds both / cannot be checked without its base / is missing or changed",
+        "the same",
+    ),
+    ("chain-copy-out-of-reach", "cli-compress-delta-recursive"): (
+        "exit 1: stopped there / is missing or changed",
+        "the same",
+    ),
+    ("chain-copy-out-of-reach", "hf-restore"): (
+        "BaseMismatchError: is missing or changed",
+        "the same",
+    ),
+    ("chain-copy-base-damaged", "cli-verify-recursive"): (
+        "FAILED: base is damaged / index checksum mismatch; exit 1: archives failed",
+        "the same, with the copy's own base damaged in run/checkpoint-3/sub/inner",
+    ),
+    ("chain-copy-base-damaged", "cli-compress-keep-rerun"): (
+        "exit 1: holds both / cannot be checked without its base / base is damaged / index checksum mismatch",
+        "the same",
+    ),
+    ("chain-copy-base-damaged", "cli-compress-delta-recursive"): (
+        "exit 1: stopped there / base is damaged / index checksum mismatch",
+        "the same",
+    ),
+    ("chain-copy-base-damaged", "hf-restore"): (
+        "BaseMismatchError: base is damaged / index checksum mismatch",
+        "the same",
     ),
 }
 
