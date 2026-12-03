@@ -208,7 +208,6 @@ def test_a_relative_parent_names_the_bases_relative(
     assert any(ln.startswith(f"FAILED {delta}: {damaged}: ") for ln in c.out), c.out
 
 
-@pytest.mark.xfail(strict=True, reason="the refusal names the first copy of the scan that failed, of any base")
 def test_a_refusal_names_only_a_copy_of_a_base_it_is_about(templates: Templates, tmp_path: Path) -> None:
     """`decompress run/checkpoint-1` is refused for `other.safetensors.jbr`, the base of a delta in checkpoint-5,
     which has no copy. The model's archive has an intact copy under its own name, which its deltas would read, and a

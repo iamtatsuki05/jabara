@@ -1879,8 +1879,8 @@ EXPECTED: dict[str, dict[str, str]] = {
         "cli-compress-keep-base": "exit 0; skipped",
         "cli-compress-dry-run-base": "exit 0",
         "cli-compress-delta-recursive": "exit 0, against c1",
-        "cli-decompress-base": "exit 0",
-        "compress-over-base": "replaced",
+        "cli-decompress-base": "exit 1: does not count, since it does not restore / written against archives that this would delete",
+        "compress-over-base": "ValueError: does not count, since it does not restore / is the base of",
         "hf-restore": "ok",
         "hf-save": "ok, against c1; kept 1 999",
     },
@@ -2332,14 +2332,6 @@ KNOWN_DEFECTS: dict[tuple[str, str], tuple[str, str]] = {
     ("chain-copy-deeper-unreachable", "cli-decompress-recursive"): (
         "exit 1: does not count, since it does not restore / written against archives that this would delete",
         "the same: decompress --recursive takes the copy for the base it would delete, and refuses",
-    ),
-    ("copies-fail-and-pass", "cli-decompress-base"): (
-        "exit 0",
-        "decompress deletes the base because some copy restores, but the deltas then read the copy that comes first, whose data is damaged: verify --recursive fails until the user moves a file",
-    ),
-    ("copies-fail-and-pass", "compress-over-base"): (
-        "replaced",
-        "the same with compress_file replacing the base",
     ),
 }
 

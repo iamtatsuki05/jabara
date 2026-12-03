@@ -248,6 +248,8 @@ class Scan:
         self._near: dict[Path, list[_Index]] = {}
         self._indexes: dict[tuple[Path, bool], _Index] = {}
         self._ids: dict[Path, tuple[int, int] | None] = {}
+        self._gone: set[tuple[int, int] | None] = set()
+        self._failed: dict[Path, tuple[Path, str]] = {}
 
     def archives(self, directory: Path) -> list[Path]:
         """The `*.jbr` files of `directory`, in name order, spelled from `directory`."""
@@ -257,7 +259,8 @@ class Scan:
                 self._listed[key] = [p.name for p in archive_files(key)]
             except OSError:
                 self._listed[key] = []
-        return [directory / n for n in self._listed[key]]
+        listed = [directory / n for n in self._listed[key]]
+        return [a for a in listed if file_id(a) not in self._gone] if self._gone else listed
 
     def read(self, archive: Path) -> Indexed | _Unreadable:
         key = Path(os.path.abspath(archive))
@@ -471,8 +474,9 @@ class Scan:
         found = [i for a in archives if isinstance(i := self.read(a), Indexed)]
         return sum(i.raw for i in found), sum(i.stored for i in found)
 
-    def restores(self, archive: Path) -> bool:
-        """Whether `archive`, opened with its bases, decodes every chunk to its CRC-32 (`Archive.verify`)."""
+    def _unrestored(self, archive: Path) -> str | None:
+        """Why `archive`, opened with its bases, does not decode every chunk to its CRC-32 (`Archive.verify`); None
+        when it does. Each archive is verified once."""
         key = Path(os.path.abspath(archive))
         if key not in self._restores:
             try:
@@ -481,23 +485,24 @@ class Scan:
                 self._restores[key] = None
             except (JabaraError, OSError, ValueError) as e:
                 self._restores[key] = " ".join(str(e).split()).removeprefix(f"{key}: ")
-        return self._restores[key] is None
+        return self._restores[key]
 
-    def failed_copy(self, like: Path) -> str:
-        """For a refusal: the first copy that `restores` found not to restore, spelled as `names` spells paths, and
-        why, as a clause to append; empty when there is none."""
-        copy, why = next(((a, why) for a, why in self._restores.items() if why is not None), (None, None))
-        if copy is None:
-            return ""
-        return f"; the copy {names([copy], like)} does not count, since it does not restore: {why}"
+    def failed_copy(self, needing: Sequence[Path], like: Path) -> str:
+        """For a refusal about `needing`, delta archives that `dependants` returned: the first copy that one of them
+        would read once the base is gone and that does not restore, spelled as `names` spells paths, and why, as a
+        clause to append; empty when there is none."""
+        for y in needing:
+            if (failed := self._failed.get(Path(os.path.abspath(y)))) is not None:
+                return f"; the copy {names([failed[0]], like)} does not count, since it does not restore: {failed[1]}"
+        return ""
 
     def dependants(self, doomed: Sequence[Path], among: Iterable[Path] | None = None) -> list[Path]:
         """The delta archives that cannot be read once `doomed` are gone: written against one of them, by index
         CRC-32, or, for one whose index does not open, by its name and the index CRC-32 it records (a damaged base is
-        still the base), when no other archive with that CRC-32 in their neighbourhood restores (`restores`): a copy
-        lifts the protection only once it is shown to restore. Searched among `among`, else among the archives of
-        every directory whose neighbourhood holds one of `doomed`, hidden and linked ones included. One of `doomed`
-        under another name (a link to it) is no copy and no dependant."""
+        still the base), unless the base that its readers would then find restores (`Archive.verify`): a copy lifts
+        the protection only when it is the one read in its place, and only once it is shown to restore. Searched
+        among `among`, else among the archives of every directory whose neighbourhood holds one of `doomed`, hidden
+        and linked ones included. One of `doomed` under another name (a link to it) is no copy and no dependant."""
         keys: set[tuple[int, str | None]] = set()
         for a in doomed:
             r = self.read(a)
@@ -510,6 +515,7 @@ class Scan:
         gone = {file_id(a) for a in doomed} | {None}  # a file deleted since it was listed is no copy and no dependant
         if among is None:
             among = [y for d in self._watched(doomed) for y in self.archives(d)]
+        after = self._without(gone)
         found: dict[tuple[int, int] | None, Path] = {}
         for y in among:
             index = self.read(y)
@@ -520,15 +526,29 @@ class Scan:
                 hit
                 and (key := file_id(y)) not in gone
                 and key not in found
-                and any(self._lost(y, r, gone) for r in hit)
+                and any(self._lost(after, y, r) for r in hit)
             ):
                 found[key] = y
         return list(found.values())
 
-    def _lost(self, archive: Path, ref: BaseRef, gone: set[tuple[int, int] | None]) -> bool:
-        near = self.near(archive.parent)
-        copies = (a for index in near for a in index.by_crc.get(ref.index_crc, []) if file_id(a) not in gone)
-        return not any(self.restores(a) for a in copies)
+    def _without(self, gone: set[tuple[int, int] | None]) -> Scan:
+        """A scan that sees the files as readers will once `gone` are deleted. It shares what they do not change: the
+        listings, the indexes and the subdirectories read."""
+        after = Scan()
+        after._listed, after._read, after._subdirs, after._ids = self._listed, self._read, self._subdirs, self._ids
+        after._gone = gone
+        return after
+
+    def _lost(self, after: Scan, archive: Path, ref: BaseRef) -> bool:
+        """Whether `archive` cannot read its base `ref` in `after`: none is found there, or the one found does not
+        restore, which is kept for the refusal (`failed_copy`)."""
+        hit = after.locate(archive, ref)
+        if hit is None or hit.damaged is not None:
+            return True
+        if (why := after._unrestored(hit.path)) is None:
+            return False
+        self._failed.setdefault(Path(os.path.abspath(archive)), (hit.path, why))
+        return True
 
     def restore_order(self, dirs: Sequence[Path]) -> list[Path]:
         """`dirs`, dependants first: a directory is restored before any directory that holds an archive it needs,
@@ -628,7 +648,7 @@ def refuse_to_replace(archive: Path) -> None:
     if archive.exists() and (needing := scan.dependants([archive])):
         raise ValueError(
             f"{archive}: is the base of {names(needing, archive)}; replacing it would make them unreadable"
-            + scan.failed_copy(archive)
+            + scan.failed_copy(needing, archive)
         )
 
 
@@ -643,12 +663,12 @@ def refuse_to_delete(
         shown = ", ".join(str(a if path.is_absolute() else os.path.relpath(a)) for a in stays)
         raise ValueError(
             f"{path}: {shown} are linked delta archives, which decompress leaves alone, written against archives "
-            "that this would delete; nothing was restored; pass --keep" + scan.failed_copy(path)
+            "that this would delete; nothing was restored; pass --keep" + scan.failed_copy(stays, path)
         )
     if needing:
         raise ValueError(
             f"{path}: {names(needing, path)} are delta archives written against archives that this would delete; "
-            "decompress those first, or pass --keep" + scan.failed_copy(path)
+            "decompress those first, or pass --keep" + scan.failed_copy(needing, path)
         )
 
 
@@ -662,5 +682,6 @@ def refuse_to_delete_bases(directory: Path, left: Sequence[Path], deleted: Seque
     if needing := scan.dependants(deleted, among=left):
         raise ValueError(
             f"{directory}: {names(needing, directory)} are linked delta archives, left alone, written against "
-            "archives that this would delete; decompress them first, or pass keep" + scan.failed_copy(directory)
+            "archives that this would delete; decompress them first, or pass keep"
+            + scan.failed_copy(needing, directory)
         )
