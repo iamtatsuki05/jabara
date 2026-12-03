@@ -42,18 +42,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from jabara._bases import ParentScan, missing_base
 from jabara._pool import _check_threads
 from jabara.assign import Assigner
 from jabara.container import Archive
 from jabara.errors import BaseMismatchError, JabaraError
 from jabara.files import (
     SUFFIX,
-    ParentScan,
     checkpoint_dirs,
     checkpoint_files,
     compress_dir,
     decompress_file,
-    missing_base,
 )
 
 if TYPE_CHECKING:

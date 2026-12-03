@@ -23,13 +23,13 @@ from pydantic import BaseModel, TypeAdapter
 from tap import Positional, Tap
 
 from jabara import __version__, _codec_list, _config, _help, _man
+from jabara._bases import ParentScan, missing_base
 from jabara.bench import BenchReport, BenchRow, CandidateSkippedWarning, candidates_for, compare
 from jabara.codecs import codec_ids
 from jabara.container import Archive, ArchiveInfo, TensorStats
 from jabara.errors import JabaraError, LinkLeftAloneWarning, RolesUnknownWarning
 from jabara.files import (
     SUFFIX,
-    ParentScan,
     _compress_dir,
     _linked_part,
     _pair_refusal,
@@ -45,7 +45,6 @@ from jabara.files import (
     is_linked,
     join_archive,
     load_records,
-    missing_base,
     open_bases,
     refuse_to_orphan,
     skip_links,

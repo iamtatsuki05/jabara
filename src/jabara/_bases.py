@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import os
 import struct
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -131,6 +131,12 @@ class Neighbourhood:
     unreadable_by_crc: Mapping[int, list[Path]]
 
     @classmethod
+    def of(cls, directories: Sequence[Path]) -> Neighbourhood:
+        """The archives of `directories`, searched in the order given: the checkpoint directories of a parent, as
+        `--recursive` and `jabara.hf` take them."""
+        return cls._read({d: archive_files(d) for d in directories})
+
+    @classmethod
     def beside(cls, directory: Path) -> Neighbourhood:
         """The archives of `directory`, of the other subdirectories of its parent, and of the parent itself. Skips
         hidden and linked subdirectories, and what it may not read: the parent can be any directory. A `directory`
@@ -185,3 +191,140 @@ def base_by_crc(archive: Path, ref: BaseRef, near: Neighbourhood) -> Path:
             "which is not among the archives beside it"
         )
     return next((a for a in found if a.name == ref.name), found[0])
+
+
+def base_by_name_and_crc(archive: Path, ref: BaseRef, near: Neighbourhood) -> Path | None:
+    """The archive of `near` that is the base `ref` of `archive` by the rule of `ParentScan`: one with the recorded
+    file name and index CRC-32, in another directory than that of `archive`, the first in search order. None when there
+    is none."""
+    return next(
+        (b for b in near.by_crc.get(ref.index_crc, []) if b.name == ref.name and b.parent != archive.parent), None
+    )
+
+
+def damaged_base_by_name_and_crc(archive: Path, ref: BaseRef, near: Neighbourhood) -> Path | None:
+    """An archive of `near` whose index does not open but that is the base `ref` of `archive` by the rule of
+    `ParentScan`, by the index CRC-32 that its trailer, or the header of its first part, records: the base, there but
+    damaged. The first in search order; None when there is none."""
+    return next(
+        (
+            b
+            for b in near.unreadable_by_crc.get(ref.index_crc, [])
+            if b.name == ref.name and b.parent != archive.parent
+        ),
+        None,
+    )
+
+
+def missing_base(ref: BaseRef) -> str:
+    return f"base {ref.name} (index crc {ref.index_crc}) is missing or changed"
+
+
+def names(paths: Sequence[Path], like: Path) -> str:
+    """The first few of `paths` for a message. A scan reads absolute paths; when the caller gave `like` relative, they
+    are shown relative too."""
+    shown = ", ".join(str(p if like.is_absolute() else os.path.relpath(p)) for p in paths[:3])
+    return shown if len(paths) <= 3 else f"{shown} and {len(paths) - 3} more"  # noqa: PLR2004 - how many to name
+
+
+class ParentScan:
+    """The indexes of the archives in the checkpoint directories `dirs` of one parent, read once and closed: which
+    archive each delta archive is written against, and so in which order the directories can be restored.
+
+    A base is found by the file name and index CRC-32 that the delta archive records, among the archives of the
+    other directories (`base_by_name_and_crc`). An archive whose index cannot be read names no base and is nobody's;
+    reading it fails where it is used. Such an archive still records the index CRC-32 of its index, so `damaged_bases`
+    can tell that a base is there but damaged.
+    """
+
+    def __init__(self, dirs: Sequence[Path]) -> None:
+        self.dirs = list(dirs)
+        self.near = Neighbourhood.of(self.dirs)
+
+    def archives(self, directory: Path) -> list[Path]:
+        return self.near.archives[directory]
+
+    def needing_deleted(self, kept: Collection[Path]) -> list[Path]:
+        """The archives of `kept`, which a restore leaves in place, written against a base of which every copy among
+        the directories is an archive the restore deletes (matched by index CRC-32, as `Archive.open` matches). An
+        archive of `kept` that reaches one of those deleted (a symbolic link to it) is no copy of it."""
+        index = self.near.indexes
+        crc = {a: i.crc for a, i in index.items()}
+        doomed = [a for d in self.dirs for a in self.near.archives[d] if a not in kept and a in crc]
+        gone = {file_id(a) for a in doomed}
+        deleted = {crc[a] for a in doomed}
+        stays = {crc[a] for a in kept if a in crc and file_id(a) not in gone}
+        return [a for a in kept if a in index and any(r.index_crc in deleted - stays for r in index[a].refs)]
+
+    def sizes(self, archives: Iterable[Path]) -> tuple[int, int]:
+        """The raw and the stored tensor bytes of the readable ones of `archives`, archives of the directories."""
+        found = [self.near.indexes[a] for a in archives if a in self.near.indexes]
+        return sum(i.raw for i in found), sum(i.stored for i in found)
+
+    def resolve(self, archive: Path) -> tuple[list[Path], list[BaseRef]]:
+        """The archives of the other directories that `archive` is written against, and the recorded bases that none
+        holds."""
+        found, missing = [], []
+        index = self.near.indexes.get(archive)
+        for ref in index.refs if index else []:
+            hit = base_by_name_and_crc(archive, ref, self.near)
+            if hit is None:
+                missing.append(ref)
+            else:
+                found.append(hit)
+        return found, missing
+
+    def damaged_bases(self, archive: Path) -> list[Path]:
+        """The archives of the other directories, among those whose index cannot be read, that are the recorded bases
+        `resolve` finds missing for `archive` (`damaged_base_by_name_and_crc`)."""
+        hits = (damaged_base_by_name_and_crc(archive, ref, self.near) for ref in self.resolve(archive)[1])
+        return [b for b in hits if b is not None]
+
+    def chain(self, archive: Path) -> tuple[list[Path], tuple[Path, BaseRef] | None]:
+        """The archives that `archive` needs, its bases and theirs in turn, nearest first, and the first base that no
+        other directory holds with the archive that is written against it, or None when none is missing. A base that
+        a chain reaches twice is listed once."""
+        found: list[Path] = []
+        pending = [archive]
+        while pending:
+            current = pending.pop(0)
+            bases, missing = self.resolve(current)
+            if missing:
+                return found, (current, missing[0])
+            for b in bases:
+                if b not in found and b != archive:
+                    found.append(b)
+                    pending.append(b)
+        return found, None
+
+    def bases(self, directory: Path) -> list[Path]:
+        """The base archives that the archives of `directory` need, those they are written against directly. A base of
+        theirs that no other directory holds is as much a failure: the restore would stop at it. `ValueError` for a base
+        that is missing, naming the archive written against it."""
+        out: list[Path] = []
+        for a in self.near.archives[directory]:
+            _, missing = self.chain(a)
+            if missing:
+                owner, ref = missing
+                raise ValueError(f"{a}: {missing_base(ref)}" if owner == a else f"{a}: {owner}: {missing_base(ref)}")
+            out += [b for b in self.resolve(a)[0] if b not in out]
+        return out
+
+    def needs(self, directory: Path) -> set[Path]:
+        """The other directories that hold an archive that an archive of `directory` is written against."""
+        return {b.parent for a in self.near.archives[directory] for b in self.resolve(a)[0]}
+
+    def restore_order(self) -> list[Path]:
+        """The directories, dependants first: a directory is restored before any directory that holds an archive it
+        needs, because restoring deletes its archives. Natural order otherwise. `ValueError` for a cycle."""
+        needs = {d: self.needs(d) for d in self.dirs}
+        left, order = list(self.dirs), []
+        while left:
+            free = next((d for d in left if not any(d in needs[o] for o in left)), None)
+            if free is None:
+                raise ValueError(
+                    f"{names(left, left[0])}: their archives are each other's bases; cannot order the restore"
+                )
+            left.remove(free)
+            order.append(free)
+        return order

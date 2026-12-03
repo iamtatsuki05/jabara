@@ -13,9 +13,10 @@ from pathlib import Path
 
 import pytest
 
+from jabara._bases import ParentScan
 from jabara.container import MAX_CHAIN, Archive, write_archive
 from jabara.errors import BaseMismatchError, JabaraError
-from jabara.files import SUFFIX, ParentScan, checkpoint_dirs, compress_dir, decompress_dir, decompress_file
+from jabara.files import SUFFIX, checkpoint_dirs, compress_dir, decompress_dir, decompress_file
 from jabara.types import TensorRecord
 from tests.jabara.conftest import make_record
 from tests.jabara.test_delta_archive import delta, perturbed
