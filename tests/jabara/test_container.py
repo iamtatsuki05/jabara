@@ -29,6 +29,7 @@ from jabara.errors import (
     MissingBaseError,
     UnknownCodecError,
 )
+from jabara.files import split_archive
 from jabara.types import TensorMeta, TensorRecord
 from tests.jabara.conftest import Fixed, make_record
 from tests.jabara.threadcodecs import NoThreadsInside, ThreadsInside, in_flight
@@ -507,11 +508,12 @@ def test_unknown_format_version(tmp_path: Path) -> None:
     "edit",
     [
         lambda index: index.update(format=3),
-        lambda index: index.update(format=10**30),
+        lambda index: index.update(format=999_999),
+        lambda index: index.update(format=1_000_000),
         # What a newer format changed elsewhere in the index is not reported: only the number is read.
         lambda index: index.update(format=3, surprise=1, tensors=[{"name": 1}]),
     ],
-    ids=["3", "huge", "3-and-other-changes"],
+    ids=["3", "largest-shown", "first-not-shown", "3-and-other-changes"],
 )
 def test_an_index_of_a_newer_format_is_refused_as_newer_not_as_malformed(
     tmp_path: Path, edit: Callable[[dict[str, Any]], object]
@@ -520,8 +522,9 @@ def test_an_index_of_a_newer_format_is_refused_as_newer_not_as_malformed(
     write_archive(path, records()[:1])
     rewrite_index(path, edit)
     number = json.loads(index_bytes(path))["format"]
+    shown = number if number < 10**6 else "above 2"
     message = (
-        f"^{re.escape(str(path))}: index format {number} is newer than this version of Jabara reads "
+        f"^{re.escape(str(path))}: index format {shown} is newer than this version of Jabara reads "
         r"\(formats 1 and 2\); a newer version of Jabara may have written it$"
     )
     with pytest.raises(ArchiveFormatError, match=message), Archive.open(path):
@@ -535,6 +538,70 @@ def test_a_format_that_is_not_a_positive_integer_is_malformed(tmp_path: Path, nu
     rewrite_index(path, lambda index: index.pop("format") if number == "missing" else index.update(format=number))
     with pytest.raises(ArchiveFormatError, match="malformed index"), Archive.open(path):
         pytest.fail(f"format {number!r}: opened a malformed archive")
+
+
+@pytest.mark.parametrize(
+    ("digits", "int_limit"), [(700, 640), (4300, None)], ids=["700-lowered-limit", "4300-default"]
+)
+def test_a_huge_newer_format_is_refused_as_newer_without_printing_it(
+    tmp_path: Path, digits: int, int_limit: int | None
+) -> None:
+    path = tmp_path / "a.jbr"
+    write_archive(path, records()[:1])
+    raw, blob = path.read_bytes(), index_bytes(path)
+    index = json.loads(blob)
+    index["format"] = "@format@"
+    huge = json.dumps(index).encode().replace(b'"@format@"', b"9" * digits)
+    trailer = struct.pack("<QI", len(huge), zlib.crc32(huge)) + MAGIC_END
+    path.write_bytes(raw[: len(raw) - len(blob) - len(trailer)] + huge + trailer)
+    default = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(int_limit or default)
+    try:
+        with pytest.raises(ArchiveFormatError) as caught, Archive.open(path):
+            pytest.fail("opened an archive of a newer format")
+    finally:
+        sys.set_int_max_str_digits(default)
+    assert str(caught.value) == (
+        f"{path}: index format above 2 is newer than this version of Jabara reads (formats 1 and 2); "
+        "a newer version of Jabara may have written it"
+    )
+
+
+@pytest.mark.parametrize("version", [2, 255])
+@pytest.mark.parametrize("split", [False, True], ids=["one-file", "split"])
+def test_a_newer_layout_version_in_the_magic_is_refused_as_newer(tmp_path: Path, version: int, split: bool) -> None:
+    path = tmp_path / "a.jbr"
+    write_archive(path, records(), chunk_size=1000)
+    if split:
+        split_archive(path, parts=2)
+    head = bytearray(path.read_bytes())
+    head[7] = version
+    path.write_bytes(head)
+    what = "split archive part" if split else "archive"
+    message = (
+        f"^{re.escape(str(path))}: {what} layout version {version} is newer than this version of Jabara reads "
+        r"\(version 1\); a newer version of Jabara may have written it$"
+    )
+    with pytest.raises(ArchiveFormatError, match=message), Archive.open(path):
+        pytest.fail("opened an archive of a newer layout")
+
+
+@pytest.mark.parametrize(
+    ("edit", "message"),
+    [
+        (lambda raw: b"JABARA\x00\x00" + raw[8:], "bad magic, not a Jabara archive"),
+        (lambda raw: b"JABARB\x00\x02" + raw[8:], "bad magic, not a Jabara archive"),
+        (lambda raw: raw[:-8] + b"\x02" + raw[-7:], "bad end magic, file is truncated or not a Jabara archive"),
+        (lambda raw: raw[:20], "file too short to be a Jabara archive"),
+    ],
+    ids=["version-0", "other-magic", "end-magic-only", "truncated"],
+)
+def test_other_magic_damage_keeps_its_message(tmp_path: Path, edit: Callable[[bytes], bytes], message: str) -> None:
+    path = tmp_path / "a.jbr"
+    write_archive(path, records()[:1])
+    path.write_bytes(edit(path.read_bytes()))
+    with pytest.raises(ArchiveFormatError, match=f"^{re.escape(str(path))}: {message}$"), Archive.open(path):
+        pytest.fail("opened a damaged archive")
 
 
 def index_bytes(path: Path) -> bytes:

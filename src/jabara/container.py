@@ -966,7 +966,9 @@ class Archive:
         p = os.fspath(path)
         f: BinaryIO | PartsFile = Path(p).open("rb")  # noqa: SIM115 - the handle lives as long as the Archive
         try:
-            if f.read(len(PART_MAGIC)) == PART_MAGIC:  # the first file of an archive that is split into parts
+            head = f.read(len(PART_MAGIC))
+            _check_layout(p, head)
+            if head == PART_MAGIC:  # the first file of an archive that is split into parts
                 f.close()
                 f = PartsFile(p)
             index, crc, index_start, size = cls._parse(p, f)
@@ -1002,8 +1004,10 @@ class Archive:
             index = ArchiveIndex.model_validate_json(blob)
         except ValidationError as e:
             if (number := _newer_format(blob)) is not None:
+                # The number comes from the file: printing a long one would raise under a lowered int-to-str limit.
+                shown = number if number < _SHOWN_FORMAT else f"above {FORMAT_BASES}"
                 raise ArchiveFormatError(
-                    f"{p}: index format {number} is newer than this version of Jabara reads (formats {FORMAT} and "
+                    f"{p}: index format {shown} is newer than this version of Jabara reads (formats {FORMAT} and "
                     f"{FORMAT_BASES}); a newer version of Jabara may have written it"
                 ) from e
             raise ArchiveFormatError(f"{p}: malformed index ({e})") from e
@@ -1214,6 +1218,21 @@ class _BaseSpans:
         out = memoryview(parts[0] if len(parts) == 1 else b"".join(parts))
         skip = lo - self.starts[first]
         return out[skip : skip + n]
+
+
+#: A newer index format is named in the message only below this; a format number from a real writer is small.
+_SHOWN_FORMAT = 10**6
+
+
+def _check_layout(path: str, head: bytes) -> None:
+    """Raise `ArchiveFormatError` when the first 8 bytes are a magic of Jabara's whose last byte, the layout's version,
+    is above the one this version reads. Nothing else of the file is read first."""
+    for magic, what in ((MAGIC, "archive"), (PART_MAGIC, "split archive part")):
+        if head[:-1] == magic[:-1] and len(head) == len(magic) and head[-1] > magic[-1]:
+            raise ArchiveFormatError(
+                f"{path}: {what} layout version {head[-1]} is newer than this version of Jabara reads (version "
+                f"{magic[-1]}); a newer version of Jabara may have written it"
+            )
 
 
 class _Format(BaseModel, frozen=True, extra="ignore"):

@@ -274,6 +274,24 @@ def test_a_base_replaced_under_its_name_while_it_is_open_is_refused(tmp_path: Pa
         link.verify()
 
 
+def test_a_base_opened_by_a_relative_path_and_replaced_after_a_change_of_directory_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "run").mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir(tmp_path / "run")
+    a0, copy = tmp_path / "run" / "0.jbr", tmp_path / "run" / "copy"
+    write_archive(a0, RECORDS)
+    with Archive.open("0.jbr") as base:
+        monkeypatch.chdir(tmp_path / "elsewhere")
+        shutil.copy(a0, copy)
+        replace_open(copy, a0)
+        before = digest(a0)
+        with pytest.raises(ValueError, match="would replace the base it needs"):
+            write_archive(a0, RECORDS, base=base)
+    assert digest(a0) == before
+
+
 def restore_the_first_part_from_a_copy(parts: list[Path]) -> None:
     copy = parts[0].with_name("copy")
     shutil.copy(parts[0], copy)
