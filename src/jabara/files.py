@@ -24,6 +24,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import struct
 import warnings
@@ -540,9 +541,6 @@ def _differs(kind: str, split: Split, index: ArchiveIndex) -> str | None:
     covers the bytes outside the tensors, so together they cover the file."""
     records = _records(split)
     for t in index.tensors:
-        # The other tensors agree, so only the remainder can be missing or of another length.
-        if t.name not in records or tuple(t.shape) != tuple(records[t.name].meta.shape):
-            return "it differs outside its tensors"
         data, at = as_memoryview(records[t.name].data), 0
         for c in t.chunks:
             if zlib.crc32(data[at : at + c.raw_length]) != c.crc32:
@@ -677,7 +675,10 @@ def decompress_file(
         _refuse_linked(src)
     out = src.with_suffix("")
     if out.exists():
-        raise FileExistsError(f"{out}: already exists")
+        raise FileExistsError(
+            f"{out}: already exists beside its archive, which may differ; nothing was changed; archive_differs tells "
+            "which to keep"
+        )
     with open_bases(base) as bases, Archive.open(src, base=bases) as archive:
         kind = _read_source(archive.index.source).kind
         if format_of_kind(kind) is not None:
@@ -1238,14 +1239,28 @@ def _file_records(p: Path, threads: int | None) -> list[TensorRecord]:
     return fmt.split(p).records
 
 
-def _pair_refusal(file: Path) -> ValueError:
+def _pair_refusal(file: Path, base: str | os.PathLike[str] | None = None) -> ValueError:
     """The refusal of a checkpoint file beside its own archive. The file may be a later save and the archive may be
     damaged, so it names neither to remove; it names the command that runs `archive_differs` on the pair, which is
-    installed with the library and changes nothing."""
+    installed with the library and changes nothing, with `base` when the caller was given one."""
+    check = (
+        f"--base {_shell_word(base)} {_shell_word(file)}"
+        if base is not None
+        else f"{_shell_word(file)}, with --base for a delta archive"
+    )
     return ValueError(
         f"{file.parent}: holds both {file.name} and {file.name}{SUFFIX}, which may differ; nothing was changed; to see "
-        f"which to keep, run jabara compress --dry-run --keep {file}, with --base for a delta archive"
+        f"which to keep, run jabara compress --dry-run --keep {check}"
     )
+
+
+def _shell_word(path: str | os.PathLike[str]) -> str:
+    """`path` as one word of a command to paste into a shell: as it is when it needs no quoting, else quoted for a
+    POSIX shell, or on Windows in double quotes, which cmd and PowerShell both read and no Windows path can contain."""
+    text = os.fspath(path)
+    if os.name != "nt":
+        return shlex.quote(text)
+    return text if re.fullmatch(r"[\w@%+=:,./\\-]+", text) else f'"{text}"'
 
 
 def load_records(path: str | os.PathLike[str], *, threads: int | None = None) -> list[TensorRecord]:

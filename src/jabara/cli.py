@@ -196,12 +196,13 @@ def _report(info: ArchiveInfo) -> None:
     print(f"{info.path}: {_sizes(info.raw_bytes, info.stored_bytes)}")
 
 
-def _refuse_pairs(pairs: list[tuple[Path, Path]]) -> None:
+def _refuse_pairs(pairs: list[tuple[Path, Path]], base: str | None = None) -> None:
     """Each pair is (checkpoint file, its archive). A file next to its archive is ambiguous: `compress` would
-    overwrite the archive and `decompress` would overwrite the file, so name it before changing anything."""
+    overwrite the archive and `decompress` would overwrite the file, so name it before changing anything. `base` is
+    the --base the user gave, which the advice passes on."""
     for original, archive in pairs:
         if original.exists() and archive.exists():
-            raise _pair_refusal(original)
+            raise _pair_refusal(original, base)
 
 
 def _held(
@@ -217,7 +218,8 @@ def _held(
     beside an archive is refused before anything changes, and without `keep` every one is."""
     pairs = [(t, t.with_name(t.name + SUFFIX)) for t in targets]
     if not keep:
-        _refuse_pairs(pairs)
+        given = base_of(targets[0]) if targets and not recursive else None
+        _refuse_pairs(pairs, given if isinstance(given, str) else None)
         return []
     held = []
     for original, archive in pairs:
@@ -692,7 +694,7 @@ class Decompress(_Archives):
         if p.is_dir():
             # Without --keep, decompress_dir leaves a linked archive alone.
             archives = [a for a in _archives(p) if self.keep or not is_linked(a)]
-            _refuse_pairs([(a.with_suffix(""), a) for a in archives])
+            _refuse_pairs([(a.with_suffix(""), a) for a in archives], self.base)
             if not self.keep:
                 if linked := [a for a in _archives(p) if a not in archives]:
                     _refuse_to_strand(p, ParentScan([p]), linked)
@@ -701,6 +703,8 @@ class Decompress(_Archives):
             if not outs:  # every archive is linked: decompress_dir left them alone
                 raise ValueError(f"{p}: no archives to restore, only links to them, which decompress leaves alone")
         else:
+            if p.suffix == SUFFIX:
+                _refuse_pairs([(p.with_suffix(""), p)], self.base)
             if not self.keep and p.suffix == SUFFIX:
                 refuse_to_orphan(p.parent, [p])
             outs = [decompress_file(p, keep=self.keep, threads=self.threads, base=self.base)]
