@@ -26,26 +26,31 @@ import os
 import re
 import shlex
 import shutil
-import struct
 import warnings
 import zlib
 from collections.abc import Collection, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, BinaryIO, Literal, NamedTuple
+from typing import TYPE_CHECKING, BinaryIO, Literal
 
 from pydantic import BaseModel, JsonValue
 
-from jabara import _durable
+from jabara import _bases, _durable
 from jabara import container as _container
 from jabara import parts as _parts
+from jabara._bases import (
+    Indexed,
+    archive_files,
+    file_id,
+    index_of,
+    recorded_crc,
+    why_linked,
+)
 from jabara._pool import _thread_count
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner, UniformAssigner
 from jabara.container import (
-    _TRAILER,
     MAGIC,
-    MAGIC_END,
     Archive,
     ArchiveIndex,
     ArchiveInfo,
@@ -69,7 +74,6 @@ from jabara.formats import (
     CheckpointFormat,
     Split,
     file_patterns,
-    format_in_directory,
     format_of_file,
     format_of_kind,
 )
@@ -81,17 +85,13 @@ if TYPE_CHECKING:
     from _typeshed import ReadableBuffer
 
 #: The suffix an archive adds to the name of the file it restores.
-SUFFIX = ".jbr"
+SUFFIX = _bases.SUFFIX
 #: The name of the tensor that holds the bytes of a file that are not tensor data (see `Split.remainder`).
 REMAINDER = "(remainder)"
 _SAFETENSORS_DTYPES = {name: code for code, name in _DTYPES.items()}
 BASE_FALLBACK = CodecChoice(codec_id="bytegroup-zstd/1")
 DELTA_CODEC = CodecChoice(codec_id="xor-delta/1", fallback=BASE_FALLBACK)
 _READ = 1 << 24  # bytes read at a time to checksum a file
-
-
-def _archive_files(directory: Path) -> list[Path]:
-    return [p for p in sorted(directory.glob(f"*{SUFFIX}")) if p.is_file()]
 
 
 @contextmanager
@@ -121,20 +121,11 @@ def open_bases(
     dangling = [p.name for p in sorted(b.glob(f"*{SUFFIX}")) if p.is_symlink() and not p.exists()]
     if dangling:
         raise FileNotFoundError(f"{b}: base archive {', '.join(dangling)} is a symbolic link to nothing")
-    paths = _archive_files(b)
+    paths = archive_files(b)
     if not paths:
         raise FileNotFoundError(f"{b}: no *{SUFFIX} archives in this base directory; compress it first")
     if to_write:
-        bare = [p for p in checkpoint_files(b, links=True) if not p.with_name(p.name + SUFFIX).exists()]
-        if linked := [p.name for p in bare if _linked(p)]:
-            raise ValueError(
-                f"{b}: base directory holds {', '.join(linked)} without an archive, and compress leaves a linked file "
-                "alone; put a copy of its target in its place and compress it first"
-            )
-        if bare:
-            raise ValueError(
-                f"{b}: base directory holds {', '.join(p.name for p in bare)} without an archive; compress it first"
-            )
+        _bases.refuse_incomplete_base(b)
     with ExitStack() as stack:
         chain = _Chain(stack)
         yield [chain.open(p) for p in paths]
@@ -146,13 +137,14 @@ MAX_CHAIN = _container.MAX_CHAIN
 
 
 class _Chain:
-    """Opens archives together with the archives they are written against, found beside them, and closes all of them
-    with `stack`. An archive is opened once, however many others are written against it."""
+    """Opens archives together with the archives they are written against, found beside them
+    (`jabara._bases.base_by_crc` among `Neighbourhood.beside`), and closes all of them with `stack`. An archive is
+    opened once, however many others are written against it."""
 
     def __init__(self, stack: ExitStack) -> None:
         self.stack = stack
         self._opened: dict[str, Archive] = {}
-        self._beside: dict[Path, dict[int, list[Path]]] = {}
+        self._beside: dict[Path, _bases.Neighbourhood] = {}
 
     def open(self, path: Path, trail: tuple[str, ...] = ()) -> Archive:
         key = os.path.realpath(path)
@@ -165,29 +157,19 @@ class _Chain:
             raise BaseMismatchError(
                 f"{path}: is more than {MAX_CHAIN} archives down a chain of bases; keep a long run as several parents"
             )
-        bases = [self.open(self._find(path, ref), (*trail, key)) for ref in _index_of(path).refs]
+        bases = [
+            self.open(_bases.base_by_crc(path, ref, self._near(path)), (*trail, key)) for ref in index_of(path).refs
+        ]
         archive = self.stack.enter_context(Archive.open(path, base=bases))
         self._opened[key] = archive
         return archive
 
-    def _find(self, path: Path, ref: BaseRef) -> Path:
-        # Every directory of one parent sees the same archives beside it, so one scan serves the whole chain.
+    def _near(self, path: Path) -> _bases.Neighbourhood:
+        # Every directory of one parent sees the same archives beside it, so one read serves the whole chain.
         directory = Path(os.path.abspath(path.parent)).parent
         if directory not in self._beside:
-            by_crc: dict[int, list[Path]] = {}
-            for a in _scanned_archives(path.parent):
-                try:
-                    by_crc.setdefault(_index_of(a).crc, []).append(a)
-                except (JabaraError, OSError):
-                    continue
-            self._beside[directory] = by_crc
-        found = [a for a in self._beside[directory].get(ref.index_crc, []) if not a.samefile(path)]
-        if not found:
-            raise BaseMismatchError(
-                f"{path}: written against base {ref.name!r} (index crc {ref.index_crc}), "
-                "which is not among the archives beside it"
-            )
-        return next((a for a in found if a.name == ref.name), found[0])
+            self._beside[directory] = _bases.Neighbourhood.beside(path.parent)
+        return self._beside[directory]
 
 
 def check_source(src: Path) -> CheckpointFormat:
@@ -439,7 +421,7 @@ def archive_differs(
     src, archive = Path(src), Path(archive)
     if (part := _linked_part(archive)) is not None:
         which = "the archive" if part == archive else f"its part {part}"
-        return _no_file_back(src, archive, f"{which} {_linked(part)}, which decompress leaves alone")
+        return _no_file_back(src, archive, f"{which} {why_linked(part)}, which decompress leaves alone")
     sink = _Crc32()
     with ExitStack() as stack:
         try:
@@ -582,7 +564,7 @@ def _first_part_beside(p: Path, part: _parts._Part, archive: Path) -> str | None
     first = p.with_suffix("")
     try:
         head = _parts._read_part(first)  # noqa: SLF001 - package-internal: the header says which part a file is
-        recorded = {r.index_crc for r in _index_of(archive).refs}
+        recorded = {r.index_crc for r in index_of(archive).refs}
     except (OSError, JabaraError):
         return None
     same = (head.number, head.count, head.index_crc) == (1, part.count, part.index_crc)
@@ -605,7 +587,7 @@ def _not_an_archive(base: str | os.PathLike[str] | Sequence[str | os.PathLike[st
     an archive or of the first part of a split one."""
     items = [base] if isinstance(base, (str, os.PathLike)) else list(base or [])
     for item in map(Path, items):
-        for p in _archive_files(item) if item.is_dir() else [item]:
+        for p in archive_files(item) if item.is_dir() else [item]:
             try:
                 with p.open("rb") as f:
                     head = f.read(max(len(MAGIC), len(_parts.PART_MAGIC)))
@@ -701,33 +683,23 @@ def decompress_file(
     return out
 
 
-def _linked(path: Path) -> str | None:
-    """Why `compress` and `decompress` leave the file `path` alone, or None: another name reaches its data, so
-    replacing it would free nothing and could break that name (DESIGN.md, "Linked files")."""
-    if path.is_symlink():
-        return "is a symbolic link"
-    if (n := path.stat().st_nlink) > 1:
-        return f"is one of {n} hard links to its data"
-    return None
-
-
 def is_linked(path: Path) -> bool:
     """Whether `compress` and `decompress` leave the file `path` alone (see `skip_links`)."""
-    return _linked(path) is not None
+    return why_linked(path) is not None
 
 
 def _refuse_linked(path: Path, commands: str = "compress and decompress") -> None:
-    if reason := _linked(path):
+    if reason := why_linked(path):
         raise ValueError(f"{path}: {reason}; {commands} leave such a file alone")
 
 
 def _linked_part(archive: Path) -> Path | None:
-    """The first file of the archive at `archive`, its first part or a later one, that is linked (`_linked`); None when
+    """The first file of the archive at `archive`, its first part or a later one, that is linked (`why_linked`); None when
     none is, or there is no archive. Replacing or deleting the archive deletes every part, so one linked part makes it
     a linked archive."""
     if not (archive.exists() or archive.is_symlink()):
         return None
-    return next((p for p in (archive, *_parts.continuation_paths(archive)) if _linked(p)), None)
+    return next((p for p in (archive, *_parts.continuation_paths(archive)) if why_linked(p)), None)
 
 
 def _refuse_linked_archive(archive: Path) -> None:
@@ -752,7 +724,7 @@ def skip_links(paths: Iterable[Path]) -> list[Path]:
     file with more than one hard link. Each one left out is named in a `LinkLeftAloneWarning`."""
     kept = []
     for p in paths:
-        if reason := _linked(p):
+        if reason := why_linked(p):
             warnings.warn(LinkLeftAloneWarning(f"{p}: {reason}; left alone"), stacklevel=2)
         else:
             kept.append(p)
@@ -765,13 +737,7 @@ def checkpoint_files(path: str | os.PathLike[str], *, links: bool = False) -> li
     that the Lightning plugin writes, and a linked file (a symbolic link, or a file with more than one hard link),
     which `compress_dir` leaves alone. With `links`, the linked ones too: for reading, and for asking whether every
     checkpoint file of a directory has its archive."""
-    found = []
-    for p in sorted(Path(path).iterdir()):
-        if p.is_file() and format_in_directory(p) is not None and (links or not _linked(p)):
-            with p.open("rb") as f:
-                if f.read(len(MAGIC)) != MAGIC:
-                    found.append(p)
-    return found
+    return _bases.checkpoint_files(path, links=links)
 
 
 def _natural_key(name: str) -> tuple[list[int | str], str]:
@@ -781,7 +747,7 @@ def _natural_key(name: str) -> tuple[list[int | str], str]:
 
 
 def _is_checkpoint_dir(directory: Path, *, links: bool) -> bool:
-    return any(checkpoint_files(directory, links=links)) or bool(_archive_files(directory))
+    return any(checkpoint_files(directory, links=links)) or bool(archive_files(directory))
 
 
 def checkpoint_dirs(path: str | os.PathLike[str], *, links: bool = False) -> list[Path]:
@@ -804,42 +770,6 @@ def checkpoint_dirs(path: str | os.PathLike[str], *, links: bool = False) -> lis
     return [*found, root] if _is_checkpoint_dir(root, links=links) else found
 
 
-class _Index(NamedTuple):
-    crc: int
-    refs: list[BaseRef]
-    raw: int
-    stored: int
-
-
-def _index_of(archive: Path) -> _Index:
-    with Archive.open(archive) as a:
-        chunks = [c for t in a.index.tensors for c in t.chunks]
-        return _Index(
-            a.index_crc, a.index.base_refs(), sum(c.raw_length for c in chunks), sum(c.length for c in chunks)
-        )
-
-
-def _recorded_crc(archive: Path) -> int | None:
-    """The index CRC-32 that `archive` records, read without reading its index: from the header of its first part
-    when it is split, else from its trailer. None when that is not there to read either."""
-    try:
-        if _parts.is_split(archive):
-            return _parts._read_part(archive).index_crc  # noqa: SLF001 - package-internal: every part records it
-        with archive.open("rb") as f:
-            size = f.seek(0, os.SEEK_END)
-            if size < len(MAGIC) + _TRAILER:
-                return None
-            f.seek(size - _TRAILER)
-            tail = f.read(_TRAILER)
-    except (OSError, ArchiveFormatError):
-        return None
-    # The trailer is the index length (8 bytes), the index CRC-32 (4), and the end magic, as `Archive.open` reads it.
-    if tail[12:] != MAGIC_END:
-        return None
-    crc: int = struct.unpack("<QI", tail[:12])[1]
-    return crc
-
-
 def _names(paths: Sequence[Path], like: Path) -> str:
     # The scan reads absolute paths; a path the caller gave relative stays relative in the message.
     shown = ", ".join(str(p if like.is_absolute() else os.path.relpath(p)) for p in paths[:3])
@@ -850,7 +780,7 @@ def _scanned_archives(directory: Path) -> list[Path]:
     """The archives of `directory`, of the other subdirectories of its parent, and of the parent itself. Skips hidden
     and linked subdirectories, and what it may not read: the parent can be any directory. A `directory` reached
     through a link has two parents, the one its path names and the one it is in, and both are read."""
-    seen = {_file_id(directory)}
+    seen = {file_id(directory)}
     dirs = [directory]
     # abspath normalises `..` without resolving links; resolve() finds where the directory really is.
     for parent in [Path(os.path.abspath(directory)).parent, directory.resolve().parent]:
@@ -861,13 +791,13 @@ def _scanned_archives(directory: Path) -> list[Path]:
         except OSError:
             beside = []
         for d in [*beside, parent]:
-            if (key := _file_id(d)) not in seen:
+            if (key := file_id(d)) not in seen:
                 seen.add(key)
                 dirs.append(d)
     found = []
     for d in dirs:
         try:
-            found += _archive_files(d)
+            found += archive_files(d)
         except OSError:
             continue
     return found
@@ -882,18 +812,18 @@ def dependants(directory: Path, archives: Sequence[Path]) -> list[Path]:
     doomed = set()
     for a in archives:
         try:
-            doomed.add(_index_of(a).crc)
+            doomed.add(index_of(a).crc)
         except (JabaraError, OSError):
             continue
     if not doomed:
         return []
-    gone = {_file_id(a) for a in archives}
-    staying: list[tuple[Path, _Index]] = []
+    gone = {file_id(a) for a in archives}
+    staying: list[tuple[Path, Indexed]] = []
     for a in _scanned_archives(directory):
-        if _file_id(a) in gone:
+        if file_id(a) in gone:
             continue
         try:
-            staying.append((a, _index_of(a)))
+            staying.append((a, index_of(a)))
         except (JabaraError, OSError):
             continue
     lost = doomed - {index.crc for _, index in staying}
@@ -922,15 +852,15 @@ class ParentScan:
 
     def __init__(self, dirs: Sequence[Path]) -> None:
         self.dirs = list(dirs)
-        self._archives = {d: _archive_files(d) for d in self.dirs}
-        self._index: dict[Path, _Index] = {}
+        self._archives = {d: archive_files(d) for d in self.dirs}
+        self._index: dict[Path, Indexed] = {}
         self._by_key: dict[tuple[str, int], list[Path]] = {}
         self._unreadable: dict[tuple[str, int], list[Path]] = {}
         for a in (a for found in self._archives.values() for a in found):
             try:
-                index = _index_of(a)
+                index = index_of(a)
             except (JabaraError, OSError):
-                if (crc := _recorded_crc(a)) is not None:
+                if (crc := recorded_crc(a)) is not None:
                     self._unreadable.setdefault((a.name, crc), []).append(a)
                 continue
             self._index[a] = index
@@ -945,9 +875,9 @@ class ParentScan:
         archive of `kept` that reaches one of those deleted (a symbolic link to it) is no copy of it."""
         crc = {a: i.crc for a, i in self._index.items()}
         doomed = [a for d in self.dirs for a in self._archives[d] if a not in kept and a in crc]
-        gone = {_file_id(a) for a in doomed}
+        gone = {file_id(a) for a in doomed}
         deleted = {crc[a] for a in doomed}
-        stays = {crc[a] for a in kept if a in crc and _file_id(a) not in gone}
+        stays = {crc[a] for a in kept if a in crc and file_id(a) not in gone}
         return [
             a for a in kept if a in self._index and any(r.index_crc in deleted - stays for r in self._index[a].refs)
         ]
@@ -1032,14 +962,6 @@ def missing_base(ref: BaseRef) -> str:
     return f"base {ref.name} (index crc {ref.index_crc}) is missing or changed"
 
 
-def _file_id(path: Path) -> tuple[int, int] | None:
-    try:
-        st = path.stat()
-    except FileNotFoundError:
-        return None
-    return st.st_dev, st.st_ino
-
-
 def compress_dir(
     path: str | os.PathLike[str],
     *,
@@ -1104,7 +1026,7 @@ def _compress_dir(
                 _check_base_chain(p.with_name(p.name + SUFFIX), bases)
             for p in sources:
                 out = p.with_name(p.name + SUFFIX)
-                before = _file_id(out)
+                before = file_id(out)
                 try:
                     infos.append(
                         compress_file(
@@ -1121,7 +1043,7 @@ def _compress_dir(
                 finally:
                     # Not from `infos`: compress_file can raise after the rename. A new inode means this call put the
                     # archive there, since its temporary file was created while any older archive still existed.
-                    if _file_id(out) != before:
+                    if file_id(out) != before:
                         written.append(out)
     except BaseException:
         for out in written:
@@ -1155,7 +1077,7 @@ def decompress_dir(
     """
     if jobs < 1:
         raise ValueError(f"jobs must be at least 1, got {jobs}")
-    every = _archive_files(Path(path))
+    every = archive_files(Path(path))
     archives = every if keep else _skip_linked_archives(every)
     if left := [a for a in every if a not in archives]:
         _refuse_to_delete_bases(Path(path), left, archives)
@@ -1183,10 +1105,10 @@ def _refuse_to_delete_bases(directory: Path, left: Sequence[Path], deleted: Sequ
     archives it would delete, before anything changes."""
     # By index CRC-32 alone, as Archive.open finds a base: a renamed base still serves, and so does a copy that stays,
     # but not a symbolic link to an archive that goes (a deleted archive has no other hard link: it is not linked).
-    left_index = {a: _index_of(a) for a in left}
-    gone = {_file_id(a) for a in deleted}
-    copies = {i.crc for a, i in left_index.items() if _file_id(a) not in gone}
-    targets = {_index_of(a).crc for a in deleted} - copies
+    left_index = {a: index_of(a) for a in left}
+    gone = {file_id(a) for a in deleted}
+    copies = {i.crc for a, i in left_index.items() if file_id(a) not in gone}
+    targets = {index_of(a).crc for a in deleted} - copies
     if needing := [a for a, i in left_index.items() if any(r.index_crc in targets for r in i.refs)]:
         raise ValueError(
             f"{directory}: {_names(needing, directory)} are linked delta archives, left alone, written against "
@@ -1315,7 +1237,7 @@ def load_records(path: str | os.PathLike[str], *, threads: int | None = None) ->
         return _file_records(p, threads)
     records = []
     seen: set[str] = set()
-    for f in sorted([*checkpoint_files(p, links=True), *_archive_files(p)]):
+    for f in sorted([*checkpoint_files(p, links=True), *archive_files(p)]):
         name = f.name.removesuffix(SUFFIX)
         if name in seen:
             raise _pair_refusal(f.with_name(name))
