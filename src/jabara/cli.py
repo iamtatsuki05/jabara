@@ -866,6 +866,8 @@ class Split(_Configured):
     @_guard
     def run(self) -> None:
         archives = _archives(self.path)
+        if Path(self.path).is_dir() and not (archives := skip_links(archives)):
+            raise ValueError(f"{self.path}: no archives to split, only links to them, which split leaves alone")
         for a in archives:
             if is_split(a):
                 with Archive.open(a):  # a torn set is an error, not "already split"
@@ -893,6 +895,10 @@ class Join(_Configured):
     @_guard
     def run(self) -> None:
         archives = _archives(self.path)
+        if Path(self.path).is_dir():
+            archives = [a for a in archives if len(skip_links(group := [a, *continuation_paths(a)])) == len(group)]
+            if not archives:
+                raise ValueError(f"{self.path}: no archives to join, only links to them, which join leaves alone")
         for a in archives:
             if not is_split(a):
                 if not Path(self.path).is_dir():

@@ -132,7 +132,9 @@ counts bytes. Cuts fall between chunks. `ls`, `verify`, `decompress`, `--base`, 
 the single file byte for byte. A part that is missing, out of place, truncated, or from another archive makes the
 command exit 1 with one line such as `jabara: <dir>/model.safetensors.jbr.002: part 2 of 2 is missing`, and nothing
 changes. `split` of a split archive exits 1 with `is already split; join it first`, and `join` of a single file with
-`is not split`, when you name the file (on a directory they print `skipped` lines). Copy, move, or delete the set as a whole: the `.jbr` file and every `.jbr.NNN` beside it. A `.jbr.NNN` file
+`is not split`, when you name the file (on a directory they print `skipped` lines). Like `compress`, `split` and `join` leave a linked archive (any linked
+part, for `join`) alone: a `left alone` line on a directory, exit 1 with `split and join leave such a file alone` when
+named. Copy, move, or delete the set as a whole: the `.jbr` file and every `.jbr.NNN` beside it. A `.jbr.NNN` file
 that has no first part beside it is the rest of a set whose first part is gone; keep it and ask the user.
 
 ## Delta archives

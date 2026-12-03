@@ -234,10 +234,12 @@ def split_archive(
     it is, and the result is `[path]`.
 
     Raises `ValueError` when the archive is already split, a part would hold more than `part_size` because one
-    chunk is larger, or `parts` is more than the archive has cut points for, and `FileExistsError` when a file
-    that the parts need already exists. Nothing is changed in those cases."""
+    chunk is larger, `parts` is more than the archive has cut points for, or `path` is a symbolic link or has more
+    than one hard link (see `skip_links`), and `FileExistsError` when a file that the parts need already exists.
+    Nothing is changed in those cases."""
     first = Path(path)
     size = _part_size(part_size, parts)
+    _refuse_linked(first, "split and join")
     if _parts.is_split(first):
         raise ValueError(f"{first}: is already split; join it first")
     with Archive.open(first) as archive:
@@ -252,14 +254,16 @@ def join_archive(path: str | os.PathLike[str]) -> Path:
     """Join the parts of the split archive whose first part is `path` into one archive at `path`, and delete the other
     parts. The result is the archive that was split, byte for byte. Raises `ArchiveFormatError` for a part that is
     missing, out of place, truncated, changed, or cut from another archive, and `ValueError` for an archive that is
-    not split. Nothing is changed in those cases; the joined file is renamed over `path` before the other parts are
-    deleted."""
+    not split or has a part that is a symbolic link or has more than one hard link. Nothing is changed in those
+    cases; the joined file is renamed over `path` before the other parts are deleted."""
     first = Path(path)
     if not first.exists():
         raise FileNotFoundError(f"{first}: no such file")
     if not _parts.is_split(first):
         raise ValueError(f"{first}: is not split")
     rest = _parts.continuation_paths(first)
+    for p in (first, *rest):
+        _refuse_linked(p, "split and join")
     with _durable.writing(first) as tmp:
         with tmp.open("wb") as out:
             _, index_crc = _parts.copy_joined(first, out)
@@ -701,9 +705,9 @@ def is_linked(path: Path) -> bool:
     return _linked(path) is not None
 
 
-def _refuse_linked(path: Path) -> None:
+def _refuse_linked(path: Path, commands: str = "compress and decompress") -> None:
     if reason := _linked(path):
-        raise ValueError(f"{path}: {reason}; compress and decompress leave such a file alone")
+        raise ValueError(f"{path}: {reason}; {commands} leave such a file alone")
 
 
 def skip_links(paths: Iterable[Path]) -> list[Path]:
