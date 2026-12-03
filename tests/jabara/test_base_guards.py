@@ -9,8 +9,10 @@ import dataclasses
 import os
 import re
 import shutil
+from collections.abc import Callable
 from contextlib import ExitStack
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -335,3 +337,62 @@ def test_a_refusal_for_a_linked_delta_names_no_copy_that_another_delta_would_rea
     assert c.status == 1
     assert "are linked delta archives" in c.err, c.err
     assert "does not count" not in c.err, c.err
+
+
+def backup_twin(templates: Templates, root: Path, *, damaged: bool) -> Layout:
+    return (layouts.backup_copy_damaged if damaged else layouts.backup_copy_intact)(templates, root)
+
+
+def delete_base(lay: Layout) -> str:
+    c = command("decompress", base(lay))
+    return c.err if c.status else ""
+
+
+def delete_directory(lay: Layout) -> str:
+    c = command("decompress", base(lay).parent)
+    return c.err if c.status else ""
+
+
+def replace_base(lay: Layout) -> str:
+    from jabara.files import compress_file
+
+    layouts.write_source(base(lay).with_suffix(""), 7)
+    try:
+        compress_file(base(lay).with_suffix(""), keep=True)
+    except ValueError as e:
+        return str(e)
+    return ""
+
+
+@pytest.mark.parametrize("act", [delete_base, delete_directory, replace_base], ids=lambda f: f.__name__)
+def test_a_damaged_copy_that_the_deltas_read_first_keeps_the_base(
+    templates: Templates, tmp_path: Path, act: Callable[[Layout], str]
+) -> None:
+    """The deltas read the copy in `run/backup` before the base, and its data is damaged: moving it away is their
+    repair, so the base is kept, every archive unchanged, and the refusal names the copy and why it does not count."""
+    lay = backup_twin(templates, tmp_path / "tree", damaged=True)
+    archives = {p: p.read_bytes() for p in sorted(lay.root.rglob(f"*{SUFFIX}"))}
+    message = act(lay)
+    assert message, "refused"
+    copy_does_not_restore(message, lay.roles["copy"])
+    assert {p: p.read_bytes() for p in sorted(lay.root.rglob(f"*{SUFFIX}"))} == archives
+
+
+@pytest.mark.parametrize("act", [delete_base, delete_directory, replace_base], ids=lambda f: f.__name__)
+def test_an_intact_copy_that_the_deltas_read_first_releases_the_base_once_decoded(
+    templates: Templates, tmp_path: Path, act: Callable[[Layout], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from jabara.container import Archive
+
+    lay = backup_twin(templates, tmp_path / "tree", damaged=False)
+    verified: list[str] = []
+    real = Archive.verify
+
+    def counted(self: Archive, *args: Any, **kwargs: Any) -> Any:  # noqa: ANN401 - Archive.verify, passed through
+        verified.append(os.fspath(self.path))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Archive, "verify", counted)
+    assert act(lay) == ""
+    assert verified.count(os.fspath(lay.roles["copy"])) == 1, verified
+    assert command("verify", lay.parent, "--recursive").status == 0

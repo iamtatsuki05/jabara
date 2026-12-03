@@ -515,6 +515,25 @@ def copies_fail_and_pass(t: Templates, root: Path) -> Layout:
     return lay
 
 
+def backup_copy_intact(t: Templates, root: Path) -> Layout:
+    """`--delta first` with a copy of the base in `run/backup`, which comes before `run/checkpoint-1`: the deltas
+    read the copy, and with the base gone they still read it."""
+    lay = first(t, root)
+    copy = lay.parent / "backup" / lay.roles["c1"].name
+    copy.parent.mkdir()
+    shutil.copyfile(lay.roles["c1"], copy)
+    lay.roles["copy"] = copy
+    return lay
+
+
+def backup_copy_damaged(t: Templates, root: Path) -> Layout:
+    """`backup-copy-intact` with damaged data in the copy: the deltas read it and fail, and moving it away is the
+    repair, which needs the base where it was written."""
+    lay = backup_copy_intact(t, root)
+    damage_data(lay.roles["copy"])
+    return lay
+
+
 def nearer_copy_damaged(t: Templates, root: Path) -> Layout:
     """A copy of the base with damaged data in a subdirectory of the delta's own directory (`run/checkpoint-3/sub`),
     searched before the base's directory. Chunks are not probed, so the copy is the base of the delta under test."""
@@ -766,6 +785,8 @@ LAYOUTS: dict[str, Callable[[Templates, Path], Layout]] = {
         chain_copy_deep_unreachable,
         chain_copy_deeper_unreachable,
         copies_fail_and_pass,
+        backup_copy_intact,
+        backup_copy_damaged,
         nearer_copy_damaged,
         nearer_copy_intact,
         linked_delta_beside_base,
@@ -1884,6 +1905,44 @@ EXPECTED: dict[str, dict[str, str]] = {
         "hf-restore": "ok",
         "hf-save": "ok, against c1; kept 1 999",
     },
+    "backup-copy-intact": {
+        "archive-open": "ok",
+        "load-state": "ok",
+        "decompress-file": "ok",
+        "decompress-dir": "ok",
+        "cli-verify": "exit 0",
+        "cli-decompress": "ok",
+        "compress-against": "ok, against c1",
+        "cli-verify-recursive": "ok; exit 0",
+        "cli-decompress-recursive": "ok",
+        "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
+        "cli-compress-delta-recursive": "exit 0, against c1",
+        "cli-decompress-base": "exit 0",
+        "compress-over-base": "replaced",
+        "hf-restore": "ok",
+        "hf-save": "ok, against copy; kept 3 999",
+    },
+    "backup-copy-damaged": {
+        "archive-open": "ok",
+        "load-state": "ok",
+        "decompress-file": "ok",
+        "decompress-dir": "ok",
+        "cli-verify": "exit 0",
+        "cli-decompress": "ok",
+        "compress-against": "ok, against c1",
+        "cli-verify-recursive": "FAILED: decode failed; exit 1: archives failed",
+        "cli-decompress-recursive": "exit 1: stopped there / decode failed",
+        "cli-compress-keep-rerun": "exit 1: holds both / its base is damaged / decode failed",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
+        "cli-compress-delta-recursive": "exit 1: stopped there / decode failed",
+        "cli-decompress-base": "exit 1: does not count, since it does not restore / written against archives that this would delete",
+        "compress-over-base": "ValueError: does not count, since it does not restore / is the base of",
+        "hf-restore": "ChecksumError: decode failed",
+        "hf-save": "ok, against copy; kept 3 999",
+    },
     "nearer-copy-damaged": {
         "archive-open": "ok",
         "load-state": "ok",
@@ -2332,6 +2391,10 @@ KNOWN_DEFECTS: dict[tuple[str, str], tuple[str, str]] = {
     ("chain-copy-deeper-unreachable", "cli-decompress-recursive"): (
         "exit 1: does not count, since it does not restore / written against archives that this would delete",
         "the same: decompress --recursive takes the copy for the base it would delete, and refuses",
+    ),
+    ("backup-copy-damaged", "hf-save"): (
+        "ok, against copy; kept 3 999",
+        "jabara.hf rotation deletes checkpoint-1, the only intact base, because checkpoint-3 reads the copy in run/backup, which comes first and has damaged data: the rotation keeps what a kept checkpoint's readers take, and it verifies no copy for a delta inside the rotated checkpoints. Moving the damaged copy away would have repaired checkpoint-3; main keeps checkpoint-1",
     ),
 }
 
