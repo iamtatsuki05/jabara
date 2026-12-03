@@ -16,6 +16,7 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 
+from jabara._bases import ParentScan
 from jabara.assign import CodecChoice, UniformAssigner
 from jabara.cli import main
 from jabara.container import Archive
@@ -23,7 +24,6 @@ from jabara.errors import JabaraError
 from jabara.files import (
     SUFFIX,
     Mismatch,
-    ParentScan,
     archive_differs,
     checkpoint_dirs,
     compress_dir,

@@ -9,8 +9,9 @@ from typing import Any
 import pytest
 
 from jabara import hf
+from jabara._bases import ParentScan
 from jabara.container import Archive
-from jabara.files import SUFFIX, ParentScan, checkpoint_dirs, compress_dir
+from jabara.files import SUFFIX, checkpoint_dirs, compress_dir
 from jabara.hf import attach
 from tests.jabara.statecmp import assert_same_state
 from tests.jabara.test_files import LINKS, link, write_safetensors_file

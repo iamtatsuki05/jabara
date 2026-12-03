@@ -15,7 +15,7 @@ import os
 import sys
 import warnings
 from argparse import SUPPRESS, Action, ArgumentParser, ArgumentTypeError
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, TextIO, TypedDict, TypeVar
 
@@ -23,13 +23,13 @@ from pydantic import BaseModel, TypeAdapter
 from tap import Positional, Tap
 
 from jabara import __version__, _codec_list, _config, _help, _man
+from jabara._bases import ParentScan, missing_base, refuse_delta_first, refuse_to_orphan, refuse_to_strand
 from jabara.bench import BenchReport, BenchRow, CandidateSkippedWarning, candidates_for, compare
 from jabara.codecs import codec_ids
 from jabara.container import Archive, ArchiveInfo, TensorStats
 from jabara.errors import JabaraError, LinkLeftAloneWarning, RolesUnknownWarning
 from jabara.files import (
     SUFFIX,
-    ParentScan,
     _compress_dir,
     _linked_part,
     _pair_refusal,
@@ -45,9 +45,7 @@ from jabara.files import (
     is_linked,
     join_archive,
     load_records,
-    missing_base,
     open_bases,
-    refuse_to_orphan,
     skip_links,
     split_archive,
 )
@@ -601,12 +599,7 @@ class Compress(_Archives):
         targets = {d: [t for t in found if t not in held[d]] for d, found in targets.items()}
         first = dirs[0] if self.delta is not None else None
         if first is not None:
-            for a in _archives_in(first):
-                with Archive.open(a) as archive:
-                    if archive.index.base_refs():
-                        raise ValueError(
-                            f"{a}: is a delta archive; the first checkpoint is the base of the others, so it must hold full archives"
-                        )
+            refuse_delta_first(first)
 
         def base_of(d: Path) -> Path | None:
             if self.delta is None or d == first:
@@ -652,15 +645,6 @@ class Compress(_Archives):
         )
 
 
-def _refuse_to_strand(path: Path, scan: ParentScan, linked: Collection[Path]) -> None:
-    """Refuse a restore without --keep that would delete the only copy of a base of a linked archive, which stays."""
-    if needing := scan.needing_deleted(linked):
-        raise ValueError(
-            f"{path}: {', '.join(str(a) for a in needing)} are linked delta archives, which decompress leaves "
-            "alone, written against archives that this would delete; nothing was restored; pass --keep"
-        )
-
-
 class Decompress(_Archives):
     """Restore the original file from an archive, or every archive in a directory.
 
@@ -699,7 +683,7 @@ class Decompress(_Archives):
             _refuse_pairs([(a.with_suffix(""), a) for a in archives], self.base)
             if not self.keep:
                 if linked := [a for a in _archives(p) if a not in archives]:
-                    _refuse_to_strand(p, ParentScan([p]), linked)
+                    refuse_to_strand(p, ParentScan([p]), linked)
                 refuse_to_orphan(p, archives)
             outs = decompress_dir(p, keep=self.keep, threads=self.threads, base=self.base, jobs=self.jobs)
             if not outs:  # every archive is linked: decompress_dir left them alone
@@ -721,7 +705,7 @@ class Decompress(_Archives):
         if not self.keep and root in dirs:  # the order protects the checkpoints inside PATH, not what sits beside it
             refuse_to_orphan(root, [a for a in scan.archives(root) if a not in linked])
         # A linked archive is never deleted, so the restore order cannot protect its base: refuse before any change.
-        _refuse_to_strand(root, scan, linked)
+        refuse_to_strand(root, scan, linked)
         only_links = [d for d in dirs if scan.archives(d) and all(a in linked for a in scan.archives(d))]
         for d in only_links:  # left out, as compress --recursive leaves out a directory of links
             _skip_linked_archives(scan.archives(d))
