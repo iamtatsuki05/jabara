@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import inspect
+import os
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,7 @@ from jabara.assign import Assigner
 from jabara.bench import BenchReport, BenchRow, candidates_for
 from jabara.cli import Listing, _row_line, main
 from jabara.container import Archive
+from jabara.files import decompress_dir, decompress_file
 from jabara.schemas import WeightsSchema
 from jabara.torch import save_state
 from tests.jabara.statecmp import assert_same_state
@@ -394,10 +396,11 @@ def test_decompress_refuses_to_overwrite(model: Path, capsys: Capture) -> None:
     assert sha(model) == digest
 
 
-def pair_advice(file: Path) -> str:
+def pair_advice(file: Path, base: Path | None = None) -> str:
+    check = f"--base {base} {file}" if base else f"{file}, with --base for a delta archive"
     return (
         f"jabara: {file.parent}: holds both {file.name} and {file.name}.jbr, which may differ; nothing was changed; to "
-        f"see which to keep, run jabara compress --dry-run --keep {file}, with --base for a delta archive\n"
+        f"see which to keep, run jabara compress --dry-run --keep {check}\n"
     )
 
 
@@ -432,13 +435,64 @@ def test_the_advice_for_a_delta_archive_beside_its_file_needs_its_base(tmp_path:
     run("compress", str(base))
     pair = d / "model.safetensors"
     run("compress", str(pair), "--keep", "--base", str(base))
-    assert fails(capsys, "decompress", str(d), "--base", str(base)) == pair_advice(pair)
+    assert fails(capsys, "decompress", str(d)) == pair_advice(pair)
     assert "pass --base with the archives it was written against" in fails(
         capsys, "compress", "--dry-run", "--keep", str(pair)
     )
+    # Given --base, the advice carries it, so that the check it names can open the archive.
+    for target in (d, Path(f"{pair}.jbr")):
+        assert fails(capsys, "decompress", str(target), "--base", str(base)) == pair_advice(pair, base)
     capsys.readouterr()
-    run("compress", "--dry-run", "--keep", str(pair), "--base", str(base))
+    run("compress", "--dry-run", "--keep", "--base", str(base), str(pair))
     assert capsys.readouterr().out == f"{pair}: skipped, already compressed\n"
+
+
+@pytest.mark.parametrize("keep", [[], ["--keep"]], ids=["", "--keep"])
+@pytest.mark.parametrize("damaged", [False, True], ids=["intact", "damaged"])
+def test_decompress_of_an_archive_beside_its_file_gives_the_advice_of_a_directory(
+    tmp_path: Path, capsys: Capture, keep: list[str], damaged: bool
+) -> None:
+    # "already exists" led users to remove the file, the only good copy when the archive is damaged.
+    pair = tmp_path / "a.safetensors"
+    write_safetensors_file(pair)
+    run("compress", str(pair), "--keep")
+    archive = Path(f"{pair}.jbr")
+    if damaged:
+        raw = bytearray(archive.read_bytes())
+        raw[len(raw) // 3] ^= 0x01
+        archive.write_bytes(raw)
+    before = {p.name: sha(p) for p in tmp_path.iterdir()}
+    assert fails(capsys, "decompress", str(archive), *keep) == pair_advice(pair)
+    assert {p.name: sha(p) for p in tmp_path.iterdir()} == before
+
+
+def test_the_library_refuses_a_file_beside_its_archive_naming_the_check(tmp_path: Path) -> None:
+    pair = tmp_path / "a.safetensors"
+    write_safetensors_file(pair)
+    run("compress", str(pair), "--keep")
+    message = (
+        f"{pair}: already exists beside its archive, which may differ; nothing was changed; "
+        "archive_differs tells which to keep"
+    )
+    for call in (lambda: decompress_file(f"{pair}.jbr"), lambda: decompress_dir(tmp_path)):
+        with pytest.raises(FileExistsError) as e:
+            call()
+        assert str(e.value) == message
+
+
+@pytest.mark.parametrize("name", ["my ckpt", "it's"])
+def test_the_advised_command_runs_as_printed_through_a_shell(tmp_path: Path, capsys: Capture, name: str) -> None:
+    pair = tmp_path / name / "model.safetensors"
+    pair.parent.mkdir()
+    write_safetensors_file(pair)
+    run("compress", str(pair), "--keep")
+    command = fails(capsys, "decompress", str(pair.parent)).split("; to see which to keep, run ", 1)[1]
+    command = command.removesuffix(", with --base for a delta archive\n")
+    path = os.pathsep.join([str(Path(sys.executable).parent), os.environ.get("PATH", "")])
+    done = subprocess.run(
+        command, shell=True, env={**os.environ, "PATH": path}, capture_output=True, text=True, timeout=120, check=False
+    )
+    assert (done.returncode, done.stdout, done.stderr) == (0, f"{pair}: skipped, already compressed\n", "")
 
 
 def test_decompress_of_a_directory_with_a_delta_archive_changes_nothing(
