@@ -737,16 +737,6 @@ def checkpoint_files(path: str | os.PathLike[str], *, links: bool = False) -> li
     return _bases.checkpoint_files(path, links=links)
 
 
-def _natural_key(name: str) -> tuple[list[int | str], str]:
-    """Digit runs compare as numbers, so `checkpoint-200` comes before `checkpoint-1000`. The name itself breaks ties
-    (`a1` and `a01`)."""
-    return [int(t) if i % 2 else t for i, t in enumerate(re.split(r"([0-9]+)", name))], name
-
-
-def _is_checkpoint_dir(directory: Path, *, links: bool) -> bool:
-    return any(checkpoint_files(directory, links=links)) or bool(archive_files(directory))
-
-
 def checkpoint_dirs(path: str | os.PathLike[str], *, links: bool = False) -> list[Path]:
     """The checkpoint directories of the parent `path`: its immediate subdirectories that hold a file `compress_dir`
     takes or a `*.jbr` archive, in natural order of name, then `path` itself last if it holds such a file. A Hugging
@@ -757,14 +747,7 @@ def checkpoint_dirs(path: str | os.PathLike[str], *, links: bool = False) -> lis
     walk never leaves the tree. Raises `FileNotFoundError` or `NotADirectoryError` for a `path` that is no directory.
     With `links`, a directory whose checkpoint files are all linked counts too (see `checkpoint_files`).
     """
-    root = Path(path)
-    if not root.exists():
-        raise FileNotFoundError(f"{root}: no such file or directory")
-    if not root.is_dir():
-        raise NotADirectoryError(f"{root}: not a directory")
-    kids = [d for d in root.iterdir() if not d.name.startswith(".") and not d.is_symlink() and d.is_dir()]
-    found = [d for d in sorted(kids, key=lambda d: _natural_key(d.name)) if _is_checkpoint_dir(d, links=links)]
-    return [*found, root] if _is_checkpoint_dir(root, links=links) else found
+    return _bases.checkpoint_dirs(path, links=links)
 
 
 def compress_dir(

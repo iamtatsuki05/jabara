@@ -13,6 +13,7 @@ checkpoint files, the checkpoint directories of a parent, and which files are li
 from __future__ import annotations
 
 import os
+import re
 import struct
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -51,6 +52,28 @@ def checkpoint_files(path: str | os.PathLike[str], *, links: bool = False) -> li
                 if f.read(len(MAGIC)) != MAGIC:
                     found.append(p)
     return found
+
+
+def _natural_key(name: str) -> tuple[list[int | str], str]:
+    """Digit runs compare as numbers, so `checkpoint-200` comes before `checkpoint-1000`. The name itself breaks ties
+    (`a1` and `a01`)."""
+    return [int(t) if i % 2 else t for i, t in enumerate(re.split(r"([0-9]+)", name))], name
+
+
+def _is_checkpoint_dir(directory: Path, *, links: bool) -> bool:
+    return any(checkpoint_files(directory, links=links)) or bool(archive_files(directory))
+
+
+def checkpoint_dirs(path: str | os.PathLike[str], *, links: bool = False) -> list[Path]:
+    """`jabara.files.checkpoint_dirs`."""
+    root = Path(path)
+    if not root.exists():
+        raise FileNotFoundError(f"{root}: no such file or directory")
+    if not root.is_dir():
+        raise NotADirectoryError(f"{root}: not a directory")
+    kids = [d for d in root.iterdir() if not d.name.startswith(".") and not d.is_symlink() and d.is_dir()]
+    found = [d for d in sorted(kids, key=lambda d: _natural_key(d.name)) if _is_checkpoint_dir(d, links=links)]
+    return [*found, root] if _is_checkpoint_dir(root, links=links) else found
 
 
 def refuse_incomplete_base(directory: Path) -> None:
@@ -395,3 +418,38 @@ def refuse_to_delete_bases(directory: Path, left: Sequence[Path], deleted: Seque
             f"{directory}: {names(needing, directory)} are linked delta archives, left alone, written against "
             "archives that this would delete; decompress them first, or pass keep"
         )
+
+
+def run_checkpoints(run_dir: str) -> list[Path]:
+    """The `checkpoint-<n>` directories of a Trainer run, where `jabara.hf` looks for a base to write against and
+    which it rotates: found by name, in no order, a symbolic link to a directory included."""
+    return [d for d in Path(run_dir).glob("checkpoint-*") if d.is_dir() and re.fullmatch(r"checkpoint-[0-9]+", d.name)]
+
+
+def is_full_base(directory: Path) -> bool:
+    """Whether `jabara.hf` writes against `directory`: it holds an archive, every checkpoint file of it, a linked one
+    included, has its archive, every index opens, and no archive is a delta."""
+    archives = sorted(directory.glob(f"*{SUFFIX}"))
+    if not archives or any(not p.with_name(p.name + SUFFIX).exists() for p in checkpoint_files(directory, links=True)):
+        return False
+    for a in archives:
+        try:
+            with Archive.open(a) as opened:
+                if opened.index.base_refs():
+                    return False
+        except (JabaraError, OSError):
+            return False  # a damaged archive is no base; it must not stop every later save
+    return True
+
+
+def sibling_bases(archive: Path) -> list[Path] | None:
+    """The archives that the delta archive `archive` is written against, found among the checkpoint directories of
+    the parent of its own (`ParentScan`), as a `jabara.hf` resume restores it; None for a full archive.
+    `BaseMismatchError` names a base that no sibling holds."""
+    with Archive.open(archive) as a:
+        if not a.index.base_refs():
+            return None
+    found, missing = ParentScan(checkpoint_dirs(archive.parent.parent)).resolve(archive)
+    if missing:
+        raise BaseMismatchError(f"{archive}: {missing_base(missing[0])}")
+    return found

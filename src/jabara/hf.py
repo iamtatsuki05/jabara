@@ -34,7 +34,6 @@ __all__ = [
 ]
 
 import os
-import re
 import shutil
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
@@ -42,15 +41,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from jabara._bases import ParentScan, missing_base
+from jabara._bases import ParentScan, is_full_base, run_checkpoints, sibling_bases
 from jabara._pool import _check_threads
 from jabara.assign import Assigner
-from jabara.container import Archive
-from jabara.errors import BaseMismatchError, JabaraError
+from jabara.errors import JabaraError
 from jabara.files import (
     SUFFIX,
-    checkpoint_dirs,
-    checkpoint_files,
     compress_dir,
     decompress_file,
 )
@@ -96,7 +92,7 @@ def _restored(directory: str | None, patterns: tuple[str, ...], threads: int | N
                 if not original.exists():
                     # Registered before the restore starts: an interrupt after its rename must still remove it.
                     restored.append(original)
-                    decompress_file(archive, keep=True, threads=threads, base=_bases_of(archive))
+                    decompress_file(archive, keep=True, threads=threads, base=sibling_bases(archive))
             yield
         finally:
             # Remove every restored file even if one removal fails, so none is left to be mistaken for a crash leftover.
@@ -149,47 +145,16 @@ def _check_restored(directory: str | None, patterns: tuple[str, ...]) -> None:
         )
 
 
-def _bases_of(archive: Path) -> list[Path] | None:
-    """The archives that the delta archive `archive` is written against, found among the sibling checkpoint directories
-    by file name and index CRC-32; None for a full archive. `BaseMismatchError` names a base that no sibling holds."""
-    with Archive.open(archive) as a:
-        if not a.index.base_refs():
-            return None
-    found, missing = ParentScan(checkpoint_dirs(archive.parent.parent)).resolve(archive)
-    if missing:
-        raise BaseMismatchError(f"{archive}: {missing_base(missing[0])}")
-    return found
-
-
-def _checkpoints(run_dir: str) -> list[Path]:
-    return [d for d in Path(run_dir).glob("checkpoint-*") if d.is_dir() and re.fullmatch(r"checkpoint-[0-9]+", d.name)]
-
-
 def _step(directory: Path) -> int:
     return int(directory.name.split("-")[1])
-
-
-def _is_full(directory: Path) -> bool:
-    """Whether every checkpoint file of `directory`, a linked one included, has its archive and no archive is a
-    delta: a usable base."""
-    archives = sorted(directory.glob(f"*{SUFFIX}"))
-    if not archives or any(not p.with_name(p.name + SUFFIX).exists() for p in checkpoint_files(directory, links=True)):
-        return False
-    for a in archives:
-        try:
-            with Archive.open(a) as opened:
-                if opened.index.base_refs():
-                    return False
-        except (JabaraError, OSError):
-            return False  # a damaged archive is no base; it must not stop every later save
-    return True
 
 
 def _first_base(run_dir: str, directory: Path) -> Path | None:
     """The oldest earlier checkpoint that is a usable base; None when there is none, and the new one is then written
     in full and becomes the base of the later ones."""
     return next(
-        (d for d in sorted(_checkpoints(run_dir), key=_step) if _step(d) < _step(directory) and _is_full(d)), None
+        (d for d in sorted(run_checkpoints(run_dir), key=_step) if _step(d) < _step(directory) and is_full_base(d)),
+        None,
     )
 
 
@@ -198,9 +163,9 @@ def _rotate(run_dir: str, limit: int | None, newest: Path, best: str | None) -> 
     toward `limit`. Like the Trainer, it keeps the newest and the best checkpoint, and keeps at least that many."""
     if limit is None or limit <= 0:
         return
-    dirs = sorted(_checkpoints(run_dir), key=lambda d: (d.stat().st_mtime_ns, _step(d)))
+    dirs = sorted(run_checkpoints(run_dir), key=lambda d: (d.stat().st_mtime_ns, _step(d)))
     scan = ParentScan(dirs)
-    needs = {d: {b.parent for a in scan.archives(d) for b in scan.resolve(a)[0]} for d in dirs}
+    needs = {d: scan.needs(d) for d in dirs}
     protected: set[Path] = set()
     best_dir = next((d for d in dirs if best and d.resolve() == Path(best).resolve()), None)
     pending = [d for d in (newest, best_dir) if d in dirs]
