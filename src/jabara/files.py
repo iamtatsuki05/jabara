@@ -239,11 +239,11 @@ def split_archive(
     Nothing is changed in those cases."""
     first = Path(path)
     size = _part_size(part_size, parts)
-    _refuse_linked(first, "split and join")
     if _parts.is_split(first):
         raise ValueError(f"{first}: is already split; join it first")
     with Archive.open(first) as archive:
         bounds, index_crc = archive.boundaries(), archive.index_crc
+    _refuse_linked(first, "split and join")
     cuts = _parts.plan_cuts(bounds, part_size=size, parts=parts)
     if not cuts:
         return [first]

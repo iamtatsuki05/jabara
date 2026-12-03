@@ -256,7 +256,9 @@ TEXTS: dict[str, _Text] = {
             command takes the first part, or the directory, as the whole archive.
 
             It prints 'PATH: N parts' for each archive. On a directory it prints 'PATH: skipped, already split' for
-            an archive that is split. It writes every part under a temporary name and renames the first part last,
+            an archive that is split. A linked archive that is not split yet, a symbolic link or a file with more
+            than one hard link, is left alone with one 'jabara: PATH: ...; left alone' line on standard error, and
+            refused when named on its own; a directory that holds only such archives is an error. It writes every part under a temporary name and renames the first part last,
             so an archive is never left half cut; on a directory a failure stops there, and the archives before it
             stay split.
         """,
@@ -274,7 +276,10 @@ TEXTS: dict[str, _Text] = {
             another archive stops it with status 1 before it changes a file.
 
             It prints 'PATH: joined N parts' for each archive. On a directory it prints 'PATH: skipped, not split'
-            for an archive that is one file.
+            for an archive that is one file. A split archive with a linked part, a symbolic link or a file with more
+            than one hard link, is left alone with one 'jabara: PART: ...; left alone' line on standard error that
+            names its first linked part, and refused when named on its own; a directory that holds only such archives
+            is an error.
         """,
         examples="""
             $ jabara join checkpoint-1000/model.safetensors.jbr

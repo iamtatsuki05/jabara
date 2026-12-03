@@ -18,7 +18,11 @@ and a part that is missing, out of order, truncated, changed or cut from
 another archive stops it with status 1 before it changes a file.
 .PP
 It prints 'PATH: joined N parts' for each archive. On a directory it prints
-\&'PATH: skipped, not split' for an archive that is one file.
+\&'PATH: skipped, not split' for an archive that is one file. A split archive
+with a linked part, a symbolic link or a file with more than one hard link, is
+left alone with one 'jabara: PART: ...; left alone' line on standard error
+that names its first linked part, and refused when named on its own; a
+directory that holds only such archives is an error.
 .SH ARGUMENTS
 .TP
 \fIPATH\fR

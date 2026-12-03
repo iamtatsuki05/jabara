@@ -51,7 +51,7 @@ checkpoint-1000/model.safetensors.jbr: joined 2 parts
 
 A split of a file that is already split, and a join of a file that is not, are errors when you name the file, so that a typo does not pass quietly. To change the size of the parts, join first and split again.
 
-`split` and `join` leave a linked archive alone, as `compress` does with a linked file: a symbolic link, such as a file of a Hugging Face hub snapshot, or a file with more than one hard link. Cutting or joining it would replace the link with a new file and keep the old data under the other name. On a directory such an archive is a `jabara: <path>: ...; left alone` line, and for `join` so is an archive with any linked part; named on its own it is an error that changes nothing. Split or join the file that the link points to, or a copy.
+`split` and `join` leave a linked archive alone, as `compress` does with a linked file: a symbolic link, such as a file of a Hugging Face hub snapshot, or a file with more than one hard link. Cutting or joining it would replace the link with a new file and keep the old data under the other name. On a directory each such archive is one `jabara: <path>: ...; left alone` line, and for `join` so is a split archive with any linked part (the line names the first one); an archive that is already in the state the command makes keeps its `skipped` line, and a directory where every archive is left alone as linked exits with status 1. Named on its own, such an archive is an error that changes nothing. Split or join the file that the link points to, or a copy.
 
 ## How the size is written
 

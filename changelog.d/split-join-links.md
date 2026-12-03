@@ -1,4 +1,3 @@
-### Fixed
+### Changed
 
-- `jabara split` and `jabara join` (`split_archive`, `join_archive`) no longer replace a linked archive with a new file: an archive that is a symbolic link or has more than one hard link, or for `join` one with any such part, is refused when named (`split and join leave such a file alone`) and left alone with a `left alone` line in a directory, as `compress` does.
-- A later part of a split archive that cannot be opened for a reason other than its absence (such as `PermissionError`) is named in the error by the path as given, not by its absolute path.
+- Change of behaviour: `split` and `join` (`split_archive`, `join_archive`) leave a linked archive alone, a symbolic link or a file with more than one hard link, and for `join` a split archive with any such part: named on its own it is refused with `split and join leave such a file alone` and nothing changes, and on a directory it is one `jabara: <path>: ...; left alone` line, with exit status 1 when every archive there is such a one. In 0.2.1 both commands replaced the link with a new regular file: a symbolic link was gone (its target left as it was), a hard-linked archive kept its old data under the other name, and `join` deleted linked later parts, leaving their targets behind.
