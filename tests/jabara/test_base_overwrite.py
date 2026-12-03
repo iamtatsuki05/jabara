@@ -247,11 +247,61 @@ def join_and_split_again(parts: list[Path]) -> None:
     split_archive(parts[0], parts=len(parts))
 
 
-@pytest.mark.parametrize("replace", [restore_from_a_copy, join_and_split_again])
+def replace_open(copy: Path, target: Path) -> None:
+    try:
+        copy.replace(target)
+    except PermissionError:
+        if sys.platform != "win32":
+            raise
+        pytest.skip("Windows refuses to replace a file that is open")
+
+
+def test_a_base_replaced_under_its_name_while_it_is_open_is_refused(tmp_path: Path) -> None:
+    # A copy restored over the base leaves the open base reading the old file; the copy is the base on disk.
+    a0, a1, copy = tmp_path / "0.jbr", tmp_path / "1.jbr", tmp_path / "copy"
+    write_archive(a0, RECORDS)
+    with Archive.open(a0) as base:
+        write_archive(a1, [perturbed(r, 1) for r in RECORDS], assign=delta("xor-delta/1"), base=base)
+    with Archive.open(a0) as base, Archive.open(a1, base=base) as link:
+        shutil.copy(a0, copy)
+        replace_open(copy, a0)
+        before = {p: digest(p) for p in (a0, a1)}
+        for bases in (base, link):
+            with pytest.raises(ValueError, match="would replace the base it needs"):
+                write_archive(a0, RECORDS, base=bases)
+    assert {p: digest(p) for p in (a0, a1)} == before
+    with Archive.open(a0) as base, Archive.open(a1, base=base) as link:
+        link.verify()
+
+
+def test_a_base_opened_by_a_relative_path_and_replaced_after_a_change_of_directory_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "run").mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir(tmp_path / "run")
+    a0, copy = tmp_path / "run" / "0.jbr", tmp_path / "run" / "copy"
+    write_archive(a0, RECORDS)
+    with Archive.open("0.jbr") as base:
+        monkeypatch.chdir(tmp_path / "elsewhere")
+        shutil.copy(a0, copy)
+        replace_open(copy, a0)
+        before = digest(a0)
+        with pytest.raises(ValueError, match="would replace the base it needs"):
+            write_archive(a0, RECORDS, base=base)
+    assert digest(a0) == before
+
+
+def restore_the_first_part_from_a_copy(parts: list[Path]) -> None:
+    copy = parts[0].with_name("copy")
+    shutil.copy(parts[0], copy)
+    replace_open(copy, parts[0])
+
+
+@pytest.mark.parametrize("replace", [restore_from_a_copy, restore_the_first_part_from_a_copy, join_and_split_again])
 def test_a_part_replaced_under_its_name_while_the_base_is_open_is_refused(
     tmp_path: Path, replace: Callable[[list[Path]], None]
 ) -> None:
-    # The first part is read through the handle opened with the base, so only the later parts are read by name.
     a0, a1 = tmp_path / "0.jbr", tmp_path / "1.jbr"
     write_archive(a0, RECORDS, chunk_size=100)
     parts = split_archive(a0, parts=3)
@@ -260,11 +310,13 @@ def test_a_part_replaced_under_its_name_while_the_base_is_open_is_refused(
     with Archive.open(a0) as base, Archive.open(a1, base=base) as link:
         replace(parts)
         before = {p: digest(p) for p in [*parts, a1]}
-        for target in parts[1:]:
+        for target in parts:
             for bases in (base, link):
                 with pytest.raises(ValueError, match="would replace the base it needs"):
                     write_archive(target, RECORDS, base=bases)
     assert {p: digest(p) for p in [*parts, a1]} == before
+    with Archive.open(a0) as base, Archive.open(a1, base=base) as link:
+        link.verify()
 
 
 def safetensors_step(path: Path, step: int) -> None:
