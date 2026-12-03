@@ -463,6 +463,10 @@ def test_a_base_with_damaged_chunks_does_not_stop_training(templates: Templates,
     assert message.startswith(
         f"{saved()}: written in full, not as a delta, because its base {base(lay).parent} is damaged: "
     )
+    assert message.endswith(
+        f". {base(lay).parent} and the checkpoints written as deltas against it cannot be restored from their "
+        "archives; the later checkpoints do not depend on it"
+    )
     first_save = saved()
     assert sorted(p.name for p in first_save.iterdir()) == [NAME + SUFFIX]  # nothing partial, original deleted
     assert layouts.bases_of(lay, first_save / (NAME + SUFFIX)) == "full"

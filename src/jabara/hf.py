@@ -346,7 +346,9 @@ def attach(
                 damaged.add(base)
                 warnings.warn(
                     DamagedBaseWarning(
-                        f"{directory}: written in full, not as a delta, because its base {base} is damaged: {why}"
+                        f"{directory}: written in full, not as a delta, because its base {base} is damaged: {why}. "
+                        f"{base} and the checkpoints written as deltas against it cannot be restored from their "
+                        "archives; the later checkpoints do not depend on it"
                     ),
                     stacklevel=2,
                 )
