@@ -702,6 +702,25 @@ def test_the_library_refuses_to_delete_a_base_as_the_command_does(
     assert str(e.value) == want.removesuffix("--keep") + "keep=True"
 
 
+def test_the_library_spells_the_way_out_for_a_linked_delta_it_leaves_alone(
+    templates: Templates, tmp_path: Path
+) -> None:
+    """The base moved beside a delta that is a link: `decompress_dir` of that directory leaves the link alone, so it
+    keeps the base whatever the order, with the command's message and `keep=True` as the way out."""
+    lay = layouts.LAYOUTS["linked-delta-beside-base"](templates, tmp_path / "lib")
+    before = tree(lay.root)
+    with pytest.raises(ValueError, match="nothing was restored") as e:
+        decompress_dir(lay.target.parent, base=lay.given)
+    assert str(e.value).endswith("nothing was restored; pass keep=True")
+    assert tree(lay.root) == before
+    cli = layouts.LAYOUTS["linked-delta-beside-base"](templates, tmp_path / "cli")
+    c = command("decompress", cli.target.parent, *layouts.with_base(cli))
+    assert c.status == 1
+    want = c.err.strip().removeprefix("jabara: ").replace(os.fspath(tmp_path / "cli"), os.fspath(tmp_path / "lib"))
+    assert want.endswith("nothing was restored; pass --keep")
+    assert str(e.value) == want.removesuffix("--keep") + "keep=True"
+
+
 @pytest.mark.parametrize("call", ["decompress_file", "decompress_dir"])
 def test_the_library_deletes_nothing_with_keep_so_it_does_not_refuse(
     templates: Templates, tmp_path: Path, call: str
