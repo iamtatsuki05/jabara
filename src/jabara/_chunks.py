@@ -6,11 +6,11 @@ import zlib
 from collections.abc import Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
-from typing import Any, Protocol, TypeAlias
+from typing import Protocol, TypeAlias
 
 import numpy as np
 
-from jabara._pool import K, _map, _Task, _Workers
+from jabara._pool import K, _Alone, _Chunk, _map, _Task, _Workers
 from jabara.codecs import Codec
 from jabara.codecs.quant import to_float64
 from jabara.errors import ChecksumError, MissingBaseError, MissingDependencyError
@@ -193,26 +193,41 @@ def _encode_tasks(
     lengths: Sequence[int],
     ref_all: _RefAll,
     workers: _Workers,
-    *,
-    seal: bool,
-) -> Iterator[_Task[K, Any]]:
+) -> Iterator[_Task[K, bytes]]:
     """The tasks that encode the chunks of one tensor, one per chunk (`small` under `_INLINE_ENCODE_BELOW`), or one
-    `alone` task for a codec with threads of its own (`_encode_threaded`). Each yields `bytes` per chunk, or with `seal`
-    a `(payload, seal)` pair whose seal is the chunk's CRC-32 and error from `seal_chunks`, or the exception that
-    check raised.
+    `_Alone` task for a codec with threads of its own (`_encode_threaded`). Each yields `bytes` per chunk.
     """
     threaded = workers.threaded(codec)
     if threaded is not None:
         if lengths:
-            run = partial(_encode_threaded, codec, threaded, meta, data, lengths, ref_all, workers.pool, seal=seal)
-            yield _Task(key, run, alone=True)
+            yield _Alone(key, partial(_encode_threaded, threaded, meta, data, lengths, ref_all))
+        return
+    for span in _spans(lengths):
+        yield _Chunk(key, partial(_encode_chunk, codec, meta, data, ref_all, span), span[1] < _INLINE_ENCODE_BELOW)
+
+
+def _encode_and_seal_tasks(
+    key: K,
+    codec: Codec,
+    meta: TensorMeta,
+    data: memoryview,
+    lengths: Sequence[int],
+    ref_all: _RefAll,
+    workers: _Workers,
+) -> Iterator[_Task[K, tuple[bytes, _Seal | Exception]]]:
+    """The tasks of `_encode_tasks`, each yielding per chunk a `(payload, seal)` pair whose seal is the chunk's CRC-32
+    and error from `seal_chunks`, or the exception that check raised.
+    """
+    threaded = workers.threaded(codec)
+    if threaded is not None:
+        if lengths:
+            yield _Alone(
+                key, partial(_encode_and_seal_threaded, codec, threaded, meta, data, lengths, ref_all, workers.pool)
+            )
         return
     for i, span in enumerate(_spans(lengths)):
-        small = span[1] < _INLINE_ENCODE_BELOW
-        if seal:
-            yield _Task(key, partial(_encode_and_seal, codec, meta, data, ref_all, i, span), small=small)
-        else:
-            yield _Task(key, partial(_encode_chunk, codec, meta, data, ref_all, span), small=small)
+        run = partial(_encode_and_seal, codec, meta, data, ref_all, i, span)
+        yield _Chunk(key, run, span[1] < _INLINE_ENCODE_BELOW)
 
 
 def _encode_chunk(
@@ -222,6 +237,13 @@ def _encode_chunk(
 
 
 def _encode_threaded(
+    threaded: Codec, meta: TensorMeta, data: memoryview, lengths: Sequence[int], ref_all: _RefAll
+) -> list[bytes]:
+    """Encode the chunks of one tensor one after another with `threaded`, a copy of the codec with threads inside."""
+    return [_encode_one(threaded, meta, data, ref_all, span) for span in _spans(lengths)]
+
+
+def _encode_and_seal_threaded(
     codec: Codec,
     threaded: Codec,
     meta: TensorMeta,
@@ -229,14 +251,9 @@ def _encode_threaded(
     lengths: Sequence[int],
     ref_all: _RefAll,
     pool: ThreadPoolExecutor | None,
-    *,
-    seal: bool,
-) -> list[Any]:
-    """Encode the chunks of one tensor one after another with the copy `threaded` of `codec`, and with `seal`
-    run `seal_chunks` on them with the original."""
-    payloads = [_encode_one(threaded, meta, data, ref_all, span) for span in _spans(lengths)]
-    if not seal:
-        return payloads
+) -> list[tuple[bytes, _Seal | Exception]]:
+    """`_encode_threaded`, then `seal_chunks` on the payloads with the original `codec`."""
+    payloads = _encode_threaded(threaded, meta, data, lengths, ref_all)
     return list(zip(payloads, seal_chunks(codec, meta, data, lengths, payloads, ref_all, pool), strict=True))
 
 
@@ -252,21 +269,21 @@ def _decode_tasks(
     alone: bool = False,
 ) -> Iterator[_Task[K, _Decoded]]:
     """The tasks that decode and check the `(payload, raw_length, crc32)` chunks of one tensor: one per chunk
-    (`small` under `_INLINE_DECODE_BELOW`), taking each chunk from `chunks` only when its task is made, or one `alone`
-    task for a codec with threads of its own (`_decode_threaded`). With `alone`, every task is `alone`: the chunks are
+    (`small` under `_INLINE_DECODE_BELOW`), taking each chunk from `chunks` only when its task is made, or one `_Alone`
+    task for a codec with threads of its own (`_decode_threaded`). With `alone`, every task is `_Alone`: the chunks are
     decoded on the calling thread.
     """
     threaded = workers.threaded(codec)
     if threaded is not None:
         jobs = list(chunks)
         if jobs:
-            yield _Task(key, partial(_decode_threaded, threaded, meta, jobs, ref_all, workers.pool, where), alone=True)
+            yield _Alone(key, partial(_decode_threaded, threaded, meta, jobs, ref_all, workers.pool, where))
         return
     lo = 0
     for i, chunk in enumerate(chunks):
         n = chunk[1]
         task = partial(_decode_chunk, codec, meta, ref_all, where, (i, (lo, n), chunk))
-        yield _Task(key, task, alone=alone, small=n < _INLINE_DECODE_BELOW)
+        yield _Alone(key, task) if alone else _Chunk(key, task, n < _INLINE_DECODE_BELOW)
         lo += n
 
 

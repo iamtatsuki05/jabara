@@ -32,14 +32,22 @@ from dataclasses import dataclass, field
 from itertools import accumulate
 from pathlib import Path
 from types import TracebackType
-from typing import TYPE_CHECKING, Annotated, Any, BinaryIO, Literal, NamedTuple
+from typing import TYPE_CHECKING, Annotated, BinaryIO, Literal, NamedTuple
 
 from pydantic import BaseModel, Field, JsonValue, NonNegativeInt, StrictInt, ValidationError, model_validator
 
 from jabara import __version__, _durable
-from jabara._chunks import _chunk_lengths, _decode_and_check, _decode_tasks, _Decoded, _encode_tasks, _RefAll, _Seal
+from jabara._chunks import (
+    _chunk_lengths,
+    _decode_and_check,
+    _decode_tasks,
+    _Decoded,
+    _encode_and_seal_tasks,
+    _RefAll,
+    _Seal,
+)
 from jabara._chunks import seal_chunks as seal_chunks  # noqa: PLC0414 - published in 0.2.1, stays importable
-from jabara._pool import _POOLED, _Task, _thread_count, _Workers
+from jabara._pool import _POOLED, _Barrier, _End, _Task, _thread_count, _Workers
 from jabara.assign import Assigner, CodecChoice, DefaultAssigner
 from jabara.codecs import Codec, get_codec
 from jabara.errors import (
@@ -494,7 +502,7 @@ def _write_tasks(
     workers: _Workers,
     *,
     allow_lossy: bool,
-) -> Iterator[_Task[_Writing, Any]]:
+) -> Iterator[_Task[_Writing, tuple[bytes, _Seal | Exception]]]:
     """For each tensor, taken from `tensors` only when the window has room: the checks that refuse it, then the tasks
     that encode and seal its chunks, then a task that marks its end.
     """
@@ -518,13 +526,13 @@ def _write_tasks(
             ref_all = base._spans(meta.name)  # noqa: SLF001 - Archive and its writer share this module
             if ref_all.threaded(workers):
                 # Decoded whole with the budget's threads once the window is empty, so its chunks fit in the window.
-                yield _Task(state, None, alone=True)
+                yield _Barrier()
                 ref_all = memoryview(base._read_with(meta.name, workers))  # noqa: SLF001 - Archive and its writer share this module
         else:
             state = _Writing(meta, choice, codec, _chunk_lengths(len(data), chunk_size, meta.itemsize))
         lengths = state.lengths
-        yield from _encode_tasks(state, codec, meta, data, lengths, ref_all, workers, seal=True)
-        yield _Task(state, None)
+        yield from _encode_and_seal_tasks(state, codec, meta, data, lengths, ref_all, workers)
+        yield _End(state)
 
 
 class Archive:
@@ -725,7 +733,7 @@ class Archive:
 
     def _read_tasks(
         self, names: Iterable[str], workers: _Workers, *, alone: bool = False
-    ) -> Iterator[_Task[tuple[str, list[_Decoded]], Any]]:
+    ) -> Iterator[_Task[tuple[str, list[_Decoded]], _Decoded]]:
         """For each tensor: the checks that refuse it, then the tasks that decode its chunks, each chunk read from the
         file only when its task is made, then a task that marks its end. `alone` is that of `_decode_tasks`.
         """
@@ -737,12 +745,12 @@ class Archive:
             ref_all: _RefAll = self._reference_of(meta) if codec.needs_ref else None
             if isinstance(ref_all, _BaseSpans) and ref_all.threaded(workers):
                 # Decoded whole with the budget's threads once the window is empty, so its chunks fit in the window.
-                yield _Task(key, None, alone=True)
+                yield _Barrier()
                 ref_all = memoryview(ref_all.archive._read_with(name, workers))  # noqa: SLF001 - Archive and its readers share this module
             chunks = ((self._read_at(c.offset, c.length), c.raw_length, c.crc32) for c in entry.chunks)
             where = f"{self.path}: tensor {name!r}"
             yield from _decode_tasks(key, codec, meta, chunks, ref_all, workers, where, alone=alone)
-            yield _Task(key, None)
+            yield _End(key)
 
     def _reference_of(self, meta: TensorMeta) -> _BaseSpans:
         """The reference of this archive's delta tensor `meta` in its base archives. Raises `MissingBaseError` when
