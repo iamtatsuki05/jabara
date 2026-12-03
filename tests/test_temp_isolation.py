@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -26,7 +27,12 @@ def assert_only_its_own(top: Path, basetemp: Path) -> None:
 
 def test_tmp_path_reaches_no_other_test(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
     assert_only_its_own(tmp_path, tmp_path_factory.getbasetemp())
+    assert tmp_path.name == tmp_path.parent.parent.name, "the name pytest gives it, which some tests read"
+    assert tmp_path.name.startswith("test_tmp_path_reaches_no_other"), tmp_path.name
 
 
 def test_a_factory_directory_reaches_no_other_test(tmp_path_factory: pytest.TempPathFactory) -> None:
-    assert_only_its_own(tmp_path_factory.mktemp("shared"), tmp_path_factory.getbasetemp())
+    shared = tmp_path_factory.mktemp("shared")
+    assert_only_its_own(shared, tmp_path_factory.getbasetemp())
+    assert re.fullmatch(r"shared\d+", shared.name), shared.name
+    assert tmp_path_factory.mktemp("plain", numbered=False).name == "plain"

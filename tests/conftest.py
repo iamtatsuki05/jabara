@@ -15,7 +15,8 @@ class IsolatedTempPathFactory:
         self._factory = factory
 
     def mktemp(self, basename: str, numbered: bool = True) -> Path:
-        path = self._factory.mktemp(basename, numbered) / "isolated" / "tmp"
+        outer = self._factory.mktemp(basename, numbered)
+        path = outer / "isolated" / outer.name  # the name pytest gave it, which some tests read
         path.mkdir(parents=True)
         return path
 
