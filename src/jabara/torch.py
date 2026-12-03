@@ -112,7 +112,8 @@ def save_state(
 
     The archive is written under a temporary name and renamed over `path`. A `path` that is a symbolic link (dangling
     or not) or a file with more than one hard link is therefore replaced by the new archive, and the file the link
-    reached keeps its old content; `torch.save` would write into that file instead.
+    reached keeps its old content; `torch.save` would write into that file instead. An archive at `path` is replaced
+    without a look for delta archives written against it, which then lose their base (unlike `compress_file`).
     """
     # flatten calls attrs only on a leaf _is_tensor accepted.
     skeleton, leaves = flatten(obj, _is_tensor, cast("Callable[[object], dict[str, JsonValue]]", _attrs))

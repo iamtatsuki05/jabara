@@ -93,7 +93,7 @@ $ jabara decompress run --recursive
 
 `verify --recursive` and `decompress --recursive` find the base archives by the CRC-32 of their index among the other checkpoints of the parent, the parent itself, and the subdirectories of the archive's own checkpoint, so a renamed or moved base is still found, and `decompress --recursive` restores the first checkpoint last. With `first`, every delta archive names a full archive. Add `--dry-run` to `compress` to see what it would do. The {doc}`../reference/cli` page has the details: the order of the checkpoints, the line that a failure prints, and the skipped checkpoints that let you run a command again.
 
-Keep the first checkpoint for as long as you need the others. Do not delete or move it while they are compressed. `decompress` of the first checkpoint on its own is refused until the others are restored, or until you pass `--keep`. The Hugging Face adapter can write the same layout, and keeps the first checkpoint when the `Trainer` rotates old ones (see {doc}`hugging-face-trainer`).
+Keep the first checkpoint for as long as you need the others. Do not delete or move it while they are compressed. `decompress` of the first checkpoint on its own is refused until the others are restored, or until you pass `--keep`. In Python, `decompress_file` and `decompress_dir` refuse it the same way, unless you pass `keep=True`. The Hugging Face adapter can write the same layout, and keeps the first checkpoint when the `Trainer` rotates old ones (see {doc}`hugging-face-trainer`).
 
 ## Code each checkpoint against the one before it
 
