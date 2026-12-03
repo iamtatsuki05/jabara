@@ -31,7 +31,9 @@ from jabara.files import (
     SUFFIX,
     ParentScan,
     _compress_dir,
+    _linked_part,
     _pair_refusal,
+    _skip_linked_archives,
     archive_differs,
     check_source,
     checkpoint_dirs,
@@ -693,7 +695,7 @@ class Decompress(_Archives):
             return
         if p.is_dir():
             # Without --keep, decompress_dir leaves a linked archive alone.
-            archives = [a for a in _archives(p) if self.keep or not is_linked(a)]
+            archives = [a for a in _archives(p) if self.keep or _linked_part(a) is None]
             _refuse_pairs([(a.with_suffix(""), a) for a in archives], self.base)
             if not self.keep:
                 if linked := [a for a in _archives(p) if a not in archives]:
@@ -714,7 +716,7 @@ class Decompress(_Archives):
     def _decompress_parent(self, root: Path) -> None:
         dirs = _parent_dirs(root)
         scan = ParentScan(dirs)
-        linked = set() if self.keep else {a for d in dirs for a in scan.archives(d) if is_linked(a)}
+        linked = set() if self.keep else {a for d in dirs for a in scan.archives(d) if _linked_part(a) is not None}
         _refuse_pairs([(a.with_suffix(""), a) for d in dirs for a in scan.archives(d) if a not in linked])
         if not self.keep and root in dirs:  # the order protects the checkpoints inside PATH, not what sits beside it
             refuse_to_orphan(root, [a for a in scan.archives(root) if a not in linked])
@@ -722,7 +724,7 @@ class Decompress(_Archives):
         _refuse_to_strand(root, scan, linked)
         only_links = [d for d in dirs if scan.archives(d) and all(a in linked for a in scan.archives(d))]
         for d in only_links:  # left out, as compress --recursive leaves out a directory of links
-            skip_links(scan.archives(d))
+            _skip_linked_archives(scan.archives(d))
         dirs = [d for d in dirs if d not in only_links]
         if not dirs:
             raise ValueError(
