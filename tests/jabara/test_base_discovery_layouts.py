@@ -1981,7 +1981,8 @@ EXPECTED: dict[str, dict[str, str]] = {
 #: Pairs of entry points that answer the same question about one layout differently, for no reason their purposes
 #: give: (layout, entry, entry) -> (the first one's outcome, the second one's outcome, what a user sees). Both
 #: outcomes must still be the ones in `EXPECTED`: a change that makes them agree, or that changes either, must
-#: update this entry or remove it.
+#: update this entry or remove it. An entry whose text starts with "documented exception" is a decision the
+#: documentation states, kept on purpose; the others are to be resolved.
 KNOWN_DIVERGENCES: dict[tuple[str, str, str], tuple[str, str, str]] = {
     ("renamed", "cli-decompress-base", "cli-decompress-recursive"): (
         "exit 1: written against archives that this would delete",
@@ -1992,6 +1993,16 @@ KNOWN_DIVERGENCES: dict[tuple[str, str, str], tuple[str, str, str]] = {
         "exit 1: written against archives that this would delete",
         "FAILED: is missing or changed; exit 1: archives failed",
         "documented exception (lead decision: guards may protect more than readers find, never less): a base in a hidden directory is protected by decompress and not found by verify --recursive",
+    ),
+    ("moved-away", "cli-decompress-base", "cli-decompress"): (
+        "exit 0",
+        "ok",
+        "documented exception (lead decision: a base moved outside the parent is not protected): decompress of the base deletes it, although decompress of the delta's directory with --base reads the delta against it",
+    ),
+    ("moved-away", "compress-over-base", "compress-against"): (
+        "replaced",
+        "ok, against base",
+        "documented exception (lead decision: a base moved outside the parent is not protected): compress_file replaces the base, although compress_file with base= writes deltas against it",
     ),
     ("beside-target", "cli-decompress", "cli-verify-recursive"): (
         "exit 1: written against archives that this would delete",
@@ -2091,6 +2102,14 @@ KNOWN_DEFECTS: dict[tuple[str, str], tuple[str, str]] = {
     ("split-part-damaged", "hf-save"): (
         "ChecksumError: checksum mismatch",
         "the same, with the damage in a later part of a split base",
+    ),
+    ("two-copies-original-damaged", "hf-save"): (
+        "ChecksumError: decode failed",
+        "the same, with an intact copy of the base in run/copy: the save takes checkpoint-1, whose base has damaged chunks, and stops training",
+    ),
+    ("renamed-copy-original-damaged", "hf-save"): (
+        "ChecksumError: decode failed",
+        "the same, with an intact copy under another name in run/copy",
     ),
 }
 
