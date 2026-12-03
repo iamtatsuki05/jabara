@@ -562,3 +562,37 @@ def test_str_and_device_map_location_load(tmp_path: Path, map_location: str | to
 def test_delta_is_refused_with_the_reason() -> None:
     with pytest.raises(ValueError, match="full archives only"):
         JabaraCheckpointIO(delta="first")
+
+
+def save_over_a_link(io: JabaraCheckpointIO, folder: Path, kind: str) -> tuple[bool, int, bool, int, bool]:
+    """Save a checkpoint, link `last.ckpt` to it (`kind`), save another through `last.ckpt`, and return whether
+    `last.ckpt` is then a symbolic link and its link count, whether the first file is the same file with the same link
+    count and data as before."""
+    folder.mkdir()
+    other = folder / "other.ckpt"
+    io.save_checkpoint({"w": torch.zeros(3)}, other)
+    data, inode = other.read_bytes(), other.stat().st_ino
+    name = folder / "last.ckpt"
+    if kind == "symbolic":
+        name.symlink_to(other)
+    else:
+        os.link(other, name)
+    assert_same_state(io.load_checkpoint(name), {"w": torch.zeros(3)})
+    io.save_checkpoint({"w": torch.ones(3)}, name)
+    assert_same_state(io.load_checkpoint(name), {"w": torch.ones(3)})
+    return (
+        name.is_symlink(),
+        name.stat().st_nlink,
+        other.stat().st_ino == inode,
+        other.stat().st_nlink,
+        (other.read_bytes() == data),
+    )
+
+
+@pytest.mark.parametrize("kind", ["symbolic", "hard"])
+def test_a_checkpoint_path_that_is_a_link_is_replaced_and_the_linked_file_keeps_its_data(
+    tmp_path: Path, kind: str
+) -> None:
+    """The plugin writes a new file and renames it over the path: the name becomes a regular file, and the file that
+    the link reached keeps its data under its other name. Loading reads through the link."""
+    assert save_over_a_link(JabaraCheckpointIO(), tmp_path / "jabara", kind) == (False, 1, True, 1, True)

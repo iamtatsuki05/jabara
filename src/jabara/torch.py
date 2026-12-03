@@ -23,7 +23,7 @@ from pydantic import JsonValue
 from jabara.assign import Assigner
 from jabara.container import Archive, ArchiveInfo, _make_source, _read_source, write_archive
 from jabara.errors import ArchiveFormatError, UnsupportedDtypeError, UnsupportedStateError
-from jabara.formats._zip import starts_as_zip
+from jabara.formats._zip import _LOCAL_HEADER
 from jabara.formats.torch_zip import TorchZip, _old_torch
 from jabara.schemas import OptimizerSchema, StateSchema
 from jabara.skeleton import flatten, unflatten
@@ -109,6 +109,10 @@ def save_state(
     Returns the `ArchiveInfo`. Raises `UnsupportedStateError` for a value that cannot be stored without pickle
     (a tensor subclass included) and for a sparse or meta tensor, `UnsupportedDtypeError` for a dtype that Jabara
     does not support, and the errors of `write_archive`.
+
+    The archive is written under a temporary name and renamed over `path`. A `path` that is a symbolic link (dangling
+    or not) or a file with more than one hard link is therefore replaced by the new archive, and the file the link
+    reached keeps its old content; `torch.save` would write into that file instead.
     """
     # flatten calls attrs only on a leaf _is_tensor accepted.
     skeleton, leaves = flatten(obj, _is_tensor, cast("Callable[[object], dict[str, JsonValue]]", _attrs))
@@ -147,20 +151,23 @@ def _device(map_location: object) -> torch.device:
 def _load_torch_zip(archive: Archive, device: torch.device, threads: int | None) -> object:
     import torch
 
-    from jabara.files import restore  # noqa: PLC0415 - jabara.files imports this module
+    from jabara.files import _rebuild as rebuild_file  # noqa: PLC0415 - jabara.files imports this module
 
     if reason := _old_torch(torch.__version__):
         raise ArchiveFormatError(f"{archive.path}: {reason}; install torch 2.10 or later to read the torch file in it")
-    with tempfile.TemporaryDirectory() as tmp:
-        out = Path(tmp) / "state.pt"
-        restore(archive, out, threads=threads)
-        if not starts_as_zip(out):
+    # A file without a name, so that no error names it rather than the archive the caller gave.
+    with tempfile.TemporaryFile() as out:
+        rebuild_file(archive, out, name=Path(archive.path), threads=threads)
+        out.seek(0)
+        if out.read(len(_LOCAL_HEADER)) != _LOCAL_HEADER:  # see `starts_as_zip`
             raise ArchiveFormatError(
                 f"{archive.path}: the torch file in it does not start with a zip header, so it is not handed to "
                 "torch.load"
             )
+        out.seek(0)
         try:
-            return torch.load(out, map_location=device, weights_only=True)
+            # mmap needs a path; without False here, torch's global `load.mmap` setting would make it refuse.
+            return torch.load(out, map_location=device, weights_only=True, mmap=False)
         except Exception as e:
             raise ArchiveFormatError(
                 f"{archive.path}: the torch file in it does not load with weights_only=True ({type(e).__name__})"
