@@ -78,7 +78,7 @@ checkpoint-1100/optimizer.pt
 
 - Each tensor is coded against the tensor of the same name, dtype, and shape in any archive of the base directory. The two checkpoints may therefore split their weights over files differently, as when a model is saved with another `max_shard_size`.
 - The base directory must be compressed. A checkpoint file there without its archive is refused before anything is written.
-- `decompress` and `verify` take the same directory and find each base archive by the CRC-32 of its index. If one is missing or changed, they name it, exit with status 1, and leave every file as it was.
+- `decompress` and `verify` take the same directory and find each base archive by the CRC-32 of its index. If one is missing or changed, or there but damaged, they name it, exit with status 1, and leave every file as it was.
 - A single file takes a base directory too: `jabara compress checkpoint-1100/optimizer.pt --base checkpoint-1000`.
 
 ## Code a whole run against its first checkpoint
@@ -91,7 +91,7 @@ $ jabara verify run --recursive
 $ jabara decompress run --recursive
 ```
 
-`verify --recursive` and `decompress --recursive` find the base archives among the archives of the other checkpoints, and `decompress --recursive` restores the first checkpoint last. With `first`, every delta archive names a full archive. Add `--dry-run` to `compress` to see what it would do. The {doc}`../reference/cli` page has the details: the order of the checkpoints, the line that a failure prints, and the skipped checkpoints that let you run a command again.
+`verify --recursive` and `decompress --recursive` find the base archives by the CRC-32 of their index among the other checkpoints of the parent, the parent itself, and the subdirectories of the archive's own checkpoint, so a renamed or moved base is still found, and `decompress --recursive` restores the first checkpoint last. With `first`, every delta archive names a full archive. Add `--dry-run` to `compress` to see what it would do. The {doc}`../reference/cli` page has the details: the order of the checkpoints, the line that a failure prints, and the skipped checkpoints that let you run a command again.
 
 Keep the first checkpoint for as long as you need the others. Do not delete or move it while they are compressed. `decompress` of the first checkpoint on its own is refused until the others are restored, or until you pass `--keep`. The Hugging Face adapter can write the same layout, and keeps the first checkpoint when the `Trainer` rotates old ones (see {doc}`hugging-face-trainer`).
 
@@ -219,7 +219,7 @@ BaseMismatchError
 - With a base whose index CRC differs from the recorded one, opening the archive raises `BaseMismatchError` with both CRC values. Use the archive that the checkpoint was written against.
 - Writing against a base that is a delta archive opened without its own base raises `BaseMismatchError`: decoding the base needs its base. The same holds for every archive behind the base. Open it with its base (`Archive.open(delta, base=...)`), or give a directory, where the command line and `jabara.files` find the base of a delta archive among the archives beside it. A base that is missing then raises `BaseMismatchError` naming the archive written against it and the base it lacks.
 - With `write_archive` and `save_state`, writing to the path of a base, or of an archive behind it (the base of a base, and so on), raises `ValueError` and leaves every file as it was. The new archive would replace an archive that reading the base needs. When you save each checkpoint as a delta of the one before, every earlier archive of the chain is behind the latest, so reusing any of their names raises this error. Use a new file name for each save, or save a full archive (no `base`) before you reuse a name.
-- `jabara.files.compress_file` and `compress_dir` refuse the same outputs, a part of a split archive included, and raise `ValueError` before they replace any archive. `compress_file` also refuses an output that a delta archive beside it, in another subdirectory of its parent, or in the parent was written against. It looks no further: a delta archive elsewhere, such as in a subdirectory of the output's directory, that is not behind the base loses its base when you compress over the archive it is written against. `jabara compress` refuses any output that already exists, because the checkpoint file and its archive would both be there.
+- `jabara.files.compress_file` and `compress_dir` refuse the same outputs, a part of a split archive included, and raise `ValueError` before they replace any archive. `compress_file` also refuses an output that a delta archive needs as its base, wherever that delta archive would find it: beside it, in a subdirectory of its directory, in any directory of its parent (hidden ones and links included), or in the parent. A damaged archive counts too, and a copy with the same index CRC-32 lifts the refusal only once it is decoded and checked in full. A delta archive further away, which would not find the base either, is not looked for. `jabara compress` refuses any output that already exists, because the checkpoint file and its archive would both be there.
 
 Keep the base archive for as long as you need the archives that refer to it. Without it, they cannot be read.
 

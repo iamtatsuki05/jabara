@@ -158,7 +158,9 @@ jabara.hf.attach(trainer, delta="first")
 
 - `save_total_limit` still applies, but the base is kept: a checkpoint that a kept checkpoint needs as its base is never deleted and counts toward the limit. With `save_total_limit=2` the run keeps its first and its newest checkpoint. The adapter rotates the checkpoints itself in this mode, and keeps the newest and the best one, as the `Trainer` does.
 - `save_total_limit=1` is refused with `ValueError`: at the end of training the `Trainer` then deletes every checkpoint but the best, base included.
-- A resume or `load_best_model_at_end` finds the base among the sibling checkpoint directories by file name and index CRC-32. If none holds it, the resume stops with `BaseMismatchError` before it restores anything, and names the missing base.
+- A resume or `load_best_model_at_end` finds the base by the CRC-32 of its index among the sibling checkpoint directories, as `jabara decompress --recursive` does. If it is missing, or there but damaged, the resume stops with `BaseMismatchError` before it restores anything, and names the base.
+- A checkpoint directory that is a symbolic link is never used as a base, since a resume does not look through such a link, and rotation never deletes it: it is not counted toward `save_total_limit`. A save next to it is written in full, or against another checkpoint. Rotation also keeps a checkpoint that a delta archive outside the checkpoint directories needs, such as one in such a link or in the run directory itself.
+- A base whose archive is damaged keeps its checkpoint through rotation for as long as a kept checkpoint is written against it, and is not used as a base: the next save is written in full, or against another checkpoint.
 - After an interrupted save the checkpoint holds its originals, which are no base. The next save is written in full, or against an older checkpoint, and nothing is deleted by the interrupted one.
 - Do not delete or move the first checkpoint yourself. Only `"first"` exists: a chain would keep every checkpoint, which no limit can rotate.
 

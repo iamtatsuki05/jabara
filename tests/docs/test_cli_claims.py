@@ -118,3 +118,34 @@ def test_a_pair_is_checked_by_naming_its_file_and_the_directory_form_passes_over
     named = _run("compress", "--dry-run", "--keep", "x.npy", cwd=tmp_path)
     assert named.returncode == 1
     assert "holds both x.npy and x.npy.jbr, and x.npy is not what was compressed" in named.stderr
+
+
+def _as_pattern(quoted: str) -> str:
+    """A message as the pages quote it, with `<archive>`, `<name>`, `<c>` and `<reason>` standing for what varies."""
+    parts = re.split(r"(<archive>|<name>|<c>|<reason>)", quoted)
+    wild = {"<archive>": r"\S+", "<name>": r"\S+", "<c>": r"\d+", "<reason>": r".+"}
+    return "".join(wild.get(p, re.escape(p)) for p in parts)
+
+
+@pytest.mark.parametrize("page", ["docs/reference/cli.md", "docs/ja/reference/cli.md"])
+def test_a_missing_and_a_damaged_base_print_what_the_page_quotes(tmp_path: Path, page: str) -> None:
+    text = (ROOT / page).read_text(encoding="utf-8")
+    missing = "base <name> (index crc <c>) is missing or changed"
+    damaged = "<archive>: base <name> (index crc <c>) is damaged: <reason>"
+    assert f"`{missing}`" in text
+    assert f"`{damaged}`" in text
+    for step in (1, 2):
+        _write_safetensors(tmp_path / "run" / f"checkpoint-{step}" / "model.safetensors")
+    assert _run("compress", "run", "--recursive", "--delta", "first", cwd=tmp_path).returncode == 0
+    base = tmp_path / "run" / "checkpoint-1" / "model.safetensors.jbr"
+    delta = str(Path("run") / "checkpoint-2" / "model.safetensors.jbr")
+    data = bytearray(base.read_bytes())
+    data[len(data) - 30] ^= 0xFF  # inside the index, which the trailer after it still records
+    base.write_bytes(bytes(data))
+    result = _run("verify", "run", "--recursive", cwd=tmp_path)
+    failed = next(ln for ln in result.stdout.splitlines() if ln.startswith(f"FAILED {delta}: "))
+    assert re.fullmatch("FAILED " + _as_pattern(damaged), failed), failed
+    base.unlink()
+    result = _run("verify", "run", "--recursive", cwd=tmp_path)
+    failed = next(ln for ln in result.stdout.splitlines() if ln.startswith(f"FAILED {delta}: "))
+    assert re.fullmatch(f"FAILED {re.escape(delta)}: " + _as_pattern(missing), failed), failed

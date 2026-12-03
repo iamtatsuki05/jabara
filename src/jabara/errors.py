@@ -42,13 +42,22 @@ class MissingBaseError(JabaraError):
 
 
 class BaseMismatchError(JabaraError):
-    """The base archives given cannot be used for this archive. Either they are not the ones it was written against:
-    the message names the base it was written against and its index CRC-32, a tensor that the base lacks, or a delta
-    archive among the bases that was opened without its own base; another base can help. Or the chain of archives
-    behind it is too long: longer than Jabara writes (`write_archive`: "would have N archives behind it in its chain
-    of bases, more than the 100 Jabara writes"; the command: "is more than 100 archives down a chain of bases"), or
-    longer than the Python stack lets it read (an older chain: "the chain of N archives behind it is too long to read
-    at this depth of the Python stack"); another base does not help."""
+    """A base archive cannot be used for this archive. The base it records (by file name and index CRC-32) is:
+
+    - missing: `<archive>: base <name> (index crc <c>) is missing or changed`, when no archive with that index CRC-32
+      is where Jabara looks for it (DESIGN.md, "Files"), or `<archive>: <owner>: base ...` for a base further down a
+      chain, `<owner>` being the archive written against it;
+    - damaged: `<archive>: base <name> (index crc <c>) is damaged: <reason>`, when a file with the recorded name
+      records that CRC but its index does not open;
+    - not the one given: `<archive>: written against base '<name>' (index crc <c>), got '<path>' (index crc <d>)`, or
+      a message naming a tensor that the base lacks, or a delta archive among the bases that was opened without its
+      own base.
+
+    Another base, or the intact one put back, can help. Or the chain of archives behind it is too long: longer than
+    Jabara writes (`write_archive`: "would have N archives behind it in its chain of bases, more than the 100 Jabara
+    writes"; reading: "is more than 100 archives down a chain of bases"), or longer than the Python stack lets it read
+    (an older chain: "the chain of N archives behind it is too long to read at this depth of the Python stack");
+    another base does not help. A delta archive read with no base at all raises `MissingBaseError` instead."""
 
 
 class LossyNotAllowedError(JabaraError):
