@@ -1,4 +1,4 @@
-% translated-from: blob 2e21fe218a68
+% translated-from: blob 75ca24cc29fd
 # コマンドライン
 
 `jabara` コマンドは、チェックポイントの圧縮、復元、一覧表示、検証、分割、結合、比較を行う。`PATH` は、チェックポイントのファイルまたはディレクトリである。下のコマンドごとの節は、引数パーサから生成している。
@@ -16,6 +16,7 @@
   - ディレクトリ、`--recursive`、`--dry-run` では、リンクしたファイルごとに標準エラーへ 1 行を出力し、ほかのファイルはいつもどおり処理する。行は `jabara: <path>: is a symbolic link; left alone` または `jabara: <path>: is one of <n> hard links to its data; left alone` である。
   - チェックポイントのファイルがすべてリンクであるディレクトリは、それらの行のあとにエラーになり、終了ステータスは 1 である。メッセージは `jabara: <dir>: no checkpoint files to compress, only links to them, which compress leaves alone` である。`--recursive` で、サブディレクトリにリンクしたファイルしかない親ディレクトリは `jabara: <parent>: no checkpoint directories to compress, only directories of links to checkpoint files, which compress leaves alone` になる。`decompress` で、アーカイブがすべてリンクであるディレクトリは `jabara: <dir>: no archives to restore, only links to them, which decompress leaves alone` になる。`--recursive` では、`decompress` も `compress` と同じくそのようなチェックポイントを除外し、行にも合計にも含めない。ほかに何もない親ディレクトリは `jabara: <parent>: no checkpoint directories to restore, only directories of linked archives, which decompress leaves alone` になる。
   - リンクしたファイルを `compress` に、または `--keep` なしの `decompress` に単独で指定すると、`jabara: <path>: is a symbolic link; compress and decompress leave such a file alone` の 1 行を出力して拒否し、終了ステータス 1 で終わる。
+  - 部品のどれか（最初の部品でも後の部品でもよい）がリンクである分割したアーカイブは、リンクしたアーカイブとして扱う。`--keep` なしの `decompress` はすべての部品を削除するので、リンクした部品のリンク先が取り残されるからである。行は最初にリンクしている部品を示し（`jabara: <archive>.002: is a symbolic link; left alone`）、`compress` はそのようなアーカイブを置き換えない。`verify` と `decompress --keep` はほかのアーカイブと同じように読む。
   - シンボリックリンクの先のデータを圧縮するには、リンク先のファイルかそのコピーを指定する。ハードリンクではデータのどの名前もリンクなので、コピーしか使えない。`ls`、`verify`、`bench`、`decompress --keep`、`--base` はリンクをたどって読む。
   - アーカイブのないリンクしたチェックポイントのファイルを含む `--base` のディレクトリは、compress がそのファイルのアーカイブを作れないので拒否する。メッセージは `jabara: <dir>: base directory holds <names> without an archive, and compress leaves a linked file alone; put a copy of its target in its place and compress it first` である。
   - リンクした差分アーカイブは残るので、そのベースは引き続き必要である。`--keep` がなければ、`decompress` はそのようなリンクが参照するアーカイブの削除を、ディレクトリでも `--recursive` でも何かを復元する前に拒否する。メッセージは `jabara: <path>: <archives> are linked delta archives, which decompress leaves alone, written against archives that this would delete; nothing was restored; pass --keep` である。そのアーカイブへのシンボリックリンクはコピーではない。アーカイブを削除するとリンクは切れるからである。

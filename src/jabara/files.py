@@ -312,6 +312,7 @@ def compress_file(
             assign = UniformAssigner(DELTA_CODEC)
         # write_archive runs this walk on its temporary file, not on `out`.
         _check_base_chain(out, bases)
+        _refuse_linked_archive(out)  # replacing it deletes every part
         split = fmt.split(src)
         source = _make_source(fmt.kind, split.source, REMAINDER if split.remainder else None)
         records = split.records
@@ -436,8 +437,9 @@ def archive_differs(
     `src` is taken apart by its format, as `compress_file` would, and compared with what the archive's index records,
     to tell whether it is what was compressed; that reads all of `src` once and only the index of the archive."""
     src, archive = Path(src), Path(archive)
-    if reason := _linked(archive):
-        return _no_file_back(src, archive, f"the archive {reason}, which decompress leaves alone")
+    if (part := _linked_part(archive)) is not None:
+        which = "the archive" if part == archive else f"its part {part}"
+        return _no_file_back(src, archive, f"{which} {_linked(part)}, which decompress leaves alone")
     sink = _Crc32()
     with ExitStack() as stack:
         try:
@@ -676,7 +678,7 @@ def decompress_file(
     if src.suffix != SUFFIX:
         raise ValueError(f"{src}: not a {SUFFIX} archive")
     if not keep:  # with keep the archive is only read, so another name of it loses nothing
-        _refuse_linked(src)
+        _refuse_linked_archive(src)
     out = src.with_suffix("")
     if out.exists():
         raise FileExistsError(
@@ -717,6 +719,32 @@ def is_linked(path: Path) -> bool:
 def _refuse_linked(path: Path, commands: str = "compress and decompress") -> None:
     if reason := _linked(path):
         raise ValueError(f"{path}: {reason}; {commands} leave such a file alone")
+
+
+def _linked_part(archive: Path) -> Path | None:
+    """The first file of the archive at `archive`, its first part or a later one, that is linked (`_linked`); None when
+    none is, or there is no archive. Replacing or deleting the archive deletes every part, so one linked part makes it
+    a linked archive."""
+    if not (archive.exists() or archive.is_symlink()):
+        return None
+    return next((p for p in (archive, *_parts.continuation_paths(archive)) if _linked(p)), None)
+
+
+def _refuse_linked_archive(archive: Path) -> None:
+    if (part := _linked_part(archive)) is not None:
+        _refuse_linked(part)
+
+
+def _skip_linked_archives(archives: Iterable[Path]) -> list[Path]:
+    """`archives` without the linked ones (`_linked_part`), each named by its first linked part, as `skip_links`
+    names a linked file."""
+    kept = []
+    for a in archives:
+        if (part := _linked_part(a)) is None:
+            kept.append(a)
+        else:
+            skip_links([part])  # its one line
+    return kept
 
 
 def skip_links(paths: Iterable[Path]) -> list[Path]:
@@ -1072,6 +1100,7 @@ def _compress_dir(
         with open_bases(base, to_write=True) as bases:
             # Checked for every file before the first is written, so that a refusal replaces no archive.
             for p in sources:
+                _refuse_linked_archive(p.with_name(p.name + SUFFIX))
                 _check_base_chain(p.with_name(p.name + SUFFIX), bases)
             for p in sources:
                 out = p.with_name(p.name + SUFFIX)
@@ -1127,7 +1156,7 @@ def decompress_dir(
     if jobs < 1:
         raise ValueError(f"jobs must be at least 1, got {jobs}")
     every = _archive_files(Path(path))
-    archives = every if keep else skip_links(every)
+    archives = every if keep else _skip_linked_archives(every)
     if left := [a for a in every if a not in archives]:
         _refuse_to_delete_bases(Path(path), left, archives)
     # decompress_file refuses an existing file, which is then not this call's to delete
