@@ -350,17 +350,17 @@ class Scan:
     def usable(self, archive: Path, depth: int = 0) -> bool:
         """Whether every base of `archive` is found in turn, its index opening, down the chain: by indexes alone, no
         chunk read. A chain that comes back to an archive is not usable. Past the longest chain `Chain` opens, nothing
-        more is looked at; `Chain` refuses the chain there."""
-        key = Path(os.path.abspath(archive))
-        if key not in self._usable:
+        more is looked at; `Chain` refuses the chain there. `archive` is absolute, as `near` lists it: the lookup
+        runs once per candidate of every lookup, so it does not normalise the path again."""
+        if archive not in self._usable:
             if depth > _container.MAX_CHAIN:
                 return True
-            self._usable[key] = False  # until known: a chain that comes back here
-            index = self.read(key)
-            self._usable[key] = isinstance(index, Indexed) and all(
-                (hit := self.locate(key, r, depth + 1)) is not None and hit[1] is None for r in index.refs
+            self._usable[archive] = False  # until known: a chain that comes back here
+            index = self.read(archive)
+            self._usable[archive] = isinstance(index, Indexed) and all(
+                (hit := self.locate(archive, r, depth + 1)) is not None and hit[1] is None for r in index.refs
             )
-        return self._usable[key]
+        return self._usable[archive]
 
     def find(self, archive: Path, ref: BaseRef) -> Path:
         """The base `ref` of `archive`. `BaseMismatchError` when it is missing or damaged."""
