@@ -592,7 +592,10 @@ def test_a_keep_rerun_of_one_directory_or_one_file(tmp_path: Path, capsys: Captu
     # Without --keep, a file beside its archive is refused as before.
     _, err = fails(capsys, "compress", str(d))
     assert err.startswith(f"jabara: {d}: holds both ")
-    assert err.endswith("; remove one\n")
+    first = min(d.glob("*.safetensors"))
+    assert err.endswith(
+        f"; to see which to keep, run jabara compress --dry-run --keep {first}, with --base for a delta archive\n"
+    )
 
 
 def test_a_keep_rerun_leaves_linked_files_alone(tmp_path: Path, capsys: Capture) -> None:

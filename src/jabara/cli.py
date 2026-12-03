@@ -31,6 +31,7 @@ from jabara.files import (
     SUFFIX,
     ParentScan,
     _compress_dir,
+    _pair_refusal,
     archive_differs,
     check_source,
     checkpoint_dirs,
@@ -200,7 +201,7 @@ def _refuse_pairs(pairs: list[tuple[Path, Path]]) -> None:
     overwrite the archive and `decompress` would overwrite the file, so name it before changing anything."""
     for original, archive in pairs:
         if original.exists() and archive.exists():
-            raise ValueError(f"{original.parent}: holds both {original.name} and {archive.name}; remove one")
+            raise _pair_refusal(original)
 
 
 def _held(

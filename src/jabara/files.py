@@ -1238,13 +1238,24 @@ def _file_records(p: Path, threads: int | None) -> list[TensorRecord]:
     return fmt.split(p).records
 
 
+def _pair_refusal(file: Path) -> ValueError:
+    """The refusal of a checkpoint file beside its own archive. The file may be a later save and the archive may be
+    damaged, so it names neither to remove; it names the command that runs `archive_differs` on the pair, which is
+    installed with the library and changes nothing."""
+    return ValueError(
+        f"{file.parent}: holds both {file.name} and {file.name}{SUFFIX}, which may differ; nothing was changed; to see "
+        f"which to keep, run jabara compress --dry-run --keep {file}, with --base for a delta archive"
+    )
+
+
 def load_records(path: str | os.PathLike[str], *, threads: int | None = None) -> list[TensorRecord]:
     """The tensors of an archive, a safetensors file, a torch file, or a checkpoint directory, as raw records.
 
     A directory yields the files `compress` would take, the symbolic links to such files, and its archives, with each
     tensor name prefixed by the name of the checkpoint file and `/`; an archive counts under the name of the file it
     restores (`model.safetensors.jbr` as `model.safetensors`), so names match between a compressed and an
-    uncompressed checkpoint directory. A directory that holds both a file and its archive raises `ValueError`.
+    uncompressed checkpoint directory. A directory that holds both a file and its archive raises `ValueError`;
+    `archive_differs` tells which of the two to keep.
     """
     p = Path(path)
     if not p.is_dir():
@@ -1256,7 +1267,7 @@ def load_records(path: str | os.PathLike[str], *, threads: int | None = None) ->
     for f in sorted([*checkpoint_files(p, links=True), *_archive_files(p)]):
         name = f.name.removesuffix(SUFFIX)
         if name in seen:
-            raise ValueError(f"{p}: holds both {name} and {name}{SUFFIX}; remove one")
+            raise _pair_refusal(f.with_name(name))
         seen.add(name)
         records += [
             TensorRecord(TensorMeta(**{**r.meta.model_dump(), "name": f"{name}/{r.meta.name}"}), r.data)
