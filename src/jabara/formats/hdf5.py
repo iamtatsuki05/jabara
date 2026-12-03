@@ -27,7 +27,7 @@ from pydantic import JsonValue
 from jabara.errors import ArchiveFormatError, MissingDependencyError
 from jabara.formats import splice
 from jabara.formats._zip import stored_members
-from jabara.formats.base import CheckpointFormat, Split
+from jabara.formats.base import CheckpointFormat, Split, TensorBytes
 from jabara.formats.npy import dtype_name
 from jabara.formats.registry import register_format
 from jabara.formats.splice import Checksum, Span
@@ -132,7 +132,13 @@ class Hdf5(CheckpointFormat):
         return Split(*splice.cut(path, raw, _dataset_spans(path, 0, bad)))
 
     def join(
-        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
+        self,
+        source: dict[str, JsonValue],
+        remainder: bytes,
+        tensors: Iterable[TensorBytes],
+        out: BinaryIO,
+        *,
+        exact: bool,
     ) -> None:
         splice.join(source, remainder, tensors, out, exact=exact)
 
@@ -160,6 +166,12 @@ class Keras(CheckpointFormat):
         return Split(*splice.cut(path, raw, spans, [Checksum(weights.start, weights.end, weights.crc_at)]))
 
     def join(
-        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
+        self,
+        source: dict[str, JsonValue],
+        remainder: bytes,
+        tensors: Iterable[TensorBytes],
+        out: BinaryIO,
+        *,
+        exact: bool,
     ) -> None:
         splice.join(source, remainder, tensors, out, exact=exact)

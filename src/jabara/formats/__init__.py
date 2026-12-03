@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from jabara.formats.base import CheckpointFormat, Split
+from jabara.formats.base import CheckpointFormat, Split, TensorBytes
 from jabara.formats.coreml import CoreMl
 from jabara.formats.flax_msgpack import FlaxMsgpack
 from jabara.formats.gguf import Gguf
@@ -85,6 +85,7 @@ __all__ = [
     "OnnxData",
     "Safetensors",
     "Split",
+    "TensorBytes",
     "TensorFlow",
     "TorchZip",
     "Unsupported",

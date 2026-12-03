@@ -31,16 +31,16 @@
 
 | Format | Class | Class lines | Module lines |
 | --- | --- | --- | --- |
-| `coreml-weights` | {py:class}`jabara.formats.coreml.CoreMl` | 37 | 76 |
-| `flax-msgpack` | {py:class}`jabara.formats.flax_msgpack.FlaxMsgpack` | 20 | 181 |
-| `gguf` | {py:class}`jabara.formats.gguf.Gguf` | 18 | 146 |
-| `hdf5` | {py:class}`jabara.formats.hdf5.Hdf5` | 16 | 130 |
-| `keras` | {py:class}`jabara.formats.hdf5.Keras` | 21 | 130 |
-| `mindspore` | {py:class}`jabara.formats.mindspore.MindSpore` | 37 | 109 |
-| `npy` | {py:class}`jabara.formats.npy.Npy` | 17 | 111 |
-| `npz` | {py:class}`jabara.formats.npy.Npz` | 23 | 111 |
-| `onnx` | {py:class}`jabara.formats.onnx.Onnx` | 21 | 145 |
-| `onnx-data` | {py:class}`jabara.formats.onnx.OnnxData` | 38 | 145 |
-| `safetensors` | {py:class}`jabara.formats.safetensors.Safetensors` | 26 | 168 |
-| `tensorflow` | {py:class}`jabara.formats.tensorflow.TensorFlow` | 29 | 172 |
-| `torch-zip` | {py:class}`jabara.formats.torch_zip.TorchZip` | 50 | 300 |
+| `coreml-weights` | {py:class}`jabara.formats.coreml.CoreMl` | 43 | 82 |
+| `flax-msgpack` | {py:class}`jabara.formats.flax_msgpack.FlaxMsgpack` | 26 | 187 |
+| `gguf` | {py:class}`jabara.formats.gguf.Gguf` | 24 | 152 |
+| `hdf5` | {py:class}`jabara.formats.hdf5.Hdf5` | 22 | 142 |
+| `keras` | {py:class}`jabara.formats.hdf5.Keras` | 27 | 142 |
+| `mindspore` | {py:class}`jabara.formats.mindspore.MindSpore` | 43 | 115 |
+| `npy` | {py:class}`jabara.formats.npy.Npy` | 23 | 123 |
+| `npz` | {py:class}`jabara.formats.npy.Npz` | 29 | 123 |
+| `onnx` | {py:class}`jabara.formats.onnx.Onnx` | 27 | 157 |
+| `onnx-data` | {py:class}`jabara.formats.onnx.OnnxData` | 44 | 157 |
+| `safetensors` | {py:class}`jabara.formats.safetensors.Safetensors` | 31 | 182 |
+| `tensorflow` | {py:class}`jabara.formats.tensorflow.TensorFlow` | 35 | 178 |
+| `torch-zip` | {py:class}`jabara.formats.torch_zip.TorchZip` | 56 | 306 |

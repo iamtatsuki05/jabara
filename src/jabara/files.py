@@ -75,6 +75,7 @@ from jabara.formats import (
     format_of_file,
     format_of_kind,
 )
+from jabara.formats.base import TensorBytes
 from jabara.formats.safetensors import _DTYPES, write_safetensors
 from jabara.torch import load_state
 from jabara.types import TensorMeta, TensorRecord, as_memoryview
@@ -372,7 +373,8 @@ def _check_restore(
     else:
         archive.verify(threads=threads)
         fmt, source = _format_of(archive)
-        _join(fmt, source.fields, split.remainder, (bytes(r.data) for r in split.records), sink, exact=True, name=src)
+        tensors = (TensorBytes(r.data) for r in split.records)
+        _join(fmt, source.fields, split.remainder, tensors, sink, exact=True, name=src)
     if (sink.size, sink.crc) != original:
         raise ArchiveFormatError(
             f"{src}: its archive restores {sink.size} bytes with CRC-32 {sink.crc:08x}, "
@@ -611,7 +613,7 @@ def _join(
     fmt: CheckpointFormat,
     source: dict[str, JsonValue],
     remainder: bytes,
-    tensors: Iterable[bytes],
+    tensors: Iterable[TensorBytes],
     out: BinaryIO,
     *,
     exact: bool,
@@ -633,7 +635,7 @@ def _rebuild(archive: Archive, out: BinaryIO, *, name: Path, threads: int | None
         with closing(archive._read_many([source.remainder], threads=threads)) as decoded:  # noqa: SLF001 - package-internal: Archive keeps its batched read out of the public API
             remainder = b"".join(next(decoded)[1])
     with closing(archive._read_many(names, threads=threads)) as decoded:  # noqa: SLF001 - package-internal: Archive keeps its batched read out of the public API
-        tensors = (b"".join(parts) for _, parts in decoded)
+        tensors = (TensorBytes(b"".join(parts)) for _, parts in decoded)
         _join(fmt, source.fields, remainder, tensors, out, exact=_exact(archive), name=name)
 
 

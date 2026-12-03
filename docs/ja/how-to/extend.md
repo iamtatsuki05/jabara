@@ -1,4 +1,4 @@
-% translated-from: blob dc68bad9d6fc
+% translated-from: blob 4b2174375371
 # コーデック、Assigner、状態スキーマ、ファイル形式を追加する
 
 コーデック、Assigner、状態スキーマ、チェックポイントのファイル形式は、Jabara のほかの部分を変えずに追加できる。どれも抽象基底クラスのサブクラスである。コーデック、Assigner、状態スキーマの四つの例は、クローンの `examples/extend/` にある完全なスクリプトである。各スクリプトはクラスを定義し、一時ディレクトリにアーカイブを書き出し、読み込んだ内容を検査する。リポジトリのテストは、この四つをすべて実行する。ファイル形式は、組み込みの形式とそのテストで示す。
@@ -59,7 +59,7 @@ Assigner は、各テンソルの `CodecChoice` を選ぶ。`Assigner` のサブ
 
 ## チェックポイントのファイル形式を追加する
 
-形式は、チェックポイントのファイルをテンソルに分解し、元のファイルに組み立て直す。形式を追加すると、`compress_file`、`decompress_file`、`load_records` がそのファイルを受け取るようになる。`CheckpointFormat` のサブクラスを作り、`kind`、`names`、`in_directory`、`frameworks` を設定し、`split` と `join` を実装して、`@register_format` で登録する。NumPy の `.npy` ファイルの組み込みの形式が、エントリ一つの全体である。`.npy` ファイルは、テキストのヘッダのあとに一つの配列のバイト列が続く。`Npy` クラスは空行を除いて 17 行で、ヘッダを読むために呼ぶ二つの関数がさらに 38 行である（テストが両方の行数を確かめる）。
+形式は、チェックポイントのファイルをテンソルに分解し、元のファイルに組み立て直す。形式を追加すると、`compress_file`、`decompress_file`、`load_records` がそのファイルを受け取るようになる。`CheckpointFormat` のサブクラスを作り、`kind`、`names`、`in_directory`、`frameworks` を設定し、`split` と `join` を実装して、`@register_format` で登録する。NumPy の `.npy` ファイルの組み込みの形式が、エントリ一つの全体である。`.npy` ファイルは、テキストのヘッダのあとに一つの配列のバイト列が続く。`Npy` クラスは空行を除いて 23 行で、ヘッダを読むために呼ぶ二つの関数がさらに 38 行である（テストが両方の行数を確かめる）。
 
 ```{literalinclude} ../../_generated/format-entry.txt
 :language: python

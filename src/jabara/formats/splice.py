@@ -27,6 +27,7 @@ from pydantic import BaseModel, JsonValue, NonNegativeInt, ValidationError
 
 from jabara.container import MAGIC
 from jabara.errors import ArchiveFormatError
+from jabara.formats.base import TensorBytes
 from jabara.types import DTYPE_ITEMSIZE, FLOAT_DTYPES, Role, TensorMeta, TensorRecord
 
 _U32 = 4
@@ -132,7 +133,7 @@ def _in_order(source: Source) -> bool:
 
 
 def join(
-    source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
+    source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[TensorBytes], out: BinaryIO, *, exact: bool
 ) -> None:
     """Write the file to `out` from what `cut` returned, as `CheckpointFormat.join` does. With `exact`, check the
     whole file's CRC-32; without, write the new CRC-32 of each tensor and each checksummed range where the file
@@ -157,11 +158,16 @@ def join(
         data = next(pending, None)
         if data is None or len(data) != length:
             raise ArchiveFormatError("a stored tensor does not fit its place in the file")
-        for part in (head, data):
+        out.write(head)
+        running = zlib.crc32(head, running)
+        own = 0
+        for part in data:
             out.write(part)
             running = zlib.crc32(part, running)
+            if crc_at:
+                own = zlib.crc32(part, own)
         taken, written = taken + len(head), start + length
-        patches += [(at, zlib.crc32(data)) for at in crc_at]
+        patches += [(at, own) for at in crc_at]
     tail = remainder[taken:]
     out.write(tail)
     running = zlib.crc32(tail, running)

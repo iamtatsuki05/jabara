@@ -6,19 +6,84 @@ __all__ = [
     "HEAD",
     "CheckpointFormat",
     "Split",
+    "TensorBytes",
 ]
 
 from abc import ABC, abstractmethod
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path
-from typing import BinaryIO, ClassVar, NamedTuple
+from typing import TYPE_CHECKING, BinaryIO, ClassVar, NamedTuple
 
 from pydantic import JsonValue
 
-from jabara.types import TensorRecord
+from jabara.types import Buffer, TensorRecord, as_memoryview
 
 #: How many bytes of a file `CheckpointFormat.claims` sees.
 HEAD = 128
+
+
+_NOT_BYTES = (
+    "a TensorBytes is not bytes: write its buffers in order (out.writelines(tensor)), or take the tensor whole "
+    "with tensor.read()"
+)
+
+
+class TensorBytes:
+    """The bytes of one tensor as `CheckpointFormat.join` receives them: its size, and its buffers in order.
+
+    `len(tensor)` is the size in bytes, known before any byte is read. Iterating gives the bytes as bytes-like
+    buffers in order, each `len(buffer)` bytes long; a tensor of no bytes may give none. A restore decodes the next
+    buffers only as `join` takes them, so no tensor is held whole, and a tensor can be iterated once: a second
+    iteration, or `read` after one, raises `RuntimeError`. A format that takes the next tensor before it took every
+    buffer of this one stays correct: the rest of this one is kept in memory for it, which costs that tensor's size.
+
+    It is not `bytes`. `bytes(tensor)` raises `TypeError` and so does, from Python 3.12, any use of it as a buffer
+    (`out.write(tensor)`, `zlib.crc32(tensor)`); before 3.12 those raise Python's own `TypeError`, "a bytes-like
+    object is required". A format that needs the tensor whole calls `read`.
+
+    `TensorBytes(data)` holds a tensor that is already in memory, as one buffer, for a caller of `join` and for tests.
+    """
+
+    __slots__ = ("_buffers", "_nbytes")
+
+    def __init__(self, data: Buffer) -> None:
+        view = as_memoryview(data)
+        self._nbytes = view.nbytes
+        self._buffers: Iterator[bytes | bytearray | memoryview] | None = iter((view,))
+
+    @classmethod
+    def _streamed(cls, nbytes: int, buffers: Iterator[bytes | bytearray | memoryview]) -> TensorBytes:
+        """A tensor of `nbytes` bytes whose buffers `buffers` gives as they are taken."""
+        tensor = cls.__new__(cls)
+        tensor._nbytes, tensor._buffers = nbytes, buffers  # noqa: SLF001 - the class's own constructor
+        return tensor
+
+    def __len__(self) -> int:
+        return self._nbytes
+
+    def __iter__(self) -> Iterator[bytes | bytearray | memoryview]:
+        buffers, self._buffers = self._buffers, None
+        if buffers is None:
+            raise RuntimeError("the bytes of this tensor were already taken: a TensorBytes can be iterated once")
+        return buffers
+
+    def read(self) -> bytearray:
+        """The whole tensor in one new buffer. It costs memory of the tensor's size, which a format that writes the
+        buffers as they come does not spend."""
+        whole = bytearray(self._nbytes)
+        at = 0
+        for part in self:
+            whole[at : at + len(part)] = part
+            at += len(part)
+        return whole
+
+    if not TYPE_CHECKING:  # at run time only, so that a type checker still rejects a TensorBytes used as bytes
+
+        def __bytes__(self) -> bytes:
+            raise TypeError(_NOT_BYTES)
+
+        def __buffer__(self, flags: int, /) -> memoryview:
+            raise TypeError(_NOT_BYTES)
 
 
 class Split(NamedTuple):
@@ -72,11 +137,18 @@ class CheckpointFormat(ABC):
 
     @abstractmethod
     def join(
-        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
+        self,
+        source: dict[str, JsonValue],
+        remainder: bytes,
+        tensors: Iterable[TensorBytes],
+        out: BinaryIO,
+        *,
+        exact: bool,
     ) -> None:
         """Write the file to `out`, an empty file open for writing, from `source` (as `split` returned it, without the
         `kind` and `remainder` that the archive index adds), `remainder`, and the bytes of each record in the order
-        `split` returned them. `exact` is true when every tensor came back bit for bit, so the file must come back byte
+        `split` returned them, each a `TensorBytes`: its size, then its buffers as `join` takes them. A `join` that
+        writes each tensor's buffers as they come holds no tensor whole. `exact` is true when every tensor came back bit for bit, so the file must come back byte
         for byte; a format that can check that does. When `exact` is true, `join` writes from the start to the end
         without seeking or reading, so `out` may be a sink that keeps only a checksum: `compress_file` checks the
         restore that way before it deletes the original. When it is false, `out` is also readable and seekable. Raises
