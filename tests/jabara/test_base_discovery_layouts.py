@@ -987,8 +987,19 @@ ENTRIES: dict[str, Entry] = {
 }
 
 
+def saved_in_step_order(parent: Path) -> None:
+    """Give the checkpoint directories of `parent` modification times in the order of their steps, as a Trainer that
+    saved them would. `jabara.hf` rotates by these times, and the edits that build a layout would otherwise decide
+    the order by how fast they ran."""
+    for d in parent.glob("checkpoint-*"):
+        if d.is_dir() and not d.is_symlink() and (step := d.name.removeprefix("checkpoint-")).isdigit():
+            ns = 1_700_000_000 * 10**9 + int(step) * 10**9
+            os.utime(d, ns=(ns, ns))
+
+
 def outcome(t: Templates, layout: str, entry: str, scratch: Path) -> str:
     lay = LAYOUTS[layout](t, scratch / "tree")
+    saved_in_step_order(lay.parent)
     (scratch / "work").mkdir()
     return ENTRIES[entry](lay, scratch / "work")
 
@@ -1280,7 +1291,7 @@ EXPECTED: dict[str, dict[str, str]] = {
         "cli-decompress-base": "exit 1: part 2 of 3 is missing",
         "compress-over-base": "replaced",
         "hf-restore": "BaseMismatchError: is missing or changed",
-        "hf-save": "ok, full; kept 1 999",
+        "hf-save": "ok, full; kept 3 999",
     },
     "split-part-damaged": {
         "archive-open": "ChecksumError: checksum mismatch",
@@ -1698,7 +1709,7 @@ EXPECTED: dict[str, dict[str, str]] = {
         "cli-decompress-base": "n/a",
         "compress-over-base": "n/a",
         "hf-restore": "BaseMismatchError: is missing or changed",
-        "hf-save": "ok, full; kept 1 999",
+        "hf-save": "ok, full; kept 3 999",
     },
     "given-directory": {
         "archive-open": "ok",
@@ -1831,7 +1842,7 @@ EXPECTED: dict[str, dict[str, str]] = {
         "cli-decompress-base": "exit 1: written against archives that this would delete",
         "compress-over-base": "ValueError: is the base of",
         "hf-restore": "BaseMismatchError: is missing or changed",
-        "hf-save": "ok, full; kept 1 999",
+        "hf-save": "ok, full; kept 2 999",
     },
     "chain-at-limit": {
         "archive-open": "MissingBaseError: is a delta and needs its base archive",
