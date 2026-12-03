@@ -30,7 +30,7 @@ A release of the weights alone lets others evaluate a model but not resume its t
 
 ## Work on checkpoint compression
 
-To compare a new codec with the built-in ones on real optimizer state, add it with one subclass and run `jabara bench` on your checkpoints (see {doc}`../how-to/extend` and {doc}`../how-to/compare-codecs`). Checkpoint file formats are a registry too, and a format Jabara does not take is one `CheckpointFormat` subclass plus the code that finds the tensor bytes in the file; the built-in format modules are 91 to 334 lines each (see {doc}`../reference/formats`). Every candidate runs on the same tensors with the same chunking and number of threads. For a lossy codec, a small measured error is not enough. In a resume test, the 8-bit quantizer with the smaller measured error raised the training loss, so check a lossy codec by resuming from it (see {doc}`../how-to/lossy`).
+To compare a new codec with the built-in ones on real optimizer state, add it with one subclass and run `jabara bench` on your checkpoints (see {doc}`../how-to/extend` and {doc}`../how-to/compare-codecs`). Checkpoint file formats are a registry too, and a format Jabara does not take is one `CheckpointFormat` subclass plus the code that finds the tensor bytes in the file; the built-in format modules are 97 to 340 lines each (see {doc}`../reference/formats`). Every candidate runs on the same tensors with the same chunking and number of threads. For a lossy codec, a small measured error is not enough. In a resume test, the 8-bit quantizer with the smaller measured error raised the training loss, so check a lossy codec by resuming from it (see {doc}`../how-to/lossy`).
 
 ## Scripts and AI coding agents
 

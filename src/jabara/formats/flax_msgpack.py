@@ -23,7 +23,7 @@ from pydantic import JsonValue
 
 from jabara.errors import ArchiveFormatError
 from jabara.formats import splice
-from jabara.formats.base import CheckpointFormat, Split
+from jabara.formats.base import CheckpointFormat, Split, TensorBytes
 from jabara.formats.registry import register_format
 from jabara.formats.splice import Span
 from jabara.types import DTYPE_ITEMSIZE
@@ -204,6 +204,12 @@ class FlaxMsgpack(CheckpointFormat):
         return Split(*splice.cut(path, raw, reader.spans))
 
     def join(
-        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
+        self,
+        source: dict[str, JsonValue],
+        remainder: bytes,
+        tensors: Iterable[TensorBytes],
+        out: BinaryIO,
+        *,
+        exact: bool,
     ) -> None:
         splice.join(source, remainder, tensors, out, exact=exact)

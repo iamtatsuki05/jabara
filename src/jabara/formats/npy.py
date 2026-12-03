@@ -26,7 +26,7 @@ from pydantic import JsonValue
 from jabara.errors import ArchiveFormatError
 from jabara.formats import splice
 from jabara.formats._zip import stored_members
-from jabara.formats.base import CheckpointFormat, Split
+from jabara.formats.base import CheckpointFormat, Split, TensorBytes
 from jabara.formats.registry import register_format
 from jabara.formats.splice import Checksum, Span
 from jabara.types import DTYPE_ITEMSIZE, FLOAT_DTYPES, TensorMeta
@@ -101,7 +101,13 @@ class Npy(CheckpointFormat):
         return Split(*splice.cut(path, raw, [span]))
 
     def join(
-        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
+        self,
+        source: dict[str, JsonValue],
+        remainder: bytes,
+        tensors: Iterable[TensorBytes],
+        out: BinaryIO,
+        *,
+        exact: bool,
     ) -> None:
         splice.join(source, remainder, tensors, out, exact=exact)
 
@@ -131,6 +137,12 @@ class Npz(CheckpointFormat):
         return Split(*splice.cut(path, raw, spans, checksums))
 
     def join(
-        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
+        self,
+        source: dict[str, JsonValue],
+        remainder: bytes,
+        tensors: Iterable[TensorBytes],
+        out: BinaryIO,
+        *,
+        exact: bool,
     ) -> None:
         splice.join(source, remainder, tensors, out, exact=exact)

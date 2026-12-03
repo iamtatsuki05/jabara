@@ -20,7 +20,7 @@ from pydantic import BaseModel, JsonValue, NonNegativeInt, Strict, ValidationErr
 
 from jabara import _durable
 from jabara.errors import ArchiveFormatError
-from jabara.formats.base import CheckpointFormat, Split
+from jabara.formats.base import CheckpointFormat, Split, TensorBytes
 from jabara.formats.registry import register_format
 from jabara.types import TensorMeta, TensorRecord
 
@@ -143,23 +143,40 @@ def write_safetensors(path: str | os.PathLike[str], header: bytes, tensors: Iter
     temporary file next to `path`, synced to stable storage, and renamed at the end. Raises `ValueError` if the
     tensor bytes do not add up to the header's offsets.
     """
+    _write_file(path, header, (TensorBytes(t) for t in tensors))
+
+
+def _write_file(path: str | os.PathLike[str], header: bytes, tensors: Iterable[TensorBytes]) -> None:
+    """`write_safetensors` of tensors that come buffer by buffer."""
+    expected = _data_size(header)
     with _durable.writing(path) as tmp, tmp.open("wb") as f:
-        _write(f, header, tensors)
+        if (written := _write(f, header, tensors)) != expected:
+            raise ValueError(_mismatch(written, expected))
 
 
-def _write(out: BinaryIO, header: bytes, tensors: Iterable[bytes]) -> None:
+def _data_size(header: bytes) -> int:
+    """The size of the data section that a safetensors header describes."""
     expected = 0
     for name, info in json.loads(header).items():
         if name != "__metadata__" and "data_offsets" in info:
             expected = max(expected, info["data_offsets"][1])
+    return expected
+
+
+def _mismatch(written: int, expected: int) -> str:
+    return f"tensor bytes ({written}) do not match the header ({expected})"
+
+
+def _write(out: BinaryIO, header: bytes, tensors: Iterable[TensorBytes]) -> int:
+    """Write the file from its header and its tensors' buffers as they come; return how many tensor bytes it wrote."""
     out.write(struct.pack("<Q", len(header)))
     out.write(header)
     written = 0
-    for chunk in tensors:
-        out.write(chunk)
-        written += len(chunk)
-    if written != expected:
-        raise ValueError(f"tensor bytes ({written}) do not match the header ({expected})")
+    for tensor in tensors:
+        for part in tensor:
+            out.write(part)
+            written += len(part)
+    return written
 
 
 @register_format
@@ -179,7 +196,7 @@ class Safetensors(CheckpointFormat):
         self,
         source: dict[str, JsonValue],
         remainder: bytes,  # noqa: ARG002 - CheckpointFormat.join's signature; the header is the whole remainder
-        tensors: Iterable[bytes],
+        tensors: Iterable[TensorBytes],
         out: BinaryIO,
         *,
         exact: bool,  # noqa: ARG002 - CheckpointFormat.join's signature; the header holds no checksum
@@ -187,7 +204,12 @@ class Safetensors(CheckpointFormat):
         header = source.get("header")
         if not isinstance(header, str):
             raise ArchiveFormatError("safetensors source has no header text")
+        blob = header.encode("utf-8")
         try:
-            _write(out, header.encode("utf-8"), tensors)
+            expected = _data_size(blob)
         except (ValueError, TypeError, KeyError, IndexError, AttributeError) as e:
             raise ArchiveFormatError(f"stored safetensors header does not fit its tensors ({e})") from e
+        if (written := _write(out, blob, tensors)) != expected:
+            raise ArchiveFormatError(
+                f"stored safetensors header does not fit its tensors ({_mismatch(written, expected)})"
+            )

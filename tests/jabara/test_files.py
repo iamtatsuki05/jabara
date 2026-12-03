@@ -45,7 +45,7 @@ from jabara.files import (
     load_records,
     split_archive,
 )
-from jabara.formats import CheckpointFormat, Split, registry
+from jabara.formats import CheckpointFormat, Split, TensorBytes, registry
 from jabara.schemas import WeightsSchema
 from jabara.torch import save_state
 from jabara.types import TensorMeta, TensorRecord
@@ -132,11 +132,17 @@ class Unrebuildable(CheckpointFormat):
         return Split([TensorRecord(TensorMeta(name="t", dtype="float32", shape=(len(data) // 4,)), data)], {})
 
     def join(
-        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
+        self,
+        source: dict[str, JsonValue],
+        remainder: bytes,
+        tensors: Iterable[TensorBytes],
+        out: BinaryIO,
+        *,
+        exact: bool,
     ) -> None:
         if self.how == "raises":
             raise ArchiveFormatError("this format cannot rebuild its files")
-        out.write(b"".join(tensors)[::-1])
+        out.write(b"".join(t.read() for t in tensors)[::-1])
 
 
 LOSSY = UniformAssigner(CodecChoice(codec_id="quant8-linear/1"))
@@ -173,11 +179,18 @@ class WholeFile(CheckpointFormat):
         return Split([TensorRecord(TensorMeta(name="t", dtype="uint8", shape=(len(data),), role="other"), data)], {})
 
     def join(
-        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
+        self,
+        source: dict[str, JsonValue],
+        remainder: bytes,
+        tensors: Iterable[TensorBytes],
+        out: BinaryIO,
+        *,
+        exact: bool,
     ) -> None:
         if self.how == "seek":
             out.seek(0)
-        out.writelines(tensors)
+        for t in tensors:
+            out.writelines(t)
 
 
 def test_a_format_that_writes_with_writelines_compresses_and_restores(
@@ -543,9 +556,16 @@ class ReservedKey(CheckpointFormat):
         return Split([TensorRecord(meta, data)], {self.key: "x"})
 
     def join(
-        self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: BinaryIO, *, exact: bool
+        self,
+        source: dict[str, JsonValue],
+        remainder: bytes,
+        tensors: Iterable[TensorBytes],
+        out: BinaryIO,
+        *,
+        exact: bool,
     ) -> None:
-        out.writelines(tensors)
+        for t in tensors:
+            out.writelines(t)
 
 
 @pytest.mark.parametrize("key", ["kind", "remainder"])

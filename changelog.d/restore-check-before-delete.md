@@ -1,6 +1,6 @@
 ### Changed
 
-- `CheckpointFormat.join` writes the file to an open binary file (`out: BinaryIO`) instead of a path, and its errors no longer name the file. A format registered outside Jabara has to change its `join`.
+- `CheckpointFormat.join` changed in two ways since 0.2.1, so a format registered outside Jabara changes its `join` once: it writes the file to an open binary file (`out: BinaryIO`) instead of a path, and its errors no longer name the file; and it receives each tensor as a `TensorBytes` (`len` is its size, and iterating it once gives its bytes in order as buffers) instead of `bytes`. The signature was `join(self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[bytes], out: Path, *, exact: bool)` and is `join(self, source: dict[str, JsonValue], remainder: bytes, tensors: Iterable[TensorBytes], out: BinaryIO, *, exact: bool)`. A `join` that hands the tensors to `splice.join`, as the extend how-to shows, changes only its annotation. A `join` that used a tensor as `bytes` raises `TypeError` where it writes, joins, checksums or converts a tensor; call `tensor.read()` there instead, or write the buffers as they come (`out.writelines(tensor)`). A `join` reads the tensors on the thread that called it, one after another.
 
 ### Fixed
 
