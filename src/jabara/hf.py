@@ -341,6 +341,8 @@ def attach(
             if base is not None and why is not None:
                 # Outside the except block: its traceback holds the failed attempt's map of each original, and
                 # Windows would refuse to delete a mapped original after the full save.
+                compress_dir(directory, threads=threads, assign=assign, allow_lossy=allow_lossy)
+                # Only once that is written: if it fails, its error propagates and the next save tries again.
                 damaged.add(base)
                 warnings.warn(
                     DamagedBaseWarning(
@@ -348,7 +350,6 @@ def attach(
                     ),
                     stacklevel=2,
                 )
-                compress_dir(directory, threads=threads, assign=assign, allow_lossy=allow_lossy)
         if delta is not None:
             _rotate(run_dir, limit, Path(directory), trainer.state.best_model_checkpoint)
 

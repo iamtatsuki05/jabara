@@ -564,6 +564,34 @@ def test_only_a_checksum_error_of_a_damaged_base_writes_the_checkpoint_in_full(
     assert files_in(lay.parent / f"checkpoint-{layouts.NEW}") == {NAME: written(lay, layouts.NEW)}
 
 
+def test_a_full_rewrite_that_fails_warns_nothing_and_the_next_save_tries_again(
+    templates: Templates, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The warning follows the full write: when that write fails, its error propagates, every original stays, nothing
+    is said and nothing is recorded, so the next save tries the base again, writes in full, and warns then."""
+    lay = layouts.damaged_data(templates, tmp_path / "tree")
+    trainer = saving(lay)
+    trainer.state.global_step = layouts.NEW
+    error = OSError(errno.ENOSPC, "No space left on device")
+    failing(monkeypatch, 2, error)  # the first attempt fails on the damaged base, the rewrite on the disk
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(OSError, match="No space left on device") as raised:
+            trainer._save_checkpoint(trainer.model, None)
+    assert raised.value is error
+    assert damaged_base_warnings(caught) == []
+    assert files_in(lay.parent / f"checkpoint-{layouts.NEW}") == {NAME: written(lay, layouts.NEW)}
+
+    trainer.state.global_step = layouts.NEW + 1
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        trainer._save_checkpoint(trainer.model, None)
+    assert len(damaged_base_warnings(caught)) == 1
+    full = lay.parent / f"checkpoint-{layouts.NEW + 1}" / (NAME + SUFFIX)
+    assert sorted(p.name for p in full.parent.iterdir()) == [full.name]
+    assert layouts.bases_of(lay, full) == "full"
+
+
 def test_the_full_save_starts_after_the_failed_one_let_go_of_every_file(
     templates: Templates, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
