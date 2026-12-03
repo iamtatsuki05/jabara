@@ -535,3 +535,24 @@ def test_save_state_through_a_link_replaces_the_name_and_leaves_the_other_alone(
     assert_same_state(load_state(name), {"w": torch.ones(3)})
     assert (other.stat().st_ino, other.stat().st_nlink) == (inode, 1)
     assert hashlib.sha256(other.read_bytes()).hexdigest() == digest
+
+
+def test_save_state_replaces_a_dangling_link_by_an_archive_and_creates_no_target(tmp_path: Path) -> None:
+    name = tmp_path / "latest.jbr"
+    name.symlink_to(tmp_path / "elsewhere" / "step-100.jbr")
+    save_state({"w": torch.ones(3)}, name)
+    assert not name.is_symlink()
+    assert not (tmp_path / "elsewhere").exists()
+    assert_same_state(load_state(name), {"w": torch.ones(3)})
+
+
+def test_the_archive_of_a_torch_file_loads_when_torch_maps_files_by_default(tmp_path: Path) -> None:
+    from torch.utils.serialization import config
+
+    archive = archive_of_torch_file(tmp_path, {"w": torch.arange(4.0)})
+    before = config.load.mmap
+    config.load.mmap = True
+    try:
+        assert_same_state(load_state(archive), {"w": torch.arange(4.0)})
+    finally:
+        config.load.mmap = before

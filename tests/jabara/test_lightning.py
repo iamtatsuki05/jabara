@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 import torch
 from lightning.pytorch.callbacks import ModelCheckpoint, StochasticWeightAveraging, WeightAveraging
-from lightning.pytorch.plugins.io import CheckpointIO, TorchCheckpointIO
+from lightning.pytorch.plugins.io import TorchCheckpointIO
 from lightning.pytorch.strategies import ModelParallelStrategy
 from torch.utils.data import DataLoader, TensorDataset
 
@@ -564,28 +564,35 @@ def test_delta_is_refused_with_the_reason() -> None:
         JabaraCheckpointIO(delta="first")
 
 
+def save_over_a_link(io: JabaraCheckpointIO, folder: Path, kind: str) -> tuple[bool, int, bool, int, bool]:
+    """Save a checkpoint, link `last.ckpt` to it (`kind`), save another through `last.ckpt`, and return whether
+    `last.ckpt` is then a symbolic link and its link count, whether the first file is the same file with the same link
+    count and data as before."""
+    folder.mkdir()
+    other = folder / "other.ckpt"
+    io.save_checkpoint({"w": torch.zeros(3)}, other)
+    data, inode = other.read_bytes(), other.stat().st_ino
+    name = folder / "last.ckpt"
+    if kind == "symbolic":
+        name.symlink_to(other)
+    else:
+        os.link(other, name)
+    assert_same_state(io.load_checkpoint(name), {"w": torch.zeros(3)})
+    io.save_checkpoint({"w": torch.ones(3)}, name)
+    assert_same_state(io.load_checkpoint(name), {"w": torch.ones(3)})
+    return (
+        name.is_symlink(),
+        name.stat().st_nlink,
+        other.stat().st_ino == inode,
+        other.stat().st_nlink,
+        (other.read_bytes() == data),
+    )
+
+
 @pytest.mark.parametrize("kind", ["symbolic", "hard"])
-def test_a_checkpoint_path_that_is_a_link_is_replaced_as_torch_checkpoint_io_replaces_it(
+def test_a_checkpoint_path_that_is_a_link_is_replaced_and_the_linked_file_keeps_its_data(
     tmp_path: Path, kind: str
 ) -> None:
-    """Both plugins write a new file and rename it over the path: the name becomes a regular file, and the file
-    that the link reached keeps its data under its other name. Loading reads through the link."""
-
-    def layout(io: CheckpointIO, folder: Path) -> tuple[bool, int, bool, int]:
-        folder.mkdir()
-        other = folder / "other.ckpt"
-        io.save_checkpoint({"w": torch.zeros(3)}, other)
-        data, inode = other.read_bytes(), other.stat().st_ino
-        name = folder / "last.ckpt"
-        if kind == "symbolic":
-            name.symlink_to(other)
-        else:
-            os.link(other, name)
-        assert_same_state(io.load_checkpoint(name), {"w": torch.zeros(3)})
-        io.save_checkpoint({"w": torch.ones(3)}, name)
-        assert_same_state(io.load_checkpoint(name), {"w": torch.ones(3)})
-        assert other.read_bytes() == data
-        return name.is_symlink(), name.stat().st_nlink, other.stat().st_ino == inode, other.stat().st_nlink
-
-    assert layout(JabaraCheckpointIO(), tmp_path / "jabara") == layout(TorchCheckpointIO(), tmp_path / "torch")
-    assert layout(JabaraCheckpointIO(), tmp_path / "again") == (False, 1, True, 1)
+    """The plugin writes a new file and renames it over the path: the name becomes a regular file, and the file that
+    the link reached keeps its data under its other name. Loading reads through the link."""
+    assert save_over_a_link(JabaraCheckpointIO(), tmp_path / "jabara", kind) == (False, 1, True, 1, True)
