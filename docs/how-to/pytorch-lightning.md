@@ -152,6 +152,8 @@ except ValueError as error:
 s3://bucket/last.ckpt: JabaraCheckpointIO reads and writes local files only; pass a plain path
 ```
 
+A checkpoint path that is a symbolic link, or a file with more than one hard link, is replaced as `TorchCheckpointIO` replaces it: the plugin writes a new archive and renames it over the path, so the name becomes a regular file and the file that the link reached keeps its data. Loading reads through a link.
+
 ## Strategies
 
 The plugin compresses a checkpoint only when the `Trainer`'s strategy hands the checkpoint to it. In Lightning 2.6 this depends on the strategy:

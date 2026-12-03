@@ -1,4 +1,4 @@
-% translated-from: blob fd8e8466c160
+% translated-from: blob 64b44fe8d90d
 # PyTorch Lightning で Jabara を使う
 
 `JabaraCheckpointIO` を使うと、Lightning の `Trainer` のチェックポイントを Jabara のアーカイブとして保存し、そこから学習を再開できる。Jabara は `lightning` extra 付きでインストールする（{doc}`../getting-started/installation` を参照）。
@@ -152,6 +152,8 @@ except ValueError as error:
 ```{testoutput}
 s3://bucket/last.ckpt: JabaraCheckpointIO reads and writes local files only; pass a plain path
 ```
+
+シンボリックリンクであるチェックポイントのパスや、ハードリンクが 2 つ以上あるファイルは、`TorchCheckpointIO` と同じように置き換える。プラグインは新しいアーカイブを書いてパスの上にリネームするので、その名前は通常のファイルになり、リンクが指していたファイルはデータを保つ。読み込みはリンクをたどる。
 
 ## ストラテジー
 

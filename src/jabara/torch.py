@@ -23,7 +23,7 @@ from pydantic import JsonValue
 from jabara.assign import Assigner
 from jabara.container import Archive, ArchiveInfo, _make_source, _read_source, write_archive
 from jabara.errors import ArchiveFormatError, UnsupportedDtypeError, UnsupportedStateError
-from jabara.formats._zip import starts_as_zip
+from jabara.formats._zip import _LOCAL_HEADER
 from jabara.formats.torch_zip import TorchZip, _old_torch
 from jabara.schemas import OptimizerSchema, StateSchema
 from jabara.skeleton import flatten, unflatten
@@ -147,18 +147,20 @@ def _device(map_location: object) -> torch.device:
 def _load_torch_zip(archive: Archive, device: torch.device, threads: int | None) -> object:
     import torch
 
-    from jabara.files import restore  # noqa: PLC0415 - jabara.files imports this module
+    from jabara.files import _rebuild  # noqa: PLC0415 - jabara.files imports this module
 
     if reason := _old_torch(torch.__version__):
         raise ArchiveFormatError(f"{archive.path}: {reason}; install torch 2.10 or later to read the torch file in it")
-    with tempfile.TemporaryDirectory() as tmp:
-        out = Path(tmp) / "state.pt"
-        restore(archive, out, threads=threads)
-        if not starts_as_zip(out):
+    # A file without a name, so that no error names it rather than the archive the caller gave.
+    with tempfile.TemporaryFile() as out:
+        _rebuild(archive, out, name=Path(archive.path), threads=threads)
+        out.seek(0)
+        if out.read(len(_LOCAL_HEADER)) != _LOCAL_HEADER:  # see `starts_as_zip`
             raise ArchiveFormatError(
                 f"{archive.path}: the torch file in it does not start with a zip header, so it is not handed to "
                 "torch.load"
             )
+        out.seek(0)
         try:
             return torch.load(out, map_location=device, weights_only=True)
         except Exception as e:

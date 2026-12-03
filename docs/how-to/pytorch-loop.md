@@ -133,6 +133,10 @@ with Archive.open("training.jbr") as archive:
 
 `MuonSchema` differs from `OptimizerSchema` in one name: it gives `momentum_buffer` the role `muon_momentum`. {doc}`extend` shows how to write a schema for another optimizer. To check a schema before you save, call `tensor_records(state, schema)`. It returns the records that `save_state` would write, with their names and roles.
 
+## A path that is a link
+
+`save_state` writes the archive under a temporary name and renames it over the path, so a crash never leaves half an archive. When the path is a symbolic link, or a file with more than one hard link, the name becomes a new regular archive, and the file that the link reached keeps its old data under its other name. `torch.save` instead writes through a symbolic link into its target, and into every name of a hard-linked file. Lightning's `TorchCheckpointIO` does what `save_state` does. `load_state` reads through a link.
+
 ## Other options
 
 `save_state` also takes `threads`, `assign` (see {doc}`choose-codecs`), `allow_lossy` (see {doc}`lossy`), and `base` (see {doc}`delta-checkpoints`). `load_state` takes `threads` and `base`.

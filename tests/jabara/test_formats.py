@@ -14,6 +14,7 @@ import warnings
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 import numpy as np
 import pytest
@@ -334,8 +335,13 @@ def record_torch_loads(monkeypatch: pytest.MonkeyPatch) -> list[bytes]:
     given: list[bytes] = []
     load = torch.load
 
-    def recording(f: Path, *args: object, **kwargs: object) -> object:
-        given.append(Path(f).read_bytes()[:4])
+    def recording(f: Path | BinaryIO, *args: object, **kwargs: object) -> object:
+        if isinstance(f, Path | str):
+            given.append(Path(f).read_bytes()[:4])
+        else:
+            start = f.tell()
+            given.append(f.read(4))
+            f.seek(start)
         return load(f, *args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(torch, "load", recording)

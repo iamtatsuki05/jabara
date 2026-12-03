@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 import torch
 from lightning.pytorch.callbacks import ModelCheckpoint, StochasticWeightAveraging, WeightAveraging
-from lightning.pytorch.plugins.io import TorchCheckpointIO
+from lightning.pytorch.plugins.io import CheckpointIO, TorchCheckpointIO
 from lightning.pytorch.strategies import ModelParallelStrategy
 from torch.utils.data import DataLoader, TensorDataset
 
@@ -571,7 +571,7 @@ def test_a_checkpoint_path_that_is_a_link_is_replaced_as_torch_checkpoint_io_rep
     """Both plugins write a new file and rename it over the path: the name becomes a regular file, and the file
     that the link reached keeps its data under its other name. Loading reads through the link."""
 
-    def layout(io: TorchCheckpointIO, folder: Path) -> tuple[bool, int, bool, int]:
+    def layout(io: CheckpointIO, folder: Path) -> tuple[bool, int, bool, int]:
         folder.mkdir()
         other = folder / "other.ckpt"
         io.save_checkpoint({"w": torch.zeros(3)}, other)
