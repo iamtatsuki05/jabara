@@ -1033,6 +1033,52 @@ def test_compress_and_decompress_keep_their_message_for_a_linked_file(tmp_path: 
         decompress_file(archive)
 
 
+@pytest.mark.parametrize("kind", LINKS)
+def test_split_and_join_on_a_directory_skip_a_linked_archive_they_would_not_change_as_before(
+    tmp_path: Path, kind: str, capsys: Capture
+) -> None:
+    """An archive that `split` or `join` would leave as it is gets its `skipped` line, links or not, and exit 0."""
+    archive = linked_whole(tmp_path, kind)
+    before = disk(tmp_path)
+    run("join", str(archive.parent))
+    assert capsys.readouterr() == (f"{archive}: skipped, not split\n", "")
+    assert disk(tmp_path) == before
+    (tmp_path / "parts").mkdir()
+    first = linked_parts(tmp_path / "parts", kind, (1, 2, 3))
+    before = disk(tmp_path)
+    run("split", str(first.parent), "--parts", "2")
+    assert capsys.readouterr() == (f"{first}: skipped, already split\n", "")
+    assert disk(tmp_path) == before
+
+
+@pytest.mark.parametrize("kind", LINKS)
+def test_join_on_a_directory_names_the_first_linked_part_in_one_line(
+    tmp_path: Path, kind: str, capsys: Capture
+) -> None:
+    first = linked_parts(tmp_path, kind, (2, 3))
+    err = fails(capsys, "join", str(first.parent))
+    assert re.fullmatch(
+        re.escape(f"jabara: {part_path(first, 2)}: is ")
+        + r".*; left alone\n"
+        + re.escape(f"jabara: {first.parent}: no archives to join, only links to them, which join leaves alone\n"),
+        err,
+    )
+
+
+def test_split_and_join_of_a_directory_or_a_dangling_link_raise_what_they_raised_before(tmp_path: Path) -> None:
+    (directory := tmp_path / "d.jbr").mkdir()
+    with pytest.raises(PermissionError if sys.platform == "win32" else IsADirectoryError):
+        split_archive(directory, parts=2)
+    with pytest.raises(ValueError, match=r"is not split$"):
+        join_archive(directory)
+    (dangling := tmp_path / "x.jbr").symlink_to(tmp_path / "gone.jbr")
+    with pytest.raises(FileNotFoundError):
+        split_archive(dangling, parts=2)
+    with pytest.raises(FileNotFoundError):
+        join_archive(dangling)
+    assert dangling.is_symlink()
+
+
 def is_split_file(path: Path) -> bool:
     return path.read_bytes()[: len(PART_MAGIC)] == PART_MAGIC
 
