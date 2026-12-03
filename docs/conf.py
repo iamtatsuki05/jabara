@@ -33,7 +33,8 @@ autodoc_default_options = {
     "exclude-members": "model_config",
 }
 
-# Each page's {testcode} blocks run in a fresh temporary directory, so they can write files.
+# Each page's {testcode} blocks run in a fresh temporary directory, so they can write files. It lies two levels below
+# the temporary directory: Jabara looks for base archives in the parent's other subdirectories too.
 doctest_global_setup = f"""
 import os
 import sys
@@ -43,7 +44,8 @@ SNIPPETS = {str(DOCS / "_snippets")!r}
 sys.path.insert(0, SNIPPETS)
 _docs_cwd = os.getcwd()
 _docs_tmp = tempfile.TemporaryDirectory(prefix="jabara-docs-")
-os.chdir(_docs_tmp.name)
+os.makedirs(os.path.join(_docs_tmp.name, "isolated", "tmp"))
+os.chdir(os.path.join(_docs_tmp.name, "isolated", "tmp"))
 """
 doctest_global_cleanup = """
 os.chdir(_docs_cwd)
