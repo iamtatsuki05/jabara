@@ -24,6 +24,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import struct
 import warnings
@@ -511,9 +512,10 @@ def _no_file_back(src: Path, archive: Path, reason: str) -> Mismatch:
             return Mismatch(side="unchecked", reason=f"{reason}, and {why}")
         if any(t.max_abs_err is not None for t in index.tensors):
             return Mismatch(side="unchecked", reason=f"{reason}, and {src} cannot be compared with a lossy archive")
-        # Another layout (a torch file read without torch names its storages otherwise) leaves nothing to compare.
-        layout = {n: (r.meta.dtype, tuple(r.meta.shape)) for n, r in _records(split).items()}
-        if layout != {t.name: (t.dtype, tuple(t.shape)) for t in index.tensors}:
+        # Other tensors (a torch file read without torch names its storages otherwise) leave nothing to compare. The
+        # remainder is left out: its length is that of the bytes outside the tensors, which `_differs` compares.
+        layout = {r.meta.name: (r.meta.dtype, tuple(r.meta.shape)) for r in split.records}
+        if layout != {t.name: (t.dtype, tuple(t.shape)) for t in index.tensors if t.name != REMAINDER}:
             why = f"{src} is taken apart into other tensors than the archive records, so it cannot be compared"
             return Mismatch(side="unchecked", reason=f"{reason}, and {why}")
         if differs := _differs(fmt.kind, split, index):
@@ -534,16 +536,20 @@ def _records(split: Split) -> dict[str, TensorRecord]:
 
 def _differs(kind: str, split: Split, index: ArchiveIndex) -> str | None:
     """What of the file that `split` took apart differs from what `index`, the index of a lossless archive of a
-    `kind` file with the same tensors (names, dtypes, shapes), records, in a few words; None when nothing does. The
-    CRC-32 of every chunk is that of the bytes it restores, and `source` with the remainder covers the bytes outside
-    the tensors, so together they cover the file."""
+    `kind` file with the same tensors (names, dtypes, shapes) outside the remainder, records, in a few words; None
+    when nothing does. The CRC-32 of every chunk is that of the bytes it restores, and `source` with the remainder
+    covers the bytes outside the tensors, so together they cover the file."""
     records = _records(split)
     for t in index.tensors:
+        if t.name not in records:  # the tensors agree, so this is the remainder: the file has none
+            return "it differs outside its tensors"
         data, at = as_memoryview(records[t.name].data), 0
         for c in t.chunks:
             if zlib.crc32(data[at : at + c.raw_length]) != c.crc32:
                 return "it differs outside its tensors" if t.name == REMAINDER else f"tensor {t.name!r} differs"
             at += c.raw_length
+        if at != len(data):  # bytes past what the chunks cover
+            return "it differs outside its tensors"
     if index.source != _make_source(kind, split.source, REMAINDER if split.remainder else None):
         return "it differs outside its tensors"
     return None
@@ -673,7 +679,10 @@ def decompress_file(
         _refuse_linked(src)
     out = src.with_suffix("")
     if out.exists():
-        raise FileExistsError(f"{out}: already exists")
+        raise FileExistsError(
+            f"{out}: already exists beside its archive, which may differ; nothing was changed; archive_differs tells "
+            "which to keep"
+        )
     with open_bases(base) as bases, Archive.open(src, base=bases) as archive:
         kind = _read_source(archive.index.source).kind
         if format_of_kind(kind) is not None:
@@ -1234,13 +1243,41 @@ def _file_records(p: Path, threads: int | None) -> list[TensorRecord]:
     return fmt.split(p).records
 
 
+def _pair_refusal(file: Path, base: str | os.PathLike[str] | None = None) -> ValueError:
+    """The refusal of a checkpoint file beside its own archive. The file may be a later save and the archive may be
+    damaged, so it names neither to remove; it names the command that runs `archive_differs` on the pair, which is
+    installed with the library and changes nothing, with `base` when the caller was given one."""
+    check = (
+        f"--base {_shell_word(base)} {_shell_word(file)}"
+        if base is not None
+        else f"{_shell_word(file)}, with --base for a delta archive"
+    )
+    return ValueError(
+        f"{file.parent}: holds both {file.name} and {file.name}{SUFFIX}, which may differ; nothing was changed; to see "
+        f"which to keep, run jabara compress --dry-run --keep {check}"
+    )
+
+
+def _shell_word(path: str | os.PathLike[str]) -> str:
+    """`path` as one word of a command to paste into a shell: as it is when it needs no quoting, else quoted for a
+    POSIX shell, or on Windows in double quotes, which cmd and PowerShell both read and no Windows path can contain.
+    A relative path that starts with "-" gets "./" (".\\" on Windows) in front."""
+    text = os.fspath(path)
+    if text.startswith("-"):
+        text = os.curdir + os.sep + text
+    if os.name != "nt":
+        return shlex.quote(text)
+    return text if re.fullmatch(r"[\w@%+=:,./\\-]+", text) else f'"{text}"'
+
+
 def load_records(path: str | os.PathLike[str], *, threads: int | None = None) -> list[TensorRecord]:
     """The tensors of an archive, a safetensors file, a torch file, or a checkpoint directory, as raw records.
 
     A directory yields the files `compress` would take, the symbolic links to such files, and its archives, with each
     tensor name prefixed by the name of the checkpoint file and `/`; an archive counts under the name of the file it
     restores (`model.safetensors.jbr` as `model.safetensors`), so names match between a compressed and an
-    uncompressed checkpoint directory. A directory that holds both a file and its archive raises `ValueError`.
+    uncompressed checkpoint directory. A directory that holds both a file and its archive raises `ValueError`;
+    `archive_differs` tells which of the two to keep.
     """
     p = Path(path)
     if not p.is_dir():
@@ -1252,7 +1289,7 @@ def load_records(path: str | os.PathLike[str], *, threads: int | None = None) ->
     for f in sorted([*checkpoint_files(p, links=True), *_archive_files(p)]):
         name = f.name.removesuffix(SUFFIX)
         if name in seen:
-            raise ValueError(f"{p}: holds both {name} and {name}{SUFFIX}; remove one")
+            raise _pair_refusal(f.with_name(name))
         seen.add(name)
         records += [
             TensorRecord(TensorMeta(**{**r.meta.model_dump(), "name": f"{name}/{r.meta.name}"}), r.data)
