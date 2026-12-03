@@ -89,4 +89,5 @@ class LinkLeftAloneWarning(UserWarning):
 class DamagedBaseWarning(UserWarning):
     """`jabara.hf` wrote a checkpoint in full instead of as a delta, because a chunk of the earlier checkpoint it
     would be written against does not decode: an old checkpoint that rotted does not stop training. Named once per
-    damaged base; the later checkpoints are written against another one."""
+    damaged base and training process (a resumed run tries that base once more); the later checkpoints are written
+    against another one."""

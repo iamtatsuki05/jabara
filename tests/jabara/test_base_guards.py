@@ -21,7 +21,7 @@ import pytest
 
 from jabara._bases import Chain, Indexed, Scan
 from jabara.container import Archive
-from jabara.errors import ChecksumError, JabaraError
+from jabara.errors import ChecksumError, DamagedBaseWarning, JabaraError
 from jabara.files import SUFFIX, compress_dir
 from tests.jabara import test_base_discovery_layouts as layouts
 from tests.jabara.test_base_discovery_layouts import NAME, Layout, Templates, command, first, move, symlink
@@ -590,6 +590,33 @@ def test_a_full_rewrite_that_fails_warns_nothing_and_the_next_save_tries_again(
     full = lay.parent / f"checkpoint-{layouts.NEW + 1}" / (NAME + SUFFIX)
     assert sorted(p.name for p in full.parent.iterdir()) == [full.name]
     assert layouts.bases_of(lay, full) == "full"
+
+
+def test_a_resumed_run_tries_a_damaged_base_once_more(templates: Templates, tmp_path: Path) -> None:
+    """The bases found damaged are remembered by the attachment, so once per training process: a resumed run attaches
+    again, tries the damaged base at its first save, writes that checkpoint in full and warns once more, and then
+    writes against a full checkpoint."""
+    lay = layouts.damaged_data(templates, tmp_path / "tree")
+    first_run = saving(lay)
+    first_run.state.global_step = layouts.NEW
+    with pytest.warns(DamagedBaseWarning):
+        first_run._save_checkpoint(first_run.model, None)
+
+    resumed = saving(lay)
+    saved: dict[int, tuple[Path, list[str]]] = {}
+    for step in (layouts.NEW + 1, layouts.NEW + 2):
+        resumed.state.global_step = step
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            resumed._save_checkpoint(resumed.model, None)
+        saved[step] = (lay.parent / f"checkpoint-{step}" / (NAME + SUFFIX), damaged_base_warnings(caught))
+    assert [len(said) for _, said in saved.values()] == [1, 0]
+    assert layouts.bases_of(lay, saved[layouts.NEW + 1][0]) == "full"
+    with (
+        Archive.open(saved[layouts.NEW + 2][0]) as later,
+        Archive.open(lay.parent / f"checkpoint-{layouts.NEW}" / (NAME + SUFFIX)) as full,
+    ):
+        assert [r.index_crc for r in later.index.base_refs()] == [full.index_crc]
 
 
 def test_the_full_save_starts_after_the_failed_one_let_go_of_every_file(
