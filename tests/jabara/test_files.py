@@ -12,7 +12,7 @@ import zlib
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 import pytest
 import torch
@@ -117,11 +117,12 @@ def test_safetensors_with_data_offsets_in_its_metadata_restores_identical_bytes(
 
 
 def altered(data: bytes, how: str) -> bytes:
-    """`data` as `Unrebuildable` gives it back: reversed, with one byte changed, one byte short, or one byte long."""
+    """`data` as `Unrebuildable` gives it back: reversed, with one byte changed (the last of the first write, or the
+    one at offset 1 or 1.5 MiB), one byte short, or one byte long."""
     if how == "other bytes":
         return data[::-1]
-    if how == "one byte":
-        at = len(data) // 2 - 1  # the last byte of the first write
+    if how in ("one byte", "at 1", "at 1.5 MiB"):
+        at = {"one byte": len(data) // 2 - 1, "at 1": 1, "at 1.5 MiB": 3 << 19}[how]
         return data[:at] + bytes([data[at] ^ 1]) + data[at + 1 :]
     return data[:-1] if how == "shorter" else data + b"\x00"
 
@@ -193,6 +194,44 @@ def test_a_restore_that_differs_from_the_file_names_both_sizes_and_checksums(
         f"not the {size} bytes with CRC-32 {zlib.crc32(data):08x} of the file"
     )
     assert src.read_bytes() == data
+
+
+@pytest.mark.parametrize("how", ["at 1", "at 1.5 MiB"])
+def test_a_restore_that_differs_inside_a_whole_mib_of_a_long_write_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    # Each of the two writes is 4 MiB and 2 bytes: the byte changed is in its first whole MiB or in a middle one.
+    monkeypatch.setitem(registry._FORMATS, Unrebuildable.kind, Unrebuildable(how))
+    src = tmp_path / "weights.broken"
+    data = torch.randn((8 << 20) // 4 + 1, generator=torch.Generator().manual_seed(0)).numpy().tobytes()
+    src.write_bytes(data)
+    with pytest.raises(ArchiveFormatError, match=r"weights\.broken: its archive restores"):
+        compress_file(src)
+    assert [p.name for p in tmp_path.iterdir()] == ["weights.broken"]
+    assert src.read_bytes() == data
+
+
+def test_a_mapped_file_changed_in_place_after_its_lossy_archive_is_written_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The lossy check rebuilds the file from the tensors `split` read, which for safetensors are views of a map of
+    # the file: it must compare them with what the file held before the archive was written, not with the file now.
+    src = tmp_path / "model.safetensors"
+    save_file({"w": torch.randn(4096, generator=torch.Generator().manual_seed(0))}, str(src))
+
+    def write_then_change(*args: Any, **kwargs: Any) -> object:  # noqa: ANN401 - write_archive's own arguments
+        info = write_archive(*args, **kwargs)
+        with src.open("r+b") as f:  # same size, as a writer that updates a tensor in place
+            f.seek(-8, os.SEEK_END)
+            byte = f.read(1)[0]
+            f.seek(-8, os.SEEK_END)
+            f.write(bytes([byte ^ 0x40]))
+        return info
+
+    monkeypatch.setattr("jabara.files.write_archive", write_then_change)
+    with pytest.raises(ArchiveFormatError, match=r"model\.safetensors: its archive restores"):
+        compress_file(src, assign=LOSSY, allow_lossy=True)
+    assert [p.name for p in tmp_path.iterdir()] == ["model.safetensors"]
 
 
 class Rewritten(CheckpointFormat):
