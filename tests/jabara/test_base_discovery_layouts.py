@@ -2530,11 +2530,11 @@ KNOWN_DIVERGENCES: dict[tuple[str, str, str], tuple[str, str, str]] = {
 }
 
 #: `decompress --recursive` restores the checkpoints one level down. A copy of a delta archive below one of them stays,
-#: and when the base it would read once the parent is restored does not restore, the guard refuses the whole parent.
+#: and when it would then have no base it can restore from, the guard refuses the whole parent.
 STRAY_COPY = (
     "documented exception (the guard failing closed, DESIGN.md: Base protection): every checkpoint verifies, but "
     "decompress --recursive refuses, since a copy of a delta archive below a checkpoint, which it does not restore, "
-    "would be left without a base it can restore from; pass --keep, or remove the stray copy"
+    "would be left without a base it can restore from, or already has none; pass --keep, or remove the stray copy"
 )
 COPY_NAMED = "exit 1: does not count, since it does not restore / written against archives that this would delete"
 KNOWN_DIVERGENCES |= {

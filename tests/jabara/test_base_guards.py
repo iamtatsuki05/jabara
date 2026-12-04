@@ -424,25 +424,24 @@ def test_an_intact_copy_that_the_deltas_read_first_releases_the_base_once_decode
     assert command("verify", lay.parent, "--recursive").status == 0
 
 
+@pytest.mark.parametrize("act", [delete_directory, decompress_dir_base], ids=lambda f: f.__name__)
 def test_a_copy_that_restores_only_through_an_archive_deleted_with_the_base_keeps_it(
-    templates: Templates, tmp_path: Path
+    templates: Templates, tmp_path: Path, act: Callable[[Layout], str]
 ) -> None:
-    """`decompress run/checkpoint-2` deletes the base and the base of the base beside it. The delta would then read
-    the copy in `run/copy`, which restores only through that base of the base: the copy is checked as readers would
-    find its chain afterwards, so the command is refused, naming the copy, and every file stays as it was."""
+    """`decompress run/checkpoint-2`, or `decompress_dir` of it, deletes the base and the base of the base beside it.
+    The delta would then read the copy in `run/copy`, itself a delta that stays and restores only through that base of
+    the base: its chain is opened as readers would find it afterwards, so the refusal names the copy and why it does
+    not restore, and every file stays as it was."""
     lay = layouts.chain_copy_root_beside_base(templates, tmp_path / "tree")
-
-    def files() -> dict[Path, bytes]:
-        return {p: p.read_bytes() for p in sorted(lay.root.rglob("*")) if p.is_file()}
-
-    before = files()
-    message = delete_directory(lay)
+    before = tree(lay.root)
+    message = act(lay)
     assert "written against archives that this would delete" in message, message
+    assert ("pass keep=True" in message) is (act is decompress_dir_base), message
     copy = re.escape(os.fspath(lay.roles["copy"]))
     assert re.search(
         rf"; the copy {copy} does not count, since it does not restore: .*is missing or changed", message
     ), message
-    assert files() == before
+    assert tree(lay.root) == before
 
 
 @pytest.mark.parametrize("damaged", [True, False], ids=["damaged copy", "intact copy"])
