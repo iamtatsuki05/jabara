@@ -93,6 +93,8 @@ _SAFETENSORS_DTYPES = {name: code for code, name in _DTYPES.items()}
 BASE_FALLBACK = CodecChoice(codec_id="bytegroup-zstd/1")
 DELTA_CODEC = CodecChoice(codec_id="xor-delta/1", fallback=BASE_FALLBACK)
 _READ = 1 << 24  # bytes read at a time to checksum a file
+# Bytes of a file read at a time to compare with its restore: small enough to stay in the CPU cache meanwhile.
+_COMPARE = 1 << 20
 
 
 @contextmanager
@@ -267,7 +269,9 @@ def compress_file(
             meta = TensorMeta(name=REMAINDER, dtype="uint8", shape=(len(split.remainder),), role="other")
             records = [*records, TensorRecord(meta, split.remainder)]
             assign = _KeepRemainder(assign)
-        original = _size_and_crc(src)
+        lossy = allow_lossy and not split.lossless_only
+        # A lossy archive is checked against the tensors `split` read, which may be views of a map of the file.
+        original = _size_and_crc(src) if lossy else None
         old = _parts.continuation_paths(out)  # of an archive that this one replaces
         with _durable.scratch(out) as tmp:
             try:
@@ -277,7 +281,7 @@ def compress_file(
                     source=source,
                     assign=assign,
                     threads=threads,
-                    allow_lossy=allow_lossy and not split.lossless_only,
+                    allow_lossy=lossy,
                     base=bases,
                 )
             except LossyNotAllowedError as e:
@@ -301,8 +305,9 @@ def compress_file(
 
 
 class _Crc32(io.RawIOBase, BinaryIO):
-    """A file that keeps only the size and CRC-32 of the bytes written to it, in order: `compress_file` restores into
-    it to check an archive without writing the file again. It cannot seek or read."""
+    """A file that keeps only the size and CRC-32 of the bytes written to it, in order: `archive_differs`, and
+    `compress_file` for a lossy archive, restore into it to check an archive without writing the file again. It
+    cannot seek or read."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -325,26 +330,95 @@ def _size_and_crc(path: Path) -> tuple[int, int]:
     return sink.size, sink.crc
 
 
+class _SameBytes(io.RawIOBase, BinaryIO):
+    """A file that compares the bytes written to it, in order, with the next bytes of `original`, a file open for
+    reading at its start, unbuffered so that each compare reads what the file holds then: `compress_file` restores
+    into it to check an archive without writing the file again. It cannot seek or read. From the first difference
+    on it keeps the CRC-32 of what was written, for the message; that of the bytes before it is read back from the
+    file, which held them when they were compared."""
+
+    def __init__(self, original: io.FileIO) -> None:
+        super().__init__()
+        self.original = original
+        self.size = 0
+        self.crc: int | None = None  # None while every byte written so far is the file's
+        self._piece = bytearray(_COMPARE)
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, data: ReadableBuffer, /) -> int:
+        view = memoryview(data).cast("B")
+        at = 0 if self.crc is not None else self._same_up_to(view)
+        if at < len(view):
+            if self.crc is None:  # what was written up to here is the file's
+                self.crc = _prefix_crc(self.original, self.size + at)
+            self.crc = zlib.crc32(view[at:], self.crc)
+        self.size += len(view)
+        return len(view)
+
+    def _same_up_to(self, view: memoryview) -> int:
+        """Where in `view` a piece that differs from the next bytes of the file starts; `len(view)` if none does."""
+        piece = memoryview(self._piece)
+        for at in range(0, len(view), _COMPARE):
+            want = view[at : at + _COMPARE]
+            n = 0
+            while n < len(want) and (got := self.original.readinto(piece[n : len(want)])):
+                n += got
+            # A bytearray compares with memcmp; a slice of it is copied, which only a short last piece needs.
+            if n != len(want) or (self._piece if n == _COMPARE else self._piece[:n]) != want:
+                return at
+        return len(view)
+
+    def mismatch(self) -> tuple[int, int] | None:
+        """None when the bytes written were the whole file, else their size and CRC-32. Call it after the last write."""
+        if self.crc is None:
+            if not self.original.read(1):
+                return None
+            self.crc = _prefix_crc(self.original, self.size)
+        return self.size, self.crc
+
+
+def _prefix_crc(f: io.FileIO, n: int) -> int:
+    """The CRC-32 of the first `n` bytes of `f` (all of it if shorter)."""
+    f.seek(0)
+    crc = 0
+    while n > 0 and (data := f.read(min(n, _READ))):
+        crc = zlib.crc32(data, crc)
+        n -= len(data)
+    return crc
+
+
 def _check_restore(
-    archive: Archive, src: Path, split: Split, original: tuple[int, int], *, threads: int | None
+    archive: Archive, src: Path, split: Split, original: tuple[int, int] | None, *, threads: int | None
 ) -> None:
-    """Raise unless restoring `archive`, written from `split` of the file `src` of this size and CRC-32, gives that
-    file back. A lossless archive is restored as `decompress_file` restores it, decoding and checking every chunk. A
-    lossy one cannot give the original back: every chunk is decoded and checked, and the format must rebuild the
-    original from the tensors that `split` read."""
-    sink = _Crc32()
+    """Raise unless restoring `archive`, written from `split` of the file `src`, gives that file back. A lossless
+    archive is restored as `decompress_file` restores it, decoding and checking every chunk, and compared with the
+    bytes `src` holds now. A lossy one cannot give the original back: every chunk is decoded and checked, and the
+    format must rebuild, from the tensors that `split` read, the file of size and CRC-32 `original`, taken before
+    the archive was written (`None` only when the archive cannot be lossy)."""
     if _exact(archive):
-        _rebuild(archive, sink, name=src, threads=threads)
+        with src.open("rb", buffering=0) as f:
+            same = _SameBytes(f)
+            _rebuild(archive, same, name=src, threads=threads)
+            restored = same.mismatch()
+        if restored is None:
+            return
+        original = _size_and_crc(src)
     else:
+        assert original is not None
         archive.verify(threads=threads)
         fmt, source = _format_of(archive)
         tensors = (TensorBytes(r.data) for r in split.records)
+        sink = _Crc32()
         _join(fmt, source.fields, split.remainder, tensors, sink, exact=True, name=src)
-    if (sink.size, sink.crc) != original:
-        raise ArchiveFormatError(
-            f"{src}: its archive restores {sink.size} bytes with CRC-32 {sink.crc:08x}, "
-            f"not the {original[0]} bytes with CRC-32 {original[1]:08x} of the file"
-        )
+        restored = sink.size, sink.crc
+        if restored == original:
+            return
+    raise ArchiveFormatError(
+        f"{src}: its archive restores {restored[0]} bytes with CRC-32 {restored[1]:08x}, "
+        f"not the {original[0]} bytes with CRC-32 {original[1]:08x} of the file"
+    )
 
 
 class Mismatch(BaseModel, frozen=True, extra="forbid"):
@@ -375,13 +449,14 @@ def archive_differs(
     base: str | os.PathLike[str] | Sequence[str | os.PathLike[str]] | None = None,
     threads: int | None = None,
 ) -> Mismatch | None:
-    """None when the archive at `archive` gives the file `src` back, else why not. Gives back means what
-    `compress_file` checks before it deletes an original: the archive, opened with `base` as `decompress_file` opens
-    it, is restored into a sink that keeps only the size and CRC-32, decoding and checking every chunk, and both equal
-    those of `src`. A linked archive does not count, since `decompress` leaves it alone, and neither does one stored
-    lossy, a damaged one, or a delta archive whose base `base` does not hold. When the archive gives no file back,
-    `src` is taken apart by its format, as `compress_file` would, and compared with what the archive's index records,
-    to tell whether it is what was compressed; that reads all of `src` once and only the index of the archive."""
+    """None when the archive at `archive` gives the file `src` back, else why not. Gives back means: the archive,
+    opened with `base` as `decompress_file` opens it, is restored into a sink that keeps only the size and CRC-32,
+    decoding and checking every chunk, and both equal those of `src` (`compress_file`, which deletes the original,
+    compares the bytes themselves). A linked archive does not count, since `decompress` leaves it alone, and neither
+    does one stored lossy, a damaged one, or a delta archive whose base `base` does not hold. When the archive gives
+    no file back, `src` is taken apart by its format, as `compress_file` would, and compared with what the archive's
+    index records, to tell whether it is what was compressed; that reads all of `src` once and only the index of the
+    archive."""
     src, archive = Path(src), Path(archive)
     if (part := _linked_part(archive)) is not None:
         which = "the archive" if part == archive else f"its part {part}"

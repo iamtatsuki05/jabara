@@ -156,6 +156,6 @@ class CheckpointFormat(ABC):
         `split` returned them, each a `TensorBytes`: its size, then its buffers as `join` takes them. A `join` that
         writes each tensor's buffers as they come holds no tensor whole. `exact` is true when every tensor came back bit for bit, so the file must come back byte
         for byte; a format that can check that does. When `exact` is true, `join` writes from the start to the end
-        without seeking or reading, so `out` may be a sink that keeps only a checksum: `compress_file` checks the
+        without seeking or reading, so `out` may be a sink that only compares: `compress_file` checks the
         restore that way before it deletes the original. When it is false, `out` is also readable and seekable. Raises
         `ArchiveFormatError` for a `source` it cannot use; the message does not name the file, which the caller does."""
