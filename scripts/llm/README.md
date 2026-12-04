@@ -93,10 +93,16 @@ A machine for the paper runs needs:
 - Disk: one FP32 checkpoint is about 1.6 GB for SmolLM2-135M with AdamW (1.2 GB with Muon), 4.3 GB for SmolLM2-360M,
   and 5.9 GB for Qwen2.5-0.5B, so the `train` outputs (3 saves) take about 4.8, 3.6, 13, and 18 GB per run. `compare`
   and `overhead` write more on top.
-- For `compare`, an otherwise idle machine with the same number of physical cores for every run. `threads` is 8 in the
-  configs, and the report refuses runs that differ in it. At `repeats=1` and 8 cores, a trial run took about seven
-  minutes per SmolLM2-135M AdamW checkpoint. The paper's configs use `repeats=3`, and the time grows with the checkpoint
-  size: the 360M and 0.5B checkpoints are 2.7 and 3.7 times the 135M AdamW one.
+- For `compare`, an otherwise idle machine with the same number of physical cores for every run. The published 0.3.1
+  reports were not measured that way: each `compare` job had eight dedicated cores on one CPU package of a two-package
+  machine, usually beside another of our `compare` jobs on the other package and at times beside another user's
+  two-CPU job, as the load average each report records shows (1.6 to 8.5 on 32 logical CPUs; the results viewer prints
+  it per report). Against the earlier measurement, whose `compare` jobs ran alone on the machine, the throughputs in
+  the report's table of lossless codecs, which leaves out `raw/1` and takes the delta codecs against the preceding
+  checkpoint, moved by at most 7.2% (`xor-delta/1` decode); other rows of the published reports, such as `raw/1`,
+  moved more. `threads` is 8 in the configs, and the report refuses runs that differ in it. At `repeats=1` and 8
+  cores, a trial run took about seven minutes per SmolLM2-135M AdamW checkpoint. The paper's configs use `repeats=3`,
+  and the time grows with the checkpoint size: the 360M and 0.5B checkpoints are 2.7 and 3.7 times the 135M AdamW one.
 
 ## train/run_train.py
 
