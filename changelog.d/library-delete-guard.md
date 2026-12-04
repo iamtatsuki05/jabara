@@ -1,3 +1,0 @@
-### Fixed
-
-- `jabara.files.decompress_file` and `decompress_dir` without `keep=True` no longer delete a base archive that a delta archive elsewhere still needs; in 0.2.1 they deleted it, and only the command refused. They now raise `ValueError` before anything changes, with the command's message ending `decompress those first, or pass keep=True` (`nothing was restored; pass keep=True` for a linked delta archive that `decompress_dir` leaves alone). `decompress_dir` still restores a base together with the delta archives of its own directory, and now deletes each delta archive before its base, so a stop between two deletes leaves no delta archive without its base. With `keep=True` nothing is deleted and nothing is checked.
