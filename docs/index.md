@@ -18,6 +18,8 @@ What you can do:
 
 You can use Jabara from the `jabara` command, from Python, or through the adapters for the Hugging Face `Trainer` and PyTorch Lightning.
 
+The [live demo](https://jabara.iamtatsuki05.com/demo/) runs the library in your browser, the [results viewer](https://jabara.iamtatsuki05.com/results/) shows the measurements, and a two-minute [demo video](https://www.youtube.com/watch?v=McntTeEFmKM) on YouTube walks through both and the `jabara` command.
+
 ```{toctree}
 :maxdepth: 2
 :caption: Getting started
