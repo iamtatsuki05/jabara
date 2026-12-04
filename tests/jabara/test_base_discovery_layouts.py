@@ -19,6 +19,7 @@ regression, and the table's purpose is to make each change of outcome a decision
 from __future__ import annotations
 
 import contextlib
+import functools
 import io
 import os
 import re
@@ -503,6 +504,50 @@ def chain_copy_deeper_unreachable(t: Templates, root: Path) -> Layout:
     return copies_down(copy_run(t, root, "previous", (1, 2, 3, 4, 5)), 3)
 
 
+def chain_copy_unreachable(t: Templates, root: Path, links: int) -> Layout:
+    """`--delta previous` with `links + 1` archives behind the last one, a copy of the base in
+    `run/checkpoint-<last>/sub`, and copies of the `links - 1` archives behind it in subdirectories of `sub`, side by
+    side, so that each copy finds the next: what is out of reach, the base of the last copy, is `links` links down.
+    Side by side rather than nested, so that the paths stay short near the chain limit."""
+    lay = chain_of(t, root, links + 1)
+    sub = lay.target.parent / "sub"
+    for step in range(links, 0, -1):
+        lay.roles[f"c{step}"] = lay.parent / f"checkpoint-{step}" / lay.target.name
+        where = sub if step == links else sub / f"{step:03}"
+        where.mkdir(parents=True)
+        shutil.copyfile(lay.roles[f"c{step}"], where / lay.target.name)
+    lay.roles["copy"] = sub / lay.target.name
+    return lay
+
+
+def chain_branch_with_decoy(t: Templates, root: Path) -> Layout:
+    """`--delta previous` over four checkpoints and a branch: a copy of c3 in `run/branch` shares c2 and c1 with c4,
+    and `run/branch/sub` holds a copy of c2 whose own base is out of its reach, which the branch's lookup finds first
+    and must pass over."""
+    lay = copy_run(t, root, "previous", (1, 2, 3, 4))
+    branch = lay.parent / "branch"
+    (branch / "sub").mkdir(parents=True)
+    shutil.copyfile(lay.roles["c3"], branch / lay.target.name)
+    shutil.copyfile(lay.roles["c2"], branch / "sub" / lay.target.name)
+    lay.roles["copy"] = branch / lay.target.name
+    return lay
+
+
+def chain_decoys_near_and_far(t: Templates, root: Path) -> Layout:
+    """`--delta previous` over four checkpoints. For c4's base, a copy of c3 in `run/checkpoint-4/sub`, found first,
+    whose c2 is out of its reach; for c3's base, a copy of c2 under another name in `run/checkpoint-3/sub`, found after
+    the one of the recorded name, whose c1 is out of its reach."""
+    lay = copy_run(t, root, "previous", (1, 2, 3, 4))
+    for archive, copy in (
+        ("c3", lay.target.parent / "sub" / lay.target.name),
+        ("c2", lay.roles["c3"].parent / "sub" / f"other{SUFFIX}"),
+    ):
+        copy.parent.mkdir()
+        shutil.copyfile(lay.roles[archive], copy)
+    lay.roles["copy"] = lay.target.parent / "sub" / lay.target.name
+    return lay
+
+
 def copies_fail_and_pass(t: Templates, root: Path) -> Layout:
     """`--delta first` with two copies of the base: one with damaged data in `run/copy-a`, an intact one in
     `run/copy-b`. With the base gone, the deltas would read the copy in `run/copy-a`, which comes first."""
@@ -512,6 +557,19 @@ def copies_fail_and_pass(t: Templates, root: Path) -> Layout:
         shutil.copyfile(lay.roles["c1"], lay.parent / where / lay.roles["c1"].name)
     damage_data(lay.parent / "copy-a" / lay.roles["c1"].name)
     lay.roles["copy"] = lay.parent / "copy-a" / lay.roles["c1"].name
+    return lay
+
+
+def chain_copy_root_beside_base(t: Templates, root: Path) -> Layout:
+    """`--delta previous` with the base of the base moved beside the base (`run/checkpoint-2/c1.safetensors.jbr`)
+    and an intact copy of the base in `run/copy`. With checkpoint-2 decompressed, the delta would read the copy, which
+    restores only through the base of the base that goes with it."""
+    lay = previous(t, root)
+    lay.roles["c1"] = move(lay.roles["c1"], lay.roles["c2"].with_name(f"c1.safetensors{SUFFIX}"))
+    copy = lay.parent / "copy" / lay.roles["c2"].name
+    copy.parent.mkdir()
+    shutil.copyfile(lay.roles["c2"], copy)
+    lay.roles["copy"] = copy
     return lay
 
 
@@ -784,7 +842,10 @@ LAYOUTS: dict[str, Callable[[Templates, Path], Layout]] = {
         chain_copies_unusable,
         chain_copy_deep_unreachable,
         chain_copy_deeper_unreachable,
+        chain_branch_with_decoy,
+        chain_decoys_near_and_far,
         copies_fail_and_pass,
+        chain_copy_root_beside_base,
         backup_copy_intact,
         backup_copy_damaged,
         nearer_copy_damaged,
@@ -808,6 +869,12 @@ LAYOUTS: dict[str, Callable[[Templates, Path], Layout]] = {
         chain_at_limit,
         chain_beyond_limit,
     )
+}
+
+# Whether a candidate can serve is decided down its whole chain: a check cut off at any depth short of the limit lets
+# one of these copies through.
+LAYOUTS |= {
+    f"chain-copy-unreachable-{n}": functools.partial(chain_copy_unreachable, links=n) for n in (4, 7, MAX_CHAIN - 1)
 }
 
 
@@ -1886,6 +1953,101 @@ EXPECTED: dict[str, dict[str, str]] = {
         "hf-restore": "ok",
         "hf-save": "ok, against c1; kept 1 2 3 4 999",
     },
+    "chain-copy-unreachable-4": {
+        "archive-open": "MissingBaseError: is a delta and needs its base archive",
+        "load-state": "n/a",
+        "decompress-file": "ok",
+        "decompress-dir": "ok",
+        "cli-verify": "exit 0",
+        "cli-decompress": "ok",
+        "compress-against": "ok, against c4",
+        "cli-verify-recursive": "ok; exit 0",
+        "cli-decompress-recursive": "exit 1: does not count, since it does not restore / written against archives that this would delete",
+        "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
+        "cli-compress-delta-recursive": "exit 0, against last",
+        "cli-decompress-base": "exit 1: does not count, since it does not restore / written against archives that this would delete",
+        "compress-over-base": "ValueError: does not count, since it does not restore / is the base of",
+        "hf-restore": "ok",
+        "hf-save": "ok, against c0; kept all 6",
+    },
+    "chain-copy-unreachable-7": {
+        "archive-open": "MissingBaseError: is a delta and needs its base archive",
+        "load-state": "n/a",
+        "decompress-file": "ok",
+        "decompress-dir": "ok",
+        "cli-verify": "exit 0",
+        "cli-decompress": "ok",
+        "compress-against": "ok, against c7",
+        "cli-verify-recursive": "ok; exit 0",
+        "cli-decompress-recursive": "exit 1: does not count, since it does not restore / written against archives that this would delete",
+        "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
+        "cli-compress-delta-recursive": "exit 0, against last",
+        "cli-decompress-base": "exit 1: does not count, since it does not restore / written against archives that this would delete",
+        "compress-over-base": "ValueError: does not count, since it does not restore / is the base of",
+        "hf-restore": "ok",
+        "hf-save": "ok, against c0; kept all 9",
+    },
+    "chain-copy-unreachable-99": {
+        "archive-open": "MissingBaseError: is a delta and needs its base archive",
+        "load-state": "n/a",
+        "decompress-file": "ok",
+        "decompress-dir": "ok",
+        "cli-verify": "exit 0",
+        "cli-decompress": "ok",
+        "compress-against": "ok, against c99",
+        "cli-verify-recursive": "ok; exit 0",
+        "cli-decompress-recursive": "exit 1: does not count, since it does not restore / written against archives that this would delete",
+        "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
+        "cli-compress-delta-recursive": "exit 1: stopped there / more than the 100 Jabara writes",
+        "cli-decompress-base": "exit 1: does not count, since it does not restore / written against archives that this would delete",
+        "compress-over-base": "ValueError: does not count, since it does not restore / is the base of",
+        "hf-restore": "ok",
+        "hf-save": "ok, against c0; kept all 101",
+    },
+    "chain-branch-with-decoy": {
+        "archive-open": "MissingBaseError: is a delta and needs its base archive",
+        "load-state": "MissingBaseError: is a delta and needs its base archive",
+        "decompress-file": "ok",
+        "decompress-dir": "ok",
+        "cli-verify": "exit 0",
+        "cli-decompress": "ok",
+        "compress-against": "ok, against c3",
+        "cli-verify-recursive": "ok; exit 0",
+        "cli-decompress-recursive": "exit 1: written against archives that this would delete",
+        "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
+        "cli-compress-delta-recursive": "exit 1: is a delta archive; the first checkpoint is the base of the others",
+        "cli-decompress-base": "exit 1: is a delta and needs its base archive",
+        "compress-over-base": "replaced",
+        "hf-restore": "ok",
+        "hf-save": "ok, against c1; kept 1 2 999",
+    },
+    "chain-decoys-near-and-far": {
+        "archive-open": "MissingBaseError: is a delta and needs its base archive",
+        "load-state": "MissingBaseError: is a delta and needs its base archive",
+        "decompress-file": "ok",
+        "decompress-dir": "ok",
+        "cli-verify": "exit 0",
+        "cli-decompress": "ok",
+        "compress-against": "ok, against c3",
+        "cli-verify-recursive": "ok; exit 0",
+        "cli-decompress-recursive": "exit 1: written against archives that this would delete",
+        "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
+        "cli-compress-delta-recursive": "exit 0, against c4",
+        "cli-decompress-base": "exit 1: does not count, since it does not restore / written against archives that this would delete",
+        "compress-over-base": "ValueError: does not count, since it does not restore / is the base of",
+        "hf-restore": "ok",
+        "hf-save": "ok, against c1; kept 1 2 3 999",
+    },
     "copies-fail-and-pass": {
         "archive-open": "ok",
         "load-state": "ok",
@@ -1904,6 +2066,25 @@ EXPECTED: dict[str, dict[str, str]] = {
         "compress-over-base": "ValueError: does not count, since it does not restore / is the base of",
         "hf-restore": "ok",
         "hf-save": "ok, against c1; kept 1 999",
+    },
+    "chain-copy-root-beside-base": {
+        "archive-open": "MissingBaseError: is a delta and needs its base archive",
+        "load-state": "MissingBaseError: is a delta and needs its base archive",
+        "decompress-file": "ok",
+        "decompress-dir": "ok",
+        "cli-verify": "exit 0",
+        "cli-decompress": "ok",
+        "compress-against": "ok, against c2",
+        "cli-verify-recursive": "ok; exit 0",
+        "cli-decompress-recursive": "ok",
+        "cli-compress-keep-rerun": "exit 0; skipped",
+        "cli-compress-keep-base": "exit 0; skipped",
+        "cli-compress-dry-run-base": "exit 0",
+        "cli-compress-delta-recursive": "exit 0, against c3",
+        "cli-decompress-base": "exit 1: is a delta and needs its base archive",
+        "compress-over-base": "replaced",
+        "hf-restore": "ok",
+        "hf-save": "ok, against t1; kept 1 2 999",
     },
     "backup-copy-intact": {
         "archive-open": "ok",
@@ -2348,6 +2529,27 @@ KNOWN_DIVERGENCES: dict[tuple[str, str, str], tuple[str, str, str]] = {
     ),
 }
 
+#: `decompress --recursive` restores the checkpoints one level down. A copy of a delta archive below one of them stays,
+#: and when it would then have no base it can restore from, the guard refuses the whole parent.
+STRAY_COPY = (
+    "documented exception (the guard failing closed, DESIGN.md: Base protection): every checkpoint verifies, but "
+    "decompress --recursive refuses, since a copy of a delta archive below a checkpoint, which it does not restore, "
+    "would be left without a base it can restore from, or already has none; pass --keep, or remove the stray copy"
+)
+COPY_NAMED = "exit 1: does not count, since it does not restore / written against archives that this would delete"
+KNOWN_DIVERGENCES |= {
+    (layout, "cli-decompress-recursive", "cli-verify-recursive"): (refused, "ok; exit 0", STRAY_COPY)
+    for layout, refused in (
+        ("chain-copy-deep-unreachable", COPY_NAMED),
+        ("chain-copy-deeper-unreachable", COPY_NAMED),
+        ("chain-copy-unreachable-4", COPY_NAMED),
+        ("chain-copy-unreachable-7", COPY_NAMED),
+        ("chain-copy-unreachable-99", COPY_NAMED),
+        ("chain-branch-with-decoy", "exit 1: written against archives that this would delete"),
+        ("chain-decoys-near-and-far", "exit 1: written against archives that this would delete"),
+    )
+}
+
 #: Outcomes pinned because they are what the code does, although they lose data or stop work: they are defects,
 #: not the specification. (layout, entry) -> (the defective outcome, what is lost). A fix changes the outcome in
 #: `EXPECTED` and must remove its row here.
@@ -2363,14 +2565,6 @@ KNOWN_DEFECTS: dict[tuple[str, str], tuple[str, str]] = {
     ("base-decompressed", "hf-save"): (
         "ok, full; kept 3 999",
         "jabara.hf rotation deletes checkpoint-1 with the restored file that could rebuild the base, and keeps checkpoint-3, a delta that now has no base on disk. The base is no archive any more, so no rule finds it; the layout arises only when its archive was removed by hand or by a tool that does not check (decompress refuses it while deltas need it, and --keep keeps the archive)",
-    ),
-    ("chain-copy-deep-unreachable", "cli-decompress-recursive"): (
-        "exit 1: does not count, since it does not restore / written against archives that this would delete",
-        "the same: decompress --recursive takes the copy for the base it would delete, and refuses",
-    ),
-    ("chain-copy-deeper-unreachable", "cli-decompress-recursive"): (
-        "exit 1: does not count, since it does not restore / written against archives that this would delete",
-        "the same: decompress --recursive takes the copy for the base it would delete, and refuses",
     ),
 }
 
