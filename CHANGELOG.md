@@ -5,6 +5,18 @@ Each version is a [GitHub release](https://github.com/iamtatsuki05/jabara/releas
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-04
+
+The archive format is unchanged, and archives move between 0.3.0 and 0.3.1 in both directions. Code and scripts that use 0.3.0 need no change.
+
+### Changed
+
+- The restore check of `compress` compares the restored bytes of a lossless archive with the file as it restores them, instead of checksumming the file before the archive is written and the restored bytes after: it no longer reads the file a second time for a CRC-32 nor checksums the restore. On a 1.61 GB Trainer checkpoint, `compress_dir` at 8 threads took 0.07 s less at the minimum and 0.15 s less at the median of 6 runs (2.72 s and 2.74 s instead of 2.78 s and 2.89 s; macOS, Apple M1 Max). The check of a lossy archive is as in 0.3.0. The message of a refusal is unchanged.
+
+### Fixed
+
+- `compress` of a lossless archive keeps a file, and puts no archive in place, when the file is changed or cut short in a part its restore check has not compared yet, grows during the check, or is replaced after the archive is written. A change to a part already compared, or a replacement by rename during the check, is not noticed, as in 0.3.0.
+
 ## [0.3.0] - 2026-12-04
 
 The archive format is unchanged: archives that 0.2.1 wrote still decompress, and 0.2.1 decompresses the archives that this version writes, except an archive of a safetensors file whose `__metadata__` has a key `data_offsets`, which 0.2.1 cannot restore whichever version wrote it. Before upgrading from 0.2.1, check these changes; the sections below give the details.
@@ -184,6 +196,7 @@ First release.
 - Documentation in English and Japanese: installation, a tutorial, how-to guides (Hugging Face `Trainer`, PyTorch Lightning, a plain PyTorch loop, choosing codecs, delta checkpoints, lossy codecs, exporting weights, comparing codecs, extending Jabara), explanations, and a reference for the command, the codecs, the archive format, the JSON schemas, and the Python API.
 - The official transformers `run_clm.py`, PyTorch ImageNet, and Lightning ImageNet examples with Jabara added in fenced blocks. CI checks that the rest of each file is identical to upstream.
 
+[0.3.1]: https://github.com/iamtatsuki05/jabara/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/iamtatsuki05/jabara/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/iamtatsuki05/jabara/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/iamtatsuki05/jabara/compare/v0.1.0...v0.2.0
