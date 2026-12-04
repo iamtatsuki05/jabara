@@ -20,6 +20,7 @@ What you can do, each with a how-to or reference page below:
 - [About](https://jabara.iamtatsuki05.com/about/): what Jabara is, who it is for, how a checkpoint becomes an archive, its limits, its license, and how to cite it
 - [Live demo](https://jabara.iamtatsuki05.com/demo/): runs the library in the browser through Pyodide; needs JavaScript and WebAssembly
 - [Results viewer](https://jabara.iamtatsuki05.com/results/): reports of `jabara.bench` as tables; needs JavaScript
+- [Demo video](https://www.youtube.com/watch?v=McntTeEFmKM): a two-minute walk-through on YouTube, narrated in English with captions: the live demo, a codec written in the page, the `jabara` command on a checkpoint directory, and the measured results
 - [Updates](https://jabara.iamtatsuki05.com/updates/): what changed, newest first, also as an RSS feed at https://jabara.iamtatsuki05.com/rss.xml
 
 ## Documentation

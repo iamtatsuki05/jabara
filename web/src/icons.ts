@@ -1,4 +1,4 @@
-import { BookOpen, ChartColumn, Check, Copy, Download, ExternalLink, FileText, FolderGit2, Info, Monitor, Moon, Play, Sun, TriangleAlert, X, type IconNode } from 'lucide'
+import { BookOpen, ChartColumn, Check, Copy, Download, ExternalLink, FileText, FolderGit2, Info, Monitor, MonitorPlay, Moon, Play, Sun, TriangleAlert, X, type IconNode } from 'lucide'
 
 /**
  * The site's one icon set, Lucide (ISC license). Each icon is drawn inline from its shape data at build time or by the
@@ -19,6 +19,7 @@ export const ICONS = {
   play: Play,
   repository: FolderGit2,
   system: Monitor,
+  video: MonitorPlay,
   warning: TriangleAlert,
 } satisfies Record<string, IconNode>
 

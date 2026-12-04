@@ -1,4 +1,4 @@
-% translated-from: blob 25c8cb4d6d0b
+% translated-from: blob 87452a09f69a
 # Jabara
 
 Jabara は、学習のチェックポイントに含まれるモデルの重みとオプティマイザ状態を圧縮する。可逆圧縮、以前のチェックポイントとの差分、量子化はどれも一つのコーデックインタフェースを実装しているので、どのコーデックも同じ方法で使い、比較し、追加できる。
@@ -18,6 +18,8 @@ Jabara は、残しておいて後で読み込むチェックポイント、つ�
 - **エージェントに任せる。** リポジトリには、Claude Code、Codex CLI、GitHub Copilot CLI、Cursor、Gemini CLI 向けのエージェントスキルと `AGENTS.md`、コマンドの契約のテストがある（{doc}`how-to/use-from-an-agent`）。
 
 Jabara は `jabara` コマンド、Python、Hugging Face の `Trainer` と PyTorch Lightning のアダプタから使える。
+
+[ライブデモ](https://jabara.iamtatsuki05.com/demo/)はブラウザ内でライブラリを動かし、[結果ビューア](https://jabara.iamtatsuki05.com/results/)は測定結果を示す。YouTube の 2 分の[デモ動画](https://www.youtube.com/watch?v=McntTeEFmKM)（英語）では、この二つと `jabara` コマンドを見られる。
 
 このサイトのページは、英語版のドキュメントのページと一つずつ対応する。コマンドラインのヘルプ、コーデックの表、JSON スキーマ、API リファレンスの docstring はコードから生成するので英語のままであり、日本語のページはそれを取り込んで、前後の説明だけを訳している。コードブロック、コマンド、実行結果、コード中のコメントも英語版と同じである。各ページのサイドバーから、英語版の同じページに移れる。
 

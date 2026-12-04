@@ -1,4 +1,4 @@
-<!-- translated-from: blob 1ad5d7d1d2cb -->
+<!-- translated-from: blob b0d2fac795e2 -->
 <p align="center">
   <img alt="" src="web/public/icon-192.png" width="96" height="96">
 </p>
@@ -13,6 +13,7 @@
 
 <p align="center">
   <a href="https://jabara.iamtatsuki05.com/demo/"><img alt="ライブデモ（ブラウザ内で動く）" src="https://img.shields.io/badge/%E3%83%A9%E3%82%A4%E3%83%96%E3%83%87%E3%83%A2-%E3%83%96%E3%83%A9%E3%82%A6%E3%82%B6%E5%86%85%E3%81%A7%E5%8B%95%E3%81%8F-cb3000"></a>
+  <a href="https://www.youtube.com/watch?v=McntTeEFmKM"><img alt="YouTube のデモ動画" src="https://img.shields.io/badge/%E3%83%87%E3%83%A2%E5%8B%95%E7%94%BB-YouTube-cb3000"></a>
   <a href="https://jabara.iamtatsuki05.com/docs/ja/"><img alt="日本語のドキュメント" src="https://img.shields.io/badge/%E3%83%89%E3%82%AD%E3%83%A5%E3%83%A1%E3%83%B3%E3%83%88-%E6%97%A5%E6%9C%AC%E8%AA%9E-cb3000"></a>
   <a href="https://jabara.iamtatsuki05.com/docs/"><img alt="英語のドキュメント" src="https://img.shields.io/badge/%E3%83%89%E3%82%AD%E3%83%A5%E3%83%A1%E3%83%B3%E3%83%88-English-cb3000"></a>
   <a href="https://jabara.iamtatsuki05.com/results/"><img alt="結果ビューア" src="https://img.shields.io/badge/%E7%B5%90%E6%9E%9C-%E3%83%93%E3%83%A5%E3%83%BC%E3%82%A2-cb3000"></a>
@@ -33,7 +34,7 @@
 
 Jabara は、学習チェックポイント（モデルの重みとオプティマイザ状態）を圧縮する。可逆圧縮、以前のチェックポイントとの差分、量子化は、どれも同じコーデックインタフェースで扱う。既定では、すべてのテンソルをビット単位で同一に復元し、読み出すたびに CRC-32 を検査する。非可逆なコーデックを使うのは、利用者が明示的に選んだときだけである。
 
-[ライブデモ](https://jabara.iamtatsuki05.com/demo/)はブラウザ内で動き、何もアップロードしない。測定結果は[結果ビューア](https://jabara.iamtatsuki05.com/results/)で見られる。ドキュメントは [English](https://jabara.iamtatsuki05.com/docs/) と[日本語](https://jabara.iamtatsuki05.com/docs/ja/)がある。
+[ライブデモ](https://jabara.iamtatsuki05.com/demo/)はブラウザ内で動き、何もアップロードしない。測定結果は[結果ビューア](https://jabara.iamtatsuki05.com/results/)で見られる。ドキュメントは [English](https://jabara.iamtatsuki05.com/docs/) と[日本語](https://jabara.iamtatsuki05.com/docs/ja/)がある。2 分の[デモ動画](https://www.youtube.com/watch?v=McntTeEFmKM)（英語）では、ライブデモ、チェックポイントのディレクトリに対する `jabara` コマンド、測定結果を順に見られる。
 
 ## 対象とする用途
 

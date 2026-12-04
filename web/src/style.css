@@ -533,7 +533,8 @@ th {
 
 .site-foot .container {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  /* The minimum keeps the description readable; the links wrap instead. */
+  grid-template-columns: minmax(20rem, 1fr) auto;
   gap: var(--space-lg) var(--space-xl);
   align-items: start;
 }
@@ -1137,6 +1138,9 @@ main:has(> .band:last-child) {
 .destinations {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* Column by column, so the demo video sits under the live demo. */
+  grid-template-rows: repeat(2, auto);
+  grid-auto-flow: column;
   gap: var(--space-lg);
   margin: 0;
   padding: 0;
@@ -1195,10 +1199,6 @@ main:has(> .band:last-child) {
 .destinations span {
   font-size: var(--text-sm);
   opacity: 0.85;
-}
-
-.destinations .lead-card {
-  grid-row: span 2;
 }
 
 .destinations .lead-card a {
@@ -2827,11 +2827,8 @@ main:has(> .band:last-child) {
 
   .destinations {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .destinations .lead-card {
-    grid-column: 1 / -1;
-    grid-row: auto;
+    grid-template-rows: none;
+    grid-auto-flow: row;
   }
 
   .notes {
