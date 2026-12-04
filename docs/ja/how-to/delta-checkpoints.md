@@ -1,4 +1,4 @@
-% translated-from: blob d67336a3c9e6
+% translated-from: blob e8839ef35b17
 # ベースとの差分としてチェックポイントを保存する
 
 差分アーカイブは、チェックポイントを、以前のチェックポイントであるベースとの差分として保存する。このガイドは、`jabara compress` と `jabara decompress` を知っていることを前提にする（{doc}`../getting-started/tutorial` を参照）。
@@ -94,7 +94,7 @@ $ jabara decompress run --recursive
 
 `verify --recursive` と `decompress --recursive` は、ベースのアーカイブを、インデックスの CRC-32 で、親ディレクトリの他のチェックポイント、親ディレクトリ自身、アーカイブ自身のチェックポイントのサブディレクトリから見つけるので、名前を変えたベースや移動したベースも見つかる。また、`decompress --recursive` は最初のチェックポイントを最後に復元する。`first` では、どの差分アーカイブも完全なアーカイブを指す。`compress` に `--dry-run` を付けると、何をするかを先に確認できる。チェックポイントの順序、失敗したときに出力される行、コマンドを再実行できるようにする飛ばしたチェックポイントなどの詳細は、{doc}`../reference/cli` にある。
 
-ほかのチェックポイントが必要な間は、最初のチェックポイントを残しておく。ほかのものが圧縮されている間は、削除も移動もしないこと。最初のチェックポイントだけを `decompress` すると、ほかのものを復元するか `--keep` を渡すまで拒否される。Hugging Face のアダプタは `first` と同じ配置を書け、`Trainer` が古いチェックポイントを回転させるときも最初のチェックポイントを残す（{doc}`hugging-face-trainer` を参照）。
+ほかのチェックポイントが必要な間は、最初のチェックポイントを残しておく。ほかのものが圧縮されている間は、削除も移動もしないこと。最初のチェックポイントだけを `decompress` すると、ほかのものを復元するか `--keep` を渡すまで拒否される。Python の `decompress_file` と `decompress_dir` も、`keep=True` を渡さない限り同じように拒否する。Hugging Face のアダプタは `first` と同じ配置を書け、`Trainer` が古いチェックポイントを回転させるときも最初のチェックポイントを残す（{doc}`hugging-face-trainer` を参照）。
 
 ## 各チェックポイントを一つ前のものとの差分にする
 

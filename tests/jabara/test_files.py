@@ -1047,6 +1047,27 @@ def test_decompress_dir_refuses_to_delete_the_base_of_a_linked_delta_archive_it_
     assert {p.name: sha(p) for p in d.iterdir()} == before
 
 
+@pytest.mark.parametrize("kind", ["symbolic", "hard"])
+def test_decompress_dir_deletes_nothing_beside_a_linked_archive_it_leaves_alone_whose_index_does_not_open(
+    tmp_path: Path, kind: str
+) -> None:
+    """The linked archive might be written against the archives this call would delete, and nothing tells: its
+    error is raised before anything changes."""
+    (d := tmp_path / "ckpt").mkdir()
+    (store := tmp_path / "store").mkdir()
+    write_safetensors_file(d / "a.safetensors")
+    write_safetensors_file(store / "b.safetensors")
+    compress_file(d / "a.safetensors")
+    compress_file(store / "b.safetensors", base=d / "a.safetensors.jbr")
+    delta = store / "b.safetensors.jbr"
+    os.truncate(delta, delta.stat().st_size // 2)
+    link(delta, d / "b.safetensors.jbr", kind)
+    before = on_disk(tmp_path)
+    with pytest.raises(ArchiveFormatError, match=re.escape("b.safetensors.jbr")):
+        decompress_dir(d)
+    assert on_disk(tmp_path) == before
+
+
 def on_disk(root: Path) -> dict[Path, tuple[str, str]]:
     """Every file and link under `root`: a link by its target, a file by its digest."""
     return {

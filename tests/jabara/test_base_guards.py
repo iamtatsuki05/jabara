@@ -22,7 +22,7 @@ import pytest
 from jabara._bases import Chain, Indexed, Scan
 from jabara.container import Archive
 from jabara.errors import ChecksumError, DamagedBaseWarning, JabaraError
-from jabara.files import SUFFIX, compress_dir
+from jabara.files import SUFFIX, compress_dir, compress_file, decompress_dir, decompress_file
 from tests.jabara import test_base_discovery_layouts as layouts
 from tests.jabara.test_base_discovery_layouts import NAME, Layout, Templates, command, first, move, symlink
 
@@ -368,21 +368,43 @@ def replace_base(lay: Layout) -> str:
     return ""
 
 
-@pytest.mark.parametrize("act", [delete_base, delete_directory, replace_base], ids=lambda f: f.__name__)
+def decompress_file_base(lay: Layout) -> str:
+    try:
+        decompress_file(base(lay))
+    except ValueError as e:
+        return str(e)
+    return ""
+
+
+def decompress_dir_base(lay: Layout) -> str:
+    try:
+        decompress_dir(base(lay).parent)
+    except ValueError as e:
+        return str(e)
+    return ""
+
+
+ACTS = [delete_base, delete_directory, replace_base, decompress_file_base, decompress_dir_base]
+
+
+@pytest.mark.parametrize("act", ACTS, ids=lambda f: f.__name__)
 def test_a_damaged_copy_that_the_deltas_read_first_keeps_the_base(
     templates: Templates, tmp_path: Path, act: Callable[[Layout], str]
 ) -> None:
     """The deltas read the copy in `run/backup` before the base, and its data is damaged: moving it away is their
     repair, so the base is kept, every archive unchanged, and the refusal names the copy and why it does not count."""
     lay = backup_twin(templates, tmp_path / "tree", damaged=True)
-    archives = {p: p.read_bytes() for p in sorted(lay.root.rglob(f"*{SUFFIX}"))}
+    before = tree(lay.root)
     message = act(lay)
     assert message, "refused"
     copy_does_not_restore(message, lay.roles["copy"])
-    assert {p: p.read_bytes() for p in sorted(lay.root.rglob(f"*{SUFFIX}"))} == archives
+    after = tree(lay.root)
+    if act is replace_base:  # it writes the source whose archive would replace the base
+        after.pop(os.path.relpath(base(lay).with_suffix(""), lay.root))
+    assert after == before
 
 
-@pytest.mark.parametrize("act", [delete_base, delete_directory, replace_base], ids=lambda f: f.__name__)
+@pytest.mark.parametrize("act", ACTS, ids=lambda f: f.__name__)
 def test_an_intact_copy_that_the_deltas_read_first_releases_the_base_once_decoded(
     templates: Templates, tmp_path: Path, act: Callable[[Layout], str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -660,3 +682,162 @@ def test_the_full_save_starts_after_the_failed_one_let_go_of_every_file(
     with pytest.warns(DamagedBaseWarning):
         trainer._save_checkpoint(trainer.model, None)
     assert held == [[], []]
+
+
+# --- the library functions guard as the command does ----------------------------------------------------------------
+
+
+def tree(root: Path) -> dict[str, bytes]:
+    return {os.path.relpath(p, root): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+DELETES: dict[str, Callable[[Layout], object]] = {
+    "decompress_file": lambda lay: decompress_file(base(lay)),
+    "decompress_dir": lambda lay: decompress_dir(base(lay).parent, base=base(lay).parent),
+    "decompress_dir jobs=2": lambda lay: decompress_dir(base(lay).parent, base=base(lay).parent, jobs=2),
+}
+COMMANDS: dict[str, Callable[[Layout], layouts.Command]] = {
+    "decompress_file": lambda lay: command("decompress", base(lay)),
+    "decompress_dir": lambda lay: command("decompress", base(lay).parent, "--base", base(lay).parent),
+    "decompress_dir jobs=2": lambda lay: command(
+        "decompress", base(lay).parent, "--base", base(lay).parent, "--jobs", "2"
+    ),
+}
+
+
+@pytest.mark.parametrize("call", DELETES)
+@pytest.mark.parametrize("where", ["beside-target", "first", "base-in-parent"], ids=["beside", "sibling", "parent"])
+def test_the_library_refuses_to_delete_a_base_as_the_command_does(
+    templates: Templates, tmp_path: Path, where: str, call: str
+) -> None:
+    """A delta archive beside the base, in a sibling checkpoint, or below the parent that holds the base keeps it:
+    with the command's exception and message, the way out spelled for Python, and every file as it was."""
+    lay = layouts.LAYOUTS[where](templates, tmp_path / "lib")
+    before = tree(lay.root)
+    with pytest.raises(ValueError, match="written against archives that this would delete") as e:
+        DELETES[call](lay)
+    assert tree(lay.root) == before
+    c = COMMANDS[call](layouts.LAYOUTS[where](templates, tmp_path / "cli"))
+    assert c.status == 1
+    want = c.err.strip().removeprefix("jabara: ").replace(os.fspath(tmp_path / "cli"), os.fspath(tmp_path / "lib"))
+    assert want.endswith("decompress those first, or pass --keep")
+    assert str(e.value) == want.removesuffix("--keep") + "keep=True"
+
+
+def test_the_library_spells_the_way_out_for_a_linked_delta_it_leaves_alone(
+    templates: Templates, tmp_path: Path
+) -> None:
+    """The base moved beside a delta that is a link: `decompress_dir` of that directory leaves the link alone, so it
+    keeps the base whatever the order, with the command's message and `keep=True` as the way out."""
+    lay = layouts.LAYOUTS["linked-delta-beside-base"](templates, tmp_path / "lib")
+    before = tree(lay.root)
+    with pytest.raises(ValueError, match="nothing was restored") as e:
+        decompress_dir(lay.target.parent, base=lay.given)
+    assert str(e.value).endswith("nothing was restored; pass keep=True")
+    assert tree(lay.root) == before
+    cli = layouts.LAYOUTS["linked-delta-beside-base"](templates, tmp_path / "cli")
+    c = command("decompress", cli.target.parent, *layouts.with_base(cli))
+    assert c.status == 1
+    want = c.err.strip().removeprefix("jabara: ").replace(os.fspath(tmp_path / "cli"), os.fspath(tmp_path / "lib"))
+    assert want.endswith("nothing was restored; pass --keep")
+    assert str(e.value) == want.removesuffix("--keep") + "keep=True"
+
+
+@pytest.mark.parametrize("call", ["decompress_file", "decompress_dir"])
+def test_the_library_deletes_nothing_with_keep_so_it_does_not_refuse(
+    templates: Templates, tmp_path: Path, call: str
+) -> None:
+    lay = first(templates, tmp_path / "tree")
+    if call == "decompress_file":
+        decompress_file(base(lay), keep=True)
+    else:
+        decompress_dir(base(lay).parent, keep=True)
+    assert base(lay).with_suffix("").exists()
+    assert command("verify", lay.parent, "--recursive").status == 0
+
+
+def test_decompress_dir_restores_a_base_with_the_deltas_beside_it_in_one_call(tmp_path: Path) -> None:
+    (d := tmp_path / "ckpt").mkdir()
+    layouts.write_source(d / "a.safetensors", 1)
+    layouts.write_source(d / "b.safetensors", 2)
+    want = tree(d)
+    compress_file(d / "a.safetensors")
+    compress_file(d / "b.safetensors", base=d / f"a.safetensors{SUFFIX}")
+    assert decompress_dir(d, base=d) == [d / "a.safetensors", d / "b.safetensors"]
+    assert tree(d) == want
+
+
+@pytest.mark.parametrize("copy", ["intact", "damaged"])
+def test_a_copy_that_restores_lifts_the_library_refusal_and_a_damaged_one_does_not(
+    templates: Templates, tmp_path: Path, copy: str
+) -> None:
+    lay = (layouts.two_copies if copy == "intact" else layouts.two_copies_copy_damaged)(templates, tmp_path / "tree")
+    if copy == "intact":
+        decompress_file(base(lay))
+        assert not base(lay).exists()
+        assert command("verify", lay.parent, "--recursive").status == 0
+        return
+    before = tree(lay.root)
+    with pytest.raises(ValueError, match="written against archives that this would delete") as e:
+        decompress_file(base(lay))
+    copy_does_not_restore(str(e.value), lay.roles["copy"])
+    assert tree(lay.root) == before
+
+
+@pytest.mark.parametrize("stop", [1, 2])
+def test_an_interrupted_decompress_dir_leaves_no_delta_without_its_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stop: int
+) -> None:
+    """The archives are deleted once every file is restored, a delta archive before its base: a stop between two
+    deletes leaves a base whose delta is gone, never a delta whose base is gone."""
+    from jabara import parts
+
+    (d := tmp_path / "ckpt").mkdir()
+    for name, step in (("a", 1), ("b", 2), ("c", 3)):
+        layouts.write_source(d / f"{name}.safetensors", step)
+    compress_file(d / "a.safetensors")  # a chain in one directory: c against b, b against a
+    compress_file(d / "b.safetensors", base=d / f"a.safetensors{SUFFIX}")
+    compress_file(d / "c.safetensors", base=d / f"b.safetensors{SUFFIX}")
+    removed: list[str] = []
+    remove = parts.remove
+
+    def stop_after(path: Path) -> None:
+        remove(path)
+        removed.append(path.name)
+        if len(removed) == stop:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(parts, "remove", stop_after)
+    with pytest.raises(KeyboardInterrupt):
+        decompress_dir(d, base=d)
+    assert removed == [f"c.safetensors{SUFFIX}", f"b.safetensors{SUFFIX}"][:stop]
+    left = sorted(p.name for p in d.glob(f"*{SUFFIX}"))
+    assert left == [f"a.safetensors{SUFFIX}", f"b.safetensors{SUFFIX}"][: 3 - stop]
+    assert command("verify", d, "--base", d).status == 0
+
+
+@pytest.mark.parametrize("stop", [1, 2])
+def test_an_interrupted_decompress_dir_of_a_base_read_through_a_copy_leaves_every_delta_readable(
+    templates: Templates, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stop: int
+) -> None:
+    """The deltas of the run read the intact copy in `run/backup`, so `decompress_dir` of `checkpoint-1`, whose two
+    archives are full, may delete the base: a stop after either delete leaves every delta readable."""
+    from jabara import parts
+
+    lay = backup_twin(templates, tmp_path / "tree", damaged=False)
+    removed: list[str] = []
+    remove = parts.remove
+
+    def stop_after(path: Path) -> None:
+        remove(path)
+        removed.append(path.name)
+        if len(removed) == stop:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(parts, "remove", stop_after)
+    with pytest.raises(KeyboardInterrupt):
+        decompress_dir(base(lay).parent)
+    assert removed == [base(lay).name, f"pytorch_model.bin{SUFFIX}"][:stop]
+    deltas = [y for y in lay.root.rglob(f"*{SUFFIX}") if isinstance(i := Scan().read(y), Indexed) and i.refs]
+    assert len(deltas) == 4
+    assert all(verifies(y) for y in deltas)
