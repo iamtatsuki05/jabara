@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import warnings
+import zlib
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
@@ -115,9 +116,19 @@ def test_safetensors_with_data_offsets_in_its_metadata_restores_identical_bytes(
     assert src.read_bytes() == want
 
 
+def altered(data: bytes, how: str) -> bytes:
+    """`data` as `Unrebuildable` gives it back: reversed, with one byte changed, one byte short, or one byte long."""
+    if how == "other bytes":
+        return data[::-1]
+    if how == "one byte":
+        at = len(data) // 2 - 1  # the last byte of the first write
+        return data[:at] + bytes([data[at] ^ 1]) + data[at + 1 :]
+    return data[:-1] if how == "shorter" else data + b"\x00"
+
+
 class Unrebuildable(CheckpointFormat):
-    """Takes a `*.broken` file as one float32 tensor and does not give it back: its `join` raises, or writes the
-    bytes reversed."""
+    """Takes a `*.broken` file as one float32 tensor and does not give it back: its `join` raises, or writes other
+    bytes (`altered`) in two writes."""
 
     kind = "test-unrebuildable"
     names = ("*.broken",)
@@ -142,14 +153,16 @@ class Unrebuildable(CheckpointFormat):
     ) -> None:
         if self.how == "raises":
             raise ArchiveFormatError("this format cannot rebuild its files")
-        out.write(b"".join(t.read() for t in tensors)[::-1])
+        data = altered(b"".join(t.read() for t in tensors), self.how)
+        out.write(data[: len(data) // 2])
+        out.write(data[len(data) // 2 :])
 
 
 LOSSY = UniformAssigner(CodecChoice(codec_id="quant8-linear/1"))
 
 
 @pytest.mark.parametrize("lossy", [False, True])
-@pytest.mark.parametrize("how", ["raises", "other bytes"])
+@pytest.mark.parametrize("how", ["raises", "other bytes", "one byte", "shorter", "longer"])
 def test_a_file_its_format_cannot_rebuild_is_kept_and_gets_no_archive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str, lossy: bool
 ) -> None:
@@ -161,6 +174,75 @@ def test_a_file_its_format_cannot_rebuild_is_kept_and_gets_no_archive(
         compress_file(src, assign=LOSSY if lossy else None, allow_lossy=lossy)
     assert src.read_bytes() == before
     assert [p.name for p in tmp_path.iterdir()] == ["weights.broken"]
+
+
+@pytest.mark.parametrize("size", [256, (3 << 20) + 4], ids=["small", "3MiB"])
+@pytest.mark.parametrize("how", ["one byte", "shorter", "longer"])
+def test_a_restore_that_differs_from_the_file_names_both_sizes_and_checksums(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str, size: int
+) -> None:
+    monkeypatch.setitem(registry._FORMATS, Unrebuildable.kind, Unrebuildable(how))
+    src = tmp_path / "weights.broken"
+    data = torch.randn(size // 4, generator=torch.Generator().manual_seed(0)).numpy().tobytes()
+    src.write_bytes(data)
+    restored = altered(data, how)
+    with pytest.raises(ArchiveFormatError) as e:
+        compress_file(src)
+    assert str(e.value) == (
+        f"{src}: its archive restores {len(restored)} bytes with CRC-32 {zlib.crc32(restored):08x}, "
+        f"not the {size} bytes with CRC-32 {zlib.crc32(data):08x} of the file"
+    )
+    assert src.read_bytes() == data
+
+
+class Rewritten(CheckpointFormat):
+    """Takes a `*.rewritten` file as one byte tensor and gives it back in two writes, but between them cuts the file
+    itself short at that point, or changes its next byte, as `how` says."""
+
+    kind = "test-rewritten"
+    names = ("*.rewritten",)
+    in_directory = ()
+    frameworks = ()
+
+    def __init__(self, how: str, path: Path) -> None:
+        self.how = how
+        self.path = path
+
+    def split(self, path: Path) -> Split:
+        data = path.read_bytes()
+        return Split([TensorRecord(TensorMeta(name="t", dtype="uint8", shape=(len(data),), role="other"), data)], {})
+
+    def join(
+        self,
+        source: dict[str, JsonValue],
+        remainder: bytes,
+        tensors: Iterable[TensorBytes],
+        out: BinaryIO,
+        *,
+        exact: bool,
+    ) -> None:
+        data = b"".join(t.read() for t in tensors)
+        half = len(data) // 2
+        out.write(data[:half])
+        with self.path.open("r+b") as f:
+            if self.how == "cut short":
+                f.truncate(half)
+            else:
+                f.seek(half)
+                f.write(bytes([data[half] ^ 1]))
+        out.write(data[half:])
+
+
+@pytest.mark.parametrize("how", ["cut short", "changed"])
+def test_a_file_that_changes_while_its_restore_is_checked_is_kept_and_gets_no_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    src = tmp_path / "data.rewritten"
+    monkeypatch.setitem(registry._FORMATS, Rewritten.kind, Rewritten(how, src))
+    src.write_bytes(bytes(range(256)) * 4)
+    with pytest.raises(ArchiveFormatError, match=r"data\.rewritten: its archive restores 1024 bytes"):
+        compress_file(src)
+    assert [p.name for p in tmp_path.iterdir()] == ["data.rewritten"]
 
 
 class WholeFile(CheckpointFormat):
