@@ -269,6 +269,9 @@ def compress_file(
             meta = TensorMeta(name=REMAINDER, dtype="uint8", shape=(len(split.remainder),), role="other")
             records = [*records, TensorRecord(meta, split.remainder)]
             assign = _KeepRemainder(assign)
+        lossy = allow_lossy and not split.lossless_only
+        # A lossy archive is checked against the tensors `split` read, which may be views of a map of the file.
+        original = _size_and_crc(src) if lossy else None
         old = _parts.continuation_paths(out)  # of an archive that this one replaces
         with _durable.scratch(out) as tmp:
             try:
@@ -278,7 +281,7 @@ def compress_file(
                     source=source,
                     assign=assign,
                     threads=threads,
-                    allow_lossy=allow_lossy and not split.lossless_only,
+                    allow_lossy=lossy,
                     base=bases,
                 )
             except LossyNotAllowedError as e:
@@ -286,7 +289,7 @@ def compress_file(
                     raise
                 raise LossyNotAllowedError(f"{src}: {split.lossless_only}; {e}") from e
             with Archive.open(tmp, base=bases) as archive:
-                _check_restore(archive, src, split, threads=threads)
+                _check_restore(archive, src, split, original, threads=threads)
                 bounds, index_crc = archive.boundaries(), archive.index_crc
             cuts = _parts.plan_cuts(bounds, part_size=size, parts=parts) if (size or parts) else []
             if cuts:
@@ -302,8 +305,9 @@ def compress_file(
 
 
 class _Crc32(io.RawIOBase, BinaryIO):
-    """A file that keeps only the size and CRC-32 of the bytes written to it, in order: `archive_differs` restores
-    into it to check an archive without writing the file again. It cannot seek or read."""
+    """A file that keeps only the size and CRC-32 of the bytes written to it, in order: `archive_differs`, and
+    `compress_file` for a lossy archive, restore into it to check an archive without writing the file again. It
+    cannot seek or read."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -385,27 +389,36 @@ def _prefix_crc(f: io.FileIO, n: int) -> int:
     return crc
 
 
-def _check_restore(archive: Archive, src: Path, split: Split, *, threads: int | None) -> None:
-    """Raise unless restoring `archive`, written from `split` of the file `src`, gives back the bytes `src` holds
-    now. A lossless archive is restored as `decompress_file` restores it, decoding and checking every chunk. A lossy
-    one cannot give the original back: every chunk is decoded and checked, and the format must rebuild the original
-    from the tensors that `split` read."""
-    with src.open("rb", buffering=0) as f:
-        sink = _SameBytes(f)
-        if _exact(archive):
-            _rebuild(archive, sink, name=src, threads=threads)
-        else:
-            archive.verify(threads=threads)
-            fmt, source = _format_of(archive)
-            tensors = (TensorBytes(r.data) for r in split.records)
-            _join(fmt, source.fields, split.remainder, tensors, sink, exact=True, name=src)
-        restored = sink.mismatch()
-    if restored is not None:
-        size, crc = _size_and_crc(src)
-        raise ArchiveFormatError(
-            f"{src}: its archive restores {restored[0]} bytes with CRC-32 {restored[1]:08x}, "
-            f"not the {size} bytes with CRC-32 {crc:08x} of the file"
-        )
+def _check_restore(
+    archive: Archive, src: Path, split: Split, original: tuple[int, int] | None, *, threads: int | None
+) -> None:
+    """Raise unless restoring `archive`, written from `split` of the file `src`, gives that file back. A lossless
+    archive is restored as `decompress_file` restores it, decoding and checking every chunk, and compared with the
+    bytes `src` holds now. A lossy one cannot give the original back: every chunk is decoded and checked, and the
+    format must rebuild, from the tensors that `split` read, the file of size and CRC-32 `original`, taken before
+    the archive was written (`None` only when the archive cannot be lossy)."""
+    if _exact(archive):
+        with src.open("rb", buffering=0) as f:
+            same = _SameBytes(f)
+            _rebuild(archive, same, name=src, threads=threads)
+            restored = same.mismatch()
+        if restored is None:
+            return
+        original = _size_and_crc(src)
+    else:
+        assert original is not None
+        archive.verify(threads=threads)
+        fmt, source = _format_of(archive)
+        tensors = (TensorBytes(r.data) for r in split.records)
+        sink = _Crc32()
+        _join(fmt, source.fields, split.remainder, tensors, sink, exact=True, name=src)
+        restored = sink.size, sink.crc
+        if restored == original:
+            return
+    raise ArchiveFormatError(
+        f"{src}: its archive restores {restored[0]} bytes with CRC-32 {restored[1]:08x}, "
+        f"not the {original[0]} bytes with CRC-32 {original[1]:08x} of the file"
+    )
 
 
 class Mismatch(BaseModel, frozen=True, extra="forbid"):
