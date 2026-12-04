@@ -5,10 +5,13 @@ linked checkpoint directory. The layouts are built with that module's helpers.""
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
+import errno
 import os
 import re
 import shutil
+import warnings
 from collections.abc import Callable
 from contextlib import ExitStack
 from pathlib import Path
@@ -17,7 +20,8 @@ from typing import Any
 import pytest
 
 from jabara._bases import Chain, Indexed, Scan
-from jabara.errors import JabaraError
+from jabara.container import Archive
+from jabara.errors import ChecksumError, DamagedBaseWarning, JabaraError
 from jabara.files import SUFFIX, compress_dir
 from tests.jabara import test_base_discovery_layouts as layouts
 from tests.jabara.test_base_discovery_layouts import NAME, Layout, Templates, command, first, move, symlink
@@ -429,3 +433,230 @@ def test_the_adapter_rotation_keeps_the_base_unless_the_copy_read_in_its_place_r
     if damaged:
         move(lay.roles["copy"], lay.root / "moved-away" / lay.roles["copy"].name)
     assert command("verify", lay.parent, "--recursive").status == 0
+
+
+@pytest.mark.parametrize(
+    "layout", ["damaged-data", "split-part-damaged", "two-copies-original-damaged", "renamed-copy-original-damaged"]
+)
+def test_a_base_with_damaged_chunks_does_not_stop_training(templates: Templates, tmp_path: Path, layout: str) -> None:
+    """The save writes that checkpoint in full and names the damaged base once; the next one is a delta again."""
+    from jabara.errors import DamagedBaseWarning
+    from jabara.hf import attach
+
+    lay = layouts.LAYOUTS[layout](templates, tmp_path / "tree")
+    layouts.saved_in_step_order(lay.parent)
+    trainer = layouts.hf_trainer(lay.parent, save_total_limit=3)
+    step = {"n": layouts.NEW}
+    written = {s: lay.root / "written" / str(s) / NAME for s in (layouts.NEW, layouts.NEW + 1)}
+    for s, path in written.items():
+        layouts.write_source(path, s % 97)
+
+    def saved() -> Path:
+        return lay.parent / f"checkpoint-{step['n']}"
+
+    trainer.__dict__["_save_checkpoint"] = lambda model, trial: shutil.copytree(written[step["n"]].parent, saved())
+    attach(trainer, delta="first")
+
+    trainer.state.global_step = step["n"]
+    with pytest.warns(DamagedBaseWarning) as caught:
+        trainer._save_checkpoint(trainer.model, None)
+    assert len(caught) == 1
+    message = str(caught[0].message)
+    assert message.startswith(
+        f"{saved()}: written in full, not as a delta, because its base {base(lay).parent} is damaged: "
+    )
+    assert message.endswith(
+        f". {base(lay).parent} and the checkpoints written as deltas against it cannot be restored from their "
+        "archives; the later checkpoints do not depend on it"
+    )
+    first_save = saved()
+    assert sorted(p.name for p in first_save.iterdir()) == [NAME + SUFFIX]  # nothing partial, original deleted
+    assert layouts.bases_of(lay, first_save / (NAME + SUFFIX)) == "full"
+
+    step["n"] += 1
+    trainer.state.global_step = step["n"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DamagedBaseWarning)
+        trainer._save_checkpoint(trainer.model, None)
+    with Archive.open(saved() / (NAME + SUFFIX)) as second, Archive.open(first_save / (NAME + SUFFIX)) as full:
+        assert [r.index_crc for r in second.index.base_refs()] == [full.index_crc]
+
+    seen: list[bytes] = []
+    resume = layouts.hf_trainer(tmp_path / "resume")
+    resume.__dict__["_load_from_checkpoint"] = lambda path, model=None: seen.append((Path(path) / NAME).read_bytes())
+    attach(resume, delta="first")
+    resume._load_from_checkpoint(os.fspath(first_save))
+    resume._load_from_checkpoint(os.fspath(saved()))
+    assert seen == [written[layouts.NEW].read_bytes(), written[layouts.NEW + 1].read_bytes()]
+
+
+def failing(monkeypatch: pytest.MonkeyPatch, call: int, failure: BaseException) -> None:
+    """Make the `call`-th `write_archive` raise `failure` and let every other one run. A checkpoint of one file takes
+    one call per attempt: the first against the base, the second the full rewrite."""
+    from jabara.container import write_archive as real
+
+    calls = [0]
+
+    def write_archive(*args: Any, **kwargs: Any) -> object:  # noqa: ANN401 - write_archive's own arguments
+        calls[0] += 1
+        if calls[0] == call:
+            raise failure
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("jabara.files.write_archive", write_archive)
+
+
+def saving(lay: Layout) -> Any:  # noqa: ANN401 - a transformers Trainer, imported lazily
+    """A trainer of the layout's run, attached with `delta="first"` as a new training process attaches it, whose save
+    writes `model.safetensors` into `checkpoint-<global_step>` as the Trainer would (`written`)."""
+    from jabara.hf import attach
+
+    layouts.saved_in_step_order(lay.parent)
+    trainer = layouts.hf_trainer(lay.parent, save_total_limit=3)
+    trainer.__dict__["_save_checkpoint"] = lambda model, trial: layouts.write_source(
+        lay.parent / f"checkpoint-{trainer.state.global_step}" / NAME, trainer.state.global_step % 97
+    )
+    attach(trainer, delta="first")
+    return trainer
+
+
+def written(lay: Layout, step: int) -> bytes:
+    """The bytes the save of `saving` writes at `step`."""
+    path = lay.root / "written" / str(step) / NAME
+    layouts.write_source(path, step % 97)
+    return path.read_bytes()
+
+
+def damaged_base_warnings(caught: list[warnings.WarningMessage]) -> list[str]:
+    from jabara.errors import DamagedBaseWarning
+
+    return [str(w.message) for w in caught if issubclass(w.category, DamagedBaseWarning)]
+
+
+def files_in(directory: Path) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in sorted(directory.iterdir())}
+
+
+@pytest.mark.parametrize(
+    ("layout", "failure"),
+    [
+        pytest.param("damaged-data", lambda: OSError(errno.ENOSPC, "No space left on device"), id="damaged-disk-full"),
+        pytest.param("damaged-data", KeyboardInterrupt, id="damaged-interrupt"),
+        pytest.param("damaged-data", MemoryError, id="damaged-out-of-memory"),
+        pytest.param("first", lambda: ChecksumError("a new chunk does not decode"), id="intact-checksum"),
+    ],
+)
+def test_only_a_checksum_error_of_a_damaged_base_writes_the_checkpoint_in_full(
+    templates: Templates,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    layout: str,
+    failure: Callable[[], BaseException],
+) -> None:
+    """Any other failure of the attempt against the base propagates, with no warning and every original as the
+    Trainer wrote it: a full disk, an interrupt, or running out of memory with a damaged base, and a checksum error
+    with an intact one. Only that attempt fails, so a full rewrite after it would succeed and hide the failure."""
+    lay = layouts.LAYOUTS[layout](templates, tmp_path / "tree")
+    trainer = saving(lay)
+    trainer.state.global_step = layouts.NEW
+    error = failure()
+    failing(monkeypatch, 1, error)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(type(error)) as raised:
+            trainer._save_checkpoint(trainer.model, None)
+    assert raised.value is error
+    assert damaged_base_warnings(caught) == []
+    assert files_in(lay.parent / f"checkpoint-{layouts.NEW}") == {NAME: written(lay, layouts.NEW)}
+
+
+def test_a_full_rewrite_that_fails_warns_nothing_and_the_next_save_tries_again(
+    templates: Templates, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The warning follows the full write: when that write fails, its error propagates, every original stays, nothing
+    is said and nothing is recorded, so the next save tries the base again, writes in full, and warns then."""
+    lay = layouts.damaged_data(templates, tmp_path / "tree")
+    trainer = saving(lay)
+    trainer.state.global_step = layouts.NEW
+    error = OSError(errno.ENOSPC, "No space left on device")
+    failing(monkeypatch, 2, error)  # the first attempt fails on the damaged base, the rewrite on the disk
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(OSError, match="No space left on device") as raised:
+            trainer._save_checkpoint(trainer.model, None)
+    assert raised.value is error
+    assert damaged_base_warnings(caught) == []
+    assert files_in(lay.parent / f"checkpoint-{layouts.NEW}") == {NAME: written(lay, layouts.NEW)}
+
+    trainer.state.global_step = layouts.NEW + 1
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        trainer._save_checkpoint(trainer.model, None)
+    assert len(damaged_base_warnings(caught)) == 1
+    full = lay.parent / f"checkpoint-{layouts.NEW + 1}" / (NAME + SUFFIX)
+    assert sorted(p.name for p in full.parent.iterdir()) == [full.name]
+    assert layouts.bases_of(lay, full) == "full"
+
+
+def test_a_resumed_run_tries_a_damaged_base_once_more(templates: Templates, tmp_path: Path) -> None:
+    """The bases found damaged are remembered by the attachment, so once per training process: a resumed run attaches
+    again, tries the damaged base at its first save, writes that checkpoint in full and warns once more, and then
+    writes against a full checkpoint."""
+    lay = layouts.damaged_data(templates, tmp_path / "tree")
+    first_run = saving(lay)
+    first_run.state.global_step = layouts.NEW
+    with pytest.warns(DamagedBaseWarning):
+        first_run._save_checkpoint(first_run.model, None)
+
+    resumed = saving(lay)
+    saved: dict[int, tuple[Path, list[str]]] = {}
+    for step in (layouts.NEW + 1, layouts.NEW + 2):
+        resumed.state.global_step = step
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            resumed._save_checkpoint(resumed.model, None)
+        saved[step] = (lay.parent / f"checkpoint-{step}" / (NAME + SUFFIX), damaged_base_warnings(caught))
+    assert [len(said) for _, said in saved.values()] == [1, 0]
+    assert layouts.bases_of(lay, saved[layouts.NEW + 1][0]) == "full"
+    with (
+        Archive.open(saved[layouts.NEW + 2][0]) as later,
+        Archive.open(lay.parent / f"checkpoint-{layouts.NEW}" / (NAME + SUFFIX)) as full,
+    ):
+        assert [r.index_crc for r in later.index.base_refs()] == [full.index_crc]
+
+
+def test_the_full_save_starts_after_the_failed_one_let_go_of_every_file(
+    templates: Templates, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows refuses to delete or replace a file that is still open or mapped, so the full save after a damaged
+    base must start with nothing of the failed attempt open: no temporary file left, no handle or map of any file of
+    the run (a traceback kept alive would hold the failed attempt's frames, and with them its map of the original)."""
+    psutil = pytest.importorskip("psutil")
+    from jabara import hf
+    from jabara.errors import DamagedBaseWarning
+
+    lay = layouts.damaged_data(templates, tmp_path / "tree")
+    layouts.saved_in_step_order(lay.parent)
+    run = os.path.realpath(lay.parent)
+    held: list[list[str]] = []
+    real = compress_dir
+
+    def recording(directory: str, **kwargs: Any) -> object:  # noqa: ANN401 - compress_dir's own keywords
+        if kwargs.get("base") is None:  # the full save
+            process = psutil.Process()
+            paths = [f.path for f in process.open_files()]
+            with contextlib.suppress(AttributeError, psutil.AccessDenied):  # memory maps: Linux and Windows
+                paths += [m.path for m in process.memory_maps()]
+            held.append([p for p in paths if os.path.realpath(p).startswith(run)])
+            held.append([str(p) for p in Path(directory).glob("*.tmp")])
+        return real(directory, **kwargs)
+
+    monkeypatch.setattr(hf, "compress_dir", recording)
+    new = lay.parent / f"checkpoint-{layouts.NEW}" / NAME
+    trainer = layouts.hf_trainer(lay.parent, save_total_limit=3)
+    trainer.__dict__["_save_checkpoint"] = lambda model, trial: layouts.write_source(new, 8)
+    hf.attach(trainer, delta="first")
+    trainer.state.global_step = layouts.NEW
+    with pytest.warns(DamagedBaseWarning):
+        trainer._save_checkpoint(trainer.model, None)
+    assert held == [[], []]
