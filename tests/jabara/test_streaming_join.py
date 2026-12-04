@@ -159,6 +159,37 @@ def test_a_format_that_takes_the_next_tensor_before_this_one_is_written_restores
     assert src.read_bytes() == before
 
 
+class ReadsOnAnotherThread(Safetensors):
+    """Reads every tensor, one after another, on one thread that is not the one that called `join`."""
+
+    def join(
+        self,
+        source: dict[str, JsonValue],
+        remainder: bytes,
+        tensors: Iterable[TensorBytes],
+        out: BinaryIO,
+        *,
+        exact: bool,
+    ) -> None:
+        whole: list[TensorBytes] = []
+        worker = threading.Thread(target=lambda: whole.extend(TensorBytes(t.read()) for t in tensors))
+        worker.start()
+        worker.join()
+        super().join(source, remainder, whole, out, exact=exact)
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_a_format_that_reads_the_tensors_on_one_other_thread_restores_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, threads: int
+) -> None:
+    src, archive = _safetensors(tmp_path, SIZES)
+    before = src.read_bytes()
+    src.unlink()
+    monkeypatch.setitem(registry._FORMATS, "safetensors", ReadsOnAnotherThread())
+    decompress_file(archive, threads=threads)
+    assert src.read_bytes() == before
+
+
 def test_a_format_that_writes_a_tensor_as_bytes_fails_on_the_first_and_leaves_no_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

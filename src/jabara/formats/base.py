@@ -37,8 +37,10 @@ class TensorBytes:
     iteration, or `read` after one, raises `RuntimeError`. A format that takes the next tensor before it took every
     buffer of this one stays correct: the rest of this one is kept in memory for it, which costs that tensor's size.
 
-    A `join` reads the tensors on the thread that called it, one after another; taking the next before it finished
-    this one is allowed and keeps the rest of this one. Reading them from other threads raises `ValueError`.
+    A `join` reads the tensors from one thread at a time, one after another; taking the next before it finished this
+    one is allowed and keeps the rest of this one. The thread may be another than the one that called `join`, but
+    reading from two threads at once, such as one thread taking the next tensor while another still reads this one,
+    is not supported and can raise `ValueError`.
 
     It is not `bytes`. `bytes(tensor)` raises `TypeError` and so does, from Python 3.12, any use of it as a buffer
     (`out.write(tensor)`, `zlib.crc32(tensor)`); before 3.12 those raise a `TypeError` from Python itself, and some,
