@@ -1,30 +1,30 @@
 # Tutorial: compress and restore a checkpoint
 
-In this tutorial you compress a small checkpoint directory with the `jabara` command, inspect it, verify it, and restore it. Then you do the same from Python with `save_state` and `load_state`.
+In this tutorial, you compress, inspect, verify, and restore a small checkpoint directory using the `jabara` command. You then run the same workflow from Python with `save_state` and `load_state`.
 
-You need Jabara with the `torch` extra in an active virtual environment (see {doc}`installation`). The checkpoint script also needs the `safetensors` package. Install it into the same environment:
+You need Jabara installed with the `torch` extra in an active virtual environment. See {doc}`installation` for setup steps. The checkpoint script also requires `safetensors`. Install it into the same environment:
 
 ```console
 $ pip install safetensors
 ```
 
-In a uv project, run `uv add safetensors` instead, because uv environments have no `pip`.
+In a uv project, run `uv add safetensors` instead, because uv environments do not include `pip`.
 
 ## Make a checkpoint directory
 
-In an empty directory, save this script as `make_checkpoint.py` (`docs/_snippets/make_checkpoint.py` in the clone, or [on GitHub](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py)). It trains a model of two 256 by 256 linear layers for three AdamW steps with a fixed seed. Then it writes the weights, the optimizer state, and the trainer state under the file names of a Hugging Face `Trainer` checkpoint.
+In an empty directory, save the script below as `make_checkpoint.py`. You can also copy `docs/_snippets/make_checkpoint.py` from the repository or download it [on GitHub](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py). The script trains a model with two 256 by 256 linear layers for three AdamW steps using a fixed seed. It then writes the weights, optimizer state, and trainer state using Hugging Face `Trainer` checkpoint file names.
 
 ```{literalinclude} ../_snippets/make_checkpoint.py
 :language: python
 ```
 
-Run it:
+Run the script:
 
 ```console
 $ python make_checkpoint.py
 ```
 
-You now have `checkpoint-1000`, a directory with `model.safetensors`, `optimizer.pt`, and `trainer_state.json`.
+You now have a `checkpoint-1000` directory containing `model.safetensors`, `optimizer.pt`, and `trainer_state.json`.
 
 ## Compress the directory
 
@@ -34,9 +34,9 @@ checkpoint-1000/model.safetensors.jbr: ... -> ... bytes (...% of original)
 checkpoint-1000/optimizer.pt.jbr: ... -> ... bytes (...% of original)
 ```
 
-Each line names a new archive and gives the tensor bytes before and after compression, and the stored size as a percentage of the original.
+Each output line lists a new archive, its tensor byte size before and after compression, and the stored size as a percentage of the original.
 
-Jabara wrote and verified both archives, then deleted `model.safetensors` and `optimizer.pt`. In a directory, `jabara compress` takes only the `*.safetensors` files and `optimizer.pt`, so `trainer_state.json` is unchanged.
+Jabara writes and verifies both archives, then deletes `model.safetensors` and `optimizer.pt`. When given a directory, `jabara compress` processes only `*.safetensors` files and `optimizer.pt`, leaving `trainer_state.json` unchanged.
 
 ## Inspect the archives
 
@@ -63,9 +63,9 @@ checkpoint-1000/optimizer.pt.jbr: 13 tensors, ... -> ... bytes (...% of original
   (remainder) uint8 [...] other bytegroup-zstd/1 ... -> ... bytes (...% of original)
 ```
 
-Each tensor line gives the name, dtype, shape, role, and codec. Jabara gives each tensor a role from its place in the state. Every tensor of a safetensors file has the role `weight`, except one of a dtype that Jabara has no type for, such as FP8, which is kept as bytes with the role `other`. In the optimizer state, `exp_avg` has the role `adam_m` and `exp_avg_sq` has the role `adam_v`.
+Each tensor line prints the tensor name, dtype, shape, role, and codec. Jabara assigns each tensor a role based on its path in the checkpoint state. Tensors in a safetensors file receive the role `weight`. Tensors with a dtype that Jabara does not natively represent, such as FP8, are stored as raw bytes with the role `other`. In the optimizer state, `exp_avg` gets the role `adam_m` and `exp_avg_sq` gets the role `adam_v`.
 
-An assigner picks the codec of each tensor. With no assigner, Jabara uses `DefaultAssigner`, which gives these `float32` tensors `bytegroup-zstd/1`.
+An assigner selects the codec for each tensor. When you do not specify an assigner, Jabara uses `DefaultAssigner`, which assigns `bytegroup-zstd/1` to these `float32` tensors.
 
 ## Verify the archives
 
@@ -75,7 +75,7 @@ ok checkpoint-1000/model.safetensors.jbr
 ok checkpoint-1000/optimizer.pt.jbr
 ```
 
-`verify` decodes every chunk and checks its CRC-32. A damaged archive makes it print `jabara: <message>` and exit with status 1.
+`verify` decodes every chunk and checks its CRC-32 checksum. If an archive is damaged, the command prints `jabara: <message>` and exits with status 1.
 
 ## Restore the directory
 
@@ -85,11 +85,11 @@ checkpoint-1000/model.safetensors
 checkpoint-1000/optimizer.pt
 ```
 
-`model.safetensors` and `optimizer.pt` match the files that the script wrote byte for byte. The archives are deleted. Add `--keep` to `compress` or `decompress` to keep the input files. With `--recursive`, these commands take a directory that holds several checkpoints, such as `checkpoint-1000` and `checkpoint-2000` side by side.
+`model.safetensors` and `optimizer.pt` match the original files byte for byte, and Jabara deletes the archives. Pass `--keep` to `compress` or `decompress` to preserve the input files. Pass `--recursive` to process a parent directory containing multiple checkpoints, such as `checkpoint-1000` and `checkpoint-2000`.
 
 ## Do the same from Python
 
-`save_state` writes a nested state of tensors and plain values to an archive. Load the optimizer state from `optimizer.pt` and save it:
+`save_state` writes a nested state dictionary of tensors and plain Python values to an archive. Load the optimizer state from `optimizer.pt` and save it:
 
 ```{testsetup}
 import runpy
@@ -110,7 +110,7 @@ print(info.path)
 optimizer.jbr
 ```
 
-Open the archive to inspect and verify it. `stats()` gives one entry per tensor, and `verify()` raises an error if a chunk does not match its checksum:
+Open the archive to inspect and verify its contents. `stats()` returns one entry per tensor, and `verify()` raises an error if any chunk fails its checksum check:
 
 ```{testcode}
 from jabara.container import Archive
@@ -136,7 +136,7 @@ state/3/exp_avg adam_m bytegroup-zstd/1
 state/3/exp_avg_sq adam_v bytegroup-zstd/1
 ```
 
-`load_state` returns the same nested state. Compare it with the state that you saved:
+`load_state` restores the same nested state. Compare it with the saved state:
 
 ```{testcode}
 from jabara.torch import load_state
@@ -155,7 +155,7 @@ True
 True
 ```
 
-The restored state loads into an optimizer like the output of `torch.load`:
+Load the restored state into an optimizer just like the output of `torch.load`:
 
 ```{testcode}
 model = torch.nn.Sequential(torch.nn.Linear(256, 256), torch.nn.ReLU(), torch.nn.Linear(256, 256))

@@ -1,10 +1,10 @@
 # Save and load state in a plain PyTorch loop
 
-`save_state` and `load_state` save and load the model and the optimizer state of your own training loop. Install Jabara with the `torch` extra (see {doc}`../getting-started/installation`). The {doc}`../getting-started/tutorial` shows a first save and load.
+Use `save_state` and `load_state` to save and load model weights and optimizer state in a custom PyTorch training loop. Install Jabara with the `torch` extra before running these examples (see {doc}`../getting-started/installation`). For a basic walkthrough, see {doc}`../getting-started/tutorial`.
 
 ## Save and load in your loop
 
-`save_state` takes a nested state and a path, and `load_state` returns the same nested state. Save the weights and the optimizer state to two archives, as the `Trainer` adapter does:
+`save_state` writes a nested Python state object to an archive path, and `load_state` returns the restored state. Save model weights and optimizer state to two separate archives, matching the `Trainer` adapter layout:
 
 ```{testcode}
 import torch
@@ -27,19 +27,19 @@ model.load_state_dict(load_state("model.jbr"))
 optimizer.load_state_dict(load_state("optimizer.jbr"))
 ```
 
-`save_state` returns an `ArchiveInfo` with the raw and the stored size. The schema sets each tensor's role (see "Choose roles with a schema" below).
+`save_state` returns an `ArchiveInfo` containing the raw and compressed sizes. The schema assigns each tensor's role (see "Choose roles with a schema" below).
 
-The restored state has the same container types, key types, key order, dtypes, shapes, and bits as the saved state. Each tensor keeps its `requires_grad` flag, and an `nn.Parameter` comes back as an `nn.Parameter`.
+`load_state` preserves container types, key types, key order, dtypes, shapes, and exact tensor bits. Each tensor keeps its `requires_grad` flag, and every `nn.Parameter` is restored as an `nn.Parameter`.
 
 ## What `save_state` accepts
 
-A tensor leaf is an object whose type is exactly `torch.Tensor` or `nn.Parameter`, in any dtype that Jabara supports, including `bfloat16`, `bool`, and the complex types. A conjugate or negative view is stored as the values it shows. A non-contiguous tensor is stored contiguous. Tensors on a GPU are copied to CPU first.
+Every tensor leaf must have an exact type of `torch.Tensor` or `nn.Parameter` in a dtype that Jabara supports, including `bfloat16`, `bool`, and complex types. Conjugate or negative views are materialized to their represented values before encoding. Non-contiguous tensors are stored in contiguous layout, and GPU tensors are copied to CPU first.
 
-The other leaves are `None`, `bool`, `int`, `str`, and `float`, including `inf` and `nan`. Containers are `dict`, `list`, `tuple`, and `collections.OrderedDict`. Dict keys can be strings or other plain values, such as the integer keys of an optimizer's `state`.
+Other supported leaf values are `None`, `bool`, `int`, `str`, and `float` (including `inf` and `nan`). Supported containers are `dict`, `list`, `tuple`, and `collections.OrderedDict`. Dictionary keys can be strings or other plain values, such as the integer parameter IDs in an optimizer's `state`.
 
-## What it refuses
+## What `save_state` refuses
 
-Anything else raises an error that names its place in the state. Jabara never falls back to pickle, so loading an archive that `save_state` wrote never imports a class that the archive names. The archive of a torch file is read with PyTorch's restricted unpickler, `torch.load(weights_only=True)`.
+Any unsupported value raises an error that identifies its path in the state dictionary. Jabara never falls back to pickle, so loading an archive created by `save_state` never imports arbitrary classes named in the file. Archives compressed from existing PyTorch checkpoint files are loaded with PyTorch's restricted unpickler (`torch.load(weights_only=True)`).
 
 ```{testcode}
 import collections
@@ -74,11 +74,11 @@ UnsupportedStateError tensor 'meta': a meta tensor has no dense data to store
 UnsupportedDtypeError tensor 'q': dtype torch.float8_e4m3fn is not supported
 ```
 
-A tensor subclass is refused, because it would come back as its base class, and restoring the subclass would mean importing a class that the archive names. A `set`, a custom object, and an instance of a `dict`, `list`, or `tuple` subclass are refused for the same reason. Convert such values before you save, for example with `tensor.as_subclass(torch.Tensor)`, `list(values)`, or `dict(counts)`.
+Tensor subclasses are refused because they would otherwise come back as plain base tensors, and preserving the subclass would require importing a class named by the archive. For the same reason, `set`, custom objects, and subclasses of `dict`, `list`, or `tuple` are refused. Convert them to plain types before saving, for example with `tensor.as_subclass(torch.Tensor)`, `list(values)`, or `dict(counts)`.
 
 ## Load onto a device
 
-`load_state` moves every tensor to `map_location`, which is `"cpu"` by default. It takes `None`, which keeps the tensors on the CPU, a string such as `"cpu"`, or a `torch.device`. Unlike `torch.load`, it takes no dict or callable. On a machine with a GPU, pass `map_location="cuda"`.
+`load_state` places all loaded tensors on `map_location`, which defaults to `"cpu"`. Pass `None` (to keep tensors on CPU), a device string such as `"cpu"`, or a `torch.device`. Unlike `torch.load`, `load_state` does not accept a dict or callable. On a GPU machine, pass `map_location="cuda"`.
 
 ```{testcode}
 for location in [None, "cpu", torch.device("cpu")]:
@@ -93,7 +93,7 @@ cpu
 
 ## Choose roles with a schema
 
-A tensor's role is a label that assigners and analysis read (see {doc}`../explanation/tensor-roles`). A schema sets it from the tensor's path in the nested state. When you pass no schema, `save_state` uses `OptimizerSchema`. It knows the names that optimizers use, so the tensors of a model's `state_dict`, named `weight` and `bias`, get the role `other`:
+A tensor role is a label used by assigners and analysis tools (see {doc}`../explanation/tensor-roles`). A schema determines each role from the tensor's path in the nested state. If you omit `schema`, `save_state` uses `OptimizerSchema`. Because `OptimizerSchema` recognizes optimizer tensor names rather than model parameter names, tensors in a model's `state_dict` named `weight` and `bias` receive the role `other`:
 
 ```{testcode}
 from jabara.container import Archive
@@ -110,7 +110,7 @@ model.jbr ['weight']
 optimizer.jbr ['adam_m', 'adam_v', 'step']
 ```
 
-`WeightsSchema` gives every tensor the role `weight`, which `jabara export-weights` and `RoleAssigner` read. To keep the model and the optimizer in one archive, subclass a schema and set the role of the weights by their path:
+`WeightsSchema` assigns the role `weight` to every tensor, which `jabara export-weights` and `RoleAssigner` expect. If you want to store both model weights and optimizer state in one archive, subclass `OptimizerSchema` and assign `"weight"` based on the path:
 
 ```{testcode}
 from jabara.schemas import OptimizerSchema
@@ -131,12 +131,14 @@ with Archive.open("training.jbr") as archive:
 ['adam_m', 'adam_v', 'step', 'weight']
 ```
 
-`MuonSchema` differs from `OptimizerSchema` in one name: it gives `momentum_buffer` the role `muon_momentum`. {doc}`extend` shows how to write a schema for another optimizer. To check a schema before you save, call `tensor_records(state, schema)`. It returns the records that `save_state` would write, with their names and roles.
+`MuonSchema` matches `OptimizerSchema` except for one tensor name, assigning `momentum_buffer` the role `muon_momentum`. To write a schema for another optimizer, see {doc}`extend`. To inspect how a schema labels your state before saving, call `tensor_records(state, schema)`, which returns the records `save_state` would write with their names and roles.
 
-## A path that is a link
+## Saving to a symbolic or hard link
 
-`save_state` writes the archive under a temporary name and renames it over the path, so a crash never leaves half an archive. When the path is a symbolic link, or a file with more than one hard link, the name becomes a new regular archive, and the file that the link reached keeps its old data under its other name. A dangling symbolic link is replaced the same way. `torch.save` instead writes through a symbolic link into its target (creating it when the link dangles), and into every name of a hard-linked file. So a "latest" link, or a link meant to send checkpoints to another disk, does not redirect `save_state`: the link becomes an archive at that name, and its old target keeps its old content. `load_state` reads through a link.
+`save_state` writes to a temporary file and renames it over the target path so a crash never leaves a partial archive. If the target path is a symbolic link or a file with multiple hard links, that path is replaced by a new regular archive file, and the original linked file keeps its old data under its other name. A dangling symbolic link is replaced the same way.
+
+By contrast, `torch.save` writes through a symbolic link into its target (creating the target if the link dangles) and updates every name of a hard-linked file. As a result, a "latest" symlink or a symlink pointing to another disk does not redirect `save_state`. The link itself is replaced by the archive, while the old target stays unchanged. `load_state` follows links normally when reading.
 
 ## Other options
 
-`save_state` also takes `threads`, `assign` (see {doc}`choose-codecs`), `allow_lossy` (see {doc}`lossy`), and `base` (see {doc}`delta-checkpoints`). `load_state` takes `threads` and `base`.
+`save_state` also accepts `threads`, `assign` (see {doc}`choose-codecs`), `allow_lossy` (see {doc}`lossy`), and `base` (see {doc}`delta-checkpoints`). `load_state` also accepts `threads` and `base`.

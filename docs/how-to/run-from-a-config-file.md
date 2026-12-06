@@ -1,10 +1,10 @@
 # Run from a config file
 
-A run that you repeat, such as the compression of every checkpoint of a sweep, is easier to review and to share when its options sit in a file. Every command that has options takes `--config FILE`, where `FILE` is JSON (`.json`), YAML (`.yaml` or `.yml`), or TOML (`.toml`). The options on the command line win over the file, and the file wins over the defaults.
+When you repeat a command across many checkpoints, such as compressing every checkpoint in a sweep, storing its options in a config file makes the settings easier to review and share. Every command that accepts options supports `--config FILE`, where `FILE` is JSON (`.json`), YAML (`.yaml` or `.yml`), or TOML (`.toml`). Command-line options override the config file, and the config file overrides defaults.
 
 ## Before you start
 
-Start in an empty directory. Save [make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) there and run it. Like the {doc}`../getting-started/tutorial`, it needs the `torch` extra and `safetensors`. It writes `checkpoint-1000/`, which the examples use. Save the three files below next to it: [config-compress.toml](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-compress.toml), [config-verify.json](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-verify.json), and [config-bench.yaml](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-bench.yaml).
+Start in an empty directory. Save [make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) there and run it. Like the {doc}`../getting-started/tutorial`, this script requires the `torch` extra and `safetensors`, and it writes `checkpoint-1000/` for the examples below. Save these three config files in the same directory: [config-compress.toml](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-compress.toml), [config-verify.json](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-verify.json), and [config-bench.yaml](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-bench.yaml).
 
 ```console
 $ python make_checkpoint.py
@@ -12,29 +12,29 @@ $ python make_checkpoint.py
 
 ## Write the file
 
-The keys of a file are the long names of the options of the command, with underscores, and the names of its positional arguments. `compress` takes `path`, `keep`, `threads`, and `base`. A TOML file:
+Config keys match the command's long option names (using underscores instead of hyphens) and its positional argument names. For `compress`, the keys include `path`, `keep`, `threads`, and `base`. Here is a TOML example.
 
 ```{literalinclude} ../_snippets/config-compress.toml
 :language: toml
 ```
 
-The same keys in JSON, for `verify`:
+Here are the same keys in JSON for `verify`.
 
 ```{literalinclude} ../_snippets/config-verify.json
 :language: json
 ```
 
-And in YAML, for `bench`. A list of strings is how a file names `candidates`:
+Here is a YAML example for `bench`, where `candidates` takes a list of strings.
 
 ```{literalinclude} ../_snippets/config-bench.yaml
 :language: yaml
 ```
 
-Reading YAML needs PyYAML, which the `yaml` extra installs: `pip install "jabara[yaml]"`. JSON and TOML need nothing more. Python 3.10 reads TOML with `tomli`, which Jabara installs for it.
+Reading YAML files requires PyYAML, which you can install via the `yaml` extra with `pip install "jabara[yaml]"`. JSON and TOML need no extra packages. On Python 3.10, Jabara installs `tomli` to read TOML files.
 
 ## See the settings, then run
 
-`--show-config` prints the settings that the command would use, as JSON, and exits. It runs nothing, so it is safe to try on a new file:
+`--show-config` prints the resolved settings as JSON and exits without running the command, making it safe to test a new file.
 
 ```console
 $ jabara compress --config config-compress.toml --show-config
@@ -55,7 +55,7 @@ $ jabara compress --config config-compress.toml --show-config
 }
 ```
 
-Without it, the command runs as if you had written the options on the command line:
+Without `--show-config`, the command runs as if you had passed those options on the command line.
 
 ```console
 $ jabara compress --config config-compress.toml
@@ -72,7 +72,7 @@ zstd/1 weight: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, e
 
 ## Override a value on the command line
 
-An option on the command line replaces the same key of the file, wherever `--config` stands. Positional arguments fill from the left: a path on the command line replaces `path`, and the file supplies the ones that you leave out. One file can serve many runs:
+Any option passed on the command line replaces the matching key from the config file, regardless of where `--config` appears. Positional arguments fill from left to right. A path on the command line replaces `path`, while omitted arguments use the values from the file, so one config file can serve many runs.
 
 ```console
 $ jabara compress --config config-compress.toml --threads 4 --keep=false --show-config
@@ -95,11 +95,11 @@ $ jabara compress --config config-compress.toml --threads 4 --keep=false --show-
 
 ## What a file may hold
 
-- The whole file is checked even where the command line replaces a value, so a bad value in the file is an error even then.
-- A key that the command does not have is a usage error, so a misspelled key never goes unnoticed. `config` and `show_config` are not keys.
-- A value must have the type of its option: a string for a path, an integer for a count such as `threads`, `true` or `false` for a switch such as `keep`, a list of strings for `candidates`. A value of the wrong type, such as `threads = "2"`, or one that the option refuses, such as `threads = 0`, is a usage error. So is `null`.
-- A suffix other than `.json`, `.yaml`, `.yml`, and `.toml`, a file that does not parse, and a top level that is not a mapping are usage errors too.
-- A usage error from a file prints one line, `jabara: <file>: <what is wrong>`, names the key where there is one, runs nothing, and exits with status 2. A file that is missing or unreadable exits with status 1, as any missing input does. A YAML file without PyYAML exits with status 1 and says how to install it.
-- Only `compress`, `decompress`, `ls`, `verify`, `export-weights`, `bench`, and `codecs` take `--config`. `help` and `man` have no options to set.
-- A file holds the options of one command. To run several commands, call `jabara` once for each.
-- YAML is read with `safe_load`, so a file cannot build Python objects.
+- Jabara validates the entire file even when a command-line option overrides a key, so an invalid value in the file still fails.
+- Unknown keys raise a usage error so misspelled options are caught immediately. `config` and `show_config` are not valid keys.
+- Each value must match its option's type. Use a string for paths, an integer for counts such as `threads`, `true` or `false` for flags such as `keep`, and a list of strings for `candidates`. Wrong types such as `threads = "2"`, rejected values such as `threads = 0`, and `null` all raise a usage error.
+- File extensions other than `.json`, `.yaml`, `.yml`, or `.toml`, unparseable files, and files whose top level is not a mapping also raise a usage error.
+- A config usage error prints one line in the form `jabara: <file>: <what is wrong>`, names the offending key when applicable, runs nothing, and exits with status 2. Missing or unreadable files exit with status 1, like any missing input. Passing a YAML file without PyYAML installed also exits with status 1 and prints how to install it.
+- Only `compress`, `decompress`, `ls`, `verify`, `export-weights`, `bench`, and `codecs` accept `--config`. `help` and `man` have no configurable options.
+- Each config file holds options for one command. To run multiple commands, invoke `jabara` once for each.
+- YAML files are loaded with `safe_load`, so a config file cannot construct Python objects.

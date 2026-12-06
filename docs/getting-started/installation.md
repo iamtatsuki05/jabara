@@ -1,8 +1,8 @@
 # Installation
 
-Jabara needs Python 3.10 or newer. Install it from [PyPI](https://pypi.org/project/jabara/) into a virtual environment. Outside one, `pip install` stops with `externally-managed-environment` on a Python that your operating system or Homebrew manages.
+Jabara requires Python 3.10 or newer. Install it from [PyPI](https://pypi.org/project/jabara/) into a virtual environment. Outside a virtual environment, `pip install` stops with `externally-managed-environment` on Python installations managed by your operating system or Homebrew.
 
-With pip, create and activate the virtual environment, then install:
+With pip, create and activate a virtual environment, then install Jabara:
 
 ```console
 $ python -m venv .venv
@@ -16,38 +16,38 @@ In a uv project, `uv add` records Jabara in `pyproject.toml` and installs it int
 $ uv add "jabara[torch]"
 ```
 
-On Windows, run `.venv\Scripts\activate` in place of the `source` line. Later pages assume that the environment is active. With uv, you can instead start each command with `uv run`.
+On Windows, run `.venv\Scripts\activate` instead of the `source` line. Later pages assume the virtual environment is active. With uv, you can prefix each command with `uv run` instead of activating the environment.
 
-The library's tests run on Linux with Python 3.10 to 3.14, and on macOS (Apple silicon) and Windows with Python 3.13. A change is merged only when they pass on all three. On Windows, these differ:
+The test suite runs on Linux with Python 3.10 to 3.14, and on macOS (Apple silicon) and Windows with Python 3.13. Changes merge only when tests pass on all three platforms. Windows has the following platform differences:
 
-- The `zipnn` extra does not install (see below), so the `zipnn/1` codec is missing. An archive written with it elsewhere can still be listed, split, and joined; the commands that decode it (`verify`, `decompress`, `export-weights`, `bench`) exit with status 1 and name the extra.
-- The paths that the commands print use `\`, where these pages show `/`.
-- Windows does not let a program replace or delete a file that another program holds open. `compress`, `decompress`, `split`, and `join` then exit with status 1 and the system's message, such as `[WinError 5] Access is denied` or `[WinError 32] The process cannot access the file because it is being used by another process`. When a file could not be replaced, it stays as it was: close the other program and run the command again. When the new file is in place and the old one could not be deleted (the source of `compress` without `--keep`, the archive of `decompress` without `--keep`, or a part after `join`), the new file is complete, and `jabara verify` on the archive confirms it; delete the leftover yourself once the other program has closed it. Running the command again would stop at the leftover.
-- Windows cannot sync a directory to the disk. Jabara syncs a file's contents before it renames the file into place, but after a power loss a rename that the command finished may not have reached the disk, so the old file can be the one you find.
-- `save_state` and `write_archive` refuse a skeleton (the nested structure that `save_state` records) more than 97 levels deep on Windows, about 200 on Linux and macOS. An archive written elsewhere with a deeper one still opens on Windows. Model and optimizer states nest far less.
-- The tests that use symbolic links run on Windows with administrator rights.
-- Training with more than one process through `torchrun` does not start with the Windows build of PyTorch: `torchrun` asks for libuv, which that build does not have. The Hugging Face `Trainer` adapter's support for more than one process is therefore not tested on Windows.
+- The `zipnn` extra does not install on Windows, so the `zipnn/1` codec is unavailable. You can still list, split, and join an archive created with `zipnn/1` on another platform. Commands that decode `zipnn/1` (`verify`, `decompress`, `export-weights`, and `bench`) exit with status 1 and report the missing extra.
+- Command output prints `\` as the path separator instead of the `/` shown in this documentation.
+- Windows prevents a program from replacing or deleting a file held open by another process. When that happens, `compress`, `decompress`, `split`, and `join` exit with status 1 and print the system error, such as `[WinError 5] Access is denied` or `[WinError 32] The process cannot access the file because it is being used by another process`. If Jabara could not replace a file, the original file remains unchanged. Close the other program and run the command again. If Jabara wrote the new file but could not delete the old one, such as the source file after `compress` without `--keep`, the archive after `decompress` without `--keep`, or a part file after `join`, the new file is already complete. Run `jabara verify` on the archive to confirm, then delete the leftover file once the other program closes it, because rerunning the command stops at the leftover file.
+- Windows cannot flush directory metadata to disk. Jabara syncs each file's contents before renaming it into place, but a completed rename may not survive a sudden power loss, leaving the old file on disk.
+- `save_state` and `write_archive` record a skeleton describing the nested state structure, and they reject skeletons deeper than 97 levels on Windows or about 200 levels on Linux and macOS. Archives written on another platform with a deeper skeleton still open on Windows. Typical model and optimizer states are far shallower.
+- Tests that create symbolic links require administrator rights on Windows.
+- Multi-process training with `torchrun` does not start on the Windows build of PyTorch because `torchrun` requires libuv, which that build omits. Multi-process support in the Hugging Face `Trainer` adapter is therefore not tested on Windows.
 
-The core depends on `numpy`, `zstandard`, and `pydantic`. It does not import torch and needs no GPU.
+The core package depends on `numpy`, `zstandard`, and `pydantic`. It does not import torch and needs no GPU.
 
 ## Optional extras
 
-Each optional feature needs its extra. Name it in brackets after the package name: `pip install "jabara[hf,zipnn]"` and `uv add "jabara[hf,zipnn]"` install the same two extras.
+Each optional feature requires its matching extra in brackets after the package name. For example, `pip install "jabara[hf,zipnn]"` and `uv add "jabara[hf,zipnn]"` install the same two extras.
 
 | Extra | Installs | Needed for |
 | --- | --- | --- |
-| `torch` | `torch` | `jabara.torch` (`save_state`, `load_state`), the names and roles of the tensors of a `torch.save` file when `jabara compress` or `jabara bench` reads one (without it they are `storage/<key>` with the role `other`), and `jabara decompress` of an archive that Jabara 0.1.0 wrote from a torch file |
+| `torch` | `torch` | `jabara.torch` (`save_state` and `load_state`), reading tensor names and roles from `torch.save` files in `jabara compress` and `jabara bench` (otherwise named `storage/<key>` with role `other`), and running `jabara decompress` on torch archives written by Jabara 0.1.0 |
 | `hf` | `torch`, `transformers`, `accelerate` | `jabara.hf`, the Hugging Face `Trainer` adapter |
 | `lightning` | `torch`, `lightning` | `jabara.lightning`, the PyTorch Lightning plugin |
-| `zipnn` | `zipnn` | the `zipnn/1` codec, which raises `MissingDependencyError` without it (`jabara bench` skips it with a notice on stderr) |
-| `yaml` | `pyyaml` | `--config` with a `.yaml` or `.yml` file; without it the command prints how to install it and exits with status 1 (see {doc}`../how-to/run-from-a-config-file`) |
-| `hdf5` | `h5py` | `jabara compress` and `jabara bench` on HDF5 files (`*.h5`, `*.hdf5`, a Keras `*.weights.h5`) and Keras `*.keras` files; without it they exit with status 1 and name the extra |
+| `zipnn` | `zipnn` | The `zipnn/1` codec. Without it, `zipnn/1` raises `MissingDependencyError` and `jabara bench` skips the codec with a notice on stderr |
+| `yaml` | `pyyaml` | Passing a `.yaml` or `.yml` file to `--config`. Without it, the command prints install instructions and exits with status 1. See {doc}`../how-to/run-from-a-config-file` |
+| `hdf5` | `h5py` | Running `jabara compress` and `jabara bench` on HDF5 files (`*.h5`, `*.hdf5`, and Keras `*.weights.h5`) and Keras `*.keras` files. Without it, both commands exit with status 1 and report the missing extra |
 
-The `torch`, `hf`, and `lightning` extras require torch 2.10 or later. Up to 2.9.1, `torch.load(weights_only=True)`, which Jabara calls on a torch file, can run code that the file holds (CVE-2026-24747, and up to 2.5.1 CVE-2025-32434). Under an older torch that another package installed, Jabara does not call it: the tensors of a torch file get the role `other`, and `load_state` refuses the archive of one. Under such a torch, the state of Lightning's `StochasticWeightAveraging` also holds a function, so `JabaraCheckpointIO` raises `UnsupportedStateError` at the first save of a run that uses it.
+The `torch`, `hf`, and `lightning` extras require torch 2.10 or later. In torch versions up to 2.9.1, `torch.load(weights_only=True)` can execute code embedded in a torch file under CVE-2026-24747, and versions up to 2.5.1 are also affected by CVE-2025-32434. When another package installs an older torch version, Jabara skips `torch.load(weights_only=True)`. As a result, tensors in a torch file receive the role `other`, and `load_state` refuses to load archives created from torch files. Under an older torch version, Lightning's `StochasticWeightAveraging` state also contains a function, so `JabaraCheckpointIO` raises `UnsupportedStateError` on the first save.
 
-The `hf` extra also requires transformers 5.10 or later, and the `lightning` extra lightning 2.6.6 or later: older releases have advisories with a fix (in transformers, code that a model repository names runs on loading, and `save_pretrained` writes outside its directory; in lightning, `load_from_checkpoint` runs code that a checkpoint names).
+The `hf` extra also requires transformers 5.10 or later, and the `lightning` extra requires lightning 2.6.6 or later. Earlier releases have security advisories with fixes available. In older transformers versions, loading a model can run code named by the repository and `save_pretrained` can write outside its target directory. In older lightning versions, `load_from_checkpoint` can run code named by a checkpoint.
 
-The `zipnn` extra does not install on Windows: zipnn publishes no wheel for Windows, and its source does not build with the Microsoft C compiler.
+The `zipnn` extra does not install on Windows because zipnn publishes no Windows wheel and its source does not build with the Microsoft C compiler.
 
 ## Check the installation
 
@@ -67,6 +67,6 @@ zstd/1
 
 ## Develop Jabara
 
-To change Jabara itself, install it from a clone of https://github.com/iamtatsuki05/jabara instead. `uv sync` in the clone installs the locked dependencies of the `dev` group, which holds the packages of every extra and the test tools. `uv run tox` runs the tests, Ruff, and mypy.
+To modify Jabara itself, install it from a clone of https://github.com/iamtatsuki05/jabara instead. Running `uv sync` in the clone installs the locked dependencies of the `dev` group, which includes every extra and the test tools. Run `uv run tox` to run the tests, Ruff, and mypy.
 
 Next, follow the {doc}`tutorial`.

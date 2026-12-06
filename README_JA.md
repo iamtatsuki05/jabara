@@ -1,4 +1,4 @@
-<!-- translated-from: blob b0d2fac795e2 -->
+<!-- translated-from: blob a8c71870580b -->
 <p align="center">
   <img alt="" src="web/public/icon-192.png" width="96" height="96">
 </p>
@@ -32,23 +32,23 @@
   <img alt="ライブデモの結果。小さなチェックポイントについて、各コーデックの保存サイズを重み・一次モーメント・二次モーメントに分けた棒で示す。可逆な 5 コーデックにはビット単位で一致した印が、非可逆な 2 コーデックには最大誤差が付く。" src="docs/assets/readme-demo.png" width="840">
 </p>
 
-Jabara は、学習チェックポイント（モデルの重みとオプティマイザ状態）を圧縮する。可逆圧縮、以前のチェックポイントとの差分、量子化は、どれも同じコーデックインタフェースで扱う。既定では、すべてのテンソルをビット単位で同一に復元し、読み出すたびに CRC-32 を検査する。非可逆なコーデックを使うのは、利用者が明示的に選んだときだけである。
+Jabara は、学習チェックポイントに含まれるモデルの重みとオプティマイザ状態を圧縮する。可逆圧縮、以前のチェックポイントとの差分符号化、量子化は、どれも一つのコーデックインタフェースで実装されている。既定では、すべてのテンソルをビット単位で同一に復元し、読み出すたびに CRC-32 チェックサムを検査する。非可逆なコーデックで書き出すのは、利用者が明示的に選んだときだけである。
 
-[ライブデモ](https://jabara.iamtatsuki05.com/demo/)はブラウザ内で動き、何もアップロードしない。測定結果は[結果ビューア](https://jabara.iamtatsuki05.com/results/)で見られる。ドキュメントは [English](https://jabara.iamtatsuki05.com/docs/) と[日本語](https://jabara.iamtatsuki05.com/docs/ja/)がある。2 分の[デモ動画](https://www.youtube.com/watch?v=McntTeEFmKM)（英語）では、ライブデモ、チェックポイントのディレクトリに対する `jabara` コマンド、測定結果を順に見られる。
+[ライブデモ](https://jabara.iamtatsuki05.com/demo/)はブラウザ内で動き、ファイルをアップロードしない。ベンチマークの測定結果は[結果ビューア](https://jabara.iamtatsuki05.com/results/)で確認できる。ドキュメントは [English](https://jabara.iamtatsuki05.com/docs/) と[日本語](https://jabara.iamtatsuki05.com/docs/ja/)がある。2 分の[デモ動画](https://www.youtube.com/watch?v=McntTeEFmKM)（英語）では、ライブデモ、チェックポイントのディレクトリに対する `jabara` コマンドの実行、ベンチマーク結果を順に見られる。
 
 ## 対象とする用途
 
-Jabara は、残しておいて後で読み込むチェックポイントを対象にする。シードやハイパーパラメータのスイープのチェックポイント、分析のために残す途中のチェックポイント、中断のあとに再開する学習やほかの人が再開する学習のチェックポイントがこれに当たる。保存と読み込みは Jabara を使わないときより時間がかかり、フレームワークはアーカイブをメモリマップできないので、モデルを配信するための形式ではない。測定したサイズと時間は [Jabara の用途](https://jabara.iamtatsuki05.com/docs/ja/explanation/use-cases.html)に、終わったスイープを圧縮するコマンドは[多数の学習のチェックポイントを圧縮する](https://jabara.iamtatsuki05.com/docs/ja/how-to/compress-many-runs.html)にある。`tar`、`zip`、`gzip`、`zstd` との違いは [Jabara と汎用のアーカイバ](https://jabara.iamtatsuki05.com/docs/ja/explanation/archivers.html)にまとめている。
+Jabara は、保管しておいて後で読み込むチェックポイントに向いている。シードやハイパーパラメータのスイープで生成されたチェックポイント、分析用に残す途中のチェックポイント、中断後に再開する学習やほかの開発者に渡す学習のチェックポイントが代表例である。圧縮していないファイルより保存と読み込みに時間がかかり、フレームワークは `.jbr` アーカイブをメモリマップできない。そのため、モデルの推論配信には向かない。測定したサイズと所要時間は [Jabara の用途](https://jabara.iamtatsuki05.com/docs/ja/explanation/use-cases.html)に、終わったスイープを圧縮するコマンドは[多数の学習のチェックポイントを圧縮する](https://jabara.iamtatsuki05.com/docs/ja/how-to/compress-many-runs.html)にある。`tar`、`zip`、`gzip`、`zstd` との比較は [Jabara と汎用のアーカイバ](https://jabara.iamtatsuki05.com/docs/ja/explanation/archivers.html)にまとめている。
 
 ## できること
 
-- **多くのファイル形式を一つのレジストリで扱う。** `jabara compress` は safetensors、`torch.save` のファイル（pickle を実行せずにオペコードから分解し、テンソルの名前は PyTorch の制限付き unpickler から得る）、NumPy、GGUF、Keras と HDF5、ONNX、TensorFlow と MindSpore のチェックポイント、Core ML の重みのファイル、Flax の msgpack ファイルを読み、可逆なアーカイブからは各ファイルがバイト単位で同一に復元される。新しい形式は、`CheckpointFormat` のサブクラスと、ファイルの中でテンソルのバイト列を見つけるコードで足せる。組み込みの形式のモジュールは、それぞれ 97 行から 340 行である（[チェックポイントのファイル形式](https://jabara.iamtatsuki05.com/docs/ja/reference/formats.html)）。
-- **アーカイブをサイズや個数で分割し、結合して戻す。** `--part-size 2GB` か `--parts 4` で各アーカイブを分割でき、`jabara split` と `jabara join` は、すでにあるアーカイブを符号化し直さずに分割し、結合する（[アーカイブを分割し、結合して戻す](https://jabara.iamtatsuki05.com/docs/ja/how-to/split-archives.html)）。
-- **学習全体を一度に扱う。** `--recursive` は学習の下にあるチェックポイントのディレクトリをすべて対象にし、`compress --dry-run` は、何も変更する前に実行内容を一覧にする（[多数の学習のチェックポイントを圧縮する](https://jabara.iamtatsuki05.com/docs/ja/how-to/compress-many-runs.html)）。
-- **差分で保存する。** `--delta first` は後続の各チェックポイントを最初のものとの差分に、`--delta previous` は直前のものとの差分にする。後者は縮む量が数ポイント増える程度で、復元は遅くなる。`--base` にはディレクトリも渡せ、`jabara.hf.attach(trainer, delta="first")` は `Trainer` から差分を保存する（[ベースとの差分としてチェックポイントを保存する](https://jabara.iamtatsuki05.com/docs/ja/how-to/delta-checkpoints.html)）。
-- **オプションをファイルから読む。** `--config FILE` は JSON、YAML、TOML を受け取り、`--show-config` はコマンドを実行せずに設定を表示する（[設定ファイルから実行する](https://jabara.iamtatsuki05.com/docs/ja/how-to/run-from-a-config-file.html)）。
-- **コマンドの使い方をコマンドで調べる。** `-h` と `-H` は短いヘルプと完全なヘルプを表示し、`jabara man COMMAND` はマニュアルページを、`jabara codecs --long` は各コーデックとその土台になった文献を表示する（[コマンドライン](https://jabara.iamtatsuki05.com/docs/ja/reference/cli.html)）。
-- **エージェントに任せる。** リポジトリには、Claude Code、Codex CLI、GitHub Copilot CLI、Cursor、Gemini CLI 向けのエージェントスキルと `AGENTS.md`、コマンドの契約のテストがある（[AI エージェントから Jabara を使う](https://jabara.iamtatsuki05.com/docs/ja/how-to/use-from-an-agent.html)）。
+- **多くのファイル形式を一つのレジストリで圧縮する。** `jabara compress` は safetensors、`torch.save` のファイル、NumPy、GGUF、Keras と HDF5、ONNX、TensorFlow と MindSpore のチェックポイント、Core ML の重みファイル、Flax の msgpack ファイルを読み出す。`torch.save` のファイルでは、pickle を実行せずにオペコードから分解し、テンソル名を PyTorch の制限付き unpickler から取得する。可逆なアーカイブからは、対応するすべてのファイルがバイト単位で同一に復元される。新しい形式は `CheckpointFormat` のサブクラスとテンソルのバイト列を見つけるコードで追加でき、組み込みの形式モジュールはそれぞれ 97 行から 340 行である（[チェックポイントのファイル形式](https://jabara.iamtatsuki05.com/docs/ja/reference/formats.html)）。
+- **アーカイブをサイズや個数で分割し、結合して戻す。** `--part-size 2GB` や `--parts 4` を指定すると、圧縮時にアーカイブを分割できる。既存のアーカイブを再符号化せずに分割・結合するには `jabara split` と `jabara join` を使う（[アーカイブを分割し、結合して戻す](https://jabara.iamtatsuki05.com/docs/ja/how-to/split-archives.html)）。
+- **学習全体をまとめて圧縮する。** `--recursive` を付けると、学習ディレクトリ配下のチェックポイントディレクトリをすべて処理する。`compress --dry-run` は、ファイルを変更する前に実行予定の処理を一覧表示する（[多数の学習のチェックポイントを圧縮する](https://jabara.iamtatsuki05.com/docs/ja/how-to/compress-many-runs.html)）。
+- **差分チェックポイントを保存する。** `--delta first` は後続の各チェックポイントを最初のチェックポイントとの差分として符号化する。`--delta previous` は直前のチェックポイントとの差分にするが、容量の削減は数ポイント増える程度で、復元は遅くなる。`--base` にはディレクトリも渡せる。Hugging Face の `Trainer` から直接差分を保存するには `jabara.hf.attach(trainer, delta="first")` を使う（[ベースとの差分としてチェックポイントを保存する](https://jabara.iamtatsuki05.com/docs/ja/how-to/delta-checkpoints.html)）。
+- **設定ファイルからオプションを読み込む。** `--config FILE` で JSON、YAML、TOML の設定ファイルを指定できる。`--show-config` を付けると、コマンドを実行せずに適用される設定を表示する（[設定ファイルから実行する](https://jabara.iamtatsuki05.com/docs/ja/how-to/run-from-a-config-file.html)）。
+- **CLI のヘルプとコーデックを調べる。** `-h` で短いヘルプ、`-H` で完全なヘルプを表示する。`jabara man COMMAND` はマニュアルページを、`jabara codecs --long` は各コーデックと参考文献を表示する（[コマンドライン](https://jabara.iamtatsuki05.com/docs/ja/reference/cli.html)）。
+- **AI エージェントから Jabara を使う。** リポジトリには Claude Code、Codex CLI、GitHub Copilot CLI、Cursor、Gemini CLI 向けのエージェントスキル、`AGENTS.md`、CLI の契約テストが含まれる（[AI エージェントから Jabara を使う](https://jabara.iamtatsuki05.com/docs/ja/how-to/use-from-an-agent.html)）。
 
 ## インストール
 
@@ -62,20 +62,20 @@ $ pip install "jabara[torch]"
 
 uv のプロジェクトでは、代わりに `uv add "jabara[torch]"` を実行する。
 
-extra は次のとおり。詳しくは[インストール](https://jabara.iamtatsuki05.com/docs/ja/getting-started/installation.html)を参照。
+フレームワークや形式への対応はオプションの extra で追加する。詳しくは[インストール](https://jabara.iamtatsuki05.com/docs/ja/getting-started/installation.html)を参照。
 
-- `torch`: PyTorch の状態と、`.pt` ファイルのテンソルの名前と役割
-- `hf`: Hugging Face の `Trainer` のアダプタ
-- `lightning`: PyTorch Lightning のプラグイン
-- `zipnn`: `zipnn/1` コーデック
-- `yaml`: YAML の設定ファイル
-- `hdf5`: HDF5 と Keras のファイル
-
-`zipnn` extra は Windows にはインストールできない。
+- `torch` は PyTorch の状態の読み書きと、`.pt` ファイルのテンソル名・役割の取得を追加する。
+- `hf` は Hugging Face の `Trainer` アダプタを追加する。
+- `lightning` は PyTorch Lightning のプラグインを追加する。
+- `zipnn` は `zipnn/1` コーデックを追加する。この extra は Windows にはインストールできない。
+- `yaml` は YAML の設定ファイルへの対応を追加する。
+- `hdf5` は HDF5 と Keras ファイルへの対応を追加する。
 
 ## クイックスタート
 
-チェックポイントのディレクトリを圧縮し、検証し、復元する。`compress` は、各 `*.safetensors` ファイルと `optimizer.pt` を検証済みの `.jbr` アーカイブに置き換え、ほかのファイルは変更しない。Accelerate、PyTorch Lightning、DeepSpeed、Megatron-LM が `torch.save` で書いたファイルも受け取り（pickle を実行せずにオペコードから分解し、テンソルの名前は PyTorch の制限付き unpickler から得る）、TensorFlow のデータシャード、MindSpore の `.ckpt`、Flax のモデルの `flax_model.msgpack` も受け取る。ファイルを指定すれば、NumPy の `.npy` と `.npz`、GGUF、Keras の `.keras` と HDF5、ONNX のモデルとその外部データ、Core ML の `weight.bin`、Flax の `.msgpack` のファイルも受け取る。形式はそれぞれレジストリの一つのクラスで、可逆なアーカイブからはファイルがバイト単位で同一に復元される（[チェックポイントのファイル形式](https://jabara.iamtatsuki05.com/docs/ja/reference/formats.html)を参照）。
+`jabara` CLI でチェックポイントのディレクトリを圧縮し、検証し、復元する。既定では、`compress` は各 `*.safetensors` ファイルと `optimizer.pt` を検証済みの `.jbr` アーカイブに置き換え、ほかのファイルは変更しない。
+
+ディレクトリの圧縮では、Accelerate、PyTorch Lightning、DeepSpeed、Megatron-LM が `torch.save` で書いたファイルのほか、TensorFlow のデータシャード、MindSpore の `.ckpt` ファイル、Flax の `flax_model.msgpack` ファイルも対象になる。`torch.save` のファイルでは、pickle を実行せずにオペコードから分解し、テンソル名を PyTorch の制限付き unpickler から取得する。ファイルパスを明示して渡せば、NumPy の `.npy` と `.npz`、GGUF、Keras の `.keras` と HDF5 ファイル、ONNX モデルとその外部データ、Core ML の `weight.bin` ファイル、Flax の `.msgpack` ファイルも圧縮できる。各形式はレジストリに一つのクラスとして登録されており、可逆なアーカイブからは元のファイルがバイト単位で同一に復元される。[チェックポイントのファイル形式](https://jabara.iamtatsuki05.com/docs/ja/reference/formats.html)を参照。
 
 ```console
 $ jabara compress checkpoint-1000
@@ -104,9 +104,9 @@ save_state(optimizer.state_dict(), "optimizer.jbr")
 optimizer.load_state_dict(load_state("optimizer.jbr"))
 ```
 
-二つの例は[チュートリアル](https://jabara.iamtatsuki05.com/docs/ja/getting-started/tutorial.html)で詳しく説明している。オプションを持つコマンドはすべて、`--config FILE` で JSON、YAML、TOML のファイルからもオプションを読める。[設定ファイルから実行する](https://jabara.iamtatsuki05.com/docs/ja/how-to/run-from-a-config-file.html)を参照。
+二つの例は[チュートリアル](https://jabara.iamtatsuki05.com/docs/ja/getting-started/tutorial.html)で順を追って説明している。オプションを持つコマンドはすべて、`--config FILE` で JSON、YAML、TOML のファイルからオプションを読み込める。[設定ファイルから実行する](https://jabara.iamtatsuki05.com/docs/ja/how-to/run-from-a-config-file.html)を参照。
 
-アーカイブは、1 つが指定したサイズまでの部品（`jabara compress --part-size 2GiB`）か、指定した数の部品（`--parts 4`）として、複数のファイルに分けて書くこともできる。どのコマンドも部品をまとめて 1 つのアーカイブとして読み出し、`jabara join` は元のアーカイブをバイト単位で同一に戻す。[アーカイブを分割し、結合して戻す](https://jabara.iamtatsuki05.com/docs/ja/how-to/split-archives.html)を参照。
+アーカイブは、`jabara compress --part-size 2GiB` で 1 ファイルあたりの最大サイズを指定するか、`--parts 4` で分割数を指定して複数ファイルに分けられる。どのコマンドも分割された部品を一つのアーカイブとして読み出し、`jabara join` で元のアーカイブをバイト単位で同一に結合できる。[アーカイブを分割し、結合して戻す](https://jabara.iamtatsuki05.com/docs/ja/how-to/split-archives.html)を参照。
 
 ## コーデック
 
@@ -121,28 +121,28 @@ optimizer.load_state_dict(load_state("optimizer.jbr"))
 | `zipnn/1` | 可逆 | いいえ |
 | `zstd/1` | 可逆 | いいえ |
 
-ベースが必要なコーデックは、各テンソルを、以前のアーカイブにある同じテンソルとの差分として保存する。dtype、パラメータ、非可逆なコーデックの誤差の上限は[コーデックのリファレンス](https://jabara.iamtatsuki05.com/docs/ja/reference/codecs.html)にある。
+ベースが必要なコーデックは、各テンソルを、以前のアーカイブにある同じテンソルとの差分として保存する。対応する dtype、パラメータ、非可逆なコーデックの誤差上限は[コーデックのリファレンス](https://jabara.iamtatsuki05.com/docs/ja/reference/codecs.html)にある。
 
 ## Jabara を拡張する
 
-Jabara を拡張するには、次の抽象基底クラスのどれかのサブクラスを作る。ほかのコードは変更しない。各例は完全なスクリプトで、テストがすべて実行する。
+Jabara を拡張するには、次の抽象基底クラスのいずれかを継承する。ほかのコードを変更する必要はない。リンク先の各例は完全なスクリプトで、テストスイートですべて実行される。
 
-- `Codec` は、一つのテンソルの一つのチャンクをバイト列に変換し、元に戻す。例は [examples/extend/custom_codec.py](examples/extend/custom_codec.py)、パラメータを検証するものは [examples/extend/codec_with_params.py](examples/extend/codec_with_params.py)。
-- `Assigner` は、各テンソルのコーデックを選ぶ。例は [examples/extend/custom_assigner.py](examples/extend/custom_assigner.py)。
-- `StateSchema` は、入れ子の状態の中のパスから各テンソルの役割を決める。例は [examples/extend/custom_schema.py](examples/extend/custom_schema.py)。
+- `Codec` は、一つのテンソルチャンクを符号化し、復号する。基本的な例は [examples/extend/custom_codec.py](examples/extend/custom_codec.py)、パラメータを検証する例は [examples/extend/codec_with_params.py](examples/extend/codec_with_params.py) にある。
+- `Assigner` は、各テンソルのコーデックを選ぶ。例は [examples/extend/custom_assigner.py](examples/extend/custom_assigner.py) にある。
+- `StateSchema` は、入れ子の状態の中のパスから各テンソルの役割を決める。例は [examples/extend/custom_schema.py](examples/extend/custom_schema.py) にある。
 
 ## ドキュメント
 
-ドキュメントは[公開サイト](https://jabara.iamtatsuki05.com/docs/ja/)で読む。GitHub は MyST のソースを生のテキストとして表示する。
+ドキュメントは[公開サイト](https://jabara.iamtatsuki05.com/docs/ja/)で読む。GitHub では MyST のソースが生のテキストとして表示される。
 
 - [インストール](https://jabara.iamtatsuki05.com/docs/ja/getting-started/installation.html)と[チュートリアル](https://jabara.iamtatsuki05.com/docs/ja/getting-started/tutorial.html)
-- [コマンドライン](https://jabara.iamtatsuki05.com/docs/ja/reference/cli.html)、[AI エージェントから Jabara を使う](https://jabara.iamtatsuki05.com/docs/ja/how-to/use-from-an-agent.html)（エージェント用のスキルは [skills/jabara/](skills/jabara/SKILL.md)。Claude Code、Codex、GitHub Copilot、Gemini CLI、Cursor などで使える）
+- [コマンドライン](https://jabara.iamtatsuki05.com/docs/ja/reference/cli.html)と[AI エージェントから Jabara を使う](https://jabara.iamtatsuki05.com/docs/ja/how-to/use-from-an-agent.html)。エージェント用のスキルは [skills/jabara/](skills/jabara/SKILL.md) にあり、Claude Code、Codex、GitHub Copilot、Gemini CLI、Cursor などで使える
 - [組み込みコーデック](https://jabara.iamtatsuki05.com/docs/ja/reference/codecs.html)
 - [アーカイブ形式](https://jabara.iamtatsuki05.com/docs/ja/reference/archive-format.html)と [JSON スキーマ](https://jabara.iamtatsuki05.com/docs/ja/reference/schemas.html)
 - [Python API](https://jabara.iamtatsuki05.com/docs/ja/reference/api.html)
 - [DESIGN.md](DESIGN.md)（英語）は、データの形とモジュールの境界を定めている。
 
-サイトをクローンからビルドするには、`uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html` を実行し、`docs/_build/html/index.html` を開く。日本語サイトのビルド方法とソースのテスト方法は [docs/README.md](docs/README.md)（英語）にある。
+ローカルのクローンからサイトをビルドするには、`uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html` を実行し、`docs/_build/html/index.html` を開く。日本語サイトのビルド方法とソースのテスト方法は [docs/README.md](docs/README.md)（英語）にある。
 
 Jabara を開発するときは、クローンで `uv sync` を実行してロックされた `dev` グループをインストールし、`uv run tox` でテスト、ruff、mypy を実行する。
 

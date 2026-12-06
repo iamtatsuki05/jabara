@@ -1,6 +1,6 @@
 # Archive format
 
-An archive is one file, conventionally named `<original name>.jbr`. The writer produces it front to back in one pass, and a reader starts from the end. This page describes versions 1 and 2, which differ only in that a version 2 index lists several base archives in `base`.
+An archive is a single file, conventionally named `<original name>.jbr`. The writer produces it front to back in one pass, and a reader starts from the end. This page documents archive format versions 1 and 2. Version 2 differs only by allowing a list of multiple base archives in `base`.
 
 ## Layout
 
@@ -15,7 +15,7 @@ end           MAGIC_END  8 bytes   b"\x01\x00ARABAJ"
 
 ## Index
 
-The index is the JSON form of the pydantic model `jabara.container.ArchiveIndex`, whose JSON schema is in {doc}`schemas`. This archive holds one tensor stored with `raw/1`, so the chunk length equals the raw length:
+The index is the JSON representation of the pydantic model `jabara.container.ArchiveIndex`. Its JSON schema is in {doc}`schemas`. The archive below holds one tensor stored with `raw/1`, so the encoded chunk length equals the raw length:
 
 ```{testcode}
 import numpy as np
@@ -69,55 +69,56 @@ with Archive.open("w.jbr") as archive:
 | --- | --- |
 | `format` | `1`, or `2` when `base` is a list. Jabara 0.1.0 reads only `1`. |
 | `writer` | `jabara <version>` of the writer. |
-| `tensors` | One entry per tensor, in the order that the writer received them. |
-| `skeleton` | The nested structure of a saved state, as `jabara.skeleton.flatten` returns it, with each tensor replaced by a reference to its name. `save_state` writes one. `null` when the writer was given none. |
-| `source` | What the archive restores to. Jabara writes `{"kind": "tensors"}` (plain tensors, no file to restore, and the value when the writer was given none), `{"kind": "safetensors", "header": "<the file's JSON header>"}`, `{"kind": "torch"}` (a state written by `save_state`), and for a file of any other format that format's kind with the keys below. |
-| `base` | `null`, unless a tensor uses a delta codec. Then it is `{"name": "<file name of the base archive>", "index_crc": <CRC-32 of the base index>}`, or, when the delta tensors refer to several base archives, a list of two or more such objects. A tensor's reference is in the first archive of the list that holds a tensor of the same name, dtype, and shape. |
+| `tensors` | One entry per tensor, in the order the writer received them. |
+| `skeleton` | The nested structure of a saved state returned by `jabara.skeleton.flatten`, with each tensor replaced by a reference to its name. `save_state` writes this field; otherwise it is `null`. |
+| `source` | Describes what the archive restores to. Plain tensors with no backing file use `{"kind": "tensors"}`, which is also the default. Safetensors files use `{"kind": "safetensors", "header": "<the file's JSON header>"}`. States written by `save_state` use `{"kind": "torch"}`. Any other file format uses that format's kind with the keys in the table below. |
+| `base` | `null` unless a tensor uses a delta codec. For a single base archive, it is `{"name": "<file name of the base archive>", "index_crc": <CRC-32 of the base index>}`. When delta tensors refer to multiple base archives, it is a list of two or more such objects. Each tensor's reference comes from the first archive in the list holding a tensor with the same name, dtype, and shape. |
 
-For a file of a format other than safetensors, `kind` is the format's kind as {doc}`formats` lists it (`torch-zip`, `npy`, `gguf`, and the others), and `source` has these keys besides it:
+For file formats other than safetensors, `kind` is the format's kind listed in {doc}`formats` (`torch-zip`, `npy`, `gguf`, and the others), and `source` includes these additional keys:
 
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `size` | integer | The size of the file in bytes. |
 | `crc32` | integer | The CRC-32 (`zlib.crc32`) of the whole file. |
-| `storages` | list of `[offset, length, crc_at]` | One entry per tensor, in the order of the file and of `tensors`: where the tensor's bytes start in the file, how many there are, and the offsets of the 4-byte little-endian fields where the file records a CRC-32 of exactly those bytes, such as a zip member that holds only the tensor. `crc_at` is an empty list when there are none. |
-| `members` | list of `[offset, length, crc_at]` | The ranges with a CRC-32 of their own that hold tensors and other bytes, such as the members of an `.npz` zip, in the same form. An empty list when there are none. |
-| `remainder` | string | `"(remainder)"`, the name of the last tensor, a `uint8` tensor of every other byte of the file in order. Absent when the file has no other bytes. |
+| `storages` | list of `[offset, length, crc_at]` | One entry per tensor, ordered to match the file and `tensors`. Gives the byte offset and length of the tensor in the file, plus the offsets of any 4-byte little-endian fields recording a CRC-32 covering only those bytes (such as a zip member containing only that tensor). `crc_at` is an empty list when none exist. |
+| `members` | list of `[offset, length, crc_at]` | Byte ranges that have their own CRC-32 and contain both tensors and other bytes, such as `.npz` zip members, in the same format. Empty list when none exist. |
+| `remainder` | string | `"(remainder)"`, the name of the final `uint8` tensor containing all remaining bytes of the file in order. Omitted when no other bytes exist. |
 
-A tensor entry has the fields of `TensorMeta` (`name`, `dtype`, `shape`, `role`) and these:
+Each tensor entry includes the fields of `TensorMeta` (`name`, `dtype`, `shape`, `role`) plus these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `codec` | The codec id. |
-| `params` | The full parameters of the codec, defaults included. |
+| `codec` | The codec ID. |
+| `params` | The full parameters of the codec, including defaults. |
 | `lossless` | The `lossless` flag of the codec. |
-| `max_abs_err` | For a lossy codec, the largest absolute difference between the input and the decoded values over the tensor, measured by the writer. `null` for a lossless codec. |
-| `chunks` | The chunks of the tensor, in order. A zero-byte tensor has none. |
+| `max_abs_err` | For a lossy codec, the maximum absolute difference between input and decoded values across the tensor, measured by the writer. `null` for a lossless codec. |
+| `chunks` | The chunks of the tensor, in order. A zero-byte tensor has an empty list. |
 
-A chunk entry has `offset` and `length`, the position and size of the encoded chunk in the file, `raw_length`, the size of the decoded chunk, and `crc32`, the CRC-32 (`zlib.crc32`) of the bytes that a reader must produce. Those are the original bytes for a lossless codec and the decoded bytes for a lossy one.
+Each chunk entry has `offset` and `length` (position and byte size of the encoded chunk in the file), `raw_length` (byte size of the decoded chunk), and `crc32` (`zlib.crc32` of the bytes a reader must produce). Those bytes are the original bytes for a lossless codec and the decoded bytes for a lossy codec.
 
 ## Chunks
 
-- The writer splits the raw bytes of each tensor into chunks of `chunk_size` bytes, rounded down to a whole number of items and never less than one item. The default is 16 MiB (`CHUNK_SIZE`). The largest allowed value is 256 MiB (`MAX_CHUNK_SIZE`).
-- Each chunk is coded on its own, so chunks can be coded in parallel on a thread pool of `threads` workers, the chunks of different tensors at the same time. The writer writes the chunks in tensor and chunk order, whatever order they finish in.
-- A delta tensor has the same chunk boundaries as its reference in the base, so the reference of chunk *k* is chunk *k* of the base tensor.
+- The writer splits each tensor's raw bytes into chunks of `chunk_size` bytes, rounded down to a whole number of items and never smaller than one item. The default is 16 MiB (`CHUNK_SIZE`), and the maximum allowed value is 256 MiB (`MAX_CHUNK_SIZE`).
+- Each chunk is encoded independently, so chunks from the same or different tensors can be encoded in parallel on a thread pool of `threads` workers. The writer outputs chunks in tensor and chunk order regardless of completion order.
+- A delta tensor uses the same chunk boundaries as its reference in the base archive. Chunk *k* always references chunk *k* of the base tensor.
 
 ## What a reader checks
 
-- Before it reads any chunk, `Archive.open` raises `ArchiveFormatError` for a wrong magic number at either end, an index whose CRC-32 does not match, an unknown `format`, or an index that contradicts itself or the file. The index must have unique tensor names, chunk sizes that are whole numbers of items and add up to the size of each tensor, and chunks that lie between the magic number and the index without overlapping. For a codec that is registered, the codec must accept the tensor's `params`, `lossless` must be the codec's own flag, and `max_abs_err` must be null exactly when the codec is lossless. A codec that is not registered, or whose package is missing, does not stop the archive from opening; reading its tensors raises `UnknownCodecError` or `MissingDependencyError`.
-- After decoding a chunk, a reader compares its length and CRC-32 with the index and raises `ChecksumError` on a mismatch.
-- A delta archive needs its base. Reading a delta tensor without it raises `MissingBaseError`, and reading it with a base that has no tensor of the same name, dtype, and shape raises `BaseMismatchError`. Opening a delta archive with base archives that lack one with a recorded `index_crc` also raises `BaseMismatchError`, naming it. A delta archive may refer to another delta archive (`jabara compress --recursive --delta previous`), so restoring one needs the archive and every archive behind it, down to a full one. Jabara writes at most 100 archives behind one, 101 in a chain (`jabara.container.MAX_CHAIN`). A longer chain, which earlier versions could write through `write_archive`, still opens and reads through the library while the Python stack allows; beyond that, reading it raises `BaseMismatchError` saying that the chain is too long to read at this depth. The command refuses such a chain, as before. The index has no field for a chain: each archive names only its own base, by file name and index CRC-32, and the format version is unchanged. Jabara 0.1.0 never writes a chain, and given the middle archive of one as the base it raises `MissingBaseError` when it reads a delta tensor.
+- Before reading any chunk, `Archive.open` raises `ArchiveFormatError` if either magic number is wrong, the index CRC-32 does not match, `format` is unknown, or the index contradicts itself or the file. The index must satisfy all of the following conditions: unique tensor names, chunk sizes that are whole numbers of items summing to each tensor's byte size, and non-overlapping chunks lying between the leading magic number and the index. For registered codecs, the codec must accept the tensor's `params`, `lossless` must match the codec's flag, and `max_abs_err` must be null if and only if the codec is lossless. An unregistered codec or a missing optional dependency does not prevent opening the archive; reading those tensors later raises `UnknownCodecError` or `MissingDependencyError`.
+- After decoding each chunk, the reader compares its length and CRC-32 against the index and raises `ChecksumError` on a mismatch.
+- A delta archive requires its base. Reading a delta tensor without its base raises `MissingBaseError`. Reading it with a base that lacks a tensor of the same name, dtype, and shape raises `BaseMismatchError`. Opening a delta archive when the supplied bases do not include a recorded `index_crc` also raises `BaseMismatchError`, naming the missing base.
+- A delta archive can reference another delta archive, as produced by `jabara compress --recursive --delta previous`. Restoring it requires every archive in the chain back to a full archive. Jabara writes at most 100 archives behind a delta, or 101 archives in a chain (`jabara.container.MAX_CHAIN`). Longer chains written by earlier versions through `write_archive` can still be opened and read through the library up to the Python recursion limit; beyond that depth, reading raises `BaseMismatchError`. The CLI refuses chains exceeding the limit. The index has no chain field, and the format version is unchanged. Each archive records only its immediate base by filename and index CRC-32. Jabara 0.1.0 never writes chains, and passing a middle archive of a chain as a base to it raises `MissingBaseError` when reading a delta tensor.
 
 ## How the writer protects the file
 
-- `write_archive` writes to a new temporary file next to the target, named after it with `.<random hex>.tmp` added. The writer creates it so that it cannot replace an existing file. It syncs the file to disk, renames it to the target, and on POSIX syncs the directory. A crash never leaves a partly written archive under the final name. On macOS, `fsync` does not flush the write cache of the drive.
-- `write_archive` accepts a lazy iterable of records, such as a generator. It reads the bytes of each record in place, without a copy. With `threads` above 1, it takes the next record while chunks of earlier records are still being coded. The bytes of a record must not change until `write_archive` returns, so a generator must make a new buffer for each record. A generator that refills one buffer goes undetected: the archive then holds wrong bytes, and no error is raised.
-- `write_archive` refuses, before it creates the file, a `skeleton` or `source` that it cannot store, such as JSON nested deeper than the reader's parser accepts. The depth depends on the platform where the archive is written: about 200 levels on Linux and macOS, 97 on Windows, where pydantic-core validates fewer levels of the index that `write_archive` builds to check it. Reading goes deeper, so an archive written on Linux or macOS with a deeper `skeleton` opens on Windows too.
+- `write_archive` writes to a new temporary file next to the target, named after the target with `.<random hex>.tmp` appended, created so it cannot overwrite an existing file. It syncs the file to disk, renames it to the target, and syncs the directory on POSIX systems. A crash never leaves a partially written archive at the target path. On macOS, `fsync` does not flush the drive's write cache.
+- `write_archive` accepts a lazy iterable of records, such as a generator, and reads each record's bytes in place without copying. When `threads` is greater than 1, it pulls the next record while chunks of earlier records are still being encoded. Each record's bytes must remain unchanged until `write_archive` returns, so a generator must allocate a fresh buffer per record. Reusing and refilling a single buffer goes undetected and silently writes corrupted bytes without raising an error.
+- Before creating the file, `write_archive` rejects any `skeleton` or `source` that cannot be stored, such as JSON nested deeper than the reader's parser accepts. The nesting limit depends on the writing platform. It is about 200 levels on Linux and macOS, and 97 levels on Windows, where pydantic-core validates fewer levels during the index check in `write_archive`. Reading supports deeper nesting, so an archive written on Linux or macOS with a deeper `skeleton` still opens on Windows.
 - For a lossy tensor, the writer decodes every chunk once, compares it with the input, and records the result in `max_abs_err`. It raises `ValueError` if the error is not finite.
 
 ## Split archives
 
-An archive can be laid out as several files, called parts, without changing the archive. Cutting it into parts and joining them again give back the same bytes. The archive's `format` stays 1 or 2, and every archive written before is still read, because a single file is laid out as before. A part file does not start with `MAGIC` but with its own header, so a reader that does not know parts raises `ArchiveFormatError` for the bad magic and never misreads one.
+An archive can be split into multiple files, called parts, without changing its contents. Splitting and rejoining reproduces the exact original bytes. The archive's `format` remains 1 or 2, and single-file archives keep the same layout as before. Each part file begins with its own header instead of `MAGIC`, so a reader that does not support split archives raises `ArchiveFormatError` for the bad magic number and never misreads a part.
 
 ```text
 part file     PART_MAGIC  8 bytes   b"JABARAP\x01"
@@ -132,9 +133,9 @@ part file     PART_MAGIC  8 bytes   b"JABARAP\x01"
               data        length    bytes start to start + length of the whole archive
 ```
 
-All integers are unsigned little-endian. The header is 52 bytes, and the parts' data, laid end to end in order of `number`, is the archive.
+All integers are unsigned little-endian. The header is 52 bytes, and concatenating the parts' data in order of `number` reconstructs the archive.
 
-- The first part has the path of the archive, and part *n* has that path with `.` and *n* in at least three digits added (`model.safetensors.jbr.002`).
-- A cut falls on an offset that is the end of a chunk, the start of the index, or the end of the file (`Archive.boundaries`), so no chunk, index, or trailer is split, and the offsets in the index are those of the whole archive, not of a part. A part holds at least one byte, and an archive has at most 100,000 parts.
-- `Archive.open` on the first part checks every part before it reads a chunk: each header's CRC-32, `count`, `total`, and `index crc` agree, `number` is the place of the file, `start` follows the end of the part before, the data adds up to `total`, and each file is `52 + length` bytes. It raises `ArchiveFormatError` otherwise, and again when the index that it reads from the joined bytes does not have the recorded CRC-32. Chunks are then checked as for a single file.
-- `jabara.files.split_archive` writes every part under a temporary name and renames the parts after the first, then the first part, so the first part's path holds the whole archive until the set is complete. `join_archive` checks each part's data against its `data crc` while it copies (`Archive.open` does not; chunk CRCs cover a read), writes the whole archive under a temporary name, renames it over the first part, and then deletes the others.
+- The first part keeps the archive's path. Part *n* appends `.` and *n* formatted to at least three digits, such as `model.safetensors.jbr.002`.
+- Cuts fall only on chunk boundaries, the start of the index, or the end of the file (`Archive.boundaries`). No chunk, index, or trailer is split, and offsets in the index remain offsets within the whole archive. Each part holds at least one byte, and an archive has at most 100,000 parts.
+- Calling `Archive.open` on the first part validates every part before reading any chunk. It verifies that each header's CRC-32 is valid, that `count`, `total`, and `index crc` agree across parts, that `number` matches the file's position, that each `start` follows the previous part's end, that the part lengths sum to `total`, and that each file is `52 + length` bytes. Any mismatch raises `ArchiveFormatError`, as does an index whose CRC-32 does not match the recorded value. Chunks are then checked as for a single file.
+- `jabara.files.split_archive` writes every part to a temporary file, renames parts 2 and onward first, and renames the first part last. The first part's path therefore retains the complete original archive until the full split set is ready. `join_archive` verifies each part's `data crc` while copying, writes the combined archive to a temporary file, renames it over the first part, and deletes the remaining parts. `Archive.open` skips `data crc` because chunk CRCs already verify reads.

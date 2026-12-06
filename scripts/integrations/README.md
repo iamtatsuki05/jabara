@@ -2,7 +2,7 @@
 
 English / [日本語](README_JA.md)
 
-Each script here is a framework's official example, copied unchanged, with the lines that Jabara needs added in fenced blocks. The blocks are everything a training script must change to compress its checkpoints. Each script adds a `--jabara` option. Without it, the script trains and saves checkpoints as upstream does. Each script's README lists the remaining differences.
+Each script in this directory is an unmodified copy of a framework's official example with Jabara lines added inside fenced blocks. Those blocks contain every change a training script needs to compress checkpoints. Each script adds a `--jabara` flag; without it, the script trains and saves checkpoints the same way upstream does. Each script's README documents any remaining differences.
 
 ## Scripts
 
@@ -12,11 +12,11 @@ Each script here is a framework's official example, copied unchanged, with the l
 | [`pytorch_imagenet/main.py`](pytorch_imagenet/README.md) | `pytorch/examples` `imagenet/main.py` at commit `42068585f7da` | `jabara.torch.save_state`, `jabara.torch.load_state` |
 | [`pytorch_lightning/imagenet.py`](pytorch_lightning/README.md) | `Lightning-AI/pytorch-lightning` `examples/pytorch/domain_templates/imagenet.py` at `2.6.6` | `jabara.lightning.JabaraCheckpointIO` |
 
-[`upstream.json`](upstream.json) records each script's upstream repository, path, release tag (`null` when the repository has no tags), commit SHA, and the SHA-256 of the upstream file. [`THIRD_PARTY.md`](THIRD_PARTY.md) lists the upstream licenses, and each script directory holds the full text of its own.
+[`upstream.json`](upstream.json) records each script's upstream repository, path, release tag (`null` when the repository has no tags), commit SHA, and upstream file SHA-256. [`THIRD_PARTY.md`](THIRD_PARTY.md) summarizes the upstream licenses, and each script directory includes the full license text.
 
 ## Jabara blocks
 
-A block starts with a comment that says what it does and ends with a closing comment:
+Each block opens with a comment describing its purpose and closes with an end marker:
 
 ```python
 # >>> jabara: <what this block does>
@@ -24,7 +24,7 @@ A block starts with a comment that says what it does and ends with a closing com
 # <<< jabara
 ```
 
-Every line outside a block is the upstream line, byte for byte, line ending included. A block that replaces an upstream line keeps that line as a comment that starts with `# upstream: `, at the indentation of the line it replaces:
+Every line outside a block matches the upstream file byte for byte, including line endings. When a block replaces an upstream line, it preserves the original line as a `# upstream: ` comment at the same indentation:
 
 ```python
     # >>> jabara: parse the Jabara options alongside the upstream ones
@@ -33,11 +33,11 @@ Every line outside a block is the upstream line, byte for byte, line ending incl
     # <<< jabara
 ```
 
-`ruff format` and mypy skip these scripts. `pyproject.toml` applies only ruff's pycodestyle (E) and Pyflakes (F) rules to them, so that no repository rule asks for an edit outside a block.
+`ruff format` and mypy skip these scripts. `pyproject.toml` enables only ruff's pycodestyle (E) and Pyflakes (F) rules for them so repository lint rules never require edits outside a block.
 
 ## Check a script against its upstream file
 
-[`check_upstream.py`](check_upstream.py) removes every block, puts each `# upstream: ` line back, and compares the SHA-256 of the result with the one in `upstream.json`. It prints each block with its line number:
+[`check_upstream.py`](check_upstream.py) strips every block, restores each `# upstream: ` line, and compares the resulting SHA-256 against `upstream.json`. It prints each block with its line number:
 
 ```bash
 uv run python scripts/integrations/check_upstream.py
@@ -67,28 +67,28 @@ ok pytorch_lightning/imagenet.py: Lightning-AI/pytorch-lightning@2.6.6:examples/
   line 235: run the CLI that understands --jabara
 ```
 
-The check proves that no line outside the blocks changed, not that the blocks are right. It rejects a fence line inside a multi-line string literal, because such a string would turn upstream lines into text. It runs offline, and `tests/integrations/test_check_upstream.py` runs it on every script in the manifest.
+This check proves that no line outside the blocks changed. It does not verify the behavior inside the blocks. The checker rejects any fence line inside a multi-line string literal because such a string would turn upstream code into text. It runs offline, and `tests/integrations/test_check_upstream.py` runs it against every script in the manifest.
 
-With `--fetch`, the checker also downloads each upstream file at the recorded commit and confirms its SHA-256. It also confirms that a recorded tag points to the recorded commit, or, for a `null` tag, that the repository has no tags. On a mismatch, it names the first line that differs. Offline, it reports only that the hashes differ.
+With `--fetch`, the checker downloads each upstream file at the recorded commit and verifies its SHA-256. It also verifies that a recorded tag points to that commit, or that the repository has no tags when the tag is `null`. On a mismatch, `--fetch` reports the first differing line; offline mode reports only the hash mismatch.
 
-In CI, the job passes its `GITHUB_TOKEN` as an environment variable, and the checker sends it only to `api.github.com` and `raw.githubusercontent.com`. Without the token, as on a local run, requests are anonymous and limited to 60 API requests an hour per IP address. The checker refuses a `GITHUB_TOKEN` that is not printable ASCII, without printing it. It retries a transient failure (a network failure, a connection that breaks mid-response, an HTTP 5xx) twice, and never retries a rate limit or another 4xx answer.
+In CI, the job passes `GITHUB_TOKEN` as an environment variable, and the checker sends it only to `api.github.com` and `raw.githubusercontent.com`. Without a token, such as during a local run, requests are anonymous and limited to 60 API requests per hour per IP address. The checker rejects any `GITHUB_TOKEN` containing non-printable or non-ASCII characters without printing its value. It retries transient failures (network errors, broken connections mid-response, and HTTP 5xx responses) twice, and never retries rate limits or other 4xx responses.
 
-Exit statuses 3 and 4 mean that the comparison was not made.
+Exit statuses 3 and 4 mean the comparison did not complete.
 
 | Exit status | Meaning |
 |---|---|
 | 0 | Every script matches its upstream file. |
-| 1 | A script differs from its upstream file or from the manifest, or an uncaught error occurred, such as an invalid manifest. A fetch failure after a mismatch keeps 1. |
-| 2 | Bad command line (argparse). |
-| 3 | `--fetch` could not get an answer from the upstream: a rate limit, a network failure or broken connection or an HTTP 5xx that persisted for 3 attempts, an API response that is not the expected JSON, another 4xx answer (such as 401 or 403 without a rate limit), or an invalid `GITHUB_TOKEN`. Retrying later may help. |
-| 4 | The pinned upstream no longer exists at that address: HTTP 404 or 410 for the file at the recorded commit, for the tag, or for the repository. Not retried, and not a mismatch. Check the repository, tag, and path in `upstream.json`, and update them. |
+| 1 | A script differs from its upstream file or manifest, or an uncaught error occurred (such as an invalid manifest). A fetch failure after a mismatch still exits with 1. |
+| 2 | Invalid command-line arguments (`argparse`). |
+| 3 | `--fetch` could not get a valid response from upstream: a rate limit, a network error, broken connection, or HTTP 5xx that persisted across 3 attempts, unexpected API JSON, another 4xx response (such as 401 or 403 without a rate limit), or an invalid `GITHUB_TOKEN`. Retrying later may succeed. |
+| 4 | The pinned upstream no longer exists at that address (HTTP 404 or 410 for the file at the recorded commit, the tag, or the repository). Not retried and not treated as a mismatch. Update the repository, tag, and path in `upstream.json`. |
 
 ## Run the scripts
 
-The scripts need the `integrations` dependency group on top of the default `dev` group:
+Install the `integrations` dependency group on top of the default `dev` group:
 
 ```bash
 uv sync --group integrations
 ```
 
-Each script directory's README gives the commands to run the script, with and without Jabara, and to resume it. Start a script with `uv run python <script>`. `uv run <script>` reads the upstream inline script metadata (PEP 723) that the script keeps and builds a separate environment without Jabara.
+Each script directory's README lists the commands to train with and without Jabara and to resume from a checkpoint. Always launch a script with `uv run python <script>`. Running `uv run <script>` directly reads the upstream inline script metadata (PEP 723) and creates a separate environment without Jabara.
