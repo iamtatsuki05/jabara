@@ -2,25 +2,23 @@
 
 [English](README.md) / 日本語
 
-五つの段階があり、どれもリポジトリのルートで実行する。`train/run_train.py` は因果言語モデルをファインチューニングして
-チェックポイントを保存する。三つの段階がその `train.json` を読む。`compare/run_compare.py` はチェックポイントに全コーデックをかけ、
-`resume/run_resume.py` は Jabara のアーカイブと元のチェックポイントのそれぞれから学習を再開し、
-`overhead/run_overhead.py` は `Trainer` のチェックポイント保存と読み込みの時間を Jabara の有無で測る。
-`report/run_report.py` は複数の実行の結果ファイルと、設定が挙げていれば [`vision/`](../vision/README_JA.md) の画像分類の
-実行の結果ファイルを読み、論文に載るすべての数値を書く。設定、上書き、結果ファイル、`run_key` については
-[scripts の README](../README_JA.md) が説明している。
+五つの段階からなり、すべてリポジトリのルートで実行する。`train/run_train.py` は因果言語モデルをファインチューニングしてチェックポイントを保存する。続く三つの段階はその `train.json` を読み込む。
 
-設定は `config/llm/<stage>/<script>/` の下にある。
+- `compare/run_compare.py`: チェックポイントに全コーデックを適用して比較する。
+- `resume/run_resume.py`: Jabara アーカイブと元のチェックポイントのそれぞれから学習を再開する。
+- `overhead/run_overhead.py`: `Trainer` のチェックポイント保存・読み込み時間を Jabara の有無で測る。
+
+`report/run_report.py` はこれらの実行結果と、設定に含まれていれば [`vision/`](../vision/README_JA.md) の画像分類の結果を読み込み、論文に載せる全数値を書き出す。設定、上書き、結果ファイル、`run_key` の仕組みは [scripts の README](../README_JA.md) を参照する。
+
+設定ファイルは `config/llm/<stage>/<script>/` の下に置く。
 
 | バリアント | デバイス | 内容 |
 |---|---|---|
-| `smoke_cpu`、`smoke_cpu_muon` | CPU | SmolLM2 のトークナイザと乱数で初期化した 2 層のモデル、AdamW または Muon、6 ステップ、チェックポイント 3 個。四つの段階でオプティマイザごとに約 1 分 |
-| `smollm2_135m_adamw`、`smollm2_135m_muon` | CUDA | 論文の SmolLM2-135M の実行。四つの段階をすべて、研究室クラスタの GPU 1 枚（RTX 3090）で行う |
-| `smollm2_360m_adamw`、`qwen2_5_0_5b_adamw` | CUDA | 論文の大きい方の二つのモデル。`train` と `compare` だけを同じ GPU で行う（`resume` と `overhead` の設定はない） |
+| `smoke_cpu`、`smoke_cpu_muon` | CPU | SmolLM2 のトークナイザと乱数初期化した 2 層モデル、AdamW または Muon、6 ステップ、チェックポイント 3 個。四つの段階でオプティマイザごとに約 1 分。 |
+| `smollm2_135m_adamw`、`smollm2_135m_muon` | CUDA | 論文用の SmolLM2-135M 実行。四つの段階すべてを研究室クラスタの GPU 1 枚（RTX 3090）で行う。 |
+| `smollm2_360m_adamw`、`qwen2_5_0_5b_adamw` | CUDA | 論文用の大規模モデル二つ。`train` と `compare` のみを同じ GPU で行う（`resume` と `overhead` の設定はない）。 |
 
-レポートの設定は実行の組ごとに一つある。`smoke_cpu`（スモーク用の二つの実行と画像分類のスモーク用の実行）、
-`smollm2_135m`（SmolLM2-135M の二つの実行。画像分類の実行がないので `vision-*` のキーは出ない）、
-`paper`（論文用の四つの実行すべてと画像分類の実行 `resnet18_cifar10_sgd`）である。
+レポートの設定は実行の組ごとに一つある。`smoke_cpu`（スモーク用 2 実行と画像分類スモーク実行）、`smollm2_135m`（SmolLM2-135M の 2 実行。画像分類を含まないため `vision-*` キーは出ない）、`paper`（論文用 4 実行と画像分類実行 `resnet18_cifar10_sgd`）である。
 
 ```bash
 for v in smoke_cpu smoke_cpu_muon; do
@@ -34,9 +32,7 @@ uv run python scripts/llm/compare/run_compare.py config/vision/compare/run_compa
 uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smoke_cpu.json
 ```
 
-コミットは `run_key` に含まれない。そのため結果ファイルがすでにある段階は新しいコミットでも実行し直さず、その結果は
-古いコミットのままになる。レポートは異なるコミットの結果を受け付けない。論文用の一連の実行は一つのコミットで、未コミットの変更のない作業ツリーから、
-空の出力ディレクトリに対して行う。別のコミットでやり直すときは、出力ディレクトリを消すか新しいディレクトリを選ぶ。
+git のコミットは `run_key` に含まれない。結果ファイルがすでにある段階は新しいコミットでも再実行されず、古いコミットの記録が残る。レポートは異なるコミットの結果を拒否するため、論文用の一連の実行は同一のコミットかつ未コミット変更のない作業ツリーで、空の出力ディレクトリに対して実行する。別のコミットでやり直す場合は、出力ディレクトリを削除するか新しいディレクトリを指定する。
 
 ### 論文の実行
 
@@ -391,15 +387,9 @@ plain の保存がアーカイブを書いたか元ファイルを欠く、jabar
 
 ### work_dir の選び方
 
-`overhead.json` は `out_dir` に、段階が時間を測るチェックポイントは `work_dir` に書き、`storage` は後者を記述する。
-`work_dir` の中の `$NAME` と `${NAME}` は環境変数で置き換え、未設定または空の変数は拒否する。論文用の設定は `work_dir` を
-`${JABARA_LOCAL_SCRATCH}/jabara/overhead/<config>` とし、既定値はないので、`JABARA_LOCAL_SCRATCH` を設定するまで実行できない。
+`overhead.json` は `out_dir` に出力し、計測対象のチェックポイントは `work_dir` に書き出す（`storage` は後者を記録する）。`work_dir` 内の `$NAME` と `${NAME}` は環境変数で展開し、未設定または空の変数は拒否する。論文用の設定では `work_dir` が `${JABARA_LOCAL_SCRATCH}/jabara/overhead/<config>` で既定値がないため、`JABARA_LOCAL_SCRATCH` を設定するまで実行できない。
 
-クラスタでは、計算ノード自身のディスクにあるジョブのローカルスクラッチを使う。場所はクラスタの文書にある。ホームやプロジェクトの
-ディレクトリはたいてい NFS か Lustre で、`$TMPDIR` もネットワークファイルシステムのことがある。計算ノード上で `df -T <dir>`
-（または `findmnt -T <dir>`）を実行して確かめる。種類が `ext4` や `xfs` などのローカルファイルシステムであればよく、`nfs`、
-`lustre`、`tmpfs`（`/dev/shm` など）、`fuse.*` は使わない。段階はネットワークファイルシステムでは `cold` を拒否し、`tmpfs` は
-ページを捨てられないので残存率の検査で拒否する。スモーク用の設定は `data/outputs/` の下に書き、`warm` だけを測る。
+クラスタでは、計算ノード自身のディスク上にあるジョブ用ローカルスクラッチを使う（場所はクラスタの文書で確認する）。ホームやプロジェクトのディレクトリはたいてい NFS か Lustre であり、`$TMPDIR` もネットワークファイルシステムの場合がある。計算ノード上で `df -T <dir>` または `findmnt -T <dir>` を実行し、`ext4` や `xfs` などのローカルファイルシステムであることを確かめる。`nfs`、`lustre`、`tmpfs`（`/dev/shm` など）、`fuse.*` は使わない。この段階はネットワークファイルシステムで `cold` を拒否し、`tmpfs` はページを破棄できないため残存率検査で拒否する。スモーク用の設定は `data/outputs/` の下に書き出し、`warm` だけを計測する。
 
 ## report/run_report.py
 
@@ -613,44 +603,27 @@ NaN や無限大があればレポートは止まる。発散した非可逆な�
 
 ### 出力のコピー
 
-論文へ: `.tex` ファイルを論文の `generated/` ディレクトリにコピーし、そこで論文のチェッカを実行する。
+論文へ反映するには、`.tex` ファイルを論文の `generated/` ディレクトリにコピーし、チェッカを実行する。
 
 ```bash
 cp data/outputs/llm/report/paper/generated/*.tex <paper>/generated/
 python3 <paper>/scripts/check_numbers.py
 ```
 
-チェッカは `numbers.tex` だけを読み、`main.tex` の引用するキーを過不足なく定義していることを求める。別のキーを引用するときは、
-仕様の `in_paper` を立て、論文の `NUMBERS-NEEDED.md` と `main.tex` にそのキーを同時に加える。論文は `numbers-extra.tex` を読まない。
+チェッカは `numbers.tex` だけを読み、`main.tex` が引用するキーが過不足なく定義されていることを検査する。別のキーを引用したい場合は、仕様の `in_paper` を有効にし、論文側の `NUMBERS-NEEDED.md` と `main.tex` に同時に追加する。論文は `numbers-extra.tex` を読まない。
 
-日本語版の論文 `main_ja.tex` は、`numbers.tex` を読む行の直後に `\InputIfFileExists{generated/numbers-ja.tex}{}{}` を置いて
-`numbers-ja.tex` を読む。これでその `\jbrset` が論文の四つのキーの英語の値を置き換える。`numbers-extra.tex` も読む論文は、
-その後に `numbers-ja.tex` を読むので、`train-cpu` と `overhead-cpu` も日本語になる。ほかのキーは、発散の印と
-`ratio-whole-best-codec` と `vision-ratio-whole-best-codec` のコーデック ID も含めて、英語版の論文と同じままである。
+日本語版の論文 `main_ja.tex` は、`numbers.tex` を読む行の直後に `\InputIfFileExists{generated/numbers-ja.tex}{}{}` を置いて `numbers-ja.tex` を読み込む。これにより `\jbrset` が論文の四つの英語句キーを日本語の値で上書きする。`numbers-extra.tex` も読む論文ではその後に `numbers-ja.tex` を読み込むため、`train-cpu` と `overhead-cpu` も日本語になる。発散の印や、`ratio-whole-best-codec`・`vision-ratio-whole-best-codec` のコーデック ID を含め、その他のキーは英語版論文と同じままである。
 
-サイトへ: `web/scripts/publish_report.py` が `site/data/` のレポートのファイルを手を加えずに `web/public/data/` へコピーし、
-前回公開した計測のファイルを消す。`web/public/data/manifest.json` には計測のエントリを先に、それぞれ `numbers.json` にある
-実行の `compare.json` のコミットを付けて並べ、合成のレポートを最後に置く。スクリプトは続けて、公開するファイルに下に挙げた以外の
-フィールド、絶対パス、ホスト名、ジョブ ID、メールアドレスがあれば失敗する。CI では `tests/web/test_site_data.py` が同じ検査をする。
+サイトへ反映するには `web/scripts/publish_report.py` を使う。このスクリプトは `site/data/` のレポートファイルを無変更で `web/public/data/` へコピーし、前回公開した計測ファイルを削除する。`web/public/data/manifest.json` には計測エントリを先に並べ（各エントリに `numbers.json` から取得した `compare.json` のコミットを付与する）、合成レポートを最後に置く。続けて、公開ファイルに下記以外のフィールド、絶対パス、ホスト名、ジョブ ID、メールアドレスが含まれていれば失敗する。CI では `tests/web/test_site_data.py` が同じ検査を実行する。
 
 ```bash
 uv run python web/scripts/publish_report.py data/outputs/llm/report/paper
 uv run pytest tests/web
 ```
 
-サイトのデータで公開されるのは次のものだけである。
+サイトのデータとして公開されるのは次の項目だけである。
 
-- 手を加えない各 `BenchReport` のファイル。`environment` のすべてのフィールド（jabara、Python、NumPy、zstandard の
-  バージョンと `optional_packages`、OS とカーネルの文字列 `platform`、CPU アーキテクチャ `machine`、`cpu_model`、論理 CPU 数
-  `cpu_count`、`load_average_1m`、`threads`、`repeats`、`warmup_passes`、`chunk_size`）と、すべての行（候補、役割、
-  コーデックの ID とパラメータ、バイト数、秒数、誤差、フラグ）。結果のページはこれらのフィールドをすべて検証して表示するので、
-  どれかを省くには `web/` を変える必要がある。
-- `manifest.json`。ファイルごとの名前、題名（モデル名、オプティマイザ、ステップ、セクション）、注記（実行のディレクトリ名、
-  モデルの Hub の ID（ローカルのディレクトリなら名前だけ）、乱数での初期化、オプティマイザ、ステップ数、シード、学習デバイス、
-  CPU のモデル、スレッド数、反復回数、コミット、その実行の `compare.json` の SHA-256）と、同じコミットを独立させたフィールド
-  `commit`。
+- 無変更の各 `BenchReport` ファイル: `environment` の全フィールド（jabara、Python、NumPy、zstandard のバージョンと `optional_packages`、OS とカーネル文字列 `platform`、CPU アーキテクチャ `machine`、`cpu_model`、論理 CPU 数 `cpu_count`、`load_average_1m`、`threads`、`repeats`、`warmup_passes`、`chunk_size`）および全行（候補、役割、コーデック ID とパラメータ、バイト数、秒数、誤差、フラグ）。結果ページはこれらすべてを検証して表示するため、項目を省くには `web/` の修正が必要になる。
+- `manifest.json`: ファイルごとの名前、題名（モデル名、オプティマイザ、ステップ、セクション）、注記（実行ディレクトリ名、モデルの Hub ID またはローカルディレクトリ名のみ、乱数初期化、オプティマイザ、ステップ数、シード、学習デバイス、CPU モデル、スレッド数、反復回数、コミット、その実行の `compare.json` の SHA-256）、および同じコミットを独立フィールドとして持つ `commit`。
 
-サイトのファイルにはパスもユーザ名もホスト名も入らない。論文のリポジトリに入る `numbers.json` と `summary.md` は、
-すべてのパスを出力ディレクトリからの相対パスで書く。出力ディレクトリからの相対パスにユーザ名やホームディレクトリの名前が入る
-結果ディレクトリ（たとえば出力がリポジトリにあり、結果が `/scratch/<user>/` にある場合）は、レポートが受け付けないので、結果と
-出力は `data/outputs/` のような一つのディレクトリの下に置く。
+サイトのファイルにパス、ユーザ名、ホスト名は入らない。論文リポジトリに入れる `numbers.json` と `summary.md` では、すべてのパスを出力ディレクトリからの相対パスで記録する。出力ディレクトリからの相対パスにユーザ名やホームディレクトリ名が含まれる結果ディレクトリ（たとえば出力がリポジトリ内にあり、結果が `/scratch/<user>/` にある場合）はレポートが拒否するため、結果と出力は `data/outputs/` のような一つのディレクトリ配下にまとめる。

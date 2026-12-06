@@ -1,11 +1,11 @@
-% translated-from: blob cec3d99787d6
+% translated-from: blob 7d16689013a3
 # 設定ファイルから実行する
 
-繰り返す実行、たとえばスイープの全チェックポイントの圧縮は、オプションをファイルに書いておくと、確認も共有もしやすい。オプションを持つコマンドはすべて `--config FILE` を受け取る。`FILE` は JSON（`.json`）、YAML（`.yaml` または `.yml`）、TOML（`.toml`）のいずれかである。コマンドラインのオプションがファイルより優先され、ファイルの値がデフォルトより優先される。
+スイープの全チェックポイントを圧縮する作業のように、同じコマンドを繰り返し実行するときは、オプションを設定ファイルに書いておくと確認も共有もしやすい。オプションを持つコマンドはすべて `--config FILE` を受け取り、`FILE` には JSON（`.json`）、YAML（`.yaml` または `.yml`）、TOML（`.toml`）を使える。優先順位は、コマンドラインのオプション、設定ファイル、既定値の順である。
 
 ## 始める前に
 
-空のディレクトリで始める。[make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) をそこに保存して実行する。{doc}`../getting-started/tutorial` と同じく、`torch` extra と `safetensors` が必要である。このスクリプトは、例で使う `checkpoint-1000/` を書き出す。次の三つのファイルも同じ場所に保存する。[config-compress.toml](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-compress.toml)、[config-verify.json](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-verify.json)、[config-bench.yaml](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-bench.yaml) である。
+空のディレクトリを用意する。[make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) をそこに保存して実行する。{doc}`../getting-started/tutorial` と同じく `torch` extra と `safetensors` が必要であり、実行すると例で使う `checkpoint-1000/` が作られる。あわせて、次の三つの設定ファイルを同じディレクトリに保存する。[config-compress.toml](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-compress.toml)、[config-verify.json](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-verify.json)、[config-bench.yaml](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-bench.yaml) である。
 
 ```console
 $ python make_checkpoint.py
@@ -13,29 +13,29 @@ $ python make_checkpoint.py
 
 ## ファイルを書く
 
-ファイルのキーは、コマンドのオプションの長い名前（ハイフンの代わりにアンダースコアを使う）と、位置引数の名前である。`compress` のキーは `path`、`keep`、`threads`、`base` である。TOML のファイルは次のとおりである。
+設定キーには、コマンドの長いオプション名（ハイフンをアンダースコアに替えたもの）と位置引数の名前を使う。`compress` では `path`、`keep`、`threads`、`base` などがキーになる。TOML の例は次のとおりである。
 
 ```{literalinclude} ../../_snippets/config-compress.toml
 :language: toml
 ```
 
-`verify` 用の、同じキーの JSON は次のとおりである。
+`verify` 用の JSON では次のように書く。
 
 ```{literalinclude} ../../_snippets/config-verify.json
 :language: json
 ```
 
-`bench` 用の YAML は次のとおりである。`candidates` は文字列のリストで指定する。
+`bench` 用の YAML の例は次のとおりで、`candidates` は文字列のリストとして指定する。
 
 ```{literalinclude} ../../_snippets/config-bench.yaml
 :language: yaml
 ```
 
-YAML の読み込みには PyYAML が必要で、`yaml` extra がこれをインストールする（`pip install "jabara[yaml]"`）。JSON と TOML には追加のものは要らない。Python 3.10 は TOML を `tomli` で読み、Jabara がこれをインストールする。
+YAML ファイルの読み込みには PyYAML が必要であり、`yaml` extra を使って `pip install "jabara[yaml]"` でインストールする。JSON と TOML に追加パッケージは要らない。Python 3.10 では Jabara が `tomli` をインストールして TOML を読み込む。
 
 ## 設定を確認してから実行する
 
-`--show-config` は、コマンドが使う設定を JSON で出力して終了する。何も実行しないので、新しいファイルを試すときも安全である。
+`--show-config` を付けると、適用される設定が JSON で出力され、コマンド本体を実行せずに終了する。新しい設定ファイルを試すときに安全に確認できる。
 
 ```console
 $ jabara compress --config config-compress.toml --show-config
@@ -56,7 +56,7 @@ $ jabara compress --config config-compress.toml --show-config
 }
 ```
 
-これを付けなければ、コマンドは、オプションをコマンドラインに書いたときと同じように実行される。
+`--show-config` を付けずに実行すると、同じオプションをコマンドラインで渡したときと同様に動作する。
 
 ```console
 $ jabara compress --config config-compress.toml
@@ -73,7 +73,7 @@ zstd/1 weight: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, e
 
 ## コマンドラインで値を上書きする
 
-コマンドラインのオプションは、`--config` の位置にかかわらず、ファイルの同じキーを置き換える。位置引数は左から埋まる。コマンドラインに書いたパスが `path` を置き換え、書かなかった引数はファイルが補う。一つのファイルを多くの実行で使い回せる。
+コマンドラインで指定したオプションは、`--config` の位置に関係なく、設定ファイル内の対応するキーを上書きする。位置引数は左から順に埋まる。コマンドラインでパスを渡せば `path` が置き換わり、省略した引数にはファイルの値が使われるため、一つの設定ファイルを複数の実行で使い回せる。
 
 ```console
 $ jabara compress --config config-compress.toml --threads 4 --keep=false --show-config
@@ -96,11 +96,11 @@ $ jabara compress --config config-compress.toml --threads 4 --keep=false --show-
 
 ## ファイルに書けるもの
 
-- コマンドラインが値を置き換える場合でも、ファイル全体が検査されるので、ファイルに不正な値があれば、その場合もエラーになる。
-- コマンドにないキーは使い方のエラーになるので、キーの書き間違いを見逃さない。`config` と `show_config` はキーではない。
-- 値は、オプションの型でなければならない。パスは文字列、`threads` のような個数は整数、`keep` のようなスイッチは `true` か `false`、`candidates` は文字列のリストである。`threads = "2"` のように型が違う値や、`threads = 0` のようにオプションが受け付けない値は、使い方のエラーになる。`null` も同じである。
-- `.json`、`.yaml`、`.yml`、`.toml` 以外の拡張子、解釈できないファイル、トップレベルがマッピングでないファイルも、使い方のエラーになる。
-- ファイルが原因の使い方のエラーは、`jabara: <file>: <what is wrong>` の 1 行を出力する。キーがあるときはそのキーを示す。何も実行せず、終了ステータス 2 で終了する。ファイルがない、または読めないときは、ほかの入力がないときと同じく終了ステータス 1 で終了する。PyYAML がないときの YAML ファイルも終了ステータス 1 で終了し、インストールの方法を伝える。
-- `--config` を受け取るのは、`compress`、`decompress`、`ls`、`verify`、`export-weights`、`bench`、`codecs` だけである。`help` と `man` には設定するオプションがない。
-- 一つのファイルに書けるのは、一つのコマンドのオプションである。複数のコマンドを実行するには、コマンドごとに `jabara` を呼び出す。
-- YAML は `safe_load` で読むので、ファイルから Python のオブジェクトは作れない。
+- コマンドラインでキーを上書きする場合でも設定ファイル全体が検査されるため、ファイル内に不正な値があればエラーになる。
+- コマンドに存在しないキーは使い方のエラーとなり、書き間違いをすぐ検出できる。`config` と `show_config` はキーとして使えない。
+- 各値はオプションの型に合わせる必要がある。パスは文字列、`threads` のような個数は整数、`keep` のようなフラグは `true` または `false`、`candidates` は文字列のリストにする。`threads = "2"` のような型違い、`threads = 0` のような範囲外の値、`null` はいずれも使い方のエラーになる。
+- `.json`、`.yaml`、`.yml`、`.toml` 以外の拡張子、構文エラーのあるファイル、トップレベルがマッピングでないファイルも使い方のエラーになる。
+- 設定ファイルに起因する使い方のエラーは、`jabara: <file>: <what is wrong>` の 1 行（該当するキーがあればそのキー名を含む）を出力し、何も実行せず終了ステータス 2 で終了する。ファイルがない、または読めない場合は、ほかの入力不足と同じく終了ステータス 1 で終了する。PyYAML がない環境で YAML ファイルを渡した場合も終了ステータス 1 で終了し、インストール方法を表示する。
+- `--config` を受け取るのは `compress`、`decompress`、`ls`、`verify`、`export-weights`、`bench`、`codecs` だけである。`help` と `man` には設定できるオプションがない。
+- 一つの設定ファイルに書けるのは一つのコマンドのオプションだけである。複数のコマンドを実行したいときは、コマンドごとに `jabara` を呼び出す。
+- YAML ファイルは `safe_load` で読み込むため、設定ファイルから任意の Python オブジェクトは作れない。

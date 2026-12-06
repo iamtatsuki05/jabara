@@ -1,19 +1,19 @@
-% translated-from: blob 36b7cd8110f1
+% translated-from: blob a4bd61984c14
 # PyTorch Lightning で Jabara を使う
 
-`JabaraCheckpointIO` を使うと、Lightning の `Trainer` のチェックポイントを Jabara のアーカイブとして保存し、そこから学習を再開できる。Jabara は `lightning` extra 付きでインストールする（{doc}`../getting-started/installation` を参照）。
+`JabaraCheckpointIO` を使うと、PyTorch Lightning の `Trainer` でチェックポイントを Jabara のアーカイブとして保存し、そこから学習を再開できる。例を実行する前に、Jabara を `lightning` extra 付きでインストールする（{doc}`../getting-started/installation` を参照）。
 
-例では、小さなモデルを CPU で学習する。例はこのファイルをインポートするので、`tiny_lightning.py` として保存しておく（クローンでは `docs/_snippets/tiny_lightning.py`）。実際には、このファイルの代わりに自分の `LightningModule` と `Trainer` を使う。
+以下の例では、小さなモデルを CPU で学習する。例からインポートできるよう、次のファイルを `tiny_lightning.py` として保存する（リポジトリのクローンでは `docs/_snippets/tiny_lightning.py`）。自分のコードでは、自身の `LightningModule` と `Trainer` を使う。
 
 ```{literalinclude} ../../_snippets/tiny_lightning.py
 :language: python
 ```
 
-[`scripts/integrations/pytorch_lightning`](https://github.com/iamtatsuki05/jabara/blob/main/scripts/integrations/pytorch_lightning/README_JA.md) は、Lightning の公式の `imagenet.py` のサンプルに、`--jabara` フラグを付けたときだけ有効になる形で同じプラグインを加えたものである。実行するコマンドと、加えた行も載せている。
+完全な学習スクリプトの例は、[`scripts/integrations/pytorch_lightning`](https://github.com/iamtatsuki05/jabara/blob/main/scripts/integrations/pytorch_lightning/README_JA.md) にある。公式の Lightning `imagenet.py` に `--jabara` フラグ付きで同じプラグインを加えたもので、実行コマンドと変更箇所を示している。
 
 ## プラグインを Trainer に渡す
 
-`JabaraCheckpointIO` は、Lightning の `CheckpointIO` である。これを `plugins` に渡すと、Lightning が書くチェックポイントのファイルは、Lightning が選んだパスのまま、すべて Jabara のアーカイブになる。この例では、`ModelCheckpoint` がエポックごとに一つ書く。
+`JabaraCheckpointIO` は、Lightning の `CheckpointIO` インターフェースを実装したプラグインである。これを `plugins` に渡すと、Lightning が書き出すチェックポイントはすべて、Lightning が選んだパスのまま Jabara のアーカイブとして保存される。この例では、`ModelCheckpoint` がエポックごとにチェックポイントを一つ書き出す。
 
 ```{testcode}
 import os
@@ -30,15 +30,15 @@ print(sorted(os.listdir("checkpoints")))
 ['epoch=0-step=4.ckpt', 'epoch=1-step=8.ckpt']
 ```
 
-ファイル名は `.ckpt` のままだが、中身は Jabara のアーカイブであり、`torch.load` で読むファイルではない。`JabaraCheckpointIO` はこれらを読める。`jabara ls`、`jabara verify`、`jabara.container.Archive` も、ほかのアーカイブと同じようにこれらを開ける。Lightning の呼び出しのうち二つは、これらを読めない（後の「アーカイブを読めるもの」を参照）。
+ファイルの拡張子は `.ckpt` のままだが、形式は `torch.load` で読めるファイルではなく Jabara のアーカイブである。`JabaraCheckpointIO` で読み込めるほか、`jabara ls`、`jabara verify`、`jabara.container.Archive` でもほかの Jabara アーカイブと同じように開ける。Lightning の API のうち二つは直接読めない（後述の「アーカイブを読めるもの」を参照）。
 
-コンストラクタは、`threads` と、Assigner である `assign` を受け取る（{doc}`choose-codecs` を参照）。`threads` が 1 未満なら `ValueError` が発生する。このプラグインには `allow_lossy` がなく、非可逆なテンソルを書くことはない。そのため、非可逆なコーデックを選ぶ Assigner を渡すと、保存が `LossyNotAllowedError` で失敗する。書くのは完全なアーカイブだけで、`JabaraCheckpointIO(delta="first")` は `ValueError` を発生させる。`ModelCheckpoint` は `last.ckpt` をその場で書き換え、順位の低いチェックポイントを任意の順序で削除するので、ベースを安全に残せない。差分を保存するには、{doc}`hugging-face-trainer` のアダプタを使うか、チェックポイントのディレクトリに `jabara compress --recursive --delta first` を実行する。
+`JabaraCheckpointIO` のコンストラクタは `threads` と `assign`（Assigner。{doc}`choose-codecs` を参照）を受け取る。`threads` に 1 未満を渡すと `ValueError` が発生する。このプラグインには `allow_lossy` オプションがなく、非可逆なテンソルは書かない。Assigner が非可逆コーデックを選んだ場合、保存は `LossyNotAllowedError` で失敗する。また完全なアーカイブしか書かないため、`JabaraCheckpointIO(delta="first")` は `ValueError` を発生させる。`ModelCheckpoint` は `last.ckpt` をその場で上書きし、評価の低いチェックポイントを任意の順序で削除するため、差分のベースを安全に保持できない。差分チェックポイントが必要な場合は、{doc}`hugging-face-trainer` のアダプタを使うか、チェックポイントのディレクトリに対して `jabara compress --recursive --delta first` を実行する。
 
-`jabara.lightning` をインポートすると torch と Lightning もインポートされるので、インポートだけでも `lightning` extra が必要である。コアのモジュールは torch をインポートしない。
+`jabara.lightning` をインポートすると PyTorch と Lightning も読み込まれるため、インポートだけでも `lightning` extra が必要である。Jabara のコアモジュールは PyTorch をインポートしない。
 
 ## 保存されるもの
 
-プラグインは、Lightning から渡されたチェックポイントの辞書を保存する。この辞書には、モデルの重み、オプティマイザ状態、ループの状態、コールバックの状態が入っている。各テンソルは、役割を持つアーカイブの要素になる。
+プラグインは、モデルの重み、オプティマイザ状態、ループの状態、コールバックの状態を含む、Lightning から渡されたチェックポイントの辞書を保存する。各テンソルは役割のラベル付きでアーカイブの要素になる。
 
 ```{testcode}
 from collections import Counter
@@ -53,13 +53,13 @@ with Archive.open("checkpoints/epoch=1-step=8.ckpt") as archive:
 [('adam_m', 4), ('adam_v', 4), ('other', 1), ('step', 4), ('weight', 4)]
 ```
 
-`state_dict` の下にあるテンソルは、役割が `weight` になる。残りは `OptimizerSchema` に従う。AdamW の一次モーメントと二次モーメントは `adam_m` と `adam_v` で、名前が未知のテンソルは `other` である。ここでの `other` のテンソルは、`ModelCheckpoint` が保持している `kth_value` である。どのテンソルも、dtype、形状、ビットは変わらない。
+`state_dict` の下にあるテンソルには役割 `weight` が付く。残りのテンソルは `OptimizerSchema` に従い、AdamW の一次モーメントと二次モーメントは `adam_m` と `adam_v`、未知の名前のテンソルは `other` になる。この例での `other` は `ModelCheckpoint` の `kth_value` である。すべてのテンソルは dtype、形状、ビットをそのまま保つ。
 
-テンソルでない値は、すべて単純な JSON の値か、それらの dict、list、tuple でなければならない。それ以外の値があると、保存は `UnsupportedStateError` を発生させる。このエラーは、チェックポイント内の場所を示す。このプラグインが書くアーカイブには pickle が入らない。`storage_options` には対応しておらず、渡すと `save_checkpoint` が `TypeError` を発生させる。
+テンソル以外の値はすべて、単純な JSON の値か、それらの dict、list、tuple でなければならない。それ以外の値が含まれていると、チェックポイント内の場所を示す `UnsupportedStateError` が発生する。このプラグインが書くアーカイブに pickle データは含まれない。`storage_options` には非対応であり、`save_checkpoint` に渡すと `TypeError` が発生する。
 
 ## 再開
 
-いつもどおりパスを `fit` に渡す。アーカイブを読めるのはプラグインだけなので、プラグインを付けた `Trainer` を使う。
+`JabaraCheckpointIO` を設定した `Trainer` で、いつもどおり `ckpt_path` を `fit` に渡す。これらのアーカイブを読めるのは、このプラグインを使う `Trainer` だけである。
 
 ```{testcode}
 resumed = make_trainer(JabaraCheckpointIO(), max_epochs=3)
@@ -71,16 +71,16 @@ print(resumed.current_epoch, resumed.global_step)
 3 12
 ```
 
-`load_checkpoint` は、保存した辞書を、どのテンソルもビット単位で同一のまま返す。`map_location` には、`None`、文字列、`torch.device` を指定できる。`TorchCheckpointIO` が受け付ける dict や callable を指定すると、`ValueError` が発生する。このプラグインは `weights_only` を無視する。プラグインが書いたアーカイブには pickle が入っておらず、torch のファイルのアーカイブは常に `weights_only=True` で読むからである。
+`load_checkpoint` は、すべてのテンソルがビット単位で同一のまま保存済みの辞書を返す。`map_location` には `None`、デバイス文字列、`torch.device` を指定できる。`TorchCheckpointIO` が受け付ける dict や callable を渡すと `ValueError` が発生する。このプラグインが書いたアーカイブに pickle データは含まれず、torch ファイルから圧縮したアーカイブも常に `weights_only=True` で読み込むため、プラグインは `weights_only` を無視する。
 
 ## アーカイブを読めるもの
 
-プラグインを付けた `Trainer` では、`ckpt_path` を渡した `Trainer.fit`、`validate`、`test`、`predict` は読み込みにプラグインを使うので、アーカイブを読める。Lightning の呼び出しのうち二つは、自分で `torch.load` を使ってファイルを開くので、アーカイブを読めない。
+`JabaraCheckpointIO` を設定した `Trainer` では、`ckpt_path` を渡した `Trainer.fit`、`validate`、`test`、`predict` がプラグイン経由でアーカイブを読み込める。Lightning の入り口のうち二つはプラグインを通さず直接 `torch.load` を呼ぶため、アーカイブを読めない。
 
 - `LightningModule.load_from_checkpoint(path)`。
-- Lightning 2.5.5 以降の `LightningCLI` に、サブコマンドを問わず `--ckpt_path` を渡したとき。`LightningCLI` は、チェックポイントのハイパーパラメータをモデルの設定に統合するために、このファイルを読む。それより前のバージョンは、このファイルを読まない。
+- Lightning 2.5.5 以降の `LightningCLI` で、いずれかのサブコマンドに `--ckpt_path` を渡したとき。保存されたハイパーパラメータをモデル設定へ統合するため、チェックポイントファイルを直接読み込む。それより前のバージョンではこのファイルを読まない。
 
-どちらも `UnpicklingError` が発生する。
+どちらもアーカイブに対して `UnpicklingError` を発生させる。
 
 ```{testcode}
 try:
@@ -93,7 +93,7 @@ except Exception as error:
 UnpicklingError
 ```
 
-推論用にモジュールを読み込むには、`load_state` でアーカイブを読み、その `state_dict` を読み込む。これはモデルの `state_dict` とビット単位で同一である。
+推論用にモジュールを読み込むには、`load_state` でアーカイブを読み込み、その `state_dict` を `load_state_dict` に渡す。読み込んだ重みは元のモデルの `state_dict` とビット単位で同一である。
 
 ```{testcode}
 import torch
@@ -110,7 +110,7 @@ print(all(torch.equal(a, b) for a, b in zip(model.parameters(), trainer.lightnin
 True
 ```
 
-`load_from_checkpoint` は、ファイルにあるハイパーパラメータからモデルを組み立て、ファイルオブジェクトも受け付ける。これを使うには、`load_state` が返した辞書をメモリ上のバッファに保存する。
+保存されたハイパーパラメータからモデルを組み立てるために `load_from_checkpoint` を使いたい場合は、`load_state` が返した辞書をメモリ上のバッファに保存し、そのファイルオブジェクトを渡す。
 
 ```{testcode}
 import io
@@ -121,7 +121,7 @@ buffer.seek(0)
 model = Regressor.load_from_checkpoint(buffer)
 ```
 
-Lightning のどの呼び出しでも読める通常のチェックポイントが必要なら、アーカイブを復元する。`decompress_file` と `jabara decompress` が受け付けるのは `.jbr` で終わるパスだけなので、先にアーカイブをそのような名前にコピーする。復元したファイルの名前には `.jbr` が付かず、`LightningCLI` もこのファイルを読める。
+`LightningCLI` を含め Lightning のどの呼び出しでも読める通常のチェックポイントファイルがディスク上に必要なら、先にアーカイブを復元する。`decompress_file` と `jabara decompress` は `.jbr` で終わるパスを要求するため、復元前に `.jbr` を付けた名前へコピーする。復元したファイルからは `.jbr` が外れる。
 
 ```{testcode}
 import shutil
@@ -140,7 +140,7 @@ restored.ckpt
 
 ## ローカルのパスのみ
 
-プラグインが読み書きするのは、ローカルのファイルだけである。URL スキームを持つパス（`s3://`、`gs://`、`memory://`、`file://`）を渡すと、ファイルを読み書きする前に `ValueError` が発生する。`file://` のパスは、通常のパスとして書くこと。`default_root_dir` や `ModelCheckpoint(dirpath=...)` がリモートの `Trainer` は、最初の保存で失敗する。
+`JabaraCheckpointIO` が読み書きするのはローカルのファイルだけである。`s3://`、`gs://`、`memory://`、`file://` のような URL スキームを含むパスを渡すと、ファイルへ触れる前に `ValueError` が発生する。`file://` の対象は通常のローカルパスとして書くこと。`default_root_dir` や `ModelCheckpoint(dirpath=...)` にリモート URL を指定すると、`Trainer` は最初の保存で失敗する。
 
 ```{testcode}
 try:
@@ -153,20 +153,20 @@ except ValueError as error:
 s3://bucket/last.ckpt: JabaraCheckpointIO reads and writes local files only; pass a plain path
 ```
 
-シンボリックリンクであるチェックポイントのパスや、ハードリンクが 2 つ以上あるファイルは置き換える。プラグインは新しいアーカイブを書いてパスの上にリネームするので、その名前は通常のファイルになり、リンクが指していたファイルはデータを保つ。読み込みはリンクをたどる。
+チェックポイントのパスがシンボリックリンクか、複数のハードリンクを持つファイルである場合、保存するとそのパスは新しい通常ファイルに置き換わる。プラグインは新しいアーカイブを書いて対象パスへリネームするため、元のリンク先ファイルのデータはそのまま残る。読み込み時は通常どおりシンボリックリンクをたどる。
 
 ## ストラテジー
 
-プラグインがチェックポイントを圧縮するのは、`Trainer` のストラテジーがチェックポイントをプラグインに渡したときだけである。Lightning 2.6 では、これはストラテジーによって決まる。
+`JabaraCheckpointIO` がチェックポイントを圧縮するのは、`Trainer` のストラテジーが保存処理をプラグインへ委ねたときだけである。Lightning 2.6 での動作はストラテジーによって決まる。
 
-- **単一デバイスと、プロセス数を問わない DDP: 対応する。** `strategy="ddp"` では、チェックポイントを保存し削除するのはグローバルランク 0 のプロセスだけなので、二つのプロセスが同じアーカイブを書いたり削除したりすることはない。`strategy="ddp_spawn"`、`"ddp_fork"`、`"ddp_notebook"` では、ワーカを起動したプロセス（ランクを持たない）も、一時ファイルをプラグイン経由で読んで削除する。このファイルは、`fit` の終わりにワーカが学習済みの重みを渡すためのものである。`ckpt_path` で再開するときは、すべてのプロセスがアーカイブを読む。そのため、`TorchCheckpointIO` と同じく、アーカイブはすべてのプロセスが読めるファイルシステムに置く必要がある。CPU 上の 2 プロセスの DDP で、アーカイブから再開した学習は、中断しなかった学習と同じパラメータで終わる。
-- **DeepSpeed、`FSDPStrategy(state_dict_type="sharded")`、`ModelParallelStrategy()`: 圧縮されない。** これらのストラテジーは、各チェックポイントをプラグインを通さずに独自のコードでディレクトリとして保存する。そのため、ディレクトリの中のファイルはアーカイブではない。`ModelParallelStrategy` は、既定の `save_distributed_checkpoint=True` でこの動作になる。
-- **`FSDPStrategy(state_dict_type="full")` と `ModelParallelStrategy(save_distributed_checkpoint=False)`: 保存はされるが、再開できない。** `state_dict_type="full"` は `FSDPStrategy` の既定値なので、`strategy="fsdp"` もこれに当たる。これらのストラテジーは一つのファイルをプラグイン経由で保存するので、そのファイルはアーカイブになる。しかし読み戻すときは、プラグインを通さずに自分で読む（`FSDPStrategy` は Lightning の遅延読み込み、`ModelParallelStrategy` は `torch.load` を使う）ので、そのアーカイブを `ckpt_path` に渡した `fit` はエラーになる。「アーカイブを読めるもの」のとおりにアーカイブを先に復元し、復元したファイルから再開すること。
+- **単一デバイスとプロセス数を問わない DDP には対応する。** `strategy="ddp"` ではグローバルランク 0 のプロセスだけがチェックポイントの保存と削除を行うため、同じアーカイブで競合が起きない。`strategy="ddp_spawn"`、`"ddp_fork"`、`"ddp_notebook"` では、ワーカを起動するランクなしの親プロセスも、`fit` の終わりにワーカが学習済みの重みを返すための一時ファイルをプラグイン経由で読み込んで削除する。`ckpt_path` で再開するときは全プロセスがアーカイブを読み出すため、`TorchCheckpointIO` と同じく全プロセスから読めるファイルシステムに置く必要がある。CPU 上の 2 プロセスの DDP でアーカイブから再開した学習は、中断せずに続けた学習と同じパラメータで終わる。
+- **DeepSpeed、`FSDPStrategy(state_dict_type="sharded")`、`ModelParallelStrategy()` では圧縮されない。** これらのストラテジーはプラグインを使わず独自のコードでチェックポイントをディレクトリとして保存するため、書き出されるファイルは Jabara のアーカイブにならない。`ModelParallelStrategy` は既定の `save_distributed_checkpoint=True` でこの動作になる。
+- **`FSDPStrategy(state_dict_type="full")` と `ModelParallelStrategy(save_distributed_checkpoint=False)` では保存時に圧縮されるが、再開に失敗する。** `state_dict_type="full"` は `FSDPStrategy` の既定値であるため、`strategy="fsdp"` もこれに当たる。どちらのストラテジーもプラグイン経由で 1 ファイルとして保存するためアーカイブが作られる。しかし再開時にはプラグインを通さず独自に読み込む（`FSDPStrategy` は Lightning の遅延読み込み、`ModelParallelStrategy` は `torch.load` を使う）ため、`ckpt_path` を渡した `fit` がエラーになる。「アーカイブを読めるもの」の手順で先にアーカイブを復元し、復元したファイルから再開すること。
 
-Lightning は、どのストラテジーが動いているかをプラグインに知らせない。そのため、プラグインは学習の前にストラテジーを拒否できず、ストラテジーが自分で書いたチェックポイントも見えない。プラグインが気づけるのは、`ModelCheckpoint` がそうしたディレクトリを削除するとき（たとえば `save_top_k` 個だけ残すため）だけである。このとき、プラグインは `TorchCheckpointIO` と同じくディレクトリを削除し、プロセスごとに一度だけ警告する。
+Lightning は実行中のストラテジーをプラグインへ伝えない。そのためプラグインは学習前に非対応ストラテジーを拒否できず、ストラテジーが直接書いたチェックポイントも認識できない。プラグインがそれを検出できるのは、`save_top_k` の維持などで `ModelCheckpoint` がそのディレクトリの削除を依頼したときだけである。その際、プラグインは `TorchCheckpointIO` と同じくディレクトリを削除し、プロセスごとに一度だけ警告を出す。
 
 ```text
 JabaraCheckpointIO removed a checkpoint directory, as Lightning's TorchCheckpointIO does. The training strategy saved it with its own code, not through the plugin, so its checkpoints are not compressed. See 'Strategies' in Jabara's PyTorch Lightning guide
 ```
 
-チェックポイントを一度も削除しない学習では、警告は出ない。プラグインに任せる前に、ストラテジーを確認すること。
+チェックポイントを一度も削除しない学習では警告が出ない。プラグインを使う前に、ストラテジーを確認すること。

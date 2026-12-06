@@ -2,24 +2,23 @@
 
 English / [日本語](README_JA.md)
 
-Five stages, run from the repository root. `train/run_train.py` fine-tunes a causal LM and saves checkpoints. Three
-stages read its `train.json`: `compare/run_compare.py` runs every codec on the checkpoints, `resume/run_resume.py`
-resumes the run from Jabara archives and from the original checkpoint, and `overhead/run_overhead.py` times a
-`Trainer`'s checkpoint save and load with and without Jabara. `report/run_report.py` reads the result files of several
-runs, and of the vision run of [`vision/`](../vision/README.md) when its config names one, and writes every number the
-paper prints. [The scripts README](../README.md) explains configs, overrides, result files, and `run_key`.
+This pipeline has five stages, all run from the repository root. `train/run_train.py` fine-tunes a causal LM and saves checkpoints. Three downstream stages read its `train.json`:
 
-Configs are under `config/llm/<stage>/<script>/`:
+- `compare/run_compare.py` runs every codec on the saved checkpoints.
+- `resume/run_resume.py` resumes training from Jabara archives and from the original checkpoint.
+- `overhead/run_overhead.py` times `Trainer` checkpoint saves and loads with and without Jabara.
 
-| variant | device | what it is |
+`report/run_report.py` reads the result files from these runs, plus the vision run from [`vision/`](../vision/README.md) when configured, and writes every number reported in the paper. See [the scripts README](../README.md) for configs, overrides, result files, and `run_key`.
+
+Configs live under `config/llm/<stage>/<script>/`:
+
+| Variant | Device | Description |
 |---|---|---|
-| `smoke_cpu`, `smoke_cpu_muon` | CPU | a randomly initialized two-layer model with SmolLM2's tokenizer, AdamW or Muon, 6 steps, 3 checkpoints; the four stages take about a minute per optimizer |
-| `smollm2_135m_adamw`, `smollm2_135m_muon` | CUDA | the paper's SmolLM2-135M runs, all four stages, on one GPU of the lab cluster (RTX 3090) |
-| `smollm2_360m_adamw`, `qwen2_5_0_5b_adamw` | CUDA | the paper's two larger models, `train` and `compare` only (no `resume` or `overhead` config), same GPU |
+| `smoke_cpu`, `smoke_cpu_muon` | CPU | Randomly initialized two-layer model with SmolLM2's tokenizer, AdamW or Muon, 6 steps, 3 checkpoints. All four stages take about a minute per optimizer. |
+| `smollm2_135m_adamw`, `smollm2_135m_muon` | CUDA | The paper's SmolLM2-135M runs across all four stages on one lab cluster GPU (RTX 3090). |
+| `smollm2_360m_adamw`, `qwen2_5_0_5b_adamw` | CUDA | The paper's two larger models, `train` and `compare` only (no `resume` or `overhead` config), on the same GPU. |
 
-The report has one config per run list: `smoke_cpu` (both smoke runs and the vision smoke run), `smollm2_135m` (the two
-SmolLM2-135M runs, no vision run, so no `vision-*` key), and `paper` (all four paper runs and the vision run
-`resnet18_cifar10_sgd`).
+The report stage has one config per run list: `smoke_cpu` (both smoke runs and the vision smoke run), `smollm2_135m` (both SmolLM2-135M runs without a vision run, so no `vision-*` keys), and `paper` (all four paper runs plus the vision run `resnet18_cifar10_sgd`).
 
 ```bash
 for v in smoke_cpu smoke_cpu_muon; do
@@ -33,9 +32,7 @@ uv run python scripts/llm/compare/run_compare.py config/vision/compare/run_compa
 uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smoke_cpu.json
 ```
 
-The commit is not part of `run_key`, so a stage whose result file exists does not run again at a newer commit and its
-result keeps the old commit; the report refuses results of different commits. Run a chain for the paper at one commit, on a clean tree, into empty
-output directories; to run it again at another commit, delete the output directories or choose new ones.
+The git commit is not part of `run_key`. If a stage already has a valid result file, it skips re-running at a newer commit and keeps the older commit in its result. Because the report stage rejects results from mixed commits, run a full paper chain at one commit, on a clean tree, into empty output directories. To rerun at a different commit, delete the output directories or write to new ones.
 
 ### The paper's runs
 
@@ -67,42 +64,23 @@ uv run python scripts/llm/compare/run_compare.py config/vision/compare/run_compa
 uv run python scripts/llm/report/run_report.py config/llm/report/run_report/paper.json
 ```
 
-The vision run uses the same commit as the language-model runs, and its `compare` runs with the same `threads` and
-`repeats` on the same machine. Paper runs take no command-line overrides, because the report refuses a result whose
-config is not a committed config file.
+The vision run must use the same commit as the language-model runs, and its `compare` stage must use the same `threads` and `repeats` on the same machine. Do not pass command-line overrides for paper runs because the report rejects any result whose config does not match a committed config file.
 
 A machine for the paper runs needs:
 
-- A git checkout at one commit, with no uncommitted change under `src`, `scripts`, `config`, `pyproject.toml`, or
-  `uv.lock`. Every stage stops at start unless the repository's top level (`git rev-parse --show-toplevel`) holds
-  `src/jabara_experiments` and `src/jabara`, both tracked at the recorded commit, so a copy of the files
-  (`git archive`, a tarball) or a copy inside another git repository fails; a git worktree works. For a machine that
-  cannot reach the repository, bundle a branch at the commit, copy it over, then clone and check out the commit:
+- A git checkout at one commit with no uncommitted changes under `src`, `scripts`, `config`, `pyproject.toml`, or `uv.lock`. Every stage stops at startup unless `git rev-parse --show-toplevel` contains both `src/jabara_experiments` and `src/jabara` tracked at that commit. Copies created by `git archive`, a tarball, or a nested checkout inside another git repository fail; a git worktree works. For a machine without network access to the repository, create a bundle, copy it over, clone it, and check out the commit:
 
   ```bash
   git branch paper-runs <commit> && git bundle create jabara.bundle paper-runs   # where the repository is
   git clone jabara.bundle jabara && cd jabara && git checkout -B main <commit>   # on the machine
   ```
 
-  The clone prints "warning: remote HEAD refers to nonexistent ref, unable to checkout"; the `git checkout -B` that
-  follows succeeds.
+  `git clone` prints "warning: remote HEAD refers to nonexistent ref, unable to checkout". The `git checkout -B` command that follows succeeds.
 
-- `JABARA_LOCAL_SCRATCH` on the compute node's own disk; see [Choosing work_dir](#choosing-work_dir).
-- GPU memory at the configured batch size and sequence length, measured in a trial run on a 24 GiB GPU: 6.1 GiB for
-  SmolLM2-135M, 11.1 GiB for SmolLM2-360M, 14.9 GiB for Qwen2.5-0.5B.
-- Disk: one FP32 checkpoint is about 1.6 GB for SmolLM2-135M with AdamW (1.2 GB with Muon), 4.3 GB for SmolLM2-360M,
-  and 5.9 GB for Qwen2.5-0.5B, so the `train` outputs (3 saves) take about 4.8, 3.6, 13, and 18 GB per run. `compare`
-  and `overhead` write more on top.
-- For `compare`, an otherwise idle machine with the same number of physical cores for every run. The published 0.3.1
-  reports were not measured that way: each `compare` job had eight dedicated cores on one CPU package of a two-package
-  machine, usually beside another of our `compare` jobs on the other package and at times beside another user's
-  two-CPU job, as the load average each report records shows (1.6 to 8.5 on 32 logical CPUs; the results viewer prints
-  it per report). Against the earlier measurement, whose `compare` jobs ran alone on the machine, the throughputs in
-  the report's table of lossless codecs, which leaves out `raw/1` and takes the delta codecs against the preceding
-  checkpoint, moved by at most 7.2% (`xor-delta/1` decode); other rows of the published reports, such as `raw/1`,
-  moved more. `threads` is 8 in the configs, and the report refuses runs that differ in it. At `repeats=1` and 8
-  cores, a trial run took about seven minutes per SmolLM2-135M AdamW checkpoint. The paper's configs use `repeats=3`,
-  and the time grows with the checkpoint size: the 360M and 0.5B checkpoints are 2.7 and 3.7 times the 135M AdamW one.
+- `JABARA_LOCAL_SCRATCH` pointing to the compute node's local disk. See [Choosing work_dir](#choosing-work_dir).
+- GPU memory for the configured batch size and sequence length, measured in a trial run on a 24 GiB GPU: 6.1 GiB for SmolLM2-135M, 11.1 GiB for SmolLM2-360M, and 14.9 GiB for Qwen2.5-0.5B.
+- Disk space: one FP32 checkpoint takes about 1.6 GB for SmolLM2-135M with AdamW (1.2 GB with Muon), 4.3 GB for SmolLM2-360M, and 5.9 GB for Qwen2.5-0.5B. Three saves from `train` therefore use about 4.8, 3.6, 13, and 18 GB per run, and `compare` and `overhead` write additional files.
+- For `compare`, an otherwise idle machine with the same physical core count across every run. The published 0.3.1 reports were not measured under full isolation: each `compare` job ran on eight dedicated cores of one CPU package on a two-package machine, usually alongside another `compare` job on the other package and sometimes alongside another user's two-CPU job. Each report records the resulting load average (1.6 to 8.5 on 32 logical CPUs, shown per report in the results viewer). Compared to an earlier isolated measurement, throughputs in the paper's lossless-codec table (which omits `raw/1` and measures delta codecs against the preceding checkpoint) shifted by at most 7.2% (`xor-delta/1` decode); other rows in the published reports, such as `raw/1`, shifted more. The configs set `threads` to 8, and the report refuses runs with differing thread counts. At `repeats=1` on 8 cores, a trial run took about seven minutes per SmolLM2-135M AdamW checkpoint. The paper configs use `repeats=3`, and runtime scales with checkpoint size: the 360M and 0.5B checkpoints are 2.7 and 3.7 times the size of the 135M AdamW checkpoint.
 
 ## train/run_train.py
 
@@ -403,17 +381,9 @@ Run the paper's configs on the cluster node, not on a laptop, and quote `environ
 
 ### Choosing work_dir
 
-`overhead.json` goes to `out_dir`; the timed checkpoints go to `work_dir`, which `storage` describes. `$NAME` and
-`${NAME}` in `work_dir` are replaced by environment variables, and an unset or empty variable is refused. The paper's
-configs set `work_dir` to `${JABARA_LOCAL_SCRATCH}/jabara/overhead/<config>`, and there is no default, so they do not
-run until you set `JABARA_LOCAL_SCRATCH`.
+`overhead.json` goes to `out_dir`, while timed checkpoints go to `work_dir` (described by `storage`). Environment variables written as `$NAME` or `${NAME}` inside `work_dir` are expanded, and any unset or empty variable is refused. The paper configs set `work_dir` to `${JABARA_LOCAL_SCRATCH}/jabara/overhead/<config>` with no default, so they refuse to run until you set `JABARA_LOCAL_SCRATCH`.
 
-On a cluster, use the job's local scratch on the compute node's own disk, which the site's documentation names. Home
-and project directories are usually NFS or Lustre, and `$TMPDIR` may be a network file system too. Check with
-`df -T <dir>` (or `findmnt -T <dir>`) on the compute node: the type should be a local file system such as `ext4` or
-`xfs`, not `nfs`, `lustre`, `tmpfs` (such as `/dev/shm`), or `fuse.*`. The stage refuses `cold` on a network file
-system, and its residency check refuses `tmpfs`, whose pages cannot be dropped. The smoke config writes under
-`data/outputs/` and measures `warm` only.
+On a cluster, point `JABARA_LOCAL_SCRATCH` to the job's local scratch directory on the compute node's own disk, as documented by your site. Home and project directories are usually on NFS or Lustre, and `$TMPDIR` may also sit on a network file system. Verify the mount type on the compute node with `df -T <dir>` or `findmnt -T <dir>`. Use a local file system such as `ext4` or `xfs`, never `nfs`, `lustre`, `tmpfs` (such as `/dev/shm`), or `fuse.*`. The stage refuses `cold` measurements on network file systems, and its residency check rejects `tmpfs` because pages cannot be dropped there. The smoke config writes under `data/outputs/` and measures `warm` only.
 
 ## report/run_report.py
 
@@ -635,47 +605,27 @@ The table below is generated from the spec; a test fails when they differ.
 
 ### Copying the outputs
 
-Into the paper: copy the `.tex` files into the paper's `generated/` directory and run its checker there.
+For the paper, copy the `.tex` files into the paper's `generated/` directory and run its checker:
 
 ```bash
 cp data/outputs/llm/report/paper/generated/*.tex <paper>/generated/
 python3 <paper>/scripts/check_numbers.py
 ```
 
-The checker reads only `numbers.tex` and requires it to set exactly the keys `main.tex` cites. To cite another key, set
-`in_paper` in the spec and add the key to the paper's `NUMBERS-NEEDED.md` and `main.tex` together. The paper does not
-read `numbers-extra.tex`.
+The checker reads only `numbers.tex` and requires it to define the exact set of keys cited in `main.tex`. To cite another key, set `in_paper` in the spec and add the key to both `NUMBERS-NEEDED.md` and `main.tex` in the paper. The paper does not read `numbers-extra.tex`.
 
-The Japanese paper, `main_ja.tex`, reads `numbers-ja.tex` with `\InputIfFileExists{generated/numbers-ja.tex}{}{}`
-right after the line that reads `numbers.tex`, so its `\jbrset` replaces the English text of the four paper keys. A
-paper that also reads `numbers-extra.tex` reads `numbers-ja.tex` after it, so that `train-cpu` and `overhead-cpu` are in
-Japanese too. Every other key stays as in the English paper, the divergence marker and the codec ids of
-`ratio-whole-best-codec` and `vision-ratio-whole-best-codec` included.
+The Japanese paper (`main_ja.tex`) loads `numbers-ja.tex` via `\InputIfFileExists{generated/numbers-ja.tex}{}{}` immediately after loading `numbers.tex`, overriding the four English-phrase paper keys with Japanese values. A paper that also loads `numbers-extra.tex` loads `numbers-ja.tex` after it so `train-cpu` and `overhead-cpu` appear in Japanese as well. Every other key stays identical to the English paper, including divergence markers and the codec IDs in `ratio-whole-best-codec` and `vision-ratio-whole-best-codec`.
 
-Into the site: `web/scripts/publish_report.py` copies the report files of `site/data/` into `web/public/data/`
-unchanged and removes the measured files of an earlier publication. It writes `web/public/data/manifest.json` with the
-measured entries first, each with the commit of its run's `compare.json` from `numbers.json`, and the synthetic report
-last. It then fails if a published file holds fields beyond the ones listed below, absolute paths, host names, job
-ids, or email addresses; `tests/web/test_site_data.py` runs the same check in CI.
+For the site, `web/scripts/publish_report.py` copies the files under `site/data/` into `web/public/data/` unchanged and deletes measured files from previous publications. It writes `web/public/data/manifest.json` with measured entries first (each tagged with its `compare.json` commit from `numbers.json`) and the synthetic report last. It then fails if any published file contains unexpected fields, absolute paths, host names, job IDs, or email addresses. `tests/web/test_site_data.py` enforces the same check in CI.
 
 ```bash
 uv run python web/scripts/publish_report.py data/outputs/llm/report/paper
 uv run pytest tests/web
 ```
 
-The site data make only these public:
+Only the following site data becomes public:
 
-- Each `BenchReport` file, unchanged: every field of `environment` (the jabara, Python, NumPy, and zstandard versions
-  and `optional_packages`; `platform`, the OS and kernel string; `machine`, the CPU architecture; `cpu_model`;
-  `cpu_count`, logical CPUs; `load_average_1m`; `threads`; `repeats`; `warmup_passes`; `chunk_size`) and every row
-  (candidate, role, codec ids and parameters, byte counts, seconds, errors, flags). The results page validates and
-  shows every one of these fields, so leaving one out requires a change to `web/`.
-- `manifest.json`: per file, its name, a title (model name, optimizer, step, section), a note with the run's
-  directory name, the model's Hub id (only the name of a local directory), the random init, the optimizer, the steps,
-  the seed, the training device, the CPU model, the threads, the repeats, the commit, and the SHA-256 of the run's
-  `compare.json`, and `commit`, the same commit as a field of its own.
+- Each `BenchReport` file, unchanged: every field of `environment` (jabara, Python, NumPy, and zstandard versions, `optional_packages`, OS and kernel `platform`, CPU architecture `machine`, `cpu_model`, logical CPU count `cpu_count`, `load_average_1m`, `threads`, `repeats`, `warmup_passes`, `chunk_size`) and every row (candidate, role, codec IDs and parameters, byte counts, seconds, errors, flags). Because the results page validates and renders every field, omitting one requires updating `web/`.
+- `manifest.json`: per file, its name, title (model name, optimizer, step, section), a note (run directory name, model Hub ID or local directory name only, random init, optimizer, steps, seed, training device, CPU model, threads, repeats, commit, and `compare.json` SHA-256), and a top-level `commit` field holding the same commit.
 
-No site file holds a path, a user name, or a host name. `numbers.json` and `summary.md`, which go into the paper's
-repository, name every path relative to the output directory. The report refuses a result directory whose path relative
-to the output directory names your user or home directory, for example results under `/scratch/<user>/` with the
-output in the repository, so keep the results and the output under one directory, such as `data/outputs/`.
+No site file contains paths, user names, or host names. `numbers.json` and `summary.md`, which belong in the paper repository, store every path relative to the output directory. The report rejects any result directory whose relative path from the output directory contains your user or home directory (for example, results under `/scratch/<user>/` with output inside the repository). Keep both results and report output under one root directory such as `data/outputs/`.

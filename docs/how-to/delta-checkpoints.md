@@ -1,12 +1,12 @@
 # Store a checkpoint as a difference against a base
 
-A delta archive stores a checkpoint as the difference from an earlier one, its base. This guide assumes that you know `jabara compress` and `jabara decompress` (see the {doc}`../getting-started/tutorial`).
+A delta archive stores a checkpoint as the difference from an earlier checkpoint, called its base. This guide assumes familiarity with `jabara compress` and `jabara decompress` (see {doc}`../getting-started/tutorial`).
 
-A delta codec codes each chunk of a float tensor against the same chunk of the tensor with the same name in the base. The default, `xor-delta/1`, XORs the bytes of the two chunks and codes the result with `bytegroup-zstd/1`. The restore is exact. The base is a full archive, or another delta archive when each checkpoint is coded against the one before it (see "Code each checkpoint against the one before it").
+A delta codec encodes each chunk of a floating-point tensor against the matching chunk of the same-named tensor in the base. The default delta codec, `xor-delta/1`, computes the bitwise XOR of the two chunks and compresses the result with `bytegroup-zstd/1`. Restoration is bit for bit exact. The base can be a full archive, or another delta archive when chaining checkpoints sequentially (see "Code each checkpoint against the one before it" below).
 
 ## Before you start
 
-Start in an empty directory. Save [make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) there and run it. Like the {doc}`../getting-started/tutorial`, it needs the `torch` extra and `safetensors`. It writes `checkpoint-1000/`, which the examples use.
+Start in an empty directory, save [make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) there, and run it. As in {doc}`../getting-started/tutorial`, this requires the `torch` extra and `safetensors`. Running the script creates `checkpoint-1000/`, which the following examples use.
 
 ```console
 $ python make_checkpoint.py
@@ -14,7 +14,7 @@ $ python make_checkpoint.py
 
 ## Make a second checkpoint
 
-Save this script as `make_next_checkpoint.py` (`docs/_snippets/make_next_checkpoint.py` in the clone, or [on GitHub](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_next_checkpoint.py)). It trains three more AdamW steps from `checkpoint-1000` and writes `checkpoint-1100` with the same file names:
+Save the following script as `make_next_checkpoint.py` (`docs/_snippets/make_next_checkpoint.py` in the clone, or [on GitHub](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_next_checkpoint.py)). It runs three additional AdamW steps from `checkpoint-1000` and writes `checkpoint-1100` with the same file names:
 
 ```{literalinclude} ../_snippets/make_next_checkpoint.py
 :language: python
@@ -26,7 +26,7 @@ $ python make_next_checkpoint.py
 
 ## Use the command line
 
-Compress the earlier checkpoint on its own and keep the file. Compress the later one against that archive. Restore it with the same `--base`, then compare the codecs on it:
+First compress the earlier checkpoint with `--keep`, then compress the later checkpoint against that archive. Restore it with the same `--base`, and benchmark delta codecs against full codecs:
 
 ```console
 $ jabara compress checkpoint-1000/model.safetensors --keep
@@ -46,13 +46,13 @@ $ jabara bench checkpoint-1100/ --candidates zstd/1,quant8-linear/1 --repeats 1 
 {"bench":1,"environment":...,"rows":...}
 ```
 
-1. The first command keeps `model.safetensors`, because its archive is the base of the next one.
-2. The second command writes a delta archive, verifies it, and deletes `checkpoint-1100/model.safetensors`. `--base` takes an archive or a directory (see the next section). The command has no codec option. Float tensors get `xor-delta/1`, and the rest get `zstd/1`.
-3. `decompress` needs the same base, and so does `verify`. `decompress` writes the original file back and deletes the archive.
-4. With `--base`, `bench` adds the delta codecs to the candidates. A `zipnn/1` row follows `xor-delta/1` only when the optional `zipnn` package is installed. Without it, `bench` prints `jabara: skipped zipnn/1: ...` on stderr.
-5. The second `bench` reads a directory, runs the two named codecs, and prints the report as one line of JSON with the keys `bench`, `environment`, and `rows`. `...` stands for the parts that differ from run to run. A lossy candidate such as `quant8-linear/1` needs no opt-in, because `bench` writes no archive.
+1. The first command keeps `model.safetensors` alongside its archive, which serves as the base for the next command.
+2. The second command writes a delta archive, verifies it, and deletes `checkpoint-1100/model.safetensors`. `--base` accepts either an archive or a directory (see the next section). Because the CLI has no codec flag, floating-point tensors use `xor-delta/1` and other tensors use `zstd/1`.
+3. Both `decompress` and `verify` require the same base. `decompress` restores the original file and deletes the delta archive.
+4. When `--base` is passed, `bench` includes delta codecs in the candidate list. A `zipnn/1` row appears after `xor-delta/1` only when the optional `zipnn` package is installed; otherwise `bench` prints `jabara: skipped zipnn/1: ...` on stderr.
+5. The second `bench` reads a directory, evaluates the two named codecs, and prints a single JSON line with the keys `bench`, `environment`, and `rows` (where `...` represents run-dependent values). Lossy candidates such as `quant8-linear/1` need no opt-in because `bench` does not write archives.
 
-The base for `bench` can be any path that `bench` reads: an archive, a safetensors file, a torch file, or a directory. To compare only some codecs, name them:
+For `bench`, `--base` accepts any input that `bench` can read, including an archive, safetensors file, torch file, or directory. To compare a specific subset of codecs, list them with `--candidates`:
 
 ```console
 $ jabara bench checkpoint-1100/model.safetensors --base checkpoint-1000/model.safetensors.jbr --candidates xor-delta/1,bytegroup-zstd/1 --repeats 1
@@ -63,7 +63,7 @@ bytegroup-zstd/1 weight: ... bytes (...% of original), encode ... MB/s, decode .
 
 ## Compress a whole checkpoint directory
 
-Give `--base` the directory of the earlier checkpoint to code every file of the later one against it. Every checkpoint file in the base directory needs its archive. `checkpoint-1000/model.safetensors.jbr` is there from the previous section, so compress the optimizer state too:
+Pass the earlier checkpoint directory to `--base` to delta-compress every file in the later checkpoint against it. Every checkpoint file in the base directory must already be compressed. Since `checkpoint-1000/model.safetensors.jbr` already exists from the previous section, compress `optimizer.pt` as well:
 
 ```console
 $ jabara compress checkpoint-1000/optimizer.pt --keep
@@ -76,14 +76,14 @@ checkpoint-1100/model.safetensors
 checkpoint-1100/optimizer.pt
 ```
 
-- Each tensor is coded against the tensor of the same name, dtype, and shape in any archive of the base directory. The two checkpoints may therefore split their weights over files differently, as when a model is saved with another `max_shard_size`.
-- The base directory must be compressed. A checkpoint file there without its archive is refused before anything is written.
-- `decompress` and `verify` take the same directory and find each base archive by the CRC-32 of its index. If one is missing or changed, or there but damaged, they name it, exit with status 1, and leave every file as it was.
-- A single file takes a base directory too: `jabara compress checkpoint-1100/optimizer.pt --base checkpoint-1000`.
+- Each tensor is encoded against the tensor with the matching name, dtype, and shape in any archive within the base directory. Two checkpoints can therefore split weights across different shard layouts, such as when saved with a different `max_shard_size`.
+- Every checkpoint file in the base directory must have an archive. If any file lacks an archive, Jabara refuses the run before writing anything.
+- Pass the same base directory to `decompress` and `verify`. Jabara locates each base archive by its index CRC-32. If a base archive is missing, modified, or damaged, the command names it, exits with status 1, and leaves all files untouched.
+- You can also pass a base directory when compressing a single file, such as `jabara compress checkpoint-1100/optimizer.pt --base checkpoint-1000`.
 
 ## Code a whole run against its first checkpoint
 
-A training run leaves `checkpoint-1000`, `checkpoint-1100`, and more in one directory. `--recursive` takes them all, and `--delta first` stores the first one as full archives and every other one as a delta against it:
+A training run typically stores `checkpoint-1000`, `checkpoint-1100`, and later steps inside one parent directory. Combine `--recursive` with `--delta first` to store the first checkpoint as full archives and every later checkpoint as a delta against it:
 
 ```text
 $ jabara compress run --recursive --delta first
@@ -91,13 +91,13 @@ $ jabara verify run --recursive
 $ jabara decompress run --recursive
 ```
 
-`verify --recursive` and `decompress --recursive` find the base archives by the CRC-32 of their index among the other checkpoints of the parent, the parent itself, and the subdirectories of the archive's own checkpoint, so a renamed or moved base is still found, and `decompress --recursive` restores the first checkpoint last. With `first`, every delta archive names a full archive. Add `--dry-run` to `compress` to see what it would do. The {doc}`../reference/cli` page has the details: the order of the checkpoints, the line that a failure prints, and the skipped checkpoints that let you run a command again.
+`verify --recursive` and `decompress --recursive` locate base archives by index CRC-32 across sibling checkpoints, the parent directory itself, and subdirectories of the archive's checkpoint, so renamed or moved bases are still found. `decompress --recursive` restores the first checkpoint last. Under `first`, every delta archive references a full archive. Pass `--dry-run` to `compress` to preview the plan. See {doc}`../reference/cli` for checkpoint ordering, failure output lines, and how skipped checkpoints let you re-run interrupted commands.
 
-Keep the first checkpoint for as long as you need the others. Do not delete or move it while they are compressed. `decompress` of the first checkpoint on its own is refused until the others are restored, or until you pass `--keep`. In Python, `decompress_file` and `decompress_dir` refuse it the same way, unless you pass `keep=True`. The Hugging Face adapter can write the same layout, and keeps the first checkpoint when the `Trainer` rotates old ones (see {doc}`hugging-face-trainer`).
+Keep the first checkpoint for as long as you need the later checkpoints, and do not delete or move it while they remain compressed. Running `decompress` on the first checkpoint alone is refused until dependent checkpoints are restored or you pass `--keep`. In Python, `decompress_file` and `decompress_dir` enforce the same check unless you pass `keep=True`. The Hugging Face adapter supports the same layout and preserves the first checkpoint during `Trainer` rotation (see {doc}`hugging-face-trainer`).
 
 ## Code each checkpoint against the one before it
 
-`--delta previous` codes each checkpoint against the checkpoint before it, so the archives form a chain: the second is a delta of the first, the third a delta of the second, and so on. The commands are the same as for `first`:
+`--delta previous` encodes each checkpoint against the immediately preceding checkpoint, forming a chain where the second is a delta of the first, the third is a delta of the second, and so on. The commands match `first`:
 
 ```text
 $ jabara compress run --recursive --delta previous
@@ -105,19 +105,19 @@ $ jabara verify run --recursive
 $ jabara decompress run --recursive
 ```
 
-A checkpoint added to the run later is coded against the last one by the next `compress --recursive --delta previous`. The archive format has no new field: each archive names only its own base, and a reader follows the chain by those names and index CRC-32 values. Jabara 0.1.0 never writes a chain.
+If new checkpoints are added to the run later, running `compress --recursive --delta previous` again encodes them against the last compressed checkpoint. The archive format requires no new fields because each archive records only its immediate base, and readers follow the chain using those names and index CRC-32 values. Jabara 0.1.0 never writes chains.
 
-What a chain costs:
+Using a chain introduces the following trade-offs:
 
-- A restore follows the chain. Restoring the checkpoint at position *k* decodes *k* archives per tensor, and `decompress --recursive` and `verify --recursive` of a whole parent decode about *n*²/2 archives per tensor for *n* checkpoints. With `first` a restore decodes one extra archive per tensor, whichever checkpoint it restores.
-- One lost or damaged archive loses every checkpoint after it. With `first`, only the first checkpoint is that important.
-- A chain has a length limit. An archive may have at most 100 archives behind it (`jabara.container.MAX_CHAIN`), so a chain holds at most 101 checkpoints. `compress --delta previous` stops at the checkpoint that would go further, before it writes anything for it, with a message that ends `keep a long run as several parents`. In Python, `write_archive` and `save_state` raise `BaseMismatchError` before they write such an archive. A longer chain that an earlier version wrote through `write_archive` still opens and reads through the library while the Python stack allows, and past that `Archive.open` succeeds but reading raises `BaseMismatchError` that says the chain is too long to read at this depth. The command refuses such a chain, as before.
-- `decompress` of a checkpoint that a later one is coded against is refused until the later ones are restored, or until you pass `--keep`. To restore the last checkpoint alone, give the one before it as the base, and Jabara finds the rest of the chain beside it: `jabara decompress run/checkpoint-3000 --base run/checkpoint-2000`.
-- A broken link stops the command before it restores or deletes anything, and the message names the missing archive: `jabara: <archive>: <owner>: base <name> (index crc <c>) is missing or changed` for a link behind the archive's own base, where `<owner>` is the archive that was written against it.
+- **Longer restore times.** Restoring the checkpoint at position *k* decodes *k* archives per tensor. Running `decompress --recursive` or `verify --recursive` on *n* checkpoints decodes roughly *n*²/2 archives per tensor. Under `first`, restoring any checkpoint decodes only one extra archive per tensor.
+- **Higher blast radius.** Losing or corrupting one archive makes every subsequent checkpoint unreadable. Under `first`, only the first checkpoint is a single point of failure.
+- **Chain length limit.** An archive can depend on at most 100 preceding archives (`jabara.container.MAX_CHAIN`), allowing at most 101 checkpoints per chain. `compress --delta previous` stops before writing any checkpoint that would exceed this limit, printing a message ending with `keep a long run as several parents`. In Python, `write_archive` and `save_state` raise `BaseMismatchError` before writing an over-limit archive. If an earlier version wrote a longer chain via `write_archive`, the Python library can still open and read it up to the Python recursion stack limit; beyond that depth, `Archive.open` succeeds, but reading raises `BaseMismatchError` stating that the chain is too long to read at this depth. The CLI refuses over-limit chains in all cases.
+- **Restricted standalone decompression.** Running `decompress` on a checkpoint that a later checkpoint depends on is refused until later checkpoints are restored or you pass `--keep`. To restore only the last checkpoint, pass the preceding checkpoint as `--base`, and Jabara locates the rest of the chain alongside it, for example `jabara decompress run/checkpoint-3000 --base run/checkpoint-2000`.
+- **Broken chain detection.** A missing or altered link halts the command before restoring or deleting anything and names the missing archive. If a link behind the archive's immediate base is missing, the error reads `jabara: <archive>: <owner>: base <name> (index crc <c>) is missing or changed`, where `<owner>` is the archive that references it.
 
-When to use which. `previous` is smaller when the run keeps drifting away from its first checkpoint, as these measurements show. Use it when most checkpoints are rarely read and disk is the constraint, and keep a long run as several parents so that no chain gets long. Use `first` when any checkpoint may be needed at any time, or when you cannot risk the chain.
+Choose `previous` when weights keep drifting away from the first checkpoint, disk space is tight, and most checkpoints are rarely read. Split long runs across multiple parent directories so chains stay short. Choose `first` when you may need to restore any checkpoint quickly or cannot risk chain failure.
 
-Illustrative measurements, made with Jabara 0.2.1, not Jabara's benchmark. Setup: one Apple silicon laptop, Python 3.13, two threads, eight checkpoints per run, every archive written with the default delta codec, each size and time measured once (the restore time is the median of three runs, with the files already in the cache). The two synthetic runs hold three 1024 by 1024 matrices drawn from a normal distribution with standard deviation 0.02, and every checkpoint adds a normal step with standard deviation 0.0001 to every element of the one before, as `float32` or as `bfloat16`. The third run trains a four-layer GPT-2 with 192-wide layers and a 2048-token vocabulary, initialised at random, on 64 fixed random token sequences with AdamW at a learning rate of 0.0001, saving `model.safetensors` and `optimizer.pt` every 10 steps. Sizes are the bytes of the archives over the bytes of the files; restore is `jabara decompress` of the last checkpoint, and verify is `jabara verify --recursive` of the whole run.
+The following illustrative measurements were recorded with Jabara 0.2.1 (not Jabara's official benchmark) on an Apple silicon laptop running Python 3.13 with two threads, eight checkpoints per run, and the default delta codec. Sizes and verify times were measured once, while restore time is the median of three runs with files warm in the OS cache. The two synthetic runs use three 1024 by 1024 matrices drawn from a normal distribution with standard deviation 0.02, adding a normal step with standard deviation 0.0001 per checkpoint in `float32` or `bfloat16`. The third run trains a randomly initialized four-layer GPT-2 (width 192, vocabulary 2048 tokens) on 64 fixed random token sequences using AdamW at learning rate 0.0001, saving `model.safetensors` and `optimizer.pt` every 10 steps. Stored size is archive bytes divided by original file bytes; restore is `jabara decompress` of the last checkpoint, and verify is `jabara verify --recursive` on the whole run.
 
 | Run (files of all eight checkpoints) | Coding | Stored, % of the files | Restore the last checkpoint, s | Verify the whole run, s |
 | --- | --- | --- | --- | --- |
@@ -131,11 +131,11 @@ Illustrative measurements, made with Jabara 0.2.1, not Jabara's benchmark. Setup
 | | `first` | 82.2 | 0.10 | 0.58 |
 | | `previous` | 79.2 | 0.45 | 1.85 |
 
-In every run `previous` stores less than `first`, by 2 percentage points (`float32`), 4 (`bfloat16`), and 3 (GPT-2), and its restore time grows with the length of the chain: for the last of eight checkpoints it is 5 to 11 times that of full coding, against 1.5 to 2.5 times for `first`. The GPT-2 run changes every weight by a large step between saves, so deltas help little; a run that changes less between saves gains more. The sizes depend on the step between checkpoints and on the dtype, so measure your own checkpoints with `jabara bench CHECKPOINT --base EARLIER`.
+In every run, `previous` stored less than `first` by 2 percentage points (`float32`), 4 (`bfloat16`), and 3 (GPT-2), while restore time grew with chain length. For the eighth checkpoint, `previous` took 5 to 11 times as long as full coding, compared with 1.5 to 2.5 times for `first`. Because the GPT-2 run changed every weight substantially between saves, deltas saved little; runs with smaller inter-checkpoint updates benefit more. Because savings depend on step size and dtype, measure your own checkpoints with `jabara bench CHECKPOINT --base EARLIER`.
 
 ## Use Python
 
-`compress_file`, `decompress_file`, `compress_dir`, and `decompress_dir` take `base` as the path of an archive or a directory, and `save_state` and `load_state` take it as an open `Archive` or a list of them. This example stores the optimizer state of the later checkpoint against the earlier one:
+`compress_file`, `decompress_file`, `compress_dir`, and `decompress_dir` accept `base` as an archive path or directory path. `save_state` and `load_state` accept an open `Archive` or a list of open `Archive` objects. The following example stores the later checkpoint's optimizer state against the earlier one:
 
 ```{testsetup}
 import runpy
@@ -171,11 +171,11 @@ print(all(
 True
 ```
 
-Give a delta `CodecChoice` a `fallback` for the tensors that the base cannot supply (see "Tensors the base does not match" below). Without one, the write raises `MissingBaseError` for such a tensor.
+Always provide a `fallback` on a delta `CodecChoice` for tensors that do not match the base (see "Tensors the base does not match" below). Without a fallback, writing an unmatched tensor raises `MissingBaseError`.
 
 ## What the archive records about its base
 
-A delta archive records the file name of its base, without the directory, and the CRC-32 of the base's index. When its tensors refer to several base archives, it records a list of them and is archive format 2, which Jabara 0.1.0 refuses with `ArchiveFormatError`. `jabara ls` does not show them, so read them from the index with `base_refs()`, which gives a list in either case:
+A delta archive records its base's file name (without the directory) and the CRC-32 of the base's index. When tensors reference multiple base archives, the archive records a list of them using archive format 2, which Jabara 0.1.0 refuses with `ArchiveFormatError`. Because `jabara ls` does not display base references, inspect them via `base_refs()`, which always returns a list:
 
 ```{testcode}
 with Archive.open("optimizer-1100.jbr") as archive, Archive.open("optimizer-1000.jbr") as base:
@@ -189,7 +189,7 @@ optimizer-1000.jbr
 True
 ```
 
-A reader checks the CRC, not the name, so you can rename or move the base archive. An archive in which no tensor ended up as a delta records no base and needs none.
+Readers verify the base by CRC rather than file name, so renaming or moving a base archive does not break it. An archive with no delta-encoded tensors records no base and needs none when opened.
 
 ## When the base is missing or different
 
@@ -215,17 +215,17 @@ MissingBaseError
 BaseMismatchError
 ```
 
-- With no base, reading a delta tensor raises `MissingBaseError`. On the command line, `decompress` and `verify` print `jabara: <archive>: tensor '<name>' is a delta and needs its base archive` and exit with status 1.
-- With a base whose index CRC differs from the recorded one, opening the archive raises `BaseMismatchError` with both CRC values. Use the archive that the checkpoint was written against.
-- Writing against a base that is a delta archive opened without its own base raises `BaseMismatchError`: decoding the base needs its base. The same holds for every archive behind the base. Open it with its base (`Archive.open(delta, base=...)`), or give a directory, where the command line and `jabara.files` find the base of a delta archive among the archives beside it. A base that is missing then raises `BaseMismatchError` naming the archive written against it and the base it lacks.
-- With `write_archive` and `save_state`, writing to the path of a base, or of an archive behind it (the base of a base, and so on), raises `ValueError` and leaves every file as it was. The new archive would replace an archive that reading the base needs. When you save each checkpoint as a delta of the one before, every earlier archive of the chain is behind the latest, so reusing any of their names raises this error. Use a new file name for each save, or save a full archive (no `base`) before you reuse a name.
-- `jabara.files.compress_file` and `compress_dir` refuse the same outputs, a part of a split archive included, and raise `ValueError` before they replace any archive. `compress_file` also refuses an output that a delta archive needs as its base, wherever that delta archive would find it: beside it, in a subdirectory of its directory, in any directory of its parent (hidden ones and links included), or in the parent. A damaged archive counts too, and a copy lifts the refusal only when it is the one that delta archive would read in the base's place once the output is replaced, and only once it is decoded and checked in full. A delta archive further away, which would not find the base either, is not looked for. `jabara compress` refuses any output that already exists, because the checkpoint file and its archive would both be there.
+- **No base supplied.** Reading a delta tensor without a base raises `MissingBaseError`. On the command line, `decompress` and `verify` print `jabara: <archive>: tensor '<name>' is a delta and needs its base archive` and exit with status 1.
+- **Wrong base.** Opening a delta archive with a base whose index CRC does not match raises `BaseMismatchError` showing both CRC values. Supply the exact archive the checkpoint was encoded against.
+- **Delta base opened without its own base.** Writing against a delta archive that was opened without its own base (or with any missing ancestor in its chain) raises `BaseMismatchError`, because decoding the base requires its own base. Open it with `Archive.open(delta, base=...)`, or pass a directory so the CLI and `jabara.files` can resolve chain bases from sibling archives. If an ancestor is missing, `BaseMismatchError` names both the archive and its missing base.
+- **Overwriting a base in place.** In `write_archive` and `save_state`, writing to the path of the base or any earlier archive in its chain raises `ValueError` and leaves all files unchanged, preventing you from overwriting an archive needed to read the base. When chaining checkpoints, every earlier archive in the chain is an ancestor of the latest archive, so reusing any of those paths raises this error. Use a new file name for each save, or write a full archive without `base` before reusing a name.
+- **Overwriting a referenced base via `jabara.files`.** `jabara.files.compress_file` and `compress_dir` enforce the same overwrite refusal (including parts of split archives) and raise `ValueError` before replacing anything. `compress_file` also refuses to overwrite any file needed as a base by a delta archive that could discover it (in the same directory, a subdirectory, the parent directory, or any sibling directory including hidden directories and symlinks). Damaged archives count as dependents too. Overwriting is allowed only if another copy exists in the location that the delta archive would read instead, and only after Jabara decodes and verifies that substitute copy in full. Delta archives stored further away, which could not discover the base automatically, are not checked. `jabara compress` refuses any output path that already exists because both the checkpoint file and its archive would remain on disk.
 
-Keep the base archive for as long as you need the archives that refer to it. Without it, they cannot be read.
+Keep every base archive for as long as you need the delta archives that reference it. Without the base, those archives cannot be read.
 
 ## Tensors the base does not match
 
-A base tensor is the reference for a tensor when the name, the dtype, and the shape are equal. The role plays no part. A tensor without a reference uses the choice's `fallback`, and the archive records the fallback codec for it:
+A base tensor serves as a reference when its name, dtype, and shape match exactly. Tensor roles are ignored during matching. Any tensor without a matching base tensor uses the `fallback` codec from `CodecChoice`, and the archive records that fallback codec for it:
 
 ```{testcode}
 earlier = {"a": torch.randn(64), "b": torch.randn(64)}
@@ -244,6 +244,6 @@ b bytegroup-zstd/1
 c bytegroup-zstd/1
 ```
 
-`b` changed shape and `c` is new, so both use the fallback. On the command line, the fallback is `bytegroup-zstd/1` for float tensors, and the other tensors use `zstd/1`.
+In this example, `b` changed shape and `c` is new, so both use the fallback codec. On the command line, floating-point tensors fall back to `bytegroup-zstd/1` and other tensors use `zstd/1`.
 
-`jabara.bench.compare` counts these tensors in `fallback_tensors`. A delta candidate that finds a reference for none of its tensors raises `MissingBaseError`, because its row would measure only the fallback. {doc}`compare-codecs` explains the rows.
+`jabara.bench.compare` reports the count of unmatched tensors in `fallback_tensors`. If a delta candidate finds no matching base tensors at all, benchmarking raises `MissingBaseError` because the result would measure only the fallback codec. See {doc}`compare-codecs` for details on benchmark rows.

@@ -1,10 +1,10 @@
 # Choose codecs per role
 
-An assigner can give the weights and each kind of optimizer state their own codec. It picks a `CodecChoice` for each tensor from its `TensorMeta`, which includes the tensor's role (see {doc}`../explanation/tensor-roles`). Pass the assigner as `assign=` to `save_state`, `write_archive`, `compress_file`, `compress_dir`, `jabara.hf.attach`, or `JabaraCheckpointIO`. With no assigner, Jabara uses `DefaultAssigner`: `bytegroup-zstd/1` for float dtypes and `zstd/1` for the rest.
+An assigner lets you select different codecs for model weights and each type of optimizer state. For each tensor, the assigner inspects its `TensorMeta` (which includes the tensor's role; see {doc}`../explanation/tensor-roles`) and returns a `CodecChoice`. Pass the assigner via `assign=` to `save_state`, `write_archive`, `compress_file`, `compress_dir`, `jabara.hf.attach`, or `JabaraCheckpointIO`. If you omit `assign`, Jabara uses `DefaultAssigner`, which picks `bytegroup-zstd/1` for floating-point dtypes and `zstd/1` for all other dtypes.
 
 ## Before you start
 
-Start in an empty directory. Save [make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) there and run it. Like the {doc}`../getting-started/tutorial`, it needs the `torch` extra and `safetensors`. It writes `checkpoint-1000/`, which the examples use.
+Start in an empty directory, save [make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) there, and run it. As in {doc}`../getting-started/tutorial`, this requires the `torch` extra and `safetensors`. Running the script creates `checkpoint-1000/`, which the following examples use.
 
 ```console
 $ python make_checkpoint.py
@@ -12,7 +12,7 @@ $ python make_checkpoint.py
 
 ## Pick codecs with `RoleAssigner`
 
-`RoleAssigner` maps each role name to a `CodecChoice`. A role that the mapping does not list goes to `default`, which is `DefaultAssigner()` when you leave it out.
+`RoleAssigner` maps role names to `CodecChoice` objects. Any role absent from the mapping falls back to `default`, which is `DefaultAssigner()` when omitted.
 
 ```{testsetup}
 import runpy
@@ -47,22 +47,22 @@ adam_v zstd/1
 step bytegroup-zstd/1
 ```
 
-The first and second moments use `zstd/1` at level 9. The mapping does not list `step`, so the default assigner gives those tensors `bytegroup-zstd/1`. `params` holds the codec's parameters. The codec's `Params` model checks them, and its defaults fill in what you leave out. The archive records the codec id and the full parameters of each tensor, so a reader builds the same codec. {doc}`../reference/codecs` lists the codecs and their parameters.
+In this example, the first and second moments use `zstd/1` at compression level 9. Because `step` is not in the mapping, `DefaultAssigner` assigns those tensors `bytegroup-zstd/1`. `params` holds codec-specific parameters validated by the codec's `Params` model, with omitted fields filled from defaults. The archive stores the codec ID and resolved parameters for each tensor so any reader can reconstruct the exact same codec. See {doc}`../reference/codecs` for all built-in codecs and their parameters.
 
-A choice that names an unknown codec raises `UnknownCodecError`, and parameters that the codec does not accept raise `pydantic.ValidationError`. Both errors are raised when the archive is written, not when you build the assigner.
+Specifying an unknown codec raises `UnknownCodecError`, and passing invalid codec parameters raises `pydantic.ValidationError`. Both errors occur when writing the archive rather than when constructing the assigner.
 
-## The other built-in assigners
+## Other built-in assigners
 
-- `UniformAssigner(choice)` applies one choice to every float tensor and `DefaultAssigner` to the rest.
-- `RoleAssigner(by_role, default=...)` takes another assigner as `default`, so `RoleAssigner({"weight": ...}, default=UniformAssigner(...))` sends every other role to one codec.
+- `UniformAssigner(choice)` applies a single `CodecChoice` to every floating-point tensor and delegates non-floating-point tensors to `DefaultAssigner`.
+- `RoleAssigner(by_role, default=...)` accepts another assigner as `default`. For example, `RoleAssigner({"weight": ...}, default=UniformAssigner(...))` assigns one codec to weights and another codec to all other roles.
 
-A role is any string. The built-in schemas produce `weight`, `adam_m`, `adam_v`, `adam_vmax`, `momentum`, `muon_momentum`, `step`, and `other`. A schema that you write can add more (see {doc}`extend`).
+A role can be any string. Built-in schemas assign `weight`, `adam_m`, `adam_v`, `adam_vmax`, `momentum`, `muon_momentum`, `step`, and `other`. You can define additional roles in a custom schema (see {doc}`extend`).
 
 ## Choose from the command line
 
-`jabara compress` has no option to pick a codec. It uses the default assigner, or `xor-delta/1` against a base when you pass `--base` (see {doc}`delta-checkpoints`). To use a `RoleAssigner`, call `compress_file` or `save_state` from Python.
+`jabara compress` does not have an option to pick a codec per role. It always uses `DefaultAssigner`, or `xor-delta/1` when you pass `--base` (see {doc}`delta-checkpoints`). To use `RoleAssigner`, call `compress_file` or `save_state` from Python.
 
-To decide, run `jabara bench`. It runs each candidate codec on every role of a checkpoint and prints one row per candidate and role, so you can compare codecs for the first and the second moments separately:
+To benchmark which codec works best for each role, run `jabara bench`. It evaluates each candidate codec on every role in the checkpoint and prints one row per candidate and role, letting you compare first and second moments separately:
 
 ```console
 $ jabara bench checkpoint-1000/optimizer.pt --candidates zstd/1,bytegroup-zstd/1 --repeats 1
@@ -75,4 +75,4 @@ bytegroup-zstd/1 adam_m: ... bytes (...% of original), encode ... MB/s, decode .
 bytegroup-zstd/1 adam_v: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, exact
 ```
 
-{doc}`compare-codecs` explains the rows. `jabara ls` on an archive shows the codec of every tensor.
+See {doc}`compare-codecs` for how to interpret the benchmark output. To inspect which codec was used for each tensor in an archive, run `jabara ls`.

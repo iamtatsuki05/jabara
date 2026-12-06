@@ -1,18 +1,18 @@
 # Use Jabara with the Hugging Face Trainer
 
-Jabara can compress every checkpoint that a Hugging Face `Trainer` saves, and the `Trainer` can resume from a compressed checkpoint. Jabara supports one process, and distributed data-parallel training with more than one process (see "More than one process" below). Install Jabara with the `hf` extra (see {doc}`../getting-started/installation`).
+Jabara can compress every checkpoint that a Hugging Face `Trainer` saves and resume training from those compressed checkpoints. It supports single-process training and multi-process distributed data-parallel training (see "More than one process" below). Install Jabara with the `hf` extra before running these examples (see {doc}`../getting-started/installation`).
 
-The examples train a tiny, randomly initialized GPT-2 on CPU. Save this file as `tiny_trainer.py` (`docs/_snippets/tiny_trainer.py` in the clone), because the examples import it. Your own script keeps its `TrainingArguments` and `Trainer`.
+The examples train a tiny, randomly initialized GPT-2 model on CPU. Save the following file as `tiny_trainer.py` (`docs/_snippets/tiny_trainer.py` in the repository clone) so the examples can import it. In your own code, keep your existing `TrainingArguments` and `Trainer`.
 
 ```{literalinclude} ../_snippets/tiny_trainer.py
 :language: python
 ```
 
-[`scripts/integrations/transformers`](https://github.com/iamtatsuki05/jabara/blob/main/scripts/integrations/transformers/README.md) adds the same calls to the official `run_clm.py` example behind a `--jabara` flag, with the commands to run it and the lines that it adds.
+For a full training script, see [`scripts/integrations/transformers`](https://github.com/iamtatsuki05/jabara/blob/main/scripts/integrations/transformers/README.md). It adds the same Jabara calls to the official `run_clm.py` example behind a `--jabara` flag and shows the exact commands and code changes.
 
 ## Compress every checkpoint
 
-Check the arguments, build the `Trainer`, and attach Jabara before you train:
+Before calling `train()`, validate the arguments, build the `Trainer`, and attach Jabara:
 
 ```{testcode}
 import jabara.hf
@@ -25,13 +25,13 @@ jabara.hf.attach(trainer)
 trainer.train()
 ```
 
-`attach` changes this `Trainer` instance only. Each save first writes the usual checkpoint, including the `Trainer`'s rotation of old checkpoints. Jabara then replaces the model files (`*.safetensors`) and `optimizer.pt` with verified archives. The save returns after the archives are written, so a checkpoint is never half compressed while training goes on (see {doc}`../explanation/synchronous-save`).
+`attach` modifies only that `Trainer` instance. On each save, the `Trainer` first writes the normal checkpoint and runs its usual rotation of old checkpoints. Jabara then replaces the model weight files (`*.safetensors`) and `optimizer.pt` with verified archives. The save call returns only after all archives are written and verified, so training never continues with a half-compressed checkpoint (see {doc}`../explanation/synchronous-save`).
 
-`attach` also takes `threads`, `assign`, and `allow_lossy`. `threads` sets the size of the thread pool that codes the chunks. `assign` is an assigner (see {doc}`choose-codecs`), and a lossy assigner needs `allow_lossy=True` (see {doc}`lossy`).
+`attach` also accepts `threads`, `assign`, and `allow_lossy`. `threads` sets the size of the thread pool used to encode chunks. `assign` selects an assigner for choosing codecs (see {doc}`choose-codecs`). If you pass a lossy assigner, you must also pass `allow_lossy=True` (see {doc}`lossy`).
 
 ### Call `check_arguments` before you build the Trainer
 
-When `push_to_hub` is set, `Trainer(...)` creates the Hub repository before `attach` can refuse the configuration. `jabara.hf.check_arguments(args)` refuses it from the `TrainingArguments` alone, before anything is created. Pass it the same `threads` as `attach`. `attach` repeats these checks. Only `attach` can refuse DeepSpeed and FSDP, because only a built `Trainer` reports them.
+If `push_to_hub` is enabled, `Trainer(...)` creates the Hub repository before `attach` has a chance to reject an unsupported configuration. Calling `jabara.hf.check_arguments(args)` first catches invalid `TrainingArguments` before any repository is created. Pass the same `threads` value that you plan to pass to `attach`. `attach` runs the same checks again and also checks for DeepSpeed and FSDP, which can only be detected on a built `Trainer`.
 
 ## What a checkpoint directory holds
 
@@ -50,13 +50,13 @@ False False
 True True
 ```
 
-The weights and the optimizer state are archives. A model that `save_pretrained` splits over several files, `model-00001-of-00002.safetensors` and the rest, gets one archive per file, and `model.safetensors.index.json` stays as it is. The other files stay as the `Trainer` wrote them: `trainer_state.json`, `scheduler.pt`, `rng_state.pth`, and the configuration files. To inspect the archives, run `jabara ls` or `jabara verify` on the directory.
+The model weights and optimizer state are stored as `.jbr` archives. If `save_pretrained` splits a model across multiple files such as `model-00001-of-00002.safetensors`, Jabara creates one archive per shard and leaves `model.safetensors.index.json` unchanged. Metadata files such as `trainer_state.json`, `scheduler.pt`, `rng_state.pth`, and configuration files stay as the `Trainer` wrote them. Run `jabara ls` or `jabara verify` on the checkpoint directory to inspect the archives.
 
-After Jabara adds or removes files, it sets the directory's modification time back. The `Trainer` rotates checkpoints by that time, so Jabara does not change which checkpoint looks newest.
+After adding or removing files, Jabara restores the checkpoint directory's original modification time. Because the `Trainer` uses modification times to rotate old checkpoints, Jabara does not alter which checkpoint appears newest.
 
 ## Resume
 
-Attach Jabara to the resuming `Trainer` too:
+Attach Jabara to the `Trainer` before resuming from a compressed checkpoint:
 
 ```{testcode}
 before = sorted(os.listdir("out/checkpoint-2"))
@@ -72,11 +72,11 @@ print(sorted(os.listdir("out/checkpoint-2")) == before)
 True
 ```
 
-The `Trainer` opens `model.safetensors`, or the files that `model.safetensors.index.json` lists, and `optimizer.pt` by name. For each load, the attached `Trainer` restores them next to their archives, runs the original loader, and deletes them. The archives stay untouched, and the directory ends as it was.
+When loading a checkpoint, the `Trainer` opens `model.safetensors` (or the shard files listed in `model.safetensors.index.json`) and `optimizer.pt` by name. The attached adapter temporarily restores those files next to their archives, runs the original loader, and deletes the restored copies afterward. The archives remain untouched, and the directory returns to its original state.
 
-The resume prints `There were missing keys in the checkpoint model loaded: ['lm_head.weight']`, as it does without Jabara. The model ties `lm_head.weight` to the embeddings, so no weights are lost.
+Resuming prints `There were missing keys in the checkpoint model loaded: ['lm_head.weight']`, just as it does without Jabara. This model ties `lm_head.weight` to the input embeddings, so no weights are lost.
 
-Without `attach`, the same call fails, because the directory holds no `model.safetensors`:
+If you resume without calling `attach`, loading fails because `model.safetensors` is not present:
 
 ```{testcode}
 plain = make_trainer(make_arguments())
@@ -92,7 +92,7 @@ Can't find a valid checkpoint at out/checkpoint-2
 
 ## Load the best model at the end
 
-`load_best_model_at_end` needs no extra step. The attached `Trainer` restores the weights of `state.best_model_checkpoint` from their archive before it loads them.
+`load_best_model_at_end` works without extra steps. Before loading the weights from `state.best_model_checkpoint`, the attached `Trainer` restores them from their archive.
 
 ```{testcode}
 args = make_arguments(
@@ -110,23 +110,23 @@ print(sorted(n for n in os.listdir(best.state.best_model_checkpoint) if n.endswi
 
 ## Recover from an interrupted save or resume
 
-An `Exception`, `KeyboardInterrupt`, or `SystemExit` during a save leaves each model file and `optimizer.pt` in one of three states. Every archive on disk is complete and verified, and no temporary file remains.
+If an `Exception`, `KeyboardInterrupt`, or `SystemExit` interrupts a save, each model file and `optimizer.pt` ends up in one of three clean states. Every archive left on disk is complete and verified, and no temporary files remain.
 
-- **The original alone.** The interrupt came while the archives were written. Jabara removed the archives of this save, so a `Trainer` without Jabara can load the directory.
-- **The original beside its archive.** The interrupt came after all archives were written and verified, while Jabara was deleting the originals. The archive encodes the original.
-- **The archive alone.** The original of this file was deleted. Only a `Trainer` with Jabara attached can load the directory.
+- **Only the original file exists.** The interruption happened while Jabara was writing archives. Jabara deleted the partial set of archives for this save, so a plain `Trainer` without Jabara can load the directory.
+- **Both the original file and its archive exist.** The interruption happened after all archives were written and verified, while Jabara was deleting the original files. The archive contains the exact contents of the original file.
+- **Only the archive exists.** Jabara already deleted the original file. Only a `Trainer` with Jabara attached can load the directory.
 
-An older save into the same directory can also leave an archive beside an original. That archive may not encode the original. The file names do not tell the two cases apart; `jabara compress --dry-run --keep` on the directory does, without changing anything, by restoring each such archive in memory and comparing it with the original (see below).
+An older save written into the same directory can also leave an archive next to a newer original file. In that case, the archive may be stale and not match the original file. File names alone cannot distinguish a stale archive from an interrupted save. Run `jabara compress --dry-run --keep` on the directory to check without modifying anything. It restores each archive in memory and compares it against the original file.
 
-A resume with Jabara attached reads the original where there is one, and the archive otherwise. It leaves the directory as it found it, even when the resume is interrupted, and never deletes an original that sits beside an archive.
+When you resume with Jabara attached, the adapter reads the original file when one is present and reads the archive otherwise. It leaves the directory unchanged even if the resume is interrupted, and it never deletes an original file that sits next to an archive.
 
-To recover, treat the original as the file that the `Trainer` saved, and pick one of these:
+To recover an interrupted directory, treat the original file as the version saved by the `Trainer` and choose one of these options:
 
-- To keep the directory compressed, remove each archive that sits beside an original, and compress again. This also replaces a stale archive from an older save.
-- To make the directory loadable without Jabara, remove each archive that sits beside an original. Then run `jabara decompress` on the directory to restore the remaining archives.
-- To let the `Trainer` do it, save the same step again. The save overwrites the originals and ends with the checkpoint compressed.
+- To keep the checkpoint compressed, delete every archive that sits next to an original file and compress the directory again. This also replaces any stale archive from an earlier save.
+- To make the checkpoint loadable without Jabara, delete every archive that sits next to an original file and run `jabara decompress` on the directory to restore the remaining archives.
+- To let the `Trainer` recover automatically, save the same step again. The new save overwrites the original files and finishes with the checkpoint compressed.
 
-This example creates the second state by restoring `optimizer.pt` next to its archive. Then it removes the archive and compresses the directory again:
+The following example simulates the second state by restoring `optimizer.pt` next to its archive, removing the archive, and compressing the directory again:
 
 ```{testcode}
 from jabara.files import SUFFIX, compress_dir, decompress_file
@@ -144,47 +144,47 @@ print(sorted(n for n in os.listdir(checkpoint) if n.startswith("optimizer")))
 ['optimizer.pt.jbr']
 ```
 
-A hard crash, such as a power loss or `SIGKILL`, runs no cleanup. It can leave a `*.tmp` file, which you can delete, and an archive beside every original. A resume uses the originals. A crash during a resume can leave a restored original beside its archive. That file is complete, and a later resume uses it.
+A hard crash such as a power loss or `SIGKILL` skips cleanup. It can leave behind `*.tmp` files, which you can safely delete, and archives sitting next to original files. A later resume uses the original files. If a hard crash happens during a resume, a fully restored original file may remain next to its archive, and the next resume uses that file.
 
-While a directory holds an original beside its archive, `jabara decompress` and `jabara compress` without `--keep` refuse the directory. `jabara compress --keep` checks each pair instead: it leaves a pair whose archive gives the original back, and refuses any other with a line that says what it found and what to do (see {doc}`../reference/cli`). When it exits with status 0, every model file and `optimizer.pt` beside its archive was checked against it, and deleting such a file loses nothing.
+While a directory contains an original file next to its archive, `jabara decompress` and `jabara compress` (without `--keep`) refuse to run on that directory. `jabara compress --keep` checks each pair instead. It keeps any pair whose archive restores to the exact original file and refuses any mismatch with an explanation of what it found and how to fix it (see {doc}`../reference/cli`). When `jabara compress --keep` exits with status 0, every model file and `optimizer.pt` sitting next to an archive has been verified against it, so deleting the original files loses nothing.
 
 ## Save checkpoints as deltas
 
-`delta="first"` saves each checkpoint as a delta against the oldest earlier checkpoint of the run that is fully compressed, which is the first one:
+Passing `delta="first"` stores each checkpoint as a delta against the oldest fully compressed checkpoint in the run (normally the first checkpoint):
 
 ```text
 jabara.hf.attach(trainer, delta="first")
 ```
 
-- `save_total_limit` still applies, but the base is kept: a checkpoint that a kept checkpoint needs as its base is never deleted and counts toward the limit. With `save_total_limit=2` the run keeps its first and its newest checkpoint. The adapter rotates the checkpoints itself in this mode, and keeps the newest and the best one, as the `Trainer` does.
-- `save_total_limit=1` is refused with `ValueError`: at the end of training the `Trainer` then deletes every checkpoint but the best, base included.
-- A resume or `load_best_model_at_end` finds the base by the CRC-32 of its index among the sibling checkpoint directories, as `jabara decompress --recursive` does. If it is missing, or there but damaged, the resume stops with `BaseMismatchError` before it restores anything, and names the base.
-- A checkpoint directory that is a symbolic link is never used as a base, since a resume does not look through such a link, and rotation never deletes it: it is not counted toward `save_total_limit`. A save next to it is written in full, or against another checkpoint. Rotation also keeps a checkpoint that a delta archive outside the checkpoint directories needs, such as one in such a link or in the run directory itself.
-- Rotation deletes a base only when every delta archive written against it would read a copy that restores in its place, which it decodes in full to check. A copy with damaged data that the deltas read first, such as one in `run/backup`, keeps the base beyond `save_total_limit`, without a warning, until you move that copy away.
-- A base whose archive is damaged keeps its checkpoint through rotation for as long as a kept checkpoint is written against it, and is not used as a base: the next save is written in full, or against another checkpoint. A base whose index opens but a chunk of which does not decode shows only during the save: that checkpoint is then written in full, with a `DamagedBaseWarning` that names the base, and training goes on; the later saves are written against another checkpoint. The warning comes once per training process: a resumed run tries that base once more at its first save, writes that checkpoint in full too, and warns again.
-- After an interrupted save the checkpoint holds its originals, which are no base. The next save is written in full, or against an older checkpoint, and nothing is deleted by the interrupted one.
-- Do not delete or move the first checkpoint yourself. Only `"first"` exists: a chain would keep every checkpoint, which no limit can rotate.
+- `save_total_limit` still limits how many checkpoints are kept, and the base checkpoint counts toward that limit. Any checkpoint needed as a base by a kept checkpoint is never deleted. For example, `save_total_limit=2` keeps the first checkpoint and the newest checkpoint. In this mode, the adapter handles checkpoint rotation itself and keeps both the newest and the best checkpoint, matching the `Trainer`.
+- `save_total_limit=1` raises `ValueError`. At the end of training, the `Trainer` would delete every checkpoint except the best one, which would delete the base.
+- When resuming or running `load_best_model_at_end`, Jabara locates the base among sibling checkpoint directories by matching its index CRC-32, just as `jabara decompress --recursive` does. If the base is missing or damaged, the resume stops with `BaseMismatchError`, names the missing or damaged base, and restores nothing.
+- A checkpoint directory that is a symbolic link is never used as a base because resuming does not follow symbolic links. Rotation never deletes a symlinked checkpoint and does not count it toward `save_total_limit`. A checkpoint saved next to a symlink is written in full or as a delta against another regular checkpoint. Rotation also preserves any checkpoint needed as a base by a delta archive stored outside the regular checkpoint directories, such as inside a symlink target or in the run directory itself.
+- Rotation deletes a base checkpoint only when every delta archive referencing it can instead read another valid copy of that base. Jabara decodes the substitute copy in full to confirm it is intact. If deltas would find a damaged copy first, such as one in `run/backup`, rotation keeps the original base beyond `save_total_limit` without warning until you move the damaged copy away.
+- If a base archive is damaged, rotation still keeps that checkpoint for as long as another kept checkpoint depends on it, and Jabara stops using it as a base for new saves. Subsequent saves are written in full or against another intact checkpoint. If a base has a readable index but a corrupted chunk, Jabara discovers the damage during the save. That checkpoint is then written in full, training continues, and Jabara emits a `DamagedBaseWarning` naming the base. Later saves use a different base. The warning is emitted once per training process. If you resume the run, the first save tries that base once more, writes the checkpoint in full, and warns again.
+- An interrupted save leaves original files on disk, which cannot serve as a base. The next save is written in full or against an older compressed checkpoint, and the interrupted save deletes nothing.
+- Do not delete or move the first checkpoint yourself. Only `"first"` is supported because a chain of deltas would force rotation to keep every checkpoint in the chain.
 
 ## More than one process
 
-Distributed data-parallel training, as `torchrun` or `accelerate launch` starts it, needs no other call. Every process runs your script, so every process calls `check_arguments` and `attach`. This was tested with two processes on one machine, on CPU with the gloo backend, started by `torchrun`.
+Distributed data-parallel training launched with `torchrun` or `accelerate launch` needs no extra Jabara calls. Every process runs your script and calls `check_arguments` and `attach`. This mode was tested on one machine with two CPU processes using the gloo backend and `torchrun`.
 
-- The process that the `Trainer` lets write files (`args.should_save`, the process of global rank 0) compresses each checkpoint after the `Trainer` has saved it, and rotates old checkpoints, also with `delta="first"`. The other processes never write, restore, or delete an archive.
-- On resume and for `load_best_model_at_end`, every process reads the checkpoint. Process 0 restores the files, every process waits until it has, every process loads them, every process waits again, and then process 0 deletes the restored files.
-- The output directory must therefore be on a file system where a file that one process writes is visible to the other processes as soon as it is written. Otherwise a process that does not yet see the restored files raises `JabaraError` saying that process 0 did not restore them, although it did.
-- While process 0 compresses a checkpoint, the other processes wait for it at the next training step. A process that waits longer than `ddp_timeout` (1800 seconds by default) stops with an error. If the `Trainer`'s save and the compression of one checkpoint together can take longer, raise `ddp_timeout` in `TrainingArguments`.
-- If process 0 cannot restore an archive, for example a damaged one, it raises that error, and every other process raises `JabaraError` saying that process 0 did not restore the file. No process loads anything.
-- If the `Trainer`'s own loading fails in one process, that process raises its error once the others have loaded, and `torchrun` then stops the other processes.
-- If a process dies while the processes load, the others wait until the launcher stops them or `ddp_timeout` passes. `torchrun` stops them as soon as one process fails. A launcher that does not, such as `srun`, leaves them waiting until `ddp_timeout`, and with the NCCL backend on GPUs a process may notice the dead one only then. Restored files can then stay beside their archives. That is the state that an interrupted resume leaves (see "Recover from an interrupted save or resume" above), and the next resume uses those files.
-- On a machine where a lookup of its own host name or a reverse lookup of its own addresses is slow, a launch waits for those lookups, with or without Jabara: `torchrun` makes them at start and at exit, and each process makes one when it connects to the launcher's store. The symptom is a start that takes minutes although training takes seconds. On the macOS runner of GitHub Actions each such lookup took 35 s, because the resolver asks mDNSResponder before `/etc/hosts` and mDNSResponder did not answer there. Writing `host: cache file mdns`, `addrinfo: cache file mdns` and `nameinfo: cache file mdns` to `/etc/sysinfo.conf` and setting `SYSINFO_CONF_ENABLE=1` in the environment made the lookups answer from `/etc/hosts` at once, and a two-process launch took 8 to 21 s instead of 320 s.
-- `save_on_each_node=True` with more than one process is refused: on a file system that the nodes share, two processes would compress the same checkpoint.
-- One process that drives several GPUs through `torch.nn.DataParallel` is a single process, and the adapter treats it as one. This was not tested on GPUs.
+- Only the process allowed to write checkpoints (`args.should_save`, global rank 0) compresses checkpoints after the `Trainer` saves them and rotates old checkpoints, including when `delta="first"` is set. Other processes never write, restore, or delete archives.
+- On resume and during `load_best_model_at_end`, every process needs to read the checkpoint. Process 0 restores the files, all processes wait until restoration finishes, every process loads the files, all processes synchronize again, and process 0 deletes the restored copies.
+- Put the output directory on a file system where files written by one process are immediately visible to all other processes. Otherwise, a process that cannot yet see the restored files raises `JabaraError` reporting that process 0 failed to restore them even though it succeeded.
+- While process 0 compresses a checkpoint, the other processes wait at the next training step. If a process waits longer than `ddp_timeout` (1800 seconds by default), it exits with an error. If saving and compressing one checkpoint can exceed that duration, increase `ddp_timeout` in `TrainingArguments`.
+- If process 0 fails to restore an archive, for example because it is damaged, process 0 raises the underlying error and every other process raises `JabaraError` reporting that process 0 did not restore the file. No process loads partial state.
+- If the `Trainer`'s own loading step fails in one process, that process raises its error after the other processes finish loading, and `torchrun` terminates the remaining processes.
+- If a process crashes during loading, the surviving processes wait until the launcher stops them or `ddp_timeout` expires. `torchrun` stops all processes as soon as one fails. Launchers that do not stop siblings immediately, such as `srun`, leave them waiting until `ddp_timeout`, and the NCCL backend on GPUs may not notice the dead process until then. Restored files may remain next to their archives after such a crash. This matches the interrupted-resume state described in "Recover from an interrupted save or resume" above, and the next resume uses those files.
+- If host name lookups or reverse address lookups are slow on your machine, multi-process startup stalls whether or not you use Jabara. `torchrun` performs these lookups at startup and exit, and each process performs one when connecting to the launcher's store. Startup can take minutes even when training takes seconds. On the GitHub Actions macOS runner, each lookup took 35 s because the resolver queried mDNSResponder before `/etc/hosts` and mDNSResponder did not respond. Writing `host: cache file mdns`, `addrinfo: cache file mdns`, and `nameinfo: cache file mdns` to `/etc/sysinfo.conf` and setting `SYSINFO_CONF_ENABLE=1` made lookups resolve immediately from `/etc/hosts`, reducing a two-process launch from 320 s to 8 to 21 s.
+- `save_on_each_node=True` is refused with more than one process because two processes on a shared file system would try to compress the same checkpoint.
+- A single process driving multiple GPUs via `torch.nn.DataParallel` counts as one process and is handled as single-process training. This setup was not tested on GPUs.
 
-Not tested: several machines, network file systems, GPUs with the NCCL backend, a separate disk on each machine, launchers other than `torchrun`, Windows (where `torchrun` does not start with the Windows build of PyTorch), and checkpoints large enough to approach `ddp_timeout`. On CPU, transformers releases before 5.18 cannot resume a run of more than one process, with or without Jabara: the `Trainer` loads `optimizer.pt` onto the device `cpu:0`, which torch refuses. With those releases the resume of two processes was therefore not tested.
+Multi-node clusters, network file systems, GPUs with the NCCL backend, separate disks per node, launchers other than `torchrun`, Windows (where `torchrun` does not start in the Windows build of PyTorch), and checkpoints large enough to approach `ddp_timeout` were not tested. On CPU, transformers releases older than 5.18 cannot resume multi-process runs with or without Jabara because the `Trainer` attempts to load `optimizer.pt` onto device `cpu:0`, which PyTorch rejects. Two-process resume was therefore not tested on those releases.
 
 ## Refused configurations
 
-`check_arguments` and `attach` raise `ValueError` with these messages:
+`check_arguments` and `attach` raise `ValueError` for unsupported settings with the following messages:
 
 ```{testcode}
 from unittest import mock
@@ -216,11 +216,11 @@ jabara.hf does not support save_on_each_node with more than one process: on a fi
 jabara.hf supports more than one process only in distributed data-parallel training (torchrun or accelerate launch), not with parallel_mode='tpu'
 ```
 
-`hub_strategy='all_checkpoints'` is refused the same way. `attach` also refuses DeepSpeed and FSDP, with `jabara.hf does not support DeepSpeed: it keeps the model and optimizer state in a global_step* folder inside the checkpoint, which the adapter neither compresses nor restores` and `jabara.hf does not support FSDP: it saves the optimizer state as optimizer.bin or in a torch.distributed.checkpoint folder, which the adapter does not restore`. The adapter works on the files at the top level of a checkpoint directory only. With FSDP's full state dict, the default through the `Trainer`'s arguments, `optimizer.bin` would be compressed but not restored, and a resume would go on without the optimizer and scheduler state, without an error. FSDP on XLA is refused with `jabara.hf does not support FSDP on XLA`. `attach` refuses a model split over the processes, by tensor, context, or sequence parallelism or by a `distributed_config` given to `from_pretrained`, with `jabara.hf does not support a model split over its processes (tensor, context, or sequence parallelism, or a distributed_config): only one process compresses and restores`. Every refusal comes before `attach` changes anything.
+`hub_strategy='all_checkpoints'` is refused in the same way. `attach` also refuses DeepSpeed with `jabara.hf does not support DeepSpeed: it keeps the model and optimizer state in a global_step* folder inside the checkpoint, which the adapter neither compresses nor restores`, and refuses FSDP with `jabara.hf does not support FSDP: it saves the optimizer state as optimizer.bin or in a torch.distributed.checkpoint folder, which the adapter does not restore`. The adapter handles only files at the top level of a checkpoint directory. With FSDP's default full state dict in `Trainer`, `optimizer.bin` would be compressed without being restored, causing resume to continue silently without optimizer or scheduler state. FSDP on XLA is refused with `jabara.hf does not support FSDP on XLA`. `attach` also refuses models sharded across processes by tensor, context, or sequence parallelism or by a `distributed_config` passed to `from_pretrained`, raising `jabara.hf does not support a model split over its processes (tensor, context, or sequence parallelism, or a distributed_config): only one process compresses and restores`. All checks run before `attach` modifies the `Trainer`.
 
 ## Stop compressing
 
-`jabara.hf.detach(trainer)` puts back the methods that `attach` replaced, so later saves are plain. Checkpoints that are already compressed stay compressed, and resuming from them still needs Jabara attached.
+Call `jabara.hf.detach(trainer)` to restore the original `Trainer` methods so subsequent saves are uncompressed. Already-compressed checkpoints stay compressed and still require Jabara attached when resuming.
 
 ```{testcode}
 stopped = make_trainer(make_arguments("stopped"))
@@ -234,8 +234,8 @@ print(sorted(n for n in os.listdir("stopped/checkpoint-4") if n.startswith(("mod
 ['model.safetensors', 'optimizer.pt']
 ```
 
-If you replaced one of the four patched methods after `attach`, `detach` raises `RuntimeError` and changes nothing. A second `attach` on the same `Trainer` replaces the earlier settings.
+If you replaced any of the four patched methods after calling `attach`, `detach` raises `RuntimeError` and leaves the `Trainer` unchanged. Calling `attach` a second time on the same `Trainer` replaces the previous Jabara settings.
 
 ## Compatibility
 
-`jabara.hf` patches four private methods of `Trainer` that transformers does not keep stable, and relies on the checkpoint file names `model*.safetensors` and `optimizer.pt`. The tests cover transformers 5.10.1, the lowest release that the `hf` extra allows, and 5.20.2 and 5.24.1. A release that renames one of those methods or changes its signature breaks `attach`.
+`jabara.hf` patches four private `Trainer` methods that transformers does not treat as a stable API, and it depends on the checkpoint file names `model*.safetensors` and `optimizer.pt`. Tests cover transformers 5.10.1 (the minimum version allowed by the `hf` extra), 5.20.2, and 5.24.1. A future transformers release that renames any of those four methods or changes their signatures will break `attach`.

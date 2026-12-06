@@ -34,7 +34,7 @@ def test_trainer_guide_quotes_the_deepspeed_and_fsdp_refusals() -> None:
 def test_export_weights_command_refuses_an_existing_out(tmp_path: Path) -> None:
     # The guide says the command refuses an existing OUT, and quotes the message.
     page = (DOCS / "how-to" / "export-weights.md").read_text(encoding="utf-8")
-    quoted = re.search(r"it prints `(jabara: OUT: already exists)` and exits with status 1", page)
+    quoted = re.search(r"prints `(jabara: OUT: already exists)`, and exits with status 1", page)
     assert quoted
     source = tmp_path / "model.safetensors"
     source.write_bytes(b"\x08\x00\x00\x00\x00\x00\x00\x00{}      ")  # a safetensors file with no tensor
