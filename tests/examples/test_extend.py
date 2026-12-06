@@ -74,7 +74,7 @@ def test_the_format_line_count_on_the_how_to_page_is_the_code() -> None:
     """docs/how-to/extend.md shows the built-in NumPy format as the whole of one entry and says how long it is."""
     page = (EXAMPLES.parents[1] / "docs" / "how-to" / "extend.md").read_text()
     stated = re.search(
-        r"The `Npy` class is (\d+) non-blank lines, and the two functions it calls .* are (\d+) more", page
+        r"The `Npy` class is (\d+) non-blank lines, and its two header-parsing helper functions are (\d+) more", page
     )
     assert stated, "docs/how-to/extend.md no longer states the line counts of Npy"
     source = EXAMPLES.parents[1] / "src" / "jabara" / "formats" / "npy.py"

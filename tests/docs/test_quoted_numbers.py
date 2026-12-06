@@ -41,14 +41,14 @@ def _format_module_lines() -> tuple[int, int]:
 
 
 FORMAT_LINES = {
-    "README.md": r"the built-in format modules are (\d+) to (\d+) lines each",
-    "docs/index.md": r"the built-in format modules are (\d+) to (\d+) lines each",
+    "README.md": r"each built-in format module is (\d+) to (\d+) lines",
+    "docs/index.md": r"each built-in format module is (\d+) to (\d+) lines",
     "docs/explanation/use-cases.md": r"the built-in format modules are (\d+) to (\d+) lines each",
     "web/src/pages/index.astro": r"the built-in format modules are (\d+) to (\d+) lines each",
     "web/src/pages/about/index.astro": r"The built-in format modules are (\d+) to (\d+) lines each",
-    "README_JA.md": r"組み込みの形式のモジュールは、それぞれ (\d+) 行から (\d+) 行である",
-    "docs/ja/index.md": r"組み込みの形式のモジュールは、それぞれ (\d+) 行から (\d+) 行である",
-    "docs/ja/explanation/use-cases.md": r"組み込みの形式のモジュールは、それぞれ (\d+) 行から (\d+) 行である",
+    "README_JA.md": r"組み込みの形式モジュールはそれぞれ (\d+) 行から (\d+) 行である",
+    "docs/ja/index.md": r"組み込みの形式モジュールはそれぞれ (\d+) 行から (\d+) 行である",
+    "docs/ja/explanation/use-cases.md": r"組み込み形式のモジュールはそれぞれ (\d+) 行から (\d+) 行である",
 }
 
 
@@ -72,10 +72,10 @@ def test_the_quoted_number_of_built_in_codecs_is_the_registry(path: str, pattern
 
 
 CHUNK_MIB = [
-    ("docs/how-to/split-archives.md", r"The chunk size, (\d+) MiB, is in this unit"),
-    ("docs/how-to/split-archives.md", r"A tensor is one chunk when it is smaller than (\d+) MiB"),
-    ("docs/ja/how-to/split-archives.md", r"チャンクサイズの (\d+) MiB もこの単位である"),
-    ("docs/ja/how-to/split-archives.md", r"テンソルは (\d+) MiB より小さければ 1 チャンク"),
+    ("docs/how-to/split-archives.md", r"the (\d+) MiB chunk size uses this unit"),
+    ("docs/how-to/split-archives.md", r"any tensor smaller than (\d+) MiB is a single chunk"),
+    ("docs/ja/how-to/split-archives.md", r"(\d+) MiB のチャンクサイズもこの単位である"),
+    ("docs/ja/how-to/split-archives.md", r"(\d+) MiB 未満のテンソルは 1 チャンクになる"),
     ("docs/reference/archive-format.md", r"The default is (\d+) MiB \(`CHUNK_SIZE`\)"),
     ("docs/ja/reference/archive-format.md", r"既定値は (\d+) MiB（`CHUNK_SIZE`）"),
     ("web/src/pages/about/index.astro", r"(?i)chunks of (\d+) MiB, each with a CRC-32"),
@@ -90,14 +90,20 @@ def test_the_quoted_chunk_size_is_the_code(path: str, pattern: str) -> None:
 
 
 PART_HEADER = [
-    ("docs/reference/cli.md", r"A part, its (\d+)-byte header included, is at most `SIZE`"),
-    ("docs/ja/reference/cli.md", r"1 つの部品は、(\d+) バイトのヘッダを含めて `SIZE` バイト以下である"),
-    ("docs/how-to/split-archives.md", r"at most 2,000,000,000 bytes with its (\d+)-byte header"),
-    ("docs/ja/how-to/split-archives.md", r"(\d+) バイトのヘッダを含めて 2,000,000,000 バイト以下である"),
-    ("docs/reference/archive-format.md", r"The header is (\d+) bytes, and the parts' data"),
-    ("docs/ja/reference/archive-format.md", r"ヘッダは (\d+) バイトで、部品のデータ"),
+    ("docs/reference/cli.md", r"Each part, including its (\d+)-byte header, is at most `SIZE`"),
+    ("docs/ja/reference/cli.md", r"各部品は (\d+) バイトのヘッダを含めて `SIZE` バイト以下に収まる"),
+    (
+        "docs/how-to/split-archives.md",
+        r"each part, including its (\d+)-byte header\. A `--part-size 2GB` part is therefore at most 2,000,000,000 bytes total",
+    ),
+    (
+        "docs/ja/how-to/split-archives.md",
+        r"(\d+) バイトのヘッダを含む各部品のファイルサイズ全体に適用される。したがって、`--part-size 2GB` の部品は合計 2,000,000,000 バイト以下である",
+    ),
+    ("docs/reference/archive-format.md", r"The header is (\d+) bytes, and concatenating the parts' data"),
+    ("docs/ja/reference/archive-format.md", r"ヘッダは (\d+) バイトで、各部品のデータ"),
     ("docs/reference/archive-format.md", r"each file is `(\d+) \+ length` bytes"),
-    ("docs/ja/reference/archive-format.md", r"各ファイルが `(\d+) \+ length` バイトである"),
+    ("docs/ja/reference/archive-format.md", r"各ファイルのサイズが `(\d+) \+ length` バイトである"),
     # The help is the source of `jabara compress --help`, the generated reference, and the manual pages.
     ("src/jabara/_help.py", r"every part, its (\d+)-byte header included, is at most SIZE bytes"),
 ]
@@ -123,16 +129,19 @@ def test_the_quoted_span_of_the_part_header_crc_is_the_code(path: str) -> None:
 CHAIN = [
     (
         "docs/how-to/delta-checkpoints.md",
-        r"at most (\d+) archives behind it \(`jabara\.container\.MAX_CHAIN`\), so a chain holds at most (\d+) checkpoints",
+        r"at most (\d+) preceding archives \(`jabara\.container\.MAX_CHAIN`\), allowing at most (\d+) checkpoints per chain",
     ),
     (
         "docs/ja/how-to/delta-checkpoints.md",
-        r"(\d+) 個まで（`jabara\.container\.MAX_CHAIN`）なので、一つの連鎖に入るチェックポイントは (\d+) 個まで",
+        r"先行アーカイブは最大 (\d+) 個（`jabara\.container\.MAX_CHAIN`）であり、1 本の連鎖に含められるチェックポイントは最大 (\d+) 個",
     ),
-    ("docs/reference/archive-format.md", r"Jabara writes at most (\d+) archives behind one, (\d+) in a chain"),
+    (
+        "docs/reference/archive-format.md",
+        r"Jabara writes at most (\d+) archives behind a delta, or (\d+) archives in a chain",
+    ),
     (
         "docs/ja/reference/archive-format.md",
-        r"一つのアーカイブの先にあるアーカイブが (\d+) 個まで、連鎖全体で (\d+) 個までの連鎖である",
+        r"一つの差分の先に最大 (\d+) 個、連鎖全体で (\d+) 個までである",
     ),
 ]
 
@@ -160,12 +169,12 @@ def _tested() -> dict[str, set[tuple[int, int]]]:
 
 INSTALLATION = {
     "docs/getting-started/installation.md": (
-        r"The library's tests run on Linux with Python 3\.(\d+) to 3\.(\d+), and on macOS \(Apple silicon\) and "
-        r"Windows with Python 3\.(\d+)\. A change is merged only when they pass on all (three)\."
+        r"The test suite runs on Linux with Python 3\.(\d+) to 3\.(\d+), and on macOS \(Apple silicon\) and "
+        r"Windows with Python 3\.(\d+)\. Changes merge only when tests pass on all (three) platforms\."
     ),
     "docs/ja/getting-started/installation.md": (
-        r"ライブラリのテストは、Linux の Python 3\.(\d+) から 3\.(\d+) と、macOS（Apple シリコン）と Windows の "
-        r"Python 3\.(\d+) で実行しており、変更は (3) つすべてでテストが通ったときだけマージされる"
+        r"テストスイートは、Linux の Python 3\.(\d+) から 3\.(\d+)、macOS（Apple シリコン）と Windows の "
+        r"Python 3\.(\d+) で実行している。変更は (3) つのプラットフォームすべてでテストが通ったときだけマージされる"
     ),
 }
 
@@ -180,7 +189,7 @@ def test_the_installation_page_names_the_tested_pythons_and_platforms(path: str)
 
 
 FRONT_PAGES = {
-    "README.md": r"its tests run on ([\w, ]+)\.",
+    "README.md": r"The test suite runs on ([\w, ]+)\.",
     "README_JA.md": r"テストは ([\w、]+) で実行している",
     "web/public/llms.txt": r"its tests run on ([\w, ]+)\.",
     "web/src/pages/index.astro": r"its tests run on ([\w, ]+)\.",
@@ -196,14 +205,13 @@ def test_the_front_pages_name_the_tested_platforms(path: str) -> None:
 # The deepest skeleton that `write_archive` accepts on Windows, and elsewhere ("about": to the nearest ten).
 SKELETON_DEPTH = {
     "docs/getting-started/installation.md": (
-        r"refuse a skeleton \(the nested structure that `save_state` records\) more than (?P<windows>\d+) levels deep "
-        r"on Windows, about (?P<other>\d+) on Linux and macOS"
+        r"reject skeletons deeper than (?P<windows>\d+) levels on Windows or about (?P<other>\d+) levels on Linux and "
+        r"macOS"
     ),
     "docs/ja/getting-started/installation.md": (
-        r"Windows では (?P<windows>\d+) 段より深いスケルトン（`save_state` が記録する入れ子の構造）を拒否する。"
-        r"Linux と macOS では約 (?P<other>\d+) 段まで受け付ける"
+        r"Windows では (?P<windows>\d+) 段、Linux と macOS では約 (?P<other>\d+) 段を超えるスケルトンを拒否する"
     ),
-    "docs/reference/archive-format.md": r"about (?P<other>\d+) levels on Linux and macOS, (?P<windows>\d+) on Windows",
+    "docs/reference/archive-format.md": r"about (?P<other>\d+) levels on Linux and macOS, and (?P<windows>\d+) levels on Windows",
     "docs/ja/reference/archive-format.md": r"Linux と macOS では約 (?P<other>\d+) 段、Windows では (?P<windows>\d+) 段である",
 }
 
