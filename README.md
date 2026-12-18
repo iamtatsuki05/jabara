@@ -45,7 +45,11 @@ In a uv project, run `uv add "jabara[torch]"`. See [installation instructions](h
 
 Use a copy of a checkpoint directory named `checkpoint-1000`. If you need a sample, [create one in the tutorial](https://jabara.iamtatsuki05.com/docs/getting-started/tutorial.html).
 
-**These commands replace their inputs.** In this example, `compress` replaces the two files with verified `.jbr` archives. After `verify` prints `ok` for each archive, `decompress` restores the files and removes the archives.
+Check the target files first with `jabara compress --dry-run checkpoint-1000`. It changes nothing.
+
+**By default, `compress` and `decompress` replace their input files.**
+
+In this sample, `compress` replaces `model.safetensors` and `optimizer.pt` with verified `.jbr` archives. `trainer_state.json` stays untouched. Next, confirm that `verify` prints `ok` for both. Finally, run `decompress` to restore the original files. The archives are deleted after restoration.
 
 ```console
 $ jabara compress checkpoint-1000
@@ -59,7 +63,13 @@ checkpoint-1000/model.safetensors
 checkpoint-1000/optimizer.pt
 ```
 
-To preview changes, run `jabara compress --dry-run checkpoint-1000`. To keep the inputs, pass `--keep` to `compress` or `decompress`. Restore to a location where the output files do not already exist.
+### Keep the originals
+
+`decompress` refuses to overwrite existing files and has no output-path option. While the originals remain, restore the files in a separate directory.
+
+1. Run `jabara compress --keep checkpoint-1000` instead of the compression step above.
+2. Copy the two `.jbr` files into a new empty directory `restored`.
+3. Run `jabara decompress --keep restored` to restore the files. The copied archives also remain.
 
 ### Save and load optimizer state in Python
 
@@ -86,7 +96,7 @@ Jabara saves disk space when you keep checkpoints across many runs. Saving and l
 
 | Task | Guide |
 | --- | --- |
-| Check which files a directory scan includes | [Supported formats](https://jabara.iamtatsuki05.com/docs/reference/formats.html) |
+| See which files `compress` takes in a directory | [Compress a directory](https://jabara.iamtatsuki05.com/docs/reference/cli.html#directory-patterns) |
 | Compress all checkpoints in a run | [Preview and run a batch](https://jabara.iamtatsuki05.com/docs/how-to/compress-many-runs.html) |
 | Store changes since an earlier checkpoint | [Keep and restore the base archive](https://jabara.iamtatsuki05.com/docs/how-to/delta-checkpoints.html) |
 | Fit an archive into smaller files | [Split and join archives](https://jabara.iamtatsuki05.com/docs/how-to/split-archives.html) |

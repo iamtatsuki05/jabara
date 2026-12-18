@@ -1,4 +1,4 @@
-% translated-from: blob 0b1df96f547f
+% translated-from: blob b83960fc9f07
 # コーデックや形式を追加する
 
 Jabara 本体を変更せずに、コーデック、Assigner、状態スキーマ、チェックポイントのファイル形式を追加できる。いずれも抽象基底クラスのサブクラスとして実装する。
@@ -75,6 +75,8 @@ Assigner は各テンソルに `CodecChoice` を割り当てる。`Assigner` の
 `path` はテンソルに至るキーとインデックスのタプルであり、`path[-1]` がテンソル自身のキーになる。このスクリプトは NumPy 配列の入れ子状態を平坦化し、`write_archive` でアーカイブを書き出す。PyTorch の状態では、{doc}`pytorch-loop` と同様にスキーマのインスタンスを `schema=` として `save_state` へ渡す。役割には任意の文字列を使えるため、`adafactor_row` のような独自役割を定義して `RoleAssigner` と組み合わせられる。
 
 ## チェックポイントのファイル形式を追加する
+
+組み込みの形式モジュールはそれぞれ 97 行から 340 行である。
 
 チェックポイントのファイル形式は、ファイルをテンソルへ分解し、元のファイルへ組み立て直す仕組みである。追加すると、`compress_file`、`decompress_file`、`load_records` でその形式を扱えるようになる。`CheckpointFormat` のサブクラスを作って `kind`、`names`、`in_directory`、`frameworks` を設定し、`split` と `join` を実装して `@register_format` で登録する。以下は NumPy の `.npy` ファイル（テキストヘッダの後に配列 1 つ分のバイト列が続く形式）に対する組み込み実装の全体である。`Npy` クラスは空行を除いて 23 行、ヘッダを読む補助関数 2 つがさらに 38 行である（テストが両方の行数を検査する）。
 

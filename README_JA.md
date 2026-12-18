@@ -1,4 +1,4 @@
-<!-- translated-from: blob ea93d4df5ecd -->
+<!-- translated-from: blob d489494d36e7 -->
 <p align="center">
   <img alt="" src="web/public/icon-192.png" width="96" height="96">
 </p>
@@ -46,7 +46,11 @@ uv のプロジェクトでは `uv add "jabara[torch]"` を実行する。ほか
 
 チェックポイントのディレクトリをコピーし、名前を `checkpoint-1000` にする。手元にデータがなければ、[チュートリアルでサンプルを作成できる](https://jabara.iamtatsuki05.com/docs/ja/getting-started/tutorial.html)。
 
-**次のコマンドは入力ファイルを置き換える。** この例では、`compress` が 2 つのファイルを検証済みの `.jbr` アーカイブに置き換える。`verify` が両方に `ok` を表示したら、`decompress` で元のファイルを復元する。復元後にアーカイブは削除される。
+まず `jabara compress --dry-run checkpoint-1000` で対象ファイルを確認する。このコマンドは何も変更しない。
+
+**既定では、`compress` と `decompress` は入力ファイルを置き換える。**
+
+このサンプルでは、`compress` が `model.safetensors` と `optimizer.pt` を検証済みの `.jbr` アーカイブに置き換える。`trainer_state.json` はそのまま残る。続いて `verify` で両方が `ok` になることを確認する。最後に `decompress` で元のファイルを復元する。復元後にアーカイブは削除される。
 
 ```console
 $ jabara compress checkpoint-1000
@@ -60,7 +64,13 @@ checkpoint-1000/model.safetensors
 checkpoint-1000/optimizer.pt
 ```
 
-変更内容は `jabara compress --dry-run checkpoint-1000` で事前に確認できる。入力を残すには `compress` や `decompress` に `--keep` を付ける。復元先には同名のファイルがない場所を選ぶ。
+### 元のファイルを残す場合
+
+`decompress` は既存ファイルを上書きしない。出力先を指定するオプションもないため、元のファイルを残す場合は別のディレクトリで復元する。
+
+1. 先の圧縮の代わりに `jabara compress --keep checkpoint-1000` を実行する。
+2. できた 2 個の `.jbr` ファイルを新しい空ディレクトリ `restored` にコピーする。
+3. `jabara decompress --keep restored` でファイルを復元する。コピーしたアーカイブも残る。
 
 ### Python でオプティマイザ状態を保存して読み込む
 
@@ -87,7 +97,7 @@ optimizer.load_state_dict(load_state("optimizer.jbr"))
 
 | 目的 | 手順 |
 | --- | --- |
-| ディレクトリ内のどのファイルが対象か調べる | [対応形式](https://jabara.iamtatsuki05.com/docs/ja/reference/formats.html) |
+| ディレクトリ内で `compress` が対象にするファイル名を調べる | [ディレクトリの圧縮](https://jabara.iamtatsuki05.com/docs/ja/reference/cli.html#directory-patterns) |
 | 1 回の学習で保存したチェックポイントをまとめて圧縮する | [対象の確認と一括圧縮](https://jabara.iamtatsuki05.com/docs/ja/how-to/compress-many-runs.html) |
 | 以前のチェックポイントとの差分を保存する | [ベースの保持と復元](https://jabara.iamtatsuki05.com/docs/ja/how-to/delta-checkpoints.html) |
 | アーカイブを小さなファイルに分ける | [分割と結合](https://jabara.iamtatsuki05.com/docs/ja/how-to/split-archives.html) |

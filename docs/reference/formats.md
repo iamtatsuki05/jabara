@@ -6,7 +6,7 @@
 
 In a directory, `compress` looks for registered checkpoint names. These include `*.ckpt` for Lightning or MindSpore, TensorFlow shards (`*.data-?????-of-?????`), and `flax_model*.msgpack`. It leaves `scheduler.pt`, `rng_state.pth`, `training_args.bin`, and `scheduler.bin` alone.
 
-A directory may also contain datasets and exported models. To compress a NumPy, GGUF, HDF5, Keras, ONNX, or Core ML file, pass its path directly. Do the same for other Flax msgpack files. See the [file and directory patterns](cli.md) for the complete list.
+Directory mode limits target file names to avoid compressing datasets or exported models in the same directory by mistake. Pass a file path directly to `compress` for NumPy, GGUF, HDF5, Keras, ONNX, Core ML, and Flax msgpack files other than `flax_model*.msgpack`. See [Compress a directory](cli.md#directory-patterns).
 
 For multi-file checkpoints, Jabara compresses each file containing tensor bytes separately. The companion `.index` or `.onnx` file stays in place. You need only the archive to restore the compressed file.
 

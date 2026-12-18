@@ -1,4 +1,4 @@
-% translated-from: blob 3c0107285a77
+% translated-from: blob 53b39f69d4d5
 # 圧縮と復元を試す
 
 `jabara` コマンドでサンプルのチェックポイントを圧縮する。アーカイブの中身を確認し、検証してから元のファイルを復元する。後半では Python の `save_state` と `load_state` でオプティマイザ状態を保存して読み込む。
@@ -31,6 +31,8 @@ $ python make_checkpoint.py
 
 ## ディレクトリを圧縮する
 
+まず `jabara compress --dry-run checkpoint-1000` で対象ファイルを確認する。このコマンドは何も変更しない。**既定では、`compress` は入力ファイルを置き換える。**
+
 ```console
 $ jabara compress checkpoint-1000
 checkpoint-1000/model.safetensors.jbr: ... -> ... bytes (...% of original)
@@ -39,7 +41,9 @@ checkpoint-1000/optimizer.pt.jbr: ... -> ... bytes (...% of original)
 
 各出力行には、新しいアーカイブの名前、圧縮前と圧縮後のテンソルのバイト数、元のサイズに対する保存サイズの割合が並ぶ。
 
-Jabara は両方のアーカイブを書き出して検証し、そのあと `model.safetensors` と `optimizer.pt` を削除する。ディレクトリを渡したとき、`jabara compress` が処理するのは `*.safetensors` ファイルと `optimizer.pt` だけなので、`trainer_state.json` はそのまま残る。
+このサンプルでは、`compress` は検証後に `model.safetensors` と `optimizer.pt` を `.jbr` アーカイブに置き換える。`trainer_state.json` はそのまま残る。
+
+ディレクトリを指定すると、`optimizer.bin` や `pytorch_model*.bin` などのチェックポイントファイルも対象になる。ファイル名の一覧は [ディレクトリの圧縮](../reference/cli.md#directory-patterns) を参照。
 
 ## アーカイブの中身を確認する
 
@@ -90,7 +94,17 @@ checkpoint-1000/model.safetensors
 checkpoint-1000/optimizer.pt
 ```
 
-`model.safetensors` と `optimizer.pt` は元のファイルとバイト単位で同一であり、アーカイブは削除される。`compress` や `decompress` に `--keep` を付けると入力ファイルを残せる。`--recursive` を付けると、`checkpoint-1000` と `checkpoint-2000` のように複数のチェックポイントが入った親ディレクトリをまとめて処理できる。
+`model.safetensors` と `optimizer.pt` は元のファイルとバイト単位で同一に復元される。既定では `.jbr` アーカイブは削除される。
+
+`--recursive` を付けると、`checkpoint-1000` と `checkpoint-2000` のようなチェックポイントのディレクトリが直下に並ぶ親ディレクトリをまとめて処理できる。
+
+### 元のファイルを残す場合
+
+`decompress` は既存ファイルを上書きしない。出力先を指定するオプションもないため、元のファイルを残す場合は別のディレクトリで復元する。
+
+1. 先の圧縮の代わりに `jabara compress --keep checkpoint-1000` を実行する。
+2. できた 2 個の `.jbr` ファイルを新しい空ディレクトリ `restored` にコピーする。
+3. `jabara decompress --keep restored` でファイルを復元する。コピーしたアーカイブも残る。
 
 ## 同じことを Python で行う
 

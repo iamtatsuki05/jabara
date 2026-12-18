@@ -20,7 +20,7 @@ Keep the base archive to restore [delta checkpoints](how-to/delta-checkpoints.md
 
 See the [command-line reference](reference/cli.md), [Python API](reference/api.md), or [supported file formats](reference/formats.md).
 
-To [add a format](how-to/extend.md), implement `CheckpointFormat`. For comparison, each built-in format module is 97 to 340 lines.
+For custom codecs or file formats, see [Extend Jabara](how-to/extend.md).
 
 ```{toctree}
 :hidden:

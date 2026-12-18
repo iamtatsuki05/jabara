@@ -42,12 +42,12 @@ def _format_module_lines() -> tuple[int, int]:
 
 FORMAT_LINES = {
     "README.md": r"each built-in format module is (\d+) to (\d+) lines",
-    "docs/index.md": r"each built-in format module is (\d+) to (\d+) lines",
+    "docs/how-to/extend.md": r"each built-in format module is (\d+) to (\d+) lines",
     "docs/explanation/use-cases.md": r"the built-in format modules are (\d+) to (\d+) lines each",
     "web/src/pages/index.astro": r"the built-in format modules are (\d+) to (\d+) lines each",
     "web/src/pages/about/index.astro": r"The built-in format modules are (\d+) to (\d+) lines each",
     "README_JA.md": r"組み込みの形式モジュールはそれぞれ (\d+) 行から (\d+) 行である",
-    "docs/ja/index.md": r"組み込みの形式モジュールはそれぞれ (\d+) 行から (\d+) 行である",
+    "docs/ja/how-to/extend.md": r"組み込みの形式モジュールはそれぞれ (\d+) 行から (\d+) 行である",
     "docs/ja/explanation/use-cases.md": r"組み込み形式のモジュールはそれぞれ (\d+) 行から (\d+) 行である",
 }
 

@@ -30,6 +30,8 @@ You now have a `checkpoint-1000` directory containing `model.safetensors`, `opti
 
 ## Compress the directory
 
+Run `jabara compress --dry-run checkpoint-1000` first to check the target files without changing anything. **By default, `compress` replaces its input files.**
+
 ```console
 $ jabara compress checkpoint-1000
 checkpoint-1000/model.safetensors.jbr: ... -> ... bytes (...% of original)
@@ -38,7 +40,9 @@ checkpoint-1000/optimizer.pt.jbr: ... -> ... bytes (...% of original)
 
 Each output line lists a new archive, its tensor byte size before and after compression, and the stored size as a percentage of the original.
 
-Jabara writes and verifies both archives, then deletes `model.safetensors` and `optimizer.pt`. When given a directory, `jabara compress` processes only `*.safetensors` files and `optimizer.pt`, leaving `trainer_state.json` unchanged.
+In this sample, `compress` replaces `model.safetensors` and `optimizer.pt` with `.jbr` archives after verification. `trainer_state.json` stays untouched.
+
+Directory compression also handles other checkpoint files such as `optimizer.bin` and `pytorch_model*.bin`. See [Compress a directory](../reference/cli.md#directory-patterns) for the full list.
 
 ## Inspect the archives
 
@@ -89,7 +93,17 @@ checkpoint-1000/model.safetensors
 checkpoint-1000/optimizer.pt
 ```
 
-`model.safetensors` and `optimizer.pt` match the original files byte for byte, and Jabara deletes the archives. Pass `--keep` to `compress` or `decompress` to preserve the input files. Pass `--recursive` to process a parent directory containing multiple checkpoints, such as `checkpoint-1000` and `checkpoint-2000`.
+`model.safetensors` and `optimizer.pt` match the original files byte for byte. By default, Jabara deletes the `.jbr` archives.
+
+Pass `--recursive` to process a parent directory that holds checkpoint directories such as `checkpoint-1000` and `checkpoint-2000` directly inside it.
+
+### Keep the originals
+
+`decompress` refuses to overwrite existing files and has no output-path option. While the originals remain, restore the files in a separate directory.
+
+1. Run `jabara compress --keep checkpoint-1000` instead of the compression step above.
+2. Copy the two `.jbr` files into a new empty directory `restored`.
+3. Run `jabara decompress --keep restored` to restore the files. The copied archives also remain.
 
 ## Do the same from Python
 

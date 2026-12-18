@@ -1,4 +1,4 @@
-% translated-from: blob 8f695b3136df
+% translated-from: blob 0205c0eed3c6
 # Jabara
 
 Jabara は学習中に保存したモデルの重みとオプティマイザ状態を圧縮する。既定の設定では、元のファイルをバイト単位で同一に復元できる。読み出す際には、チャンクごとに CRC-32 チェックサムを検査する。
@@ -21,7 +21,7 @@ Jabara は学習中に保存したモデルの重みとオプティマイザ状�
 
 [コマンドの一覧](reference/cli.md)、[Python API](reference/api.md)、[対応するファイル形式](reference/formats.md)から調べられる。
 
-[形式を追加する](how-to/extend.md)には `CheckpointFormat` を実装する。組み込みの形式モジュールはそれぞれ 97 行から 340 行である。
+独自の拡張方法は [コーデックや形式を追加する](how-to/extend.md) を参照。
 
 ## 日本語で検索するには
 

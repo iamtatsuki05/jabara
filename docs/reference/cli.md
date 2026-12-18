@@ -21,6 +21,7 @@ On a single file, `compress` accepts these extensions and names:
 
 It writes `<name>.jbr` beside the file. Linked files are refused (see below).
 
+(directory-patterns)=
 ### Compress a directory
 
 On a directory, `compress` processes regular files matching these names, without recursing, and leaves all other files untouched:

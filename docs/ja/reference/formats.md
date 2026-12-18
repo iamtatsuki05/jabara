@@ -1,4 +1,4 @@
-% translated-from: blob 0abfecd11094
+% translated-from: blob 6cdcb9b749e6
 # チェックポイントのファイル形式
 
 `jabara compress` と `compress_file` は形式レジストリ `jabara.formats` を使い、ファイル内のテンソルを特定する。可逆圧縮したファイルは `jabara decompress` でバイト単位で同一に復元できる。
@@ -7,7 +7,7 @@
 
 ディレクトリを指定すると、`compress` は登録済みのファイル名だけを探す。たとえば Lightning や MindSpore の `*.ckpt`、TensorFlow のシャード（`*.data-?????-of-?????`）、`flax_model*.msgpack` が対象になる。`scheduler.pt`、`rng_state.pth`、`training_args.bin`、`scheduler.bin` はそのまま残る。
 
-同じディレクトリにデータセットや書き出し済みのモデルがある場合もある。そのため NumPy、GGUF、HDF5、Keras、ONNX、Core ML のファイルや、上記以外の Flax msgpack ファイルは、パスを直接指定した場合だけ圧縮する。詳細は[ファイル名の一覧](cli.md)を参照。
+ディレクトリを指定した場合、同じ場所にあるデータセットや書き出し済みのモデルを誤って圧縮しないよう、対象のファイル名を限定している。NumPy、GGUF、HDF5、Keras、ONNX、Core ML、`flax_model*.msgpack` 以外の Flax msgpack ファイルは、パスを直接 `compress` に渡して圧縮する。対象の一覧は [ディレクトリの圧縮](cli.md#directory-patterns) を参照。
 
 複数のファイルからなるチェックポイントでは、テンソルのバイト列を格納したファイルを個別に圧縮する。位置情報を記録した `.index` や `.onnx` はそのまま残す。圧縮したファイルの復元にはアーカイブだけがあればよい。
 

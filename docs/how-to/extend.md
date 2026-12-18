@@ -75,6 +75,8 @@ A state schema derives each tensor's role from its path in a nested state dictio
 
 ## Add a checkpoint file format
 
+For comparison, each built-in format module is 97 to 340 lines.
+
 A checkpoint file format splits a file into tensors and reassembles it so that `compress_file`, `decompress_file`, and `load_records` can handle that file type. Subclass `CheckpointFormat`, set `kind`, `names`, `in_directory`, and `frameworks`, implement `split` and `join`, and register the class with `@register_format`. Below is the complete built-in entry for NumPy `.npy` files, which consist of a text header followed by one array's raw bytes. The `Npy` class is 23 non-blank lines, and its two header-parsing helper functions are 38 more (a test checks both counts).
 
 ```{literalinclude} ../_generated/format-entry.txt
