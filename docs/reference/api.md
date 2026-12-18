@@ -1,6 +1,6 @@
 # Python API
 
-This page is generated from the docstrings and signatures in `src/jabara`. The modules are listed from the core types up to the adapters.
+Use this page to look up Python types, functions, and adapters. The reference comes from the docstrings and signatures in `src/jabara`. Modules run from core types to training adapters.
 
 ## Types
 

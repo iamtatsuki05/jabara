@@ -1,7 +1,9 @@
-% translated-from: blob 13a87d1dff62
-# 重みを標準の safetensors ファイルに書き出す
+% translated-from: blob 558991b8558b
+# 重みだけを書き出す
 
-チェックポイント全体を復元しなくても、Jabara のアーカイブからモデルの重みだけを取り出し、どのツールでも読み込める標準の safetensors ファイルに書き出せる。`jabara export-weights ARCHIVE OUT` と `jabara.files.export_weights(archive_path, out)` は、役割が `weight` のテンソルだけを書き出す。CLI コマンドは、`OUT` がすでに存在すると上書きを拒み、`jabara: OUT: already exists` を出力して終了ステータス 1 で終了する。これに対し、`export_weights` は既存の `out` ファイルをエラーなしで置き換える。
+Jabara のアーカイブからモデルの重みだけを取り出し、標準の safetensors ファイルに書き出せる。チェックポイント全体の復元は不要である。`jabara export-weights ARCHIVE OUT` と `jabara.files.export_weights(archive_path, out)` は、役割が `weight` のテンソルだけを書き出す。
+
+CLI コマンドは、`OUT` がすでに存在すると上書きを拒み、`jabara: OUT: already exists` を出力して終了ステータス 1 で終了する。これに対し、`export_weights` は既存の `out` ファイルをエラーなしで置き換える。
 
 ## 始める前に
 
@@ -13,7 +15,9 @@ $ python make_checkpoint.py
 
 ## safetensors ファイルのアーカイブを書き出す
 
-`*.safetensors` ファイルから作ったアーカイブでは、`export-weights` はアーカイブに保持されたヘッダからファイル全体を組み立て直す。出力は元のファイルとバイト単位で同一になり、アーカイブはそのまま残る。`checkpoint-1000/model.safetensors.jbr` がすでに存在して元のファイルに復元できる場合、下の `compress` コマンドは `checkpoint-1000/model.safetensors: skipped, already compressed` を出力して何も変更しない。内容が異なる場合は実行を止め、検出した状態と対処手順を出力する（{doc}`../reference/cli` を参照）。
+`*.safetensors` ファイルから作ったアーカイブでは、`export-weights` はアーカイブに保持されたヘッダからファイル全体を組み立て直す。出力は元のファイルとバイト単位で同一になり、アーカイブはそのまま残る。
+
+`checkpoint-1000/model.safetensors.jbr` がすでに存在して元のファイルに復元できる場合、下の `compress` コマンドは `checkpoint-1000/model.safetensors: skipped, already compressed` を出力して何も変更しない。内容が異なる場合は実行を止め、検出した状態と対処手順を出力する（{doc}`../reference/cli` を参照）。
 
 ```console
 $ jabara compress checkpoint-1000/model.safetensors --keep
@@ -61,7 +65,7 @@ True
 
 ## `save_state` から書き出す
 
-safetensors ファイル以外から作ったアーカイブでは、`export-weights` は役割が `weight` のテンソルだけをアーカイブ内の名前と順序のまま書き出し、それ以外のテンソルは省く。モデルの `state_dict` に含まれるすべてのテンソルに役割 `weight` を付けるには、`WeightsSchema` を指定して保存する（{doc}`pytorch-loop` を参照）。
+safetensors ファイル以外から作ったアーカイブでは、`export-weights` は役割が `weight` のテンソルだけを選ぶ。名前と順序はアーカイブ内のものを保ち、それ以外のテンソルは省く。モデルの `state_dict` に含まれるすべてのテンソルに役割 `weight` を付けるには、`WeightsSchema` を指定して保存する（{doc}`pytorch-loop` を参照）。
 
 ```{testcode}
 import torch
@@ -93,4 +97,6 @@ safetensors のヘッダは 8 バイトの倍数になるまで空白で埋め�
 - `optimizer.pt` のアーカイブ。含まれるテンソルはオプティマイザ状態である。
 - `jabara compress` が `.pt` または `.pth` ファイルから作ったアーカイブ。`compress` はこれらのファイルにオプティマイザの役割を割り当てるため、モデルの `state_dict` のテンソルには役割 `other` が付く。
 
-`.pt` ファイルから重みを書き出すには、Python で読み込んでから、上と同様に `WeightsSchema` を指定して `save_state` で保存する。`export-weights` はベースを受け取らないため、差分アーカイブは読み出せない（{doc}`delta-checkpoints` を参照）。
+`.pt` ファイルから重みを書き出すには、Python で読み込んでから、上と同様に `WeightsSchema` を指定して `save_state` で保存する。
+
+`export-weights` はベースを受け取らないため、差分アーカイブは読み出せない（{doc}`delta-checkpoints` を参照）。

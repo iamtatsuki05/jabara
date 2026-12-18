@@ -1,11 +1,13 @@
-% translated-from: blob 9d0f71f1c2e2
-# 素の PyTorch のループで状態を保存して読み込む
+% translated-from: blob 56db099cf1c5
+# PyTorch の学習ループ
 
-独自の PyTorch 学習ループでモデルの重みとオプティマイザ状態を保存・読み込みするには、`save_state` と `load_state` を使う。例を実行する前に、Jabara を `torch` extra 付きでインストールする（{doc}`../getting-started/installation` を参照）。基本的な使い方は {doc}`../getting-started/tutorial` で説明している。
+自作の PyTorch 学習ループでは、モデルの重みとオプティマイザ状態を `save_state` で保存し、`load_state` で読み込む。
+
+例を実行する前に、Jabara を `torch` extra 付きでインストールする（{doc}`../getting-started/installation` を参照）。基本的な使い方は {doc}`../getting-started/tutorial` で説明している。
 
 ## ループの中で保存して読み込む
 
-`save_state` は入れ子になった Python の状態オブジェクトを指定パスのアーカイブへ書き出し、`load_state` は復元した状態を返す。`Trainer` アダプタと同じ構成に合わせ、モデルの重みとオプティマイザ状態を二つのアーカイブへ分けて保存する。
+`save_state` は入れ子になった Python の状態オブジェクトを指定パスのアーカイブへ書き出す。`load_state` はアーカイブを読み、復元した状態を返す。`Trainer` アダプタと同じ構成に合わせ、モデルの重みとオプティマイザ状態を二つのアーカイブへ分けて保存する。
 
 ```{testcode}
 import torch
@@ -34,7 +36,7 @@ optimizer.load_state_dict(load_state("optimizer.jbr"))
 
 ## `save_state` が受け付ける値
 
-末端のテンソルは、型が `torch.Tensor` または `nn.Parameter` そのもので、Jabara が対応する dtype（`bfloat16`、`bool`、複素数型を含む）でなければならない。共役ビューや符号反転ビューは、そのビューが表す値へ実体化してから符号化される。メモリ上で連続でないテンソルは連続配置にして保存し、GPU 上のテンソルは先に CPU へコピーする。
+末端のテンソルの型は `torch.Tensor` または `nn.Parameter` そのものでなければならない。dtype は `bfloat16`、`bool`、複素数型など、Jabara が対応するものを使う。共役ビューや符号反転ビューは、そのビューが表す値へ実体化してから符号化される。メモリ上で連続でないテンソルは連続配置にして保存し、GPU 上のテンソルは先に CPU へコピーする。
 
 テンソル以外の末端の値として、`None`、`bool`、`int`、`str`、`float`（`inf` と `nan` を含む）を使える。コンテナは `dict`、`list`、`tuple`、`collections.OrderedDict` に対応する。辞書のキーには文字列のほか、オプティマイザの `state` で使われる整数のパラメータ ID のような単純な値も使える。
 
@@ -94,7 +96,7 @@ cpu
 
 ## スキーマで役割を選ぶ
 
-テンソルの役割は、Assigner や分析ツールが参照するラベルである（{doc}`../explanation/tensor-roles` を参照）。スキーマは、入れ子の状態におけるテンソルのパスから役割を決める。`schema` を省略すると、`save_state` は `OptimizerSchema` を使う。`OptimizerSchema` はモデルのパラメータ名ではなくオプティマイザのテンソル名を識別するため、モデルの `state_dict` にある `weight` や `bias` には役割 `other` が付く。
+テンソルの役割は、Assigner や分析ツールが参照するラベルである（{doc}`../explanation/tensor-roles` を参照）。スキーマは、入れ子の状態におけるテンソルのパスから役割を決める。`schema` を省略すると、`save_state` は `OptimizerSchema` を使う。`OptimizerSchema` はオプティマイザのテンソル名を識別する。モデルの `state_dict` にある `weight` や `bias` には役割 `other` が付く。
 
 ```{testcode}
 from jabara.container import Archive
@@ -136,7 +138,7 @@ with Archive.open("training.jbr") as archive:
 
 ## シンボリックリンクやハードリンクへの保存
 
-`save_state` は一時ファイルへ書き出してから対象パスへリネームするため、クラッシュしても書きかけのアーカイブは残らない。対象パスがシンボリックリンク、または複数のハードリンクを持つファイルである場合、そのパスは新しい通常のアーカイブファイルに置き換わり、元のリンク先ファイルは別名のまま古いデータを保つ。リンク先のないシンボリックリンクも同じように置き換わる。
+`save_state` は一時ファイルへ書き出し、完成してから対象パスへリネームする。クラッシュしても対象パスに書きかけのアーカイブは残らない。対象パスがシンボリックリンクや複数のハードリンクを持つファイルでも、そのパスを新しい通常のアーカイブファイルに置き換える。元のファイルのデータは、ほかの名前から引き続き読める。リンク先のないシンボリックリンクも同じように置き換わる。
 
 一方、`torch.save` はシンボリックリンクをたどってリンク先へ書き込み（リンク先がなければ作成する）、ハードリンクされたファイルのすべての名前を更新する。したがって、"latest" のようなシンボリックリンクや別ディスクを指すシンボリックリンクを置いても、`save_state` の書き込み先は切り替わらない。リンク自体がアーカイブに置き換わり、元のリンク先は変更されない。読み込み時の `load_state` は通常どおりリンクをたどる。
 

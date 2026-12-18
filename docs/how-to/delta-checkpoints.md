@@ -1,8 +1,10 @@
-# Store a checkpoint as a difference against a base
+# Save delta checkpoints
 
-A delta archive stores a checkpoint as the difference from an earlier checkpoint, called its base. This guide assumes familiarity with `jabara compress` and `jabara decompress` (see {doc}`../getting-started/tutorial`).
+A delta archive stores changes since an earlier checkpoint, called the base. **Keep the base archive.** You need it to restore the checkpoint. For the basic `jabara compress` and `jabara decompress` commands, see the {doc}`../getting-started/tutorial`.
 
-A delta codec encodes each chunk of a floating-point tensor against the matching chunk of the same-named tensor in the base. The default delta codec, `xor-delta/1`, computes the bitwise XOR of the two chunks and compresses the result with `bytegroup-zstd/1`. Restoration is bit for bit exact. The base can be a full archive, or another delta archive when chaining checkpoints sequentially (see "Code each checkpoint against the one before it" below).
+For each floating-point tensor, Jabara finds the tensor with the same name in the base. The default codec, `xor-delta/1`, takes the bitwise XOR of matching chunks. It compresses the result with `bytegroup-zstd/1`. Restoration is bit-exact.
+
+Use a full archive as the base, or use a previous delta archive to form a chain.
 
 ## Before you start
 
@@ -26,7 +28,12 @@ $ python make_next_checkpoint.py
 
 ## Use the command line
 
-First compress the earlier checkpoint with `--keep`, then compress the later checkpoint against that archive. Restore it with the same `--base`, and benchmark delta codecs against full codecs:
+The following commands compress, restore, and compare two checkpoints.
+
+1. Compress the earlier checkpoint with `--keep`.
+2. Compress the later checkpoint against that archive.
+3. Restore it with the same `--base`.
+4. Benchmark delta codecs against full codecs.
 
 ```console
 $ jabara compress checkpoint-1000/model.safetensors --keep
@@ -105,7 +112,7 @@ $ jabara verify run --recursive
 $ jabara decompress run --recursive
 ```
 
-If new checkpoints are added to the run later, running `compress --recursive --delta previous` again encodes them against the last compressed checkpoint. The archive format requires no new fields because each archive records only its immediate base, and readers follow the chain using those names and index CRC-32 values. Jabara 0.1.0 never writes chains.
+If new checkpoints are added to the run later, running `compress --recursive --delta previous` again encodes them against the last compressed checkpoint. Each archive records only its immediate base. Readers follow the chain using those names and index CRC-32 values, so the archive format requires no new fields. Jabara 0.1.0 never writes chains.
 
 Using a chain introduces the following trade-offs:
 
@@ -117,7 +124,11 @@ Using a chain introduces the following trade-offs:
 
 Choose `previous` when weights keep drifting away from the first checkpoint, disk space is tight, and most checkpoints are rarely read. Split long runs across multiple parent directories so chains stay short. Choose `first` when you may need to restore any checkpoint quickly or cannot risk chain failure.
 
-The following illustrative measurements were recorded with Jabara 0.2.1 (not Jabara's official benchmark) on an Apple silicon laptop running Python 3.13 with two threads, eight checkpoints per run, and the default delta codec. Sizes and verify times were measured once, while restore time is the median of three runs with files warm in the OS cache. The two synthetic runs use three 1024 by 1024 matrices drawn from a normal distribution with standard deviation 0.02, adding a normal step with standard deviation 0.0001 per checkpoint in `float32` or `bfloat16`. The third run trains a randomly initialized four-layer GPT-2 (width 192, vocabulary 2048 tokens) on 64 fixed random token sequences using AdamW at learning rate 0.0001, saving `model.safetensors` and `optimizer.pt` every 10 steps. Stored size is archive bytes divided by original file bytes; restore is `jabara decompress` of the last checkpoint, and verify is `jabara verify --recursive` on the whole run.
+The following illustrative measurements were recorded with Jabara 0.2.1 (not Jabara's official benchmark) on an Apple silicon laptop running Python 3.13 with two threads, eight checkpoints per run, and the default delta codec. Sizes and verify times were measured once. Restore time is the median of three runs with files warm in the OS cache.
+
+The two synthetic runs use three 1024 by 1024 matrices drawn from a normal distribution with standard deviation 0.02, adding a normal step with standard deviation 0.0001 per checkpoint in `float32` or `bfloat16`. The third run trains a randomly initialized four-layer GPT-2 (width 192, vocabulary 2048 tokens) on 64 fixed random token sequences using AdamW at learning rate 0.0001, saving `model.safetensors` and `optimizer.pt` every 10 steps.
+
+Stored size is archive bytes divided by original file bytes; restore is `jabara decompress` of the last checkpoint, and verify is `jabara verify --recursive` on the whole run.
 
 | Run (files of all eight checkpoints) | Coding | Stored, % of the files | Restore the last checkpoint, s | Verify the whole run, s |
 | --- | --- | --- | --- | --- |

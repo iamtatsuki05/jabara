@@ -1,6 +1,8 @@
-# Export weights to a standard safetensors file
+# Export weights to safetensors
 
-You can export model weights from a Jabara archive into a standard safetensors file without restoring the full checkpoint. Both `jabara export-weights ARCHIVE OUT` and `jabara.files.export_weights(archive_path, out)` write only the tensors with role `weight`. If `OUT` already exists, the CLI command refuses to overwrite it, prints `jabara: OUT: already exists`, and exits with status 1. By contrast, `export_weights` replaces an existing `out` file without raising an error.
+You can export model weights from a Jabara archive into a standard safetensors file without restoring the full checkpoint. Both `jabara export-weights ARCHIVE OUT` and `jabara.files.export_weights(archive_path, out)` write only the tensors with role `weight`.
+
+If `OUT` already exists, the CLI command refuses to overwrite it, prints `jabara: OUT: already exists`, and exits with status 1. By contrast, `export_weights` replaces an existing `out` file without raising an error.
 
 ## Before you start
 
@@ -12,7 +14,9 @@ $ python make_checkpoint.py
 
 ## Export an archive of a safetensors file
 
-When an archive was created from a `*.safetensors` file, `export-weights` rebuilds the whole file from the header stored in the archive. The output matches the original file byte for byte, and the archive stays in place. If `checkpoint-1000/model.safetensors.jbr` already exists and restores to the same file, the `compress` command below prints `checkpoint-1000/model.safetensors: skipped, already compressed` and changes nothing. If it exists with different content, the command stops and prints what it found and how to proceed (see {doc}`../reference/cli`).
+When an archive was created from a `*.safetensors` file, `export-weights` rebuilds the whole file from the header stored in the archive. The output matches the original file byte for byte, and the archive stays in place.
+
+If `checkpoint-1000/model.safetensors.jbr` already exists and restores to the same file, the `compress` command below prints `checkpoint-1000/model.safetensors: skipped, already compressed` and changes nothing. If it exists with different content, the command stops and prints what it found and how to proceed (see {doc}`../reference/cli`).
 
 ```console
 $ jabara compress checkpoint-1000/model.safetensors --keep
@@ -60,7 +64,7 @@ True
 
 ## Export from `save_state`
 
-For any archive not created from a safetensors file, `export-weights` writes only tensors with role `weight` using their archive names and archive order, omitting all other tensors. To give every tensor in a model's `state_dict` the role `weight`, save it with `WeightsSchema` (see {doc}`pytorch-loop`).
+For archives created from other formats, `export-weights` selects tensors with role `weight`. It preserves their names and order in the archive and omits all other tensors. To give every tensor in a model's `state_dict` the role `weight`, save it with `WeightsSchema` (see {doc}`pytorch-loop`).
 
 ```{testcode}
 import torch
@@ -92,4 +96,6 @@ If an archive has no `weight` tensors, `export_weights` raises `ArchiveFormatErr
 - An archive of `optimizer.pt`, whose tensors contain optimizer state.
 - An archive created by `jabara compress` from a `.pt` or `.pth` file. Because `compress` assigns optimizer roles to those files, tensors in a model `state_dict` receive role `other`.
 
-To export weights from a `.pt` file, load it in Python and save it with `save_state` and `WeightsSchema` as shown above. Because `export-weights` does not accept a base archive, it cannot read a delta archive (see {doc}`delta-checkpoints`).
+To export weights from a `.pt` file, load it in Python and save it with `save_state` and `WeightsSchema` as shown above.
+
+`export-weights` cannot read a delta archive because it does not accept a base archive (see {doc}`delta-checkpoints`).

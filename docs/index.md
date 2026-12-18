@@ -1,27 +1,30 @@
 # Jabara
 
-Jabara compresses model weights and optimizer state from training checkpoints. Lossless compression, delta encoding against an earlier checkpoint, and quantization all implement one codec interface, so you can use, compare, and add codecs in the same way.
+Jabara compresses model weights and optimizer state so you can keep more training checkpoints. By default, you can restore the original files byte for byte. Jabara checks each chunk's CRC-32 checksum as it reads the archive.
 
-Jabara is designed for checkpoints you store and load later to resume or analyze a training run, such as seed sweeps. It is not a format for model serving. {doc}`explanation/use-cases` covers each use case, what Jabara does, and the time overhead.
+## Try Jabara
 
-By default, Jabara restores every tensor bit for bit and verifies a CRC-32 checksum on every chunk read. Writing an archive with a lossy codec requires `allow_lossy=True`, and the archive records the maximum error introduced by the codec.
+[Try the demo in your browser](https://jabara.iamtatsuki05.com/demo/) or [watch the two-minute video](https://www.youtube.com/watch?v=McntTeEFmKM).
 
-What you can do:
+To work locally, [install Jabara](getting-started/installation.md). The [tutorial](getting-started/tutorial.md) walks you through compressing, verifying, and restoring a sample checkpoint.
 
-- **Compress many file formats through one registry.** `jabara compress` reads safetensors, `torch.save` files, NumPy, GGUF, Keras and HDF5, ONNX, TensorFlow and MindSpore checkpoints, Core ML weight files, and Flax msgpack files. For `torch.save` files, Jabara parses pickle opcodes without executing the pickle and reads tensor names through PyTorch's restricted unpickler. A lossless archive restores every supported file byte for byte. Adding a format takes one `CheckpointFormat` subclass plus code that locates tensor bytes in the file, and each built-in format module is 97 to 340 lines ({doc}`reference/formats`).
-- **Split an archive by size or count, and join it back.** Pass `--part-size 2GB` or `--parts 4` to split archives during compression. To split or rejoin an existing archive without re-encoding, run `jabara split` and `jabara join` ({doc}`how-to/split-archives`).
-- **Compress an entire training run.** Pass `--recursive` to process every checkpoint directory under a run folder. Run `compress --dry-run` to preview the planned operations before modifying any files ({doc}`how-to/compress-many-runs`).
-- **Store delta checkpoints.** `--delta first` encodes each later checkpoint as a difference from the first checkpoint. `--delta previous` encodes each checkpoint against the immediately preceding one, which saves only a few percentage points more space while slowing down restoration. `--base` also accepts a directory, and `jabara.hf.attach(trainer, delta="first")` writes deltas directly from a Hugging Face `Trainer` ({doc}`how-to/delta-checkpoints`).
-- **Read options from a config file.** `--config FILE` loads options from JSON, YAML, or TOML. `--show-config` prints the resolved settings without running the command ({doc}`how-to/run-from-a-config-file`).
-- **Inspect CLI help and codecs.** `-h` and `-H` print short and full help output. `jabara man COMMAND` displays the manual page, and `jabara codecs --long` lists each codec along with the references it builds on ({doc}`reference/cli`).
-- **Use Jabara from an AI agent.** The repository includes an agent skill for Claude Code, Codex CLI, GitHub Copilot CLI, Cursor, and Gemini CLI, an `AGENTS.md` guide, and a CLI contract test ({doc}`how-to/use-from-an-agent`).
+## Work with checkpoints
 
-You can use Jabara from the `jabara` command, from Python, or through the adapters for the Hugging Face `Trainer` and PyTorch Lightning.
+- **Save and resume training** with [Hugging Face Trainer](how-to/hugging-face-trainer.md), [PyTorch Lightning](how-to/pytorch-lightning.md), or [your own PyTorch loop](how-to/pytorch-loop.md).
+- **After training**, [compress a run](how-to/compress-many-runs.md), [restore files in parallel](how-to/restore-many-files.md), or [export just the weights](how-to/export-weights.md).
+- **Compare codecs** using [benchmark results](https://jabara.iamtatsuki05.com/results/) or [your own data](how-to/compare-codecs.md).
 
-The [live demo](https://jabara.iamtatsuki05.com/demo/) runs Jabara in your browser, and the [results viewer](https://jabara.iamtatsuki05.com/results/) shows benchmark measurements. A two-minute [demo video](https://www.youtube.com/watch?v=McntTeEFmKM) on YouTube covers both tools and the `jabara` command.
+Keep the base archive to restore [delta checkpoints](how-to/delta-checkpoints.md). [Lossy compression](how-to/lossy.md) requires `allow_lossy=True`.
+
+## Look up a command or format
+
+See the [command-line reference](reference/cli.md), [Python API](reference/api.md), or [supported file formats](reference/formats.md).
+
+For custom codecs or file formats, see [Extend Jabara](how-to/extend.md).
 
 ```{toctree}
-:maxdepth: 2
+:hidden:
+:maxdepth: 1
 :caption: Getting started
 
 getting-started/installation
@@ -29,28 +32,51 @@ getting-started/tutorial
 ```
 
 ```{toctree}
-:maxdepth: 2
-:caption: How-to guides
+:hidden:
+:maxdepth: 1
+:caption: Save during training
 
 how-to/hugging-face-trainer
 how-to/pytorch-lightning
 how-to/pytorch-loop
+```
+
+```{toctree}
+:hidden:
+:maxdepth: 1
+:caption: Manage files
+
 how-to/compress-many-runs
 how-to/restore-many-files
-how-to/choose-codecs
-how-to/delta-checkpoints
-how-to/lossy
 how-to/export-weights
 how-to/split-archives
 how-to/run-from-a-config-file
+```
+
+```{toctree}
+:hidden:
+:maxdepth: 1
+:caption: Choose a compression method
+
+how-to/choose-codecs
 how-to/compare-codecs
+how-to/delta-checkpoints
+how-to/lossy
+```
+
+```{toctree}
+:hidden:
+:maxdepth: 1
+:caption: Automation and extensions
+
 how-to/use-from-an-agent
 how-to/extend
 ```
 
 ```{toctree}
-:maxdepth: 2
-:caption: Explanation
+:hidden:
+:maxdepth: 1
+:caption: How Jabara works
 
 explanation/use-cases
 explanation/archivers
@@ -61,13 +87,14 @@ explanation/scope
 ```
 
 ```{toctree}
-:maxdepth: 2
+:hidden:
+:maxdepth: 1
 :caption: Reference
 
 reference/cli
-reference/codecs
+reference/api
 reference/formats
+reference/codecs
 reference/archive-format
 reference/schemas
-reference/api
 ```

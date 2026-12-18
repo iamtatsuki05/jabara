@@ -1,6 +1,10 @@
 # Choose codecs per role
 
-An assigner lets you select different codecs for model weights and each type of optimizer state. For each tensor, the assigner inspects its `TensorMeta` (which includes the tensor's role; see {doc}`../explanation/tensor-roles`) and returns a `CodecChoice`. Pass the assigner via `assign=` to `save_state`, `write_archive`, `compress_file`, `compress_dir`, `jabara.hf.attach`, or `JabaraCheckpointIO`. If you omit `assign`, Jabara uses `DefaultAssigner`, which picks `bytegroup-zstd/1` for floating-point dtypes and `zstd/1` for all other dtypes.
+Use an assigner to select a codec for each tensor role, such as model weights or optimizer moments. The assigner reads each tensor's `TensorMeta` and returns a `CodecChoice`. See {doc}`../explanation/tensor-roles` for the roles.
+
+Pass the assigner as `assign=` to `save_state`, `write_archive`, `compress_file`, `compress_dir`, `jabara.hf.attach`, or `JabaraCheckpointIO`.
+
+If you omit `assign`, `DefaultAssigner` selects `bytegroup-zstd/1` for floating-point tensors and `zstd/1` for all others.
 
 ## Before you start
 
@@ -47,7 +51,9 @@ adam_v zstd/1
 step bytegroup-zstd/1
 ```
 
-In this example, the first and second moments use `zstd/1` at compression level 9. Because `step` is not in the mapping, `DefaultAssigner` assigns those tensors `bytegroup-zstd/1`. `params` holds codec-specific parameters validated by the codec's `Params` model, with omitted fields filled from defaults. The archive stores the codec ID and resolved parameters for each tensor so any reader can reconstruct the exact same codec. See {doc}`../reference/codecs` for all built-in codecs and their parameters.
+In this example, the first and second moments use `zstd/1` at compression level 9. Because `step` is not in the mapping, `DefaultAssigner` assigns those tensors `bytegroup-zstd/1`.
+
+`params` holds codec-specific parameters. The codec's `Params` model validates them and fills omitted fields from defaults. The archive stores the codec ID and resolved parameters for each tensor so any reader can reconstruct the exact same codec. See {doc}`../reference/codecs` for all built-in codecs and their parameters.
 
 Specifying an unknown codec raises `UnknownCodecError`, and passing invalid codec parameters raises `pydantic.ValidationError`. Both errors occur when writing the archive rather than when constructing the assigner.
 

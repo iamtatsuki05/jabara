@@ -1,6 +1,8 @@
-# Restore many files at once
+# Restore files in parallel
 
-By default, `jabara decompress` restores archives in a directory one at a time (`--jobs 1`). Passing `--jobs N` restores up to `N` archives concurrently. Parallel restoration speeds up directories with many files, while memory usage grows with `N`. This guide shows how to use `--jobs`, which safety guarantees remain unchanged, how memory and threads scale, and an illustrative timing measurement. It assumes familiarity with `jabara compress` and `jabara decompress` (see {doc}`../getting-started/tutorial`).
+Use `--jobs N` to restore up to `N` archives at once. This can speed up restoration of directories with many files, but it can also increase memory use. The default is one archive at a time (`--jobs 1`).
+
+This guide covers `--jobs`, failure handling, memory use, and a timing example. Start with the {doc}`../getting-started/tutorial` if you are new to `jabara compress` or `jabara decompress`.
 
 ## Before you start
 
@@ -21,7 +23,9 @@ checkpoint-1000/model.safetensors
 checkpoint-1000/optimizer.pt
 ```
 
-Output lines, restored files, and exit status match `--jobs 1`, and restored paths are still printed in alphabetical order. You can also set `jobs: 2` in a configuration file (see {doc}`run-from-a-config-file`). Passing a value below 1 is a usage error (exit status 2). In Python, use `decompress_dir(path, jobs=2)`, which raises `ValueError` for values below 1. `--jobs` has no effect on a single archive. When combined with `--recursive`, checkpoint directories are still processed one after another, restoring up to `N` archives concurrently inside each directory.
+Output lines, restored files, and exit status match `--jobs 1`, and restored paths are still printed in alphabetical order. You can also set `jobs: 2` in a configuration file (see {doc}`run-from-a-config-file`). Passing a value below 1 is a usage error (exit status 2). In Python, use `decompress_dir(path, jobs=2)`, which raises `ValueError` for values below 1.
+
+`--jobs` has no effect on a single archive. With `--recursive`, Jabara processes checkpoint directories one at a time. Within each directory, it restores up to `N` archives concurrently.
 
 ## Guarantees that stay the same
 
@@ -37,7 +41,9 @@ Each archive being restored concurrently holds only the chunks it is actively de
 
 ## Timing and memory measurement
 
-The following table shows an illustrative measurement on one Linux node using the development version of Jabara 0.3.0 at commit 0568ed4 (this is not Jabara's official benchmark). The environment was Linux x86_64 with an Intel Xeon Gold 6226R, a 16-CPU allocation on a shared node, Python 3.13, and `--threads 8`. Each test directory contained archives created by `jabara compress` from synthetic safetensors files of four equal-sized tensors drawn from a normal distribution with standard deviation 0.02, stored as `float32` or `bfloat16` (the upper 16 bits of the `float32` values). Each cell reports the median of three runs of `jabara decompress DIR --keep --threads 8 --jobs N` in fresh processes, with archives pre-warmed in the OS file cache by an untimed run and restored files deleted between runs. Wall time covers the entire command including Python startup (which imported Jabara over a network file system and was not measured separately). Peak memory is the maximum resident set size reported by `/usr/bin/time -v`.
+The following table shows an illustrative measurement on one Linux node using the development version of Jabara 0.3.0 at commit 0568ed4 (this is not Jabara's official benchmark). The environment was Linux x86_64 with an Intel Xeon Gold 6226R, a 16-CPU allocation on a shared node, Python 3.13, and `--threads 8`. Each test directory contained archives created by `jabara compress` from synthetic safetensors files of four equal-sized tensors drawn from a normal distribution with standard deviation 0.02, stored as `float32` or `bfloat16` (the upper 16 bits of the `float32` values).
+
+Each cell reports the median of three runs of `jabara decompress DIR --keep --threads 8 --jobs N`. Each run used a fresh process. An untimed run first loaded the archives into the OS file cache. Restored files were deleted between runs. Wall time covers the entire command including Python startup (which imported Jabara over a network file system and was not measured separately). Peak memory is the maximum resident set size reported by `/usr/bin/time -v`.
 
 | Directory | `--jobs` | Time, s | Peak memory, MiB |
 | --- | --- | --- | --- |
@@ -54,4 +60,8 @@ The following table shows an illustrative measurement on one Linux node using th
 | | 4 | 1.92 | 504 |
 | | 8 | 1.87 | 505 |
 
-For eight 64 MiB files, `--jobs 4` saved 0.52 to 0.60 s over `--jobs 1` (about a quarter of total runtime including startup) while using 2.8 to 3.0 times the memory. `--jobs 8` matched or slightly beat `--jobs 4` in speed while using less memory. For two 256 MiB files, `--jobs 2` saved 0.18 s (about 9%) without increasing peak memory, because `--threads` bounded the decoding chunk buffers. With only two files, `--jobs 4` and `--jobs 8` restore two archives at a time just like `--jobs 2`, so the small differences across those three rows are measurement noise. Actual speedups depend on storage speed, codec, and file sizes, so time your own directory with `--jobs 1` and a few higher values before setting `--jobs` in a script.
+For eight 64 MiB files, `--jobs 4` saved 0.52 to 0.60 s over `--jobs 1` (about a quarter of total runtime including startup) while using 2.8 to 3.0 times the memory. `--jobs 8` matched or slightly beat `--jobs 4` in speed while using less memory.
+
+For two 256 MiB files, `--jobs 2` saved 0.18 s (about 9%) without increasing peak memory, because `--threads` bounded the decoding chunk buffers. With only two files, `--jobs 4` and `--jobs 8` restore two archives at a time just like `--jobs 2`, so the small differences across those three rows are measurement noise.
+
+Speedups depend on storage speed, codec, and file sizes. Before setting `--jobs` in a script, measure your directory with `--jobs 1` and a few higher values.

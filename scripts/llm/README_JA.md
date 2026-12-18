@@ -2,6 +2,15 @@
 
 [English](README.md) / 日本語
 
+目的に応じて次の節から読む。
+
+- 動作確認は[CPU スモーク実行](#実行の流れ)。
+- 論文の再現は[論文の実行](#論文の実行)。
+- 測定値の解釈は[compare.json の読み方](#comparejson-の読み方)。
+- 論文とサイトへの反映は[出力のコピー](#出力のコピー)。
+
+## 実行の流れ
+
 五つの段階からなり、すべてリポジトリのルートで実行する。`train/run_train.py` は因果言語モデルをファインチューニングしてチェックポイントを保存する。続く三つの段階はその `train.json` を読み込む。
 
 - `compare/run_compare.py`: チェックポイントに全コーデックを適用して比較する。
@@ -18,7 +27,11 @@
 | `smollm2_135m_adamw`、`smollm2_135m_muon` | CUDA | 論文用の SmolLM2-135M 実行。四つの段階すべてを研究室クラスタの GPU 1 枚（RTX 3090）で行う。 |
 | `smollm2_360m_adamw`、`qwen2_5_0_5b_adamw` | CUDA | 論文用の大規模モデル二つ。`train` と `compare` のみを同じ GPU で行う（`resume` と `overhead` の設定はない）。 |
 
-レポートの設定は実行の組ごとに一つある。`smoke_cpu`（スモーク用 2 実行と画像分類スモーク実行）、`smollm2_135m`（SmolLM2-135M の 2 実行。画像分類を含まないため `vision-*` キーは出ない）、`paper`（論文用 4 実行と画像分類実行 `resnet18_cifar10_sgd`）である。
+レポートの設定は、集計する実行の組に応じて選ぶ。
+
+- `smoke_cpu`: スモーク用 2 実行と画像分類スモーク実行。
+- `smollm2_135m`: SmolLM2-135M の 2 実行。画像分類を含まないため `vision-*` キーは出ない。
+- `paper`: 論文用 4 実行と画像分類実行 `resnet18_cifar10_sgd`。
 
 ```bash
 for v in smoke_cpu smoke_cpu_muon; do
@@ -34,7 +47,7 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smok
 
 git のコミットは `run_key` に含まれない。結果ファイルがすでにある段階は新しいコミットでも再実行されず、古いコミットの記録が残る。レポートは異なるコミットの結果を拒否するため、論文用の一連の実行は同一のコミットかつ未コミット変更のない作業ツリーで、空の出力ディレクトリに対して実行する。別のコミットでやり直す場合は、出力ディレクトリを削除するか新しいディレクトリを指定する。
 
-### 論文の実行
+## 論文の実行
 
 | モデル | パラメータ数 | Hub のリビジョン | ライセンス | オプティマイザ | 段階 |
 |---|---|---|---|---|---|
@@ -129,6 +142,8 @@ uv run python scripts/llm/train/run_train.py config/llm/train/run_train/smollm2_
   30 ステップの実行を AdamW と Muon で 2 回ずつ行い、損失もすべての保存時点のチェックポイントの SHA-256 も一致した。
 - MPS（`--device=mps`）: 二回の実行は数ステップで食い違い、そこから求めるすべての数値も食い違う。試しに動かすときだけ使う。
 
+### 学習結果
+
 `train.json` の中身は次のとおり。
 
 - `config`、`expected_bit_reproducible`、`environment`、`run_key`。`environment` は [scripts の README](../README_JA.md) が
@@ -171,11 +186,16 @@ uv run python scripts/llm/compare/run_compare.py config/llm/compare/run_compare/
 
 一つの `compare` の呼び出しに入った候補どうしは、メモリアロケータを通じて互いの時間を変え、プロセスはアロケータを元に戻せない
 （[自分のチェックポイントでコーデックを比較する](https://jabara.iamtatsuki05.com/docs/ja/how-to/compare-codecs.html)を参照）。
-そこでこの段階はチェックポイントのテンソルを（差分のセクションではベースのものも）`out_dir` の下の一時ディレクトリのファイルに書き、
-`python -m jabara_experiments.llm.isolation` のプロセスを `repeats` ラウンド実行する。各プロセスは候補を一つ、`repeats=1` として
-実行する。一つのラウンドでは各候補を一回ずつ、偶数番目のラウンドではセクションの順に、奇数番目では逆順に実行する。プロセスの
+測定は次の手順で行う。
+
+1. チェックポイントのテンソルを `out_dir` の下の一時ディレクトリに書く。差分のセクションではベースのテンソルも書く。
+2. `python -m jabara_experiments.llm.isolation` のプロセスを `repeats` ラウンド実行する。各プロセスには候補を一つだけ渡し、`repeats=1` とする。
+
+一つのラウンドでは各候補を一回ずつ、偶数番目のラウンドではセクションの順に、奇数番目では逆順に実行する。プロセスの
 レポートはセクションの `BenchReport` にまとめ、サイズ、`bit_exact`、`max_abs_err`、`decode_error`、`fallback_tensors` が
-一致しないプロセスを拒否する。これらはすべての候補を一回の呼び出しで測ったときと同じ値になる。計測する回ごとに、プロセスの起動、テンソルの読み込み、計測しない符号化一回、計測しない
+一致しないプロセスを拒否する。これらはすべての候補を一回の呼び出しで測ったときと同じ値になる。
+
+計測する回ごとに、プロセスの起動、テンソルの読み込み、計測しない符号化一回、計測しない
 ラウンド一回の時間がかかる。
 
 プロセスは入力を自分のメモリに読み込み、メモリマップは使わない。そのため計測する回は入力のページフォールトを含まない。
@@ -371,6 +391,8 @@ uv run python scripts/llm/overhead/run_overhead.py config/llm/overhead/run_overh
   `mincore` が見るのはこのノードのページキャッシュだけで、ネットワークファイルシステム（NFS、Lustre、GPFS、BeeGFS、CIFS、
   Ceph、FUSE など）ではサーバがまだページを返しうるので、そこでは段階は実行前に `cold` を拒否する。
 
+### 計測結果
+
 `overhead.json` は全標本（`saves`、`loads`。それぞれ `order` と `arm` を持つ）、要約（`save_blocking_seconds[arm]`、
 `save_durable_seconds[arm]`、`load_seconds[page_cache][arm]`。`samples`、`mean`、標本標準偏差 `stdev`、`min`、`max`）、
 保存した各チェックポイントの圧縮前と圧縮後のファイルサイズ（`saves[i].files`）、`raw_tensor_bytes`（`model.safetensors` と
@@ -387,9 +409,15 @@ plain の保存がアーカイブを書いたか元ファイルを欠く、jabar
 
 ### work_dir の選び方
 
-`overhead.json` は `out_dir` に出力し、計測対象のチェックポイントは `work_dir` に書き出す（`storage` は後者を記録する）。`work_dir` 内の `$NAME` と `${NAME}` は環境変数で展開し、未設定または空の変数は拒否する。論文用の設定では `work_dir` が `${JABARA_LOCAL_SCRATCH}/jabara/overhead/<config>` で既定値がないため、`JABARA_LOCAL_SCRATCH` を設定するまで実行できない。
+`overhead.json` は `out_dir` に出力し、計測対象のチェックポイントは `work_dir` に書き出す（`storage` は後者を記録する）。
 
-クラスタでは、計算ノード自身のディスク上にあるジョブ用ローカルスクラッチを使う（場所はクラスタの文書で確認する）。ホームやプロジェクトのディレクトリはたいてい NFS か Lustre であり、`$TMPDIR` もネットワークファイルシステムの場合がある。計算ノード上で `df -T <dir>` または `findmnt -T <dir>` を実行し、`ext4` や `xfs` などのローカルファイルシステムであることを確かめる。`nfs`、`lustre`、`tmpfs`（`/dev/shm` など）、`fuse.*` は使わない。この段階はネットワークファイルシステムで `cold` を拒否し、`tmpfs` はページを破棄できないため残存率検査で拒否する。スモーク用の設定は `data/outputs/` の下に書き出し、`warm` だけを計測する。
+`work_dir` 内の `$NAME` と `${NAME}` は環境変数で展開し、未設定または空の変数は拒否する。論文用の設定では `work_dir` が `${JABARA_LOCAL_SCRATCH}/jabara/overhead/<config>` で既定値がないため、`JABARA_LOCAL_SCRATCH` を設定するまで実行できない。
+
+クラスタでは、計算ノード自身のディスク上にあるジョブ用ローカルスクラッチを使う（場所はクラスタの文書で確認する）。ホームやプロジェクトのディレクトリはたいてい NFS か Lustre であり、`$TMPDIR` もネットワークファイルシステムの場合がある。計算ノード上で `df -T <dir>` または `findmnt -T <dir>` を実行し、`ext4` や `xfs` などのローカルファイルシステムであることを確かめる。`nfs`、`lustre`、`tmpfs`（`/dev/shm` など）、`fuse.*` は使わない。
+
+この段階はネットワークファイルシステムで `cold` を拒否し、`tmpfs` はページを破棄できないため残存率検査で拒否する。
+
+スモーク用の設定は `data/outputs/` の下に書き出し、`warm` だけを計測する。
 
 ## report/run_report.py
 
@@ -397,13 +425,20 @@ plain の保存がアーカイブを書いたか元ファイルを欠く、jabar
 uv run python scripts/llm/report/run_report.py config/llm/report/run_report/paper.json
 ```
 
-設定に並べたすべての実行について、並べた段階をすべて終えてから実行する。このスクリプトは何も計測しない。結果ファイルを検証し、
-論文に載るすべての数値を、それぞれの由来となる結果フィールドと合わせて書き出す。設定の項目は次のとおり。
+設定に記載した全実行の全段階を終えてから実行する。結果ファイルを検証し、論文に載せる数値を書き出す。各数値には、元となる結果フィールドも記録する。
+
+### レポートの設定
+
+設定には次の項目がある。
 
 - `runs`: 学習の実行ごとに、`train.json` と `compare.json` のあるディレクトリと、その段階を持つ実行では `resume.json` と
-  `overhead.json` のあるディレクトリ。並べた段階には結果が必要である。最初の実行のモデルを主モデルとし、主モデルには AdamW の
+  `overhead.json` のあるディレクトリ。並べた段階には結果が必要である。
+
+  最初の実行のモデルを主モデルとし、主モデルには AdamW の
   実行と Muon の実行が一つずつ要り、どちらも四つの段階をすべて持つ。ほかのモデルはオプティマイザごとに実行が高々一つで、
-  `train` と `compare` だけを並べてよい。`resume` と `overhead` に由来するキー（`resume-*`、`quant-resume-*`、`save-*`、
+  `train` と `compare` だけを並べてよい。
+
+  `resume` と `overhead` に由来するキー（`resume-*`、`quant-resume-*`、`save-*`、
   `load-*`、`overhead-*`）は、その段階を持つ実行から計算する。表と `pooled` のキー（`setup-*`、`ratio-*` など）は、並べた
   すべての実行を対象にする。
 - `vision`: 省略できる。画像分類の実行の `train.json` と `compare.json` のあるディレクトリ。ほかの実行と同じように検査するが、
@@ -498,6 +533,9 @@ NaN や無限大があればレポートは止まる。発散した非可逆な�
 スループットのセルはすべて `comparison` である。
 
 次の表は仕様から生成したもので、仕様と食い違うとテストが失敗する。
+
+<details>
+<summary>生成済みのキーとセルの全定義を表示</summary>
 
 <!-- report-keys -->
 | key | file | scope | unit | format | definition |
@@ -601,7 +639,11 @@ NaN や無限大があればレポートは止まる。発散した非可逆な�
 | adam_v max err | `quant8-linear/1` (quant8), `quant8-log/1` (quant8) | `max_abs_err` | adam_v | tensor units | `sci2` |
 <!-- /report-keys -->
 
+</details>
+
 ### 出力のコピー
+
+#### 論文
 
 論文へ反映するには、`.tex` ファイルを論文の `generated/` ディレクトリにコピーし、チェッカを実行する。
 
@@ -613,6 +655,8 @@ python3 <paper>/scripts/check_numbers.py
 チェッカは `numbers.tex` だけを読み、`main.tex` が引用するキーが過不足なく定義されていることを検査する。別のキーを引用したい場合は、仕様の `in_paper` を有効にし、論文側の `NUMBERS-NEEDED.md` と `main.tex` に同時に追加する。論文は `numbers-extra.tex` を読まない。
 
 日本語版の論文 `main_ja.tex` は、`numbers.tex` を読む行の直後に `\InputIfFileExists{generated/numbers-ja.tex}{}{}` を置いて `numbers-ja.tex` を読み込む。これにより `\jbrset` が論文の四つの英語句キーを日本語の値で上書きする。`numbers-extra.tex` も読む論文ではその後に `numbers-ja.tex` を読み込むため、`train-cpu` と `overhead-cpu` も日本語になる。発散の印や、`ratio-whole-best-codec`・`vision-ratio-whole-best-codec` のコーデック ID を含め、その他のキーは英語版論文と同じままである。
+
+#### サイト
 
 サイトへ反映するには `web/scripts/publish_report.py` を使う。このスクリプトは `site/data/` のレポートファイルを無変更で `web/public/data/` へコピーし、前回公開した計測ファイルを削除する。`web/public/data/manifest.json` には計測エントリを先に並べ（各エントリに `numbers.json` から取得した `compare.json` のコミットを付与する）、合成レポートを最後に置く。続けて、公開ファイルに下記以外のフィールド、絶対パス、ホスト名、ジョブ ID、メールアドレスが含まれていれば失敗する。CI では `tests/web/test_site_data.py` が同じ検査を実行する。
 

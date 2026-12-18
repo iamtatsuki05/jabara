@@ -2,7 +2,14 @@
 
 [English](README.md) / 日本語
 
-論文の実験を実行するスクリプト群である。各スクリプトは [Fire](https://github.com/google/python-fire) のエントリポイントで、JSON の設定を一つ pydantic モデルとして読み込み、`src/jabara_experiments/` の関数を一つ呼ぶ。実験の処理とそのテストはこのパッケージにあり、`jabara` の wheel には含まれない。依存パッケージは `experiments` 依存グループに属し、`uv sync` で既定インストールされる。
+論文の実験はリポジトリのルートで実行する。`uv sync` を実行すると、実験に必要な `experiments` グループも既定でインストールされる。
+
+## パイプライン
+
+- [言語モデル](llm/README_JA.md)では、AdamW または Muon でファインチューニングする。コーデックを比較し、Jabara アーカイブから学習を再開する。Jabara を使う場合の `Trainer` の保存・読み込み時間も測る。
+- [画像分類](vision/README_JA.md)では、モーメンタム付き SGD を使って CIFAR-10 で `resnet18` を学習する。コーデックの比較には言語モデルと同じスクリプトを使う。
+
+`llm/` のレポート作成時に両方の結果を集計し、論文に載せる数値を書き出す。
 
 ## 実行方法
 
@@ -14,7 +21,11 @@ uv run python scripts/<pipeline>/<stage>/<script>.py config/<pipeline>/<stage>/<
 
 設定のフィールドを上書きするには、設定ファイルのパスの後に `--<field>=<value>` を付ける（例: `--device=cpu`）。結果ファイルには上書きを反映した設定と git のコミットが記録されるため、そこから実行を再現できる。
 
-各スクリプトは JSON の結果ファイルを一つ書き出す。結果ファイルは pydantic モデルとして定義され、読み込み時に検証される。中身は設定、実行環境、および `run_key` である。実行環境にはパッケージのバージョン、CPU、デバイス、git のコミット、作業ツリーに未コミットの変更があったか、シード、ロードアベレージ、コードのハッシュを記録する。`run_key` は設定、実行環境、入力から算出する。
+各スクリプトは JSON の結果ファイルを一つ書き出す。結果ファイルは pydantic モデルとして定義され、読み込み時に検証される。
+
+中身は設定、実行環境、および `run_key` である。実行環境にはパッケージのバージョン、CPU、デバイス、git のコミット、作業ツリーに未コミットの変更があったか、シード、ロードアベレージ、コードのハッシュを記録する。
+
+`run_key` は設定、実行環境、入力から算出する。
 
 - 既存の結果ファイルと同じ `run_key` であれば、実行を省いてそのまま終了する。
 - 設定、実行環境、入力のいずれかが異なれば、既存のファイルを削除してから再実行し、新しいファイルを書き出す。途中で止まった実行が古い結果を残すことはない。
@@ -22,9 +33,6 @@ uv run python scripts/<pipeline>/<stage>/<script>.py config/<pipeline>/<stage>/<
 
 出力は git の無視対象である `data/outputs/` の下に置く。測定結果は `web/scripts/publish_report.py` でサイトにコピーする。詳細は [web/README.md](../web/README.md)（英語）を参照する。
 
-## パイプライン
+## 実装
 
-| ディレクトリ | 内容 |
-|---|---|
-| [`llm/`](llm/README_JA.md) | 因果言語モデルを AdamW または Muon でファインチューニングし、チェックポイントで全コーデックを比較し、Jabara アーカイブから学習を再開し、Jabara 付きでの `Trainer` の保存・読み込み時間を測り、これらの結果と画像分類の比較から論文の全数値を書き出す。 |
-| [`vision/`](vision/README_JA.md) | `resnet18` を CIFAR-10 でモーメンタム付き SGD により学習し、`llm/` の比較段階を使ってチェックポイントの全コーデックを比較する。 |
+各スクリプトは [Fire](https://github.com/google/python-fire) を使い、JSON 設定を 1 つ pydantic モデルとして読み込む。その設定で `src/jabara_experiments/` の関数を 1 つ呼ぶ。実験コードとテストは `jabara` の wheel に含まれない。

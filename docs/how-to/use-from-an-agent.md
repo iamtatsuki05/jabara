@@ -1,12 +1,17 @@
-# Use Jabara from an AI agent
+# Use Jabara with an AI agent
 
-A coding agent runs `jabara` like a script, without an interactive terminal, relying on stdout, stderr, and exit status. This guide explains how to install the Jabara skill in Claude Code, Codex, GitHub Copilot, Gemini CLI, Cursor, and other agents that support the open Agent Skills format. It also covers the CLI guarantees for programmatic callers and walks through a sample agent session.
+A coding agent can run `jabara` without an interactive terminal. It reads stdout, stderr, and the exit status to decide what to do next.
 
 ## Install the skill
 
-The repository ships one agent skill in [skills/jabara/](https://github.com/iamtatsuki05/jabara/tree/main/skills/jabara), consisting of `SKILL.md` and the `reference.md` it links. The skill tells the agent when to use Jabara, when not to use it, the safe order of commands, how to interpret output, and how to avoid losing checkpoints. Both files are plain Markdown. Every agent configuration below points to this single folder, with no duplicate copies elsewhere in the repository.
+All agents use the same [skills/jabara/](https://github.com/iamtatsuki05/jabara/tree/main/skills/jabara) directory. Its `SKILL.md` and `reference.md` explain when to use Jabara, how to read the output, and how to protect checkpoints.
 
-Two plugin manifests make the repository installable as a plugin. `.claude-plugin/` serves Claude Code, Codex, and GitHub Copilot, while `.cursor-plugin/` serves Cursor. Both point to `skills/`. Although Copilot's documentation names `.github/plugin/marketplace.json` for a marketplace, Copilot CLI 1.0.117 installed from `.claude-plugin/` in the verification below. Agents without a plugin system read skills from a folder, most commonly `.agents/skills/`. To install manually, copy `skills/jabara/` to `~/.agents/skills/jabara/` for all projects or to `.agents/skills/jabara/` for one project.
+Choose the installation method your agent supports.
+
+- **Plugin.** Claude Code, Codex, and GitHub Copilot use `.claude-plugin/`. Cursor uses `.cursor-plugin/`. Both manifests point to `skills/`.
+- **Manual installation.** For agents that read `.agents/skills/`, copy `skills/jabara/` to `.agents/skills/jabara/` for one project or `~/.agents/skills/jabara/` for all projects.
+
+Copilot's documentation names `.github/plugin/marketplace.json`. The check below used `.claude-plugin/` with Copilot CLI 1.0.117.
 
 | Agent | How the skill gets there | Checked |
 | --- | --- | --- |
@@ -78,10 +83,25 @@ Amp and other agents were not checked. If your agent reads `SKILL.md` files, pla
 
 Every command satisfies the following guarantees, which `tests/jabara/test_agent_contract.py` verifies:
 
+### Input and output
+
 - No command prompts for input or reads standard input. Every input is passed as an argument. Every command writes to stdout and stderr and exits, except `jabara man`, which opens the `man` pager when stdout is a terminal. When stdout is not a terminal, `jabara man compress` prints the page's roff source to stdout and exits 0. Agents should use `jabara help COMMAND` instead.
 - Results go to stdout, and errors and warnings go to stderr. Output is identical with or without a terminal, except that Python 3.14 and later colorize usage errors on a terminal unless `NO_COLOR=1` is set.
-- Exit status is 0 on success, 1 when a command fails or refuses, 2 on a usage error, and 141 with no message when stdout closes early (such as when piped to `head`). A failing command still exits 1 or 2 even if stdout closes. On status 1, stderr ends with one `jabara: <message>` line naming the file, and stdout is empty except for lines already printed for earlier archives during directory `verify` or earlier checkpoints during `--recursive`. On status 2, no command runs and stderr contains the usage line and an error line; bare `jabara` prints a short overview instead, with no error line.
+
+### Exit status
+
+Exit status is 0 on success, 1 when a command fails or refuses, 2 on a usage error, and 141 with no message when stdout closes early (such as when piped to `head`). A failing command still exits 1 or 2 even if stdout closes.
+
+On status 1, stderr ends with one `jabara: <message>` line naming the file, and stdout is empty except for lines already printed for earlier archives during directory `verify` or earlier checkpoints during `--recursive`.
+
+On status 2, no command runs and stderr contains the usage line and an error line; bare `jabara` prints a short overview instead, with no error line.
+
+### File changes
+
 - A command that fails or refuses leaves every file unchanged. `compress` and `decompress` on a directory are all or nothing. With `--recursive`, each checkpoint is all or nothing, and the run stops at the first failure while earlier checkpoints remain complete.
+
+### Machine-readable output
+
 - `ls --json` prints a list of objects with `path` and `tensors` keys, and `bench --json` prints one JSON line matching the schema in {doc}`../reference/schemas`. Other commands print text lines starting with a path, as documented in {doc}`../reference/cli`.
 - `--help`, `codecs`, and usage errors do not import torch, so they return in a fraction of a second.
 

@@ -1,4 +1,4 @@
-# Compare codecs on your own checkpoint
+# Compare codecs
 
 `jabara bench` and `jabara.bench.compare` benchmark candidate codecs on your own tensors. Every candidate runs in memory on the same tensors with the same chunking and thread pool. Nothing is written to disk. The report includes one row per candidate and tensor role.
 
@@ -14,8 +14,6 @@ $ python make_checkpoint.py
 
 Specify candidate codecs with `--candidates` and set `--repeats`. If you omit `--candidates`, `bench` runs every lossless codec that needs no base, plus delta codecs when you pass `--base`. Any codec missing an optional package is skipped with a `jabara: skipped <id>: <reason>` line on stderr.
 
-If a candidate codec does not support a tensor's dtype, such as `zipnn/1` on a float64 tensor, that candidate produces no row for that role. Instead, stderr prints `jabara: skipped <candidate> on role <role>: <reason>`, naming the first rejected tensor and ending with `(and <n> more tensors)` when others were also rejected. In a safetensors file, all tensors receive role `weight` except raw-byte tensors such as FP8 (which receive role `other`), so one float64 tensor skips `zipnn/1` for every `weight` tensor in the file. Check stderr before treating a missing row as a missing measurement. If no candidate accepts any tensor, `bench` exits with status 1. Stdout holds only the report.
-
 ```console
 $ jabara bench checkpoint-1000/model.safetensors --candidates raw/1,zstd/1,bytegroup-zstd/1 --repeats 3
 ... threads, best of 3, 1 warm-up, chunk ... bytes
@@ -24,11 +22,23 @@ zstd/1 weight: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, e
 bytegroup-zstd/1 weight: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, exact
 ```
 
+### Check skipped candidates
+
+If a row is missing, check stderr. Stdout contains only the report. The message `jabara: skipped <candidate> on role <role>: <reason>` names the first rejected tensor. If there are more, the message ends with `(and <n> more tensors)`.
+
+One unsupported dtype skips the candidate for the entire role. For example, a single float64 tensor rules out `zipnn/1` for all `weight` tensors in a safetensors file. This role covers all tensors except those stored as raw bytes, such as FP8 tensors with role `other`.
+
+If no candidate accepts any tensor, `bench` exits with status 1.
+
 Pass `--base` to include delta codecs (see {doc}`delta-checkpoints`), and pass `--json` to print the report as JSON. `PATH` can be an archive, a safetensors file, a torch file, or a directory.
 
 ## Run it from Python
 
-`load_records` reads the same inputs as the CLI, `candidates_for` builds one candidate per codec id, and `compare` runs the benchmark.
+Use three functions to run a benchmark.
+
+- `load_records` reads the same inputs as the CLI.
+- `candidates_for` builds one candidate per codec id.
+- `compare` runs the benchmark.
 
 ```{testsetup}
 import runpy
@@ -63,7 +73,14 @@ True
 
 ## What the seconds include and exclude
 
-`encode_seconds` and `decode_seconds` measure only the codec's in-memory work on chunks. Specifically, they time `Codec.encode`, or `Codec.decode` plus the length and CRC-32 check of each decoded chunk. Throughput equals the raw byte count divided by those seconds. These timings exclude thread pool creation, codec construction, chunk joining, output comparison, and file I/O. They represent the codec's share of a save or load rather than end-to-end wall time. Two flags indicate rows where a real save or load performs extra untimed work:
+The report measures work on chunks in memory. Throughput is the raw byte count divided by the corresponding time.
+
+| Field | Timed operation |
+| --- | --- |
+| `encode_seconds` | `Codec.encode` |
+| `decode_seconds` | `Codec.decode` and the length and CRC-32 checks on each decoded chunk |
+
+The timings exclude thread pool setup, codec construction, chunk joining, output comparison, and file I/O. Two flags identify additional work during a save or load.
 
 - `needs_base` is true when any tensor in the row uses a delta codec. A real save or load also decodes each referenced chunk of the base tensor.
 - `check_decode` is true when any tensor in the row uses a lossy codec. A real save decodes it an extra time to verify it and compute `max_abs_err`.

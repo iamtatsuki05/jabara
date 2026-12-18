@@ -1,32 +1,37 @@
-% translated-from: blob 983af9d7ad5e
+% translated-from: blob 0205c0eed3c6
 # Jabara
 
-Jabara は、学習チェックポイントに含まれるモデルの重みとオプティマイザ状態を圧縮する。可逆圧縮、以前のチェックポイントとの差分符号化、量子化はどれも一つのコーデックインタフェースを実装しているので、どのコーデックも同じ方法で使い、比較し、追加できる。
+Jabara は学習中に保存したモデルの重みとオプティマイザ状態を圧縮する。既定の設定では、元のファイルをバイト単位で同一に復元できる。読み出す際には、チャンクごとに CRC-32 チェックサムを検査する。
 
-Jabara は、保管しておいて後で読み込むチェックポイントに向いている。学習の再開や分析に使うチェックポイント、たとえばシードのスイープのチェックポイントがその例である。モデルの推論配信には向かない。{doc}`explanation/use-cases` では、用途ごとに Jabara が行う処理と所要時間の増加を説明する。
+## まず試す
 
-既定では、すべてのテンソルをビット単位で同一に復元し、読み出すたびにチャンクごとの CRC-32 チェックサムを検査する。非可逆なコーデックでアーカイブを書くには `allow_lossy=True` が必要で、アーカイブにはそのコーデックで生じた最大誤差が記録される。
+[ブラウザでデモを試す](https://jabara.iamtatsuki05.com/demo/) · [2 分の動画で操作を見る](https://www.youtube.com/watch?v=McntTeEFmKM)（英語）
 
-できること:
+手元で試すには、まず [Jabara をインストールする](getting-started/installation.md)。[チュートリアル](getting-started/tutorial.md)では、サンプルのチェックポイントを圧縮し、検証してから復元する。
 
-- **多くのファイル形式を一つのレジストリで圧縮する。** `jabara compress` は safetensors、`torch.save` のファイル、NumPy、GGUF、Keras と HDF5、ONNX、TensorFlow と MindSpore のチェックポイント、Core ML の重みファイル、Flax の msgpack ファイルを読み出す。`torch.save` のファイルでは、pickle を実行せずにオペコードから分解し、テンソル名を PyTorch の制限付き unpickler から取得する。可逆なアーカイブからは、対応するすべてのファイルがバイト単位で同一に復元される。新しい形式は `CheckpointFormat` のサブクラスとテンソルのバイト列を見つけるコードで追加でき、組み込みの形式モジュールはそれぞれ 97 行から 340 行である（{doc}`reference/formats`）。
-- **アーカイブをサイズや個数で分割し、結合して戻す。** `--part-size 2GB` や `--parts 4` を指定すると、圧縮時にアーカイブを分割できる。既存のアーカイブを再符号化せずに分割・結合するには `jabara split` と `jabara join` を使う（{doc}`how-to/split-archives`）。
-- **学習全体をまとめて圧縮する。** `--recursive` を付けると、学習ディレクトリ配下のチェックポイントディレクトリをすべて処理する。`compress --dry-run` は、ファイルを変更する前に実行予定の処理を一覧表示する（{doc}`how-to/compress-many-runs`）。
-- **差分チェックポイントを保存する。** `--delta first` は後続の各チェックポイントを最初のチェックポイントとの差分として符号化する。`--delta previous` は直前のチェックポイントとの差分にするが、容量の削減は数ポイント増える程度で、復元は遅くなる。`--base` にはディレクトリも渡せる。Hugging Face の `Trainer` から直接差分を保存するには `jabara.hf.attach(trainer, delta="first")` を使う（{doc}`how-to/delta-checkpoints`）。
-- **設定ファイルからオプションを読み込む。** `--config FILE` で JSON、YAML、TOML の設定ファイルを指定できる。`--show-config` を付けると、コマンドを実行せずに適用される設定を表示する（{doc}`how-to/run-from-a-config-file`）。
-- **CLI のヘルプとコーデックを調べる。** `-h` で短いヘルプ、`-H` で完全なヘルプを表示する。`jabara man COMMAND` はマニュアルページを、`jabara codecs --long` は各コーデックと参考文献を表示する（{doc}`reference/cli`）。
-- **AI エージェントから Jabara を使う。** リポジトリには Claude Code、Codex CLI、GitHub Copilot CLI、Cursor、Gemini CLI 向けのエージェントスキル、`AGENTS.md`、CLI の契約テストが含まれる（{doc}`how-to/use-from-an-agent`）。
+## チェックポイントを扱う
 
-Jabara は `jabara` コマンド、Python、Hugging Face の `Trainer` と PyTorch Lightning のアダプタから使える。
+- **学習中の保存と再開**　[Hugging Face Trainer](how-to/hugging-face-trainer.md) · [PyTorch Lightning](how-to/pytorch-lightning.md) · [自作の学習ループ](how-to/pytorch-loop.md)
+- **学習後の整理**　[一括圧縮](how-to/compress-many-runs.md) · [並列での復元](how-to/restore-many-files.md) · [重みの書き出し](how-to/export-weights.md)
+- **圧縮方式の比較**　[ベンチマーク結果を見る](https://jabara.iamtatsuki05.com/results/) · [手元のデータで比較する](how-to/compare-codecs.md)
 
-[ライブデモ](https://jabara.iamtatsuki05.com/demo/)はブラウザ内で Jabara を動かし、[結果ビューア](https://jabara.iamtatsuki05.com/results/)はベンチマークの測定結果を示す。YouTube の 2 分の[デモ動画](https://www.youtube.com/watch?v=McntTeEFmKM)（英語）では、この二つと `jabara` コマンドを見られる。
+[差分圧縮](how-to/delta-checkpoints.md)を使うときは、復元に必要なベースのアーカイブを残す。[非可逆圧縮](how-to/lossy.md)を使うには `allow_lossy=True` を指定する。
 
-このサイトのページは、英語版のドキュメントのページと一つずつ対応する。コマンドラインのヘルプ、コーデックの表、JSON スキーマ、API リファレンスの docstring はコードから生成するため英語のままであり、日本語のページはそれを取り込んで前後の説明だけを訳している。コードブロック、コマンド、実行結果、コード中のコメントも英語版と同じである。各ページのサイドバーから英語版の同じページへ移れる。
+## コマンドや形式を調べる
 
-検索は入力した語を単語に分けないため、複合語は「オプティマイザ 状態」のように単語ごとにスペースで区切って検索する。短い語で検索する場合は、「量子化」の代わりに「量子」と入力する。
+[コマンドの一覧](reference/cli.md)、[Python API](reference/api.md)、[対応するファイル形式](reference/formats.md)から調べられる。
+
+独自の拡張方法は [コーデックや形式を追加する](how-to/extend.md) を参照。
+
+## 日本語で検索するには
+
+複合語は「オプティマイザ 状態」のように空白で区切る。「量子化」で見つからない場合は「量子」で検索する。
+
+サイドバーから同じページの英語版を開ける。コード例と出力、ヘルプや表などの自動生成部分は英語版と共通である。
 
 ```{toctree}
-:maxdepth: 2
+:hidden:
+:maxdepth: 1
 :caption: はじめに
 
 getting-started/installation
@@ -34,28 +39,51 @@ getting-started/tutorial
 ```
 
 ```{toctree}
-:maxdepth: 2
-:caption: ハウツーガイド
+:hidden:
+:maxdepth: 1
+:caption: 学習中に保存する
 
 how-to/hugging-face-trainer
 how-to/pytorch-lightning
 how-to/pytorch-loop
+```
+
+```{toctree}
+:hidden:
+:maxdepth: 1
+:caption: ファイルを操作する
+
 how-to/compress-many-runs
 how-to/restore-many-files
-how-to/choose-codecs
-how-to/delta-checkpoints
-how-to/lossy
 how-to/export-weights
 how-to/split-archives
 how-to/run-from-a-config-file
+```
+
+```{toctree}
+:hidden:
+:maxdepth: 1
+:caption: 圧縮方式を選ぶ
+
+how-to/choose-codecs
 how-to/compare-codecs
+how-to/delta-checkpoints
+how-to/lossy
+```
+
+```{toctree}
+:hidden:
+:maxdepth: 1
+:caption: 自動化と拡張
+
 how-to/use-from-an-agent
 how-to/extend
 ```
 
 ```{toctree}
-:maxdepth: 2
-:caption: 解説
+:hidden:
+:maxdepth: 1
+:caption: 仕組みと用途
 
 explanation/use-cases
 explanation/archivers
@@ -66,13 +94,14 @@ explanation/scope
 ```
 
 ```{toctree}
-:maxdepth: 2
-:caption: リファレンス
+:hidden:
+:maxdepth: 1
+:caption: 仕様を調べる
 
 reference/cli
-reference/codecs
+reference/api
 reference/formats
+reference/codecs
 reference/archive-format
 reference/schemas
-reference/api
 ```

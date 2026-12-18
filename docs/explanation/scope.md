@@ -2,17 +2,48 @@
 
 Jabara is a library for storing training checkpoints and comparing compression methods for them.
 
-## What Jabara does not do
+## Compression and measurement
 
-- **It does not introduce a compression method.** Zstandard, byte grouping, XOR and subtraction deltas, and 8-bit quantization are established techniques. Jabara puts them behind a single interface so you can use, compare, and extend them in the same way. It does not aim to beat other codecs on stored size.
-- **It does not compress on a GPU.** It requires no GPU and runs on the CPU during the training loop.
-- **It does not support DeepSpeed, FSDP, or tensor, context, or sequence parallelism in the Hugging Face Trainer adapter.** `attach` rejects all of them. Multi-process distributed data-parallel training is supported and was tested with two processes on one machine. The adapter operates only on files at the top level of a checkpoint directory. DeepSpeed keeps model and optimizer state in a `global_step*` subdirectory inside the checkpoint, which the adapter neither compresses nor restores. FSDP saves optimizer state as `optimizer.bin` or in a `torch.distributed.checkpoint` directory, which the adapter does not restore. Weights that `save_pretrained` splits across multiple `*.safetensors` files are a separate case, and `attach` compresses each file.
-- **It does not read or write remote paths in the PyTorch Lightning plugin.** The plugin rejects URL paths.
-- **It does not compress checkpoints saved by DeepSpeed, sharded FSDP, or `ModelParallelStrategy` in PyTorch Lightning.** These strategies write each checkpoint as a directory through their own code, bypassing the plugin. The plugin supports single-device training and DDP, where only rank 0 writes checkpoints (see "Strategies" in {doc}`../how-to/pytorch-lightning`).
-- **It does not read a pickle with Python's `pickle`.** `save_state` and the Lightning plugin store tensors, plain values, and dicts, lists, and tuples of them. They reject tensor subclasses and custom objects, so their archives hold no pickle data. A file written by `torch.save` is a pickle because PyTorch's file format uses one. `jabara compress` disassembles such a file from its pickle opcodes without executing it, keeps the pickle bytes unchanged, and lets `jabara decompress` write them back. Tensor names and roles come from PyTorch's restricted unpickler, `torch.load(..., weights_only=True)`, which loads only tensors and plain types. If that call rejects a file, the tensors keep the role `other`. `load_state` reads an archive created from a torch file with the same call. Jabara calls it only on files starting with a zip header and only under torch 2.10 or later, because earlier versions can execute arbitrary code under CVE-2026-24747 and, up to 2.5.1, CVE-2025-32434. Under an older torch, the tensors keep the role `other` and `load_state` rejects archives created from torch files. Loading a restored file remains up to you, just as it was before compression.
-- **It does not check a `zipnn/1` chunk before `zipnn` decodes it.** Decode a `zipnn/1` archive only when it comes from a trusted source. `zipnn` decodes in native code that trusts length fields in the payload, so a crafted chunk or one corrupted on disk or in transfer can crash the process with SIGABRT, SIGSEGV, or SIGBUS before Jabara can check it. Because the CRC-32 covers the decoded bytes, Jabara checks it only after `zipnn` returns. As a result, `jabara verify` cannot catch the corruption as a `ChecksumError`, and `--recursive` stops at that archive. All other built-in codecs report corrupted chunks as `ChecksumError`. Reading a `zipnn/1` archive requires the `zipnn` extra, and without it Jabara decodes no chunks.
-- **It does not encode several tensors jointly.** The codec interface processes one chunk of one tensor at a time. Methods such as ExCP, which prune or quantize weights together with their optimizer moments, do not fit this interface. Whether one interface can cover joint methods remains an open question, and Jabara does not claim to.
-- **It does not measure a whole save or load in `bench`.** The report times only the codec's in-memory share.
+Jabara runs on the CPU during training and needs no GPU. It provides one interface for existing methods, including Zstandard, byte grouping, XOR and subtraction deltas, and 8-bit quantization. The goal is to compare and extend these methods, not to introduce a new codec or set a size record.
+
+Each codec processes one chunk of one tensor at a time. ExCP, for example, prunes or quantizes weights together with their optimizer moments. This interface cannot encode those tensors jointly.
+
+`bench` measures the time a codec spends on chunks in memory. To measure the full cost of saving or loading, time the operation itself.
+
+## Training frameworks
+
+### Hugging Face Trainer strategies
+
+The adapter supports distributed data parallelism. We tested two processes on one machine. If `save_pretrained` splits weights across several `*.safetensors` files, `attach` compresses each file.
+
+`attach` rejects tensor, context, and sequence parallelism. It also rejects two strategies whose checkpoint layouts it cannot restore.
+
+- DeepSpeed stores the model and optimizer state in a `global_step*` subdirectory. The adapter only processes files at the top level.
+- Fully Sharded Data Parallel (FSDP) stores optimizer state in `optimizer.bin` or a `torch.distributed.checkpoint` directory.
+
+### Lightning strategies
+
+The PyTorch Lightning plugin accepts local paths and rejects URLs. It supports single-device training and DistributedDataParallel (DDP). In DDP, only rank 0 writes checkpoints.
+
+DeepSpeed, sharded FSDP, and `ModelParallelStrategy` write directories directly, bypassing the plugin. Their checkpoints stay uncompressed. See {doc}`../how-to/pytorch-lightning`.
+
+## Reading archives safely
+
+### Pickle handling
+
+`save_state` and the Lightning plugin store tensors, plain values, and dictionaries, lists, or tuples of these values. They reject tensor subclasses and custom objects. These archives contain no pickle data.
+
+Files written by `torch.save` contain pickle data. Instead of loading it with Python's `pickle` module, `jabara compress` parses the opcodes without executing them. It preserves the pickle bytes so `jabara decompress` can restore them. You still decide whether to load the restored file.
+
+For tensor names and roles, Jabara uses PyTorch's restricted unpickler, `torch.load(..., weights_only=True)`. It accepts tensors and plain types. If it rejects the file, tensors retain the role `other`. `load_state` uses the same call to read archives made from these files.
+
+Jabara requires a zip header and torch 2.10 or later for this call. Earlier versions can execute arbitrary code under CVE-2026-24747. Versions up to 2.5.1 are also affected by CVE-2025-32434. On older versions, tensors retain the role `other` and `load_state` rejects archives made from torch files.
+
+### Trust requirements for zipnn
+
+Decode a `zipnn/1` archive only when it comes from a trusted source. `zipnn` decodes in native code that trusts length fields in the payload, so a crafted chunk or one corrupted on disk or in transfer can crash the process with SIGABRT, SIGSEGV, or SIGBUS before Jabara can check it. Because the CRC-32 covers the decoded bytes, Jabara checks it only after `zipnn` returns.
+
+As a result, `jabara verify` cannot catch the corruption as a `ChecksumError`, and `--recursive` stops at that archive. All other built-in codecs report corrupted chunks as `ChecksumError`. Reading a `zipnn/1` archive requires the `zipnn` extra, and without it Jabara decodes no chunks.
 
 ## What it keeps replaceable
 

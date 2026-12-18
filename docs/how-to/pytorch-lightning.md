@@ -1,6 +1,8 @@
-# Use Jabara with PyTorch Lightning
+# PyTorch Lightning
 
-`JabaraCheckpointIO` lets a PyTorch Lightning `Trainer` save checkpoints as Jabara archives and resume training from them. Install Jabara with the `lightning` extra before running these examples (see {doc}`../getting-started/installation`).
+`JabaraCheckpointIO` saves PyTorch Lightning checkpoints as Jabara archives. Add it to your `Trainer` to save and resume training.
+
+Install Jabara with the `lightning` extra before running these examples (see {doc}`../getting-started/installation`).
 
 The examples fit a small model on CPU. Save the following file as `tiny_lightning.py` (`docs/_snippets/tiny_lightning.py` in the repository clone) so the examples can import it. In your own code, use your own `LightningModule` and `Trainer`.
 
@@ -12,7 +14,7 @@ For a full training script, see [`scripts/integrations/pytorch_lightning`](https
 
 ## Pass the plugin to the Trainer
 
-`JabaraCheckpointIO` implements Lightning's `CheckpointIO` interface. Pass it in `plugins`, and every checkpoint Lightning writes is stored as a Jabara archive at the path Lightning selects. In this example, `ModelCheckpoint` writes one checkpoint per epoch:
+`JabaraCheckpointIO` implements Lightning's `CheckpointIO` interface. Pass it in `plugins`. Checkpoints written through the plugin become Jabara archives at the paths Lightning selects. In this example, `ModelCheckpoint` writes one checkpoint per epoch:
 
 ```{testcode}
 import os
@@ -31,7 +33,11 @@ print(sorted(os.listdir("checkpoints")))
 
 The files keep their `.ckpt` extension, but their format is a Jabara archive rather than a file readable by `torch.load`. `JabaraCheckpointIO` loads them, and `jabara ls`, `jabara verify`, and `jabara.container.Archive` open them like any other Jabara archive. Two Lightning APIs cannot read them directly (see "What reads an archive" below).
 
-The `JabaraCheckpointIO` constructor accepts `threads` and `assign` (an assigner; see {doc}`choose-codecs`). Passing `threads` below 1 raises `ValueError`. The plugin has no `allow_lossy` option and never writes lossy tensors. If your assigner chooses a lossy codec, saving fails with `LossyNotAllowedError`. The plugin also writes full archives only, so `JabaraCheckpointIO(delta="first")` raises `ValueError`. Because `ModelCheckpoint` overwrites `last.ckpt` in place and deletes lower-ranked checkpoints in arbitrary order, a delta base cannot be preserved safely. If you need delta checkpoints, use the {doc}`hugging-face-trainer` adapter or run `jabara compress --recursive --delta first` on a directory of checkpoints.
+The `JabaraCheckpointIO` constructor accepts `threads` and `assign` (an assigner; see {doc}`choose-codecs`). Passing `threads` below 1 raises `ValueError`.
+
+### Lossless and full archives
+
+The plugin has no `allow_lossy` option and never writes lossy tensors. If your assigner chooses a lossy codec, saving fails with `LossyNotAllowedError`. The plugin also writes full archives only, so `JabaraCheckpointIO(delta="first")` raises `ValueError`. Because `ModelCheckpoint` overwrites `last.ckpt` in place and deletes lower-ranked checkpoints in arbitrary order, a delta base cannot be preserved safely. If you need delta checkpoints, use the {doc}`hugging-face-trainer` adapter or run `jabara compress --recursive --delta first` on a directory of checkpoints.
 
 Importing `jabara.lightning` imports PyTorch and Lightning, so the `lightning` extra is required even to import the module. Jabara's core modules never import PyTorch.
 
@@ -70,7 +76,7 @@ print(resumed.current_epoch, resumed.global_step)
 3 12
 ```
 
-`load_checkpoint` returns the saved dictionary with every tensor bit for bit identical. `map_location` accepts `None`, a device string, or a `torch.device`. Passing a dict or callable (which `TorchCheckpointIO` accepts) raises `ValueError`. The plugin ignores `weights_only` because archives written by this plugin hold no pickle data, and archives compressed from torch files are always loaded with `weights_only=True`.
+`load_checkpoint` returns the saved dictionary with every tensor bit for bit identical. `map_location` accepts `None`, a device string, or a `torch.device`. Passing a dict or callable (which `TorchCheckpointIO` accepts) raises `ValueError`. The plugin ignores `weights_only`. Archives written by this plugin hold no pickle data. Archives compressed from torch files are always loaded with `weights_only=True`.
 
 ## What reads an archive
 
@@ -92,6 +98,10 @@ except Exception as error:
 UnpicklingError
 ```
 
+
+
+### Load weights for inference
+
 To load a module for inference, read the archive with `load_state` and pass its `state_dict` to `load_state_dict`. The loaded weights match the original model's `state_dict` bit for bit:
 
 ```{testcode}
@@ -109,6 +119,10 @@ print(all(torch.equal(a, b) for a, b in zip(model.parameters(), trainer.lightnin
 True
 ```
 
+
+
+### Reconstruct from hyperparameters
+
 If you need `load_from_checkpoint` to reconstruct the model from stored hyperparameters, save the dictionary returned by `load_state` into an in-memory buffer and pass that file-like object:
 
 ```{testcode}
@@ -119,6 +133,10 @@ torch.save(state, buffer)
 buffer.seek(0)
 model = Regressor.load_from_checkpoint(buffer)
 ```
+
+
+
+### Restore a regular checkpoint file
 
 If you need a plain checkpoint file on disk that every Lightning call (including `LightningCLI`) can read, restore the archive first. Because `decompress_file` and `jabara decompress` require a `.jbr` suffix, copy the archive to a `.jbr` path before restoring. The restored file drops the `.jbr` suffix:
 
@@ -158,9 +176,17 @@ If the checkpoint path is a symbolic link or a file with multiple hard links, sa
 
 `JabaraCheckpointIO` compresses a checkpoint only when the `Trainer`'s strategy delegates saving to the plugin. In Lightning 2.6, behavior depends on the strategy:
 
-- **Single device and DDP with any process count are supported.** Under `strategy="ddp"`, only global rank 0 saves and removes checkpoints, so processes never collide on the same archive. Under `strategy="ddp_spawn"`, `"ddp_fork"`, or `"ddp_notebook"`, the unranked parent process that launches workers also reads and deletes the temporary file through which a worker returns trained weights at the end of `fit`. When resuming with `ckpt_path`, every process reads the archive, so place it on a file system readable by all processes, just as with `TorchCheckpointIO`. A two-process CPU DDP run that resumes from an archive finishes with the same parameters as an uninterrupted run.
-- **DeepSpeed, `FSDPStrategy(state_dict_type="sharded")`, and `ModelParallelStrategy()` are not compressed.** These strategies save each checkpoint as a directory using their own code instead of the plugin, so the resulting files are not Jabara archives. `ModelParallelStrategy` uses this path under its default `save_distributed_checkpoint=True`.
-- **`FSDPStrategy(state_dict_type="full")` and `ModelParallelStrategy(save_distributed_checkpoint=False)` compress on save, but resume fails.** Because `state_dict_type="full"` is the default for `FSDPStrategy`, this includes `strategy="fsdp"`. Both strategies save a single file through the plugin, producing an archive. When resuming, however, they bypass the plugin (`FSDPStrategy` uses Lightning's lazy loader and `ModelParallelStrategy` calls `torch.load`), so `fit` with `ckpt_path` raises an error. Restore the archive first using the steps in "What reads an archive" and resume from the restored file.
+### Single device and DDP with any process count are supported
+
+Under `strategy="ddp"`, only global rank 0 saves and removes checkpoints, so processes never collide on the same archive. Under `strategy="ddp_spawn"`, `"ddp_fork"`, or `"ddp_notebook"`, the unranked parent process that launches workers also reads and deletes the temporary file through which a worker returns trained weights at the end of `fit`. When resuming with `ckpt_path`, every process reads the archive, so place it on a file system readable by all processes, just as with `TorchCheckpointIO`. A two-process CPU DDP run that resumes from an archive finishes with the same parameters as an uninterrupted run.
+### DeepSpeed, `FSDPStrategy(state_dict_type="sharded")`, and `ModelParallelStrategy()` are not compressed
+
+These strategies save each checkpoint as a directory using their own code instead of the plugin, so the resulting files are not Jabara archives. `ModelParallelStrategy` uses this path under its default `save_distributed_checkpoint=True`.
+### `FSDPStrategy(state_dict_type="full")` and `ModelParallelStrategy(save_distributed_checkpoint=False)` compress on save, but resume fails
+
+Because `state_dict_type="full"` is the default for `FSDPStrategy`, this includes `strategy="fsdp"`. Both strategies save a single file through the plugin, producing an archive. When resuming, however, they bypass the plugin (`FSDPStrategy` uses Lightning's lazy loader and `ModelParallelStrategy` calls `torch.load`), so `fit` with `ckpt_path` raises an error. Restore the archive first using the steps in "What reads an archive" and resume from the restored file.
+
+### Strategy warnings
 
 Lightning does not tell the plugin which strategy is active. As a result, the plugin cannot reject unsupported strategies before training starts and never sees checkpoints written directly by a strategy. The plugin detects them only when `ModelCheckpoint` asks it to delete such a directory, for example to enforce `save_top_k`. When that happens, the plugin removes the directory just as `TorchCheckpointIO` does and emits a warning once per process:
 

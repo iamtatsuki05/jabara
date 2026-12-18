@@ -1,7 +1,7 @@
-% translated-from: blob 27c2937a88aa
+% translated-from: blob 32093b871a67
 # Python API
 
-このページは、`src/jabara` の docstring とシグネチャから生成している。モジュールは、コアの型からアダプタの順に並ぶ。
+Python の型、関数、アダプタの仕様を確認するためのページである。各項目は `src/jabara` の docstring とシグネチャから生成している。モジュールはコアの型から学習用アダプタの順に並ぶ。
 
 ## 型
 

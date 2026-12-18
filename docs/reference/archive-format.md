@@ -1,6 +1,6 @@
 # Archive format
 
-An archive is a single file, conventionally named `<original name>.jbr`. The writer produces it front to back in one pass, and a reader starts from the end. This page documents archive format versions 1 and 2. Version 2 differs only by allowing a list of multiple base archives in `base`.
+An archive is a single file, conventionally named `<original name>.jbr`. The writer produces it front to back in one pass. A reader starts from the end. This page documents archive format versions 1 and 2. Version 2 differs only by allowing a list of multiple base archives in `base`.
 
 ## Layout
 
@@ -104,17 +104,51 @@ Each chunk entry has `offset` and `length` (position and byte size of the encode
 
 ## What a reader checks
 
-- Before reading any chunk, `Archive.open` raises `ArchiveFormatError` if either magic number is wrong, the index CRC-32 does not match, `format` is unknown, or the index contradicts itself or the file. The index must satisfy all of the following conditions: unique tensor names, chunk sizes that are whole numbers of items summing to each tensor's byte size, and non-overlapping chunks lying between the leading magic number and the index. For registered codecs, the codec must accept the tensor's `params`, `lossless` must match the codec's flag, and `max_abs_err` must be null if and only if the codec is lossless. An unregistered codec or a missing optional dependency does not prevent opening the archive; reading those tensors later raises `UnknownCodecError` or `MissingDependencyError`.
-- After decoding each chunk, the reader compares its length and CRC-32 against the index and raises `ChecksumError` on a mismatch.
-- A delta archive requires its base. Reading a delta tensor without its base raises `MissingBaseError`. Reading it with a base that lacks a tensor of the same name, dtype, and shape raises `BaseMismatchError`. Opening a delta archive when the supplied bases do not include a recorded `index_crc` also raises `BaseMismatchError`, naming the missing base.
-- A delta archive can reference another delta archive, as produced by `jabara compress --recursive --delta previous`. Restoring it requires every archive in the chain back to a full archive. Jabara writes at most 100 archives behind a delta, or 101 archives in a chain (`jabara.container.MAX_CHAIN`). Longer chains written by earlier versions through `write_archive` can still be opened and read through the library up to the Python recursion limit; beyond that depth, reading raises `BaseMismatchError`. The CLI refuses chains exceeding the limit. The index has no chain field, and the format version is unchanged. Each archive records only its immediate base by filename and index CRC-32. Jabara 0.1.0 never writes chains, and passing a middle archive of a chain as a base to it raises `MissingBaseError` when reading a delta tensor.
+### Index validation
+
+Before reading any chunk, `Archive.open` raises `ArchiveFormatError` if either magic number is wrong, the index CRC-32 does not match, `format` is unknown, or the index contradicts itself or the file.
+
+The index must satisfy all of the following conditions: unique tensor names, chunk sizes that are whole numbers of items summing to each tensor's byte size, and non-overlapping chunks lying between the leading magic number and the index.
+
+For registered codecs, the codec must accept the tensor's `params`, `lossless` must match the codec's flag, and `max_abs_err` must be null if and only if the codec is lossless.
+
+An unregistered codec or a missing optional dependency does not prevent opening the archive; reading those tensors later raises `UnknownCodecError` or `MissingDependencyError`.
+
+### Chunk checks
+
+After decoding each chunk, the reader compares its length and CRC-32 against the index and raises `ChecksumError` on a mismatch.
+
+### Base checks
+
+A delta archive requires its base. Reading a delta tensor without its base raises `MissingBaseError`. Reading it with a base that lacks a tensor of the same name, dtype, and shape raises `BaseMismatchError`. Opening a delta archive when the supplied bases do not include a recorded `index_crc` also raises `BaseMismatchError`, naming the missing base.
+
+### Delta chains
+
+A delta archive can reference another delta archive, as produced by `jabara compress --recursive --delta previous`. Restoring it requires every archive in the chain back to a full archive. Jabara writes at most 100 archives behind a delta, or 101 archives in a chain (`jabara.container.MAX_CHAIN`).
+
+Longer chains written by earlier versions through `write_archive` can still be opened and read through the library up to the Python recursion limit; beyond that depth, reading raises `BaseMismatchError`.
+
+The CLI refuses chains exceeding the limit. The index has no chain field, and the format version is unchanged. Each archive records only its immediate base by filename and index CRC-32. Jabara 0.1.0 never writes chains, and passing a middle archive of a chain as a base to it raises `MissingBaseError` when reading a delta tensor.
 
 ## How the writer protects the file
 
-- `write_archive` writes to a new temporary file next to the target, named after the target with `.<random hex>.tmp` appended, created so it cannot overwrite an existing file. It syncs the file to disk, renames it to the target, and syncs the directory on POSIX systems. A crash never leaves a partially written archive at the target path. On macOS, `fsync` does not flush the drive's write cache.
-- `write_archive` accepts a lazy iterable of records, such as a generator, and reads each record's bytes in place without copying. When `threads` is greater than 1, it pulls the next record while chunks of earlier records are still being encoded. Each record's bytes must remain unchanged until `write_archive` returns, so a generator must allocate a fresh buffer per record. Reusing and refilling a single buffer goes undetected and silently writes corrupted bytes without raising an error.
-- Before creating the file, `write_archive` rejects any `skeleton` or `source` that cannot be stored, such as JSON nested deeper than the reader's parser accepts. The nesting limit depends on the writing platform. It is about 200 levels on Linux and macOS, and 97 levels on Windows, where pydantic-core validates fewer levels during the index check in `write_archive`. Reading supports deeper nesting, so an archive written on Linux or macOS with a deeper `skeleton` still opens on Windows.
-- For a lossy tensor, the writer decodes every chunk once, compares it with the input, and records the result in `max_abs_err`. It raises `ValueError` if the error is not finite.
+### Atomic writes
+
+`write_archive` writes to a new temporary file next to the target, named after the target with `.<random hex>.tmp` appended, created so it cannot overwrite an existing file. It syncs the file to disk, renames it to the target, and syncs the directory on POSIX systems. A crash never leaves a partially written archive at the target path. On macOS, `fsync` does not flush the drive's write cache.
+
+### Record buffers
+
+`write_archive` accepts a lazy iterable of records, such as a generator, and reads each record's bytes in place without copying. When `threads` is greater than 1, it pulls the next record while chunks of earlier records are still being encoded.
+
+Each record's bytes must remain unchanged until `write_archive` returns, so a generator must allocate a fresh buffer per record. Reusing and refilling a single buffer goes undetected and silently writes corrupted bytes without raising an error.
+
+### Index nesting
+
+Before creating the file, `write_archive` rejects any `skeleton` or `source` that cannot be stored, such as JSON nested deeper than the reader's parser accepts. The nesting limit depends on the writing platform. It is about 200 levels on Linux and macOS, and 97 levels on Windows, where pydantic-core validates fewer levels during the index check in `write_archive`. Reading supports deeper nesting, so an archive written on Linux or macOS with a deeper `skeleton` still opens on Windows.
+
+### Lossy error measurement
+
+For a lossy tensor, the writer decodes every chunk once, compares it with the input, and records the result in `max_abs_err`. It raises `ValueError` if the error is not finite.
 
 ## Split archives
 

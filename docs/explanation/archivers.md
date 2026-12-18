@@ -1,6 +1,6 @@
 # Jabara and general-purpose archivers
 
-`tar` and `zip` pack a checkpoint directory into one file, and `zip`, `gzip`, and `zstd` compress files as byte streams. Jabara reads the tensors inside those files and encodes each tensor with a codec chosen for its role and dtype. The table compares both approaches on a checkpoint containing `model.safetensors` and `optimizer.pt`.
+`tar` and `zip` pack a checkpoint directory into one file. `zip`, `gzip`, and `zstd` compress files as byte streams. Jabara reads the tensors inside those files and encodes each tensor with a codec chosen for its role and dtype. The table compares both approaches on a checkpoint containing `model.safetensors` and `optimizer.pt`.
 
 | Property | `tar`, `zip`, `gzip`, `zstd` | Jabara |
 | --- | --- | --- |
@@ -15,7 +15,9 @@
 
 ## Sizes
 
-On the 12 checkpoints from the four fine-tuning runs described in {doc}`use-cases`, piping `tar` into `zstd -3` compressed the two checkpoint files to 92.3% of their original bytes. At the same compression level, Jabara compressed the tensor bytes to 92.1% with `zstd/1`, 84.1% with `bytegroup-zstd/1`, and 82.9% with `zipnn/1`. The denominators differ. The `tar` and `zstd -3` ratio divides by the full file sizes, which include file headers and pickle metadata in `optimizer.pt`. The Jabara ratios divide only by the raw tensor bytes. `zip` and `gzip` were not measured.
+We compared sizes on the 12 checkpoints from four fine-tuning runs described in {doc}`use-cases`. Piping `tar` into `zstd -3` compressed the two checkpoint files to 92.3% of their original bytes. At the same compression level, Jabara compressed the tensor bytes to 92.1% with `zstd/1`, 84.1% with `bytegroup-zstd/1`, and 82.9% with `zipnn/1`. The denominators differ.
+
+The `tar` and `zstd -3` ratio divides by the full file sizes, which include file headers and pickle metadata in `optimizer.pt`. The Jabara ratios divide only by the raw tensor bytes. `zip` and `gzip` were not measured.
 
 ## Where the general-purpose tools are the better choice
 

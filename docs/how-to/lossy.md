@@ -1,6 +1,8 @@
-# Opt in to a lossy codec and read the recorded error
+# Use lossy codecs and check errors
 
-Jabara compresses losslessly by default. When you opt in to a lossy codec (`quant8-linear/1` or `quant8-log/1`), Jabara stores each float tensor as 8-bit codes, so the restored tensor is close to the original but not equal to it. Resuming training from lossy optimizer state does not reproduce the original run bit for bit. Before following this guide, make sure you can pick codecs per role (see {doc}`choose-codecs`).
+Jabara uses lossless compression by default. If you need to resume training with exactly the same optimizer state, keep that default.
+
+To reduce precision, explicitly choose `quant8-linear/1` or `quant8-log/1`. These codecs store floating-point tensors as 8-bit codes. The restored values are approximate. First review {doc}`choose-codecs` to select which tensors to quantize.
 
 ## Before you start
 
@@ -61,7 +63,9 @@ Other entry points handle lossy opt-in as follows:
 
 ## What the two codecs bound
 
-Both codecs quantize each chunk independently and require a float dtype (`float16`, `bfloat16`, `float32`, or `float64`). Decoding is deterministic. The same payload decodes to the same bytes on every machine. Encoding with `quant8-log/1` can vary across platforms because it builds its table with the platform's `log` and `exp`, so the same input can produce a different payload and a different file. If a chunk contains NaN, an infinity, or a value range that overflows `float64`, encoding raises `NonFiniteError` instead of clamping values.
+Both codecs quantize each chunk independently and require a float dtype (`float16`, `bfloat16`, `float32`, or `float64`). Decoding is deterministic. The same payload decodes to the same bytes on every machine.
+
+Encoding with `quant8-log/1` can vary across platforms because it builds its table with the platform's `log` and `exp`, so the same input can produce a different payload and a different file. If a chunk contains NaN, an infinity, or a value range that overflows `float64`, encoding raises `NonFiniteError` instead of clamping values.
 
 - `quant8-linear/1` places up to 256 levels evenly between the chunk's minimum and maximum. Because the error bound depends on the chunk's full range, one large value raises the error for every small value in that chunk.
 - `quant8-log/1` places levels evenly on the logarithm of the magnitude and stores the sign and exact zeros separately. Because the error bound scales with each value's magnitude, small values keep small errors relative to their size.
@@ -70,7 +74,7 @@ See {doc}`../reference/codecs` for the exact bounds and payload layouts.
 
 ## Read the recorded error
 
-When writing a lossy tensor, the writer decodes each chunk once, compares it with the input, and stores the largest absolute difference over the tensor as `max_abs_err`. Lossless tensors store `None`. Because `max_abs_err` uses the tensor's own units, compare it with that tensor's scale rather than with another tensor.
+The writer decodes each lossy chunk once and compares it with the input. It records the largest absolute difference across the tensor as `max_abs_err`. Lossless tensors store `None`. Because `max_abs_err` uses the tensor's own units, compare it with that tensor's scale rather than with another tensor.
 
 ```{testcode}
 from jabara.container import Archive
