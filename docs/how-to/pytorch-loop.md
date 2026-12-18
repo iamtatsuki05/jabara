@@ -1,10 +1,12 @@
-# Save and load state in a plain PyTorch loop
+# Save and load in a PyTorch loop
 
-Use `save_state` and `load_state` to save and load model weights and optimizer state in a custom PyTorch training loop. Install Jabara with the `torch` extra before running these examples (see {doc}`../getting-started/installation`). For a basic walkthrough, see {doc}`../getting-started/tutorial`.
+Use `save_state` and `load_state` to save and load model weights and optimizer state in a custom PyTorch training loop.
+
+Install Jabara with the `torch` extra before running these examples (see {doc}`../getting-started/installation`). For a basic walkthrough, see {doc}`../getting-started/tutorial`.
 
 ## Save and load in your loop
 
-`save_state` writes a nested Python state object to an archive path, and `load_state` returns the restored state. Save model weights and optimizer state to two separate archives, matching the `Trainer` adapter layout:
+`save_state` writes a nested Python state object to an archive path. `load_state` reads the archive and returns the restored state. Save model weights and optimizer state to two separate archives, matching the `Trainer` adapter layout:
 
 ```{testcode}
 import torch
@@ -33,7 +35,7 @@ optimizer.load_state_dict(load_state("optimizer.jbr"))
 
 ## What `save_state` accepts
 
-Every tensor leaf must have an exact type of `torch.Tensor` or `nn.Parameter` in a dtype that Jabara supports, including `bfloat16`, `bool`, and complex types. Conjugate or negative views are materialized to their represented values before encoding. Non-contiguous tensors are stored in contiguous layout, and GPU tensors are copied to CPU first.
+Every tensor leaf must have the exact type `torch.Tensor` or `nn.Parameter`. Use a supported dtype, such as `bfloat16`, `bool`, or a complex type. Conjugate or negative views are materialized to their represented values before encoding. Non-contiguous tensors are stored in contiguous layout, and GPU tensors are copied to CPU first.
 
 Other supported leaf values are `None`, `bool`, `int`, `str`, and `float` (including `inf` and `nan`). Supported containers are `dict`, `list`, `tuple`, and `collections.OrderedDict`. Dictionary keys can be strings or other plain values, such as the integer parameter IDs in an optimizer's `state`.
 
@@ -93,7 +95,7 @@ cpu
 
 ## Choose roles with a schema
 
-A tensor role is a label used by assigners and analysis tools (see {doc}`../explanation/tensor-roles`). A schema determines each role from the tensor's path in the nested state. If you omit `schema`, `save_state` uses `OptimizerSchema`. Because `OptimizerSchema` recognizes optimizer tensor names rather than model parameter names, tensors in a model's `state_dict` named `weight` and `bias` receive the role `other`:
+A tensor role is a label used by assigners and analysis tools (see {doc}`../explanation/tensor-roles`). A schema determines each role from the tensor's path in the nested state. If you omit `schema`, `save_state` uses `OptimizerSchema`. `OptimizerSchema` recognizes optimizer tensor names. In a model's `state_dict`, tensors named `weight` and `bias` receive the role `other`.
 
 ```{testcode}
 from jabara.container import Archive
@@ -135,7 +137,7 @@ with Archive.open("training.jbr") as archive:
 
 ## Saving to a symbolic or hard link
 
-`save_state` writes to a temporary file and renames it over the target path so a crash never leaves a partial archive. If the target path is a symbolic link or a file with multiple hard links, that path is replaced by a new regular archive file, and the original linked file keeps its old data under its other name. A dangling symbolic link is replaced the same way.
+`save_state` writes to a temporary file, then renames the completed archive over the target path. A crash cannot leave a partial archive at that path. If the target path is a symbolic link or a file with multiple hard links, Jabara replaces that path with a regular archive file. The original data remains accessible through the other names. A dangling symbolic link is replaced the same way.
 
 By contrast, `torch.save` writes through a symbolic link into its target (creating the target if the link dangles) and updates every name of a hard-linked file. As a result, a "latest" symlink or a symlink pointing to another disk does not redirect `save_state`. The link itself is replaced by the archive, while the old target stays unchanged. `load_state` follows links normally when reading.
 

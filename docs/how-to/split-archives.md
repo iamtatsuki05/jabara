@@ -1,6 +1,8 @@
-# Split an archive into parts and join it back
+# Split and join archives
 
-A `.jbr` archive is a single file by default. You can split it into multiple files by setting either a maximum size per part or an exact number of parts. Split archives fit file-size limits on storage services, transfer tools, and file systems, and they let you copy large checkpoints in smaller pieces. Splitting does not re-encode any tensors, and joining restores the original archive byte for byte. Use `jabara compress --part-size`, `jabara compress --parts`, `jabara split`, `jabara join`, or the Python functions `jabara.files.split_archive` and `jabara.files.join_archive`.
+A `.jbr` archive is a single file by default. You can split it into multiple files by setting either a maximum size per part or an exact number of parts. Split archives fit file-size limits on storage services, transfer tools, and file systems, and they let you copy large checkpoints in smaller pieces. Splitting does not re-encode tensors. Joining restores the original archive byte for byte.
+
+Use `jabara compress --part-size`, `jabara compress --parts`, `jabara split`, `jabara join`, or the Python functions `jabara.files.split_archive` and `jabara.files.join_archive`.
 
 ## Before you start
 
@@ -82,7 +84,9 @@ Opening a split archive checks every part against the others before reading any 
 jabara: checkpoint-1000/model.safetensors.jbr.002: part 2 of 3 is missing
 ```
 
-Corruption inside a part is detected the same way as in a single-file archive. The part header, index, and every chunk carry a CRC-32, and `jabara verify` decodes every chunk to check them. While copying, `join` checks each part's data against its header CRC-32 without decoding, so it stops on any altered byte inside a part (including in delta archives) and leaves the files unchanged on error. `join` writes the combined archive to a temporary file, renames it over the first part, and deletes the remaining parts only afterward. A crash therefore leaves either the original parts or the complete joined archive.
+Corruption inside a part is detected the same way as in a single-file archive. The part header, index, and every chunk carry a CRC-32, and `jabara verify` decodes every chunk to check them.
+
+While copying, `join` checks each part's data against its header CRC-32 without decoding. It stops if any byte inside a part has changed, including in delta archives. On error, it leaves the files unchanged. `join` writes the combined archive to a temporary file, renames it over the first part, and deletes the remaining parts only afterward. A crash therefore leaves either the original parts or the complete joined archive.
 
 ## Time, errors, and disk space
 
@@ -90,13 +94,19 @@ Corruption inside a part is detected the same way as in a single-file archive. T
 
 `split` and `compress` move new parts into place by renaming them, placing the first part last (a single-file archive counts as a first part). When `compress` replaces an existing split archive, it moves the old parts aside first. If a step fails or you press Ctrl-C, Jabara checks which first part is on disk. If the new first part is in place, the new archive is complete and Jabara deletes the old parts. Otherwise, Jabara restores the old parts and deletes the new ones so you can rerun the command.
 
-If the process is killed, power fails during those renames, or a second error or Ctrl-C interrupts cleanup, cleanup may stop halfway and leave `.tmp` files behind. After an interrupted `split`, the original archive stays intact with some new parts beside it, and the next `split` or `compress` stops at the first leftover until you delete those files. After an interrupted `compress`, old parts may remain beside the archive as `<part>.old.<hex>.tmp`. Run `jabara verify` on the archive to recover. If verification passes, the new archive completed before the kill and you can delete the `.old.` files. If it fails, rename each `.old.` file back to `<part>` to restore the old archive; the original source file also remains in place. On file systems that report an inode number of 0, Jabara cannot tell which first part is on disk, so a failure or Ctrl-C leaves the files in the same state as a killed process.
+If the process is killed, power fails during those renames, or a second error or Ctrl-C interrupts cleanup, cleanup may stop halfway and leave `.tmp` files behind.
+
+After an interrupted `split`, the original archive stays intact with some new parts beside it, and the next `split` or `compress` stops at the first leftover until you delete those files.
+
+After an interrupted `compress`, old parts may remain beside the archive as `<part>.old.<hex>.tmp`. Run `jabara verify` on the archive to recover. If verification passes, the new archive completed before the kill and you can delete the `.old.` files. If it fails, rename each `.old.` file back to `<part>` to restore the old archive; the original source file also remains in place.
+
+On file systems that report an inode number of 0, Jabara cannot tell which first part is on disk, so a failure or Ctrl-C leaves the files in the same state as a killed process.
 
 On Windows, an open file cannot be replaced. While another program or an open `Archive` object in your Python code holds the archive or any part open, `split` and `compress` with parts fail with a permission error such as `jabara: [WinError 5] Access is denied: ...`, leaving the archive unchanged. Close the file and run the command again. Because `join` deletes the remaining parts after moving the joined file into place, any part still open stays behind, and the next `split` stops at it until you delete it. Windows also cannot sync directories to disk, so after a power loss immediately following the command, whether the old or new archive survives depends on the file system.
 
 ## Delta archives
 
-A split archive can serve as a base, and a delta archive can be split. Because a delta archive identifies its base by file name and the CRC-32 of the base's index, splitting changes neither, and `--base` accepts the first part or a directory as usual. Base protections apply unchanged. `compress` refuses to replace an archive referenced by a delta archive, and `decompress` refuses to delete one (see {doc}`delta-checkpoints`).
+A split archive can serve as a base, and a delta archive can be split. A delta archive identifies its base by file name and the CRC-32 of the base's index. Splitting preserves both. Pass the first part or a directory to `--base` as usual. Base protections apply unchanged. `compress` refuses to replace an archive referenced by a delta archive, and `decompress` refuses to delete one (see {doc}`delta-checkpoints`).
 
 ## Use it from Python
 

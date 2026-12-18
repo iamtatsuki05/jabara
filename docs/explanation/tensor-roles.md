@@ -1,6 +1,8 @@
 # Tensor roles
 
-A role is a metadata label attached to a tensor. The built-in roles are `weight`, `adam_m`, `adam_v`, `adam_vmax`, `momentum`, `muon_momentum`, `step`, and `other`. Roles are not part of the tensor's bytes. A state schema assigns a role from the tensor's path in the saved state, and an assigner reads that role to pick a codec.
+A role is a metadata label attached to a tensor. The built-in roles are `weight`, `adam_m`, `adam_v`, `adam_vmax`, `momentum`, `muon_momentum`, `step`, and `other`.
+
+Roles are not part of the tensor's bytes. A state schema assigns the role from the tensor's path in the saved state. An assigner uses the role to pick a codec.
 
 ## Why a tensor has a role
 
@@ -16,4 +18,4 @@ Because the role is not part of the tensor bytes, it plays no part in matching a
 
 `WeightsSchema` assigns `weight` to every tensor. Safetensors files also assign `weight` to every tensor, with one exception. Tensors whose dtype Jabara has no native type for, such as FP8 types, `F4`, `F6_E2M3`, and `F6_E3M2`, are stored as `uint8` bytes with the role `other`.
 
-Because the default schema of `save_state` is `OptimizerSchema`, the tensors in a model's `state_dict` receive the role `other` unless you pass `WeightsSchema` (see {doc}`../how-to/pytorch-loop`).
+`save_state` uses `OptimizerSchema` by default. Pass `WeightsSchema` when saving a model's `state_dict` to assign weight roles. Otherwise, those tensors receive the role `other` (see {doc}`../how-to/pytorch-loop`).

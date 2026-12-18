@@ -1,6 +1,6 @@
 # Jabara site
 
-The project page, the results viewer (`results/`), and the live demo (`demo/`), built with Astro into static pages.
+Astro builds the project page, results viewer (`results/`), and live demo (`demo/`) as static pages. Run the commands below from `web/`. Start with `npm ci` and `npm run dev`. For a local build with documentation, see [Preview the build](#preview-the-build).
 
 ```bash
 npm ci
@@ -11,9 +11,12 @@ npm run e2e:all      # the same in Chromium, Firefox, and WebKit, as CI does
 npm run icons        # renders the PNG icons and og.png from public/favicon.svg and the fonts (outputs are committed)
 ```
 
-The pages are in `src/pages/`. They share the layout in `src/layouts/Base.astro` (the navigation, the footer, and the
-head: icons, manifest, canonical URL, Open Graph and Twitter tags) and one stylesheet, `src/style.css`, which holds the
-design tokens. The demo and the results viewer are plain TypeScript modules that each page loads.
+## Source layout
+
+Edit pages in `src/pages/`. The demo and results viewer load their own TypeScript modules.
+
+- `src/layouts/Base.astro` defines the shared navigation, footer, and page metadata. It also sets icons, the manifest, canonical URL, and Open Graph and Twitter tags.
+- `src/style.css` holds shared styles and design tokens.
 
 ## Browser tests
 
@@ -23,12 +26,16 @@ time and three browsers take three times as long. `npm run e2e:all` runs the set
 project, for example `npm run build && npx playwright test --project=webkit`. CI runs each browser in a job of its
 own against the build at `/`, the one Pages deploys.
 
+### CDN cache
+
 The demo tests answer the page's requests to cdn.jsdelivr.net from `.cache/cdn/` (`e2e/cdn-fixture.ts`). A file missing
 there is downloaded once, from the real address, and kept with its size and SHA-256; a wheel must also match the digest
 in Pyodide's `pyodide-lock.json`. A copy that no longer matches is downloaded again. The page's code is unchanged: it
 still fetches from the CDN, verifies the wheels, and counts the bytes as they arrive. A test that blocks or breaks the
 CDN adds its own route to the page, which runs before the cache. CI keeps the directory between runs under a key of
 `src/demo/pyodide.json` and `e2e/cdn-cache.ts`. Delete the directory to download everything again.
+
+### Failure traces
 
 A test that fails also leaves `load-trace.json` beside its screenshot (`e2e/load-trace.ts`). It records the messages
 between the page and its workers (numbered in the order they start), every request with the ones still pending at the
@@ -38,6 +45,8 @@ Linux, the browser's threads with their CPU time. A passing test writes nothing.
 Playwright reports `worker closed` at `terminate()`, although a worker busy in WebAssembly keeps running until its page
 closes (measured in CI); and a worker's log has no module imports, so Pyodide's own script shows only as a request and
 a CDN route call, nor anything from before its hook is installed, a few milliseconds after the worker starts.
+
+### Browser differences
 
 A few tests differ by browser:
 
@@ -57,6 +66,8 @@ A few tests differ by browser:
 
 The demo runs the library in the browser through Pyodide, single-threaded in a module Web Worker. It needs no
 cross-origin isolation, so it works without the response headers that GitHub Pages cannot set.
+
+### Custom codecs
 
 The visitor can also write a codec and run it (`src/components/CustomCodec.astro`, `src/demo/custom-codec.ts`). The
 editor starts with the codec class of `examples/extend/custom_codec.py`, which `scripts/gen_site_data.py` writes to
@@ -80,6 +91,8 @@ it. It reads the package version from `../pyproject.toml` at build time (`src/pa
 The Updates page (`updates/`) and the RSS feed list the `updates` content collection: one Markdown file per entry in
 `src/content/updates/`, dated by the merge of the last pull request it names. To add an entry, add a file there.
 
+### Crawlers and agents
+
 Files for crawlers and agents:
 
 - `rss.xml`, built from the `updates` collection by `src/pages/rss.xml.ts`.
@@ -100,12 +113,16 @@ served from `public/fonts/`. Both fonts are under the SIL Open Font License. `fo
 files, so the site and the documentation share every download. The site loads nothing from a third-party host except
 Pyodide from cdn.jsdelivr.net.
 
+### Theme and highlighting
+
 The colours are tokens on `:root` in `src/style.css`, each written as `light-dark(<light>, <dark>)`. The page follows
 the system setting. The theme switch in the header stores a choice in `localStorage`, and `src/theme-init.js`, inlined
 at the top of every head, applies it before the first paint. `tests/contrast.test.ts` checks every text and control
 colour pair against WCAG in both themes. Shiki highlights code blocks at build time, through Astro's `<Code>`, with
 `src/code-theme.ts`, whose colours are the same tokens. Icons come from Lucide (`lucide`, ISC license) and are drawn
 inline by `src/icons.ts`.
+
+### Link behavior
 
 A link that leaves the Astro pages (the documentation, GitHub), and every link in the body of the project page and the
 demo, is a `<NewTabLink>` (`src/components/NewTabLink.astro`). It opens in a new tab, shows the external-link icon, and

@@ -1,7 +1,11 @@
-% translated-from: blob 3dba1cacc678
+% translated-from: blob 8bac6fab3f18
 # 役割ごとにコーデックを選ぶ
 
-Assigner を使うと、モデルの重みと各種類のオプティマイザ状態にそれぞれ別のコーデックを指定できる。Assigner は各テンソルの `TensorMeta`（テンソルの役割を含む。{doc}`../explanation/tensor-roles` を参照）を見て `CodecChoice` を返す。Assigner は `assign=` 引数として `save_state`、`write_archive`、`compress_file`、`compress_dir`、`jabara.hf.attach`、`JabaraCheckpointIO` に渡す。`assign` を省略すると Jabara は `DefaultAssigner` を使い、浮動小数点の dtype に `bytegroup-zstd/1`、それ以外の dtype に `zstd/1` を選ぶ。
+モデルの重みやオプティマイザ状態ごとにコーデックを選ぶには、Assigner を使う。Assigner は各テンソルの `TensorMeta` を読み、`CodecChoice` を返す。役割の一覧は {doc}`../explanation/tensor-roles` にある。
+
+Assigner は `save_state`、`write_archive`、`compress_file`、`compress_dir`、`jabara.hf.attach`、`JabaraCheckpointIO` の `assign=` 引数に渡す。
+
+`assign` を省略すると、`DefaultAssigner` が浮動小数点テンソルに `bytegroup-zstd/1` を、それ以外に `zstd/1` を選ぶ。
 
 ## 始める前に
 
@@ -48,7 +52,11 @@ adam_v zstd/1
 step bytegroup-zstd/1
 ```
 
-この例では、一次モーメントと二次モーメントに圧縮レベル 9 の `zstd/1` を使う。`step` は対応表にないため、`DefaultAssigner` により `bytegroup-zstd/1` が割り当てられる。`params` にはコーデック固有のパラメータを渡し、コーデックの `Params` モデルで検査される。省略した項目には既定値が入る。アーカイブにはテンソルごとのコーデック ID と確定したパラメータが記録されるため、読み出し側は同じコーデックを復元できる。組み込みのコーデックとパラメータ一覧は {doc}`../reference/codecs` を参照すること。
+この例では、一次モーメントと二次モーメントに圧縮レベル 9 の `zstd/1` を使う。`step` は対応表にないため、`DefaultAssigner` により `bytegroup-zstd/1` が割り当てられる。
+
+`params` にはコーデック固有のパラメータを渡す。コーデックの `Params` モデルがその値を検査する。省略した項目には既定値が入る。
+
+アーカイブには、テンソルごとのコーデック ID と確定したパラメータが記録される。読み出し側はこの記録から同じコーデックを復元できる。組み込みのコーデックとパラメータ一覧は {doc}`../reference/codecs` を参照すること。
 
 未知のコーデックを指定すると `UnknownCodecError`、不正なパラメータを渡すと `pydantic.ValidationError` が発生する。どちらのエラーも Assigner の作成時ではなく、アーカイブの書き出し時に発生する。
 

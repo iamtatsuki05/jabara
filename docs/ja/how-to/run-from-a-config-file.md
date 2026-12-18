@@ -1,11 +1,19 @@
-% translated-from: blob 7d16689013a3
+% translated-from: blob 35d447df1bbf
 # 設定ファイルから実行する
 
-スイープの全チェックポイントを圧縮する作業のように、同じコマンドを繰り返し実行するときは、オプションを設定ファイルに書いておくと確認も共有もしやすい。オプションを持つコマンドはすべて `--config FILE` を受け取り、`FILE` には JSON（`.json`）、YAML（`.yaml` または `.yml`）、TOML（`.toml`）を使える。優先順位は、コマンドラインのオプション、設定ファイル、既定値の順である。
+繰り返し使うオプションは設定ファイルに保存すると、確認や共有がしやすい。`--config FILE` でファイルを指定する。形式は JSON（`.json`）、YAML（`.yaml` または `.yml`）、TOML（`.toml`）から選べる。
+
+コマンドラインの指定が最優先で、その次に設定ファイル、既定値の順で適用される。対応コマンドと検証規則は、このガイドの末尾に示す。
 
 ## 始める前に
 
-空のディレクトリを用意する。[make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) をそこに保存して実行する。{doc}`../getting-started/tutorial` と同じく `torch` extra と `safetensors` が必要であり、実行すると例で使う `checkpoint-1000/` が作られる。あわせて、次の三つの設定ファイルを同じディレクトリに保存する。[config-compress.toml](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-compress.toml)、[config-verify.json](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-verify.json)、[config-bench.yaml](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-bench.yaml) である。
+空のディレクトリを用意する。[make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) をそこに保存して実行する。{doc}`../getting-started/tutorial` と同じく `torch` extra と `safetensors` が必要であり、実行すると例で使う `checkpoint-1000/` が作られる。
+
+同じディレクトリに以下の設定ファイルも保存する。
+
+- [config-compress.toml](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-compress.toml)
+- [config-verify.json](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-verify.json)
+- [config-bench.yaml](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-bench.yaml)
 
 ```console
 $ python make_checkpoint.py
@@ -13,7 +21,7 @@ $ python make_checkpoint.py
 
 ## ファイルを書く
 
-設定キーには、コマンドの長いオプション名（ハイフンをアンダースコアに替えたもの）と位置引数の名前を使う。`compress` では `path`、`keep`、`threads`、`base` などがキーになる。TOML の例は次のとおりである。
+設定キーには、長いオプション名と位置引数の名前を使う。オプション名のハイフンはアンダースコアに替える。`compress` では `path`、`keep`、`threads`、`base` などがキーになる。TOML の例は次のとおりである。
 
 ```{literalinclude} ../../_snippets/config-compress.toml
 :language: toml
@@ -73,7 +81,7 @@ zstd/1 weight: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, e
 
 ## コマンドラインで値を上書きする
 
-コマンドラインで指定したオプションは、`--config` の位置に関係なく、設定ファイル内の対応するキーを上書きする。位置引数は左から順に埋まる。コマンドラインでパスを渡せば `path` が置き換わり、省略した引数にはファイルの値が使われるため、一つの設定ファイルを複数の実行で使い回せる。
+コマンドラインで指定したオプションは、`--config` の位置に関係なく、設定ファイル内の対応するキーを上書きする。位置引数は左から順に埋まる。コマンドラインでパスを渡すと `path` が置き換わる。省略した引数にはファイルの値が使われる。このため、一つの設定ファイルを複数の実行で使い回せる。
 
 ```console
 $ jabara compress --config config-compress.toml --threads 4 --keep=false --show-config

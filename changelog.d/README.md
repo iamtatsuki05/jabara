@@ -1,14 +1,18 @@
 # Changelog fragments
 
-A pull request that makes a change users can see adds one file here instead of editing `CHANGELOG.md`, so pull
-requests do not conflict over the same lines.
+For each user-visible change, add a file here. Leave `CHANGELOG.md` to the release process. This keeps pull requests from editing the same lines.
 
-- Name: `<slug>.md`, where `<slug>` is the branch name after the first `/`: branch `bugfix/split-rollback` writes
-  `changelog.d/split-rollback.md`.
-- Content: what would go under `## [Unreleased]` in `CHANGELOG.md`, and nothing else. One or more sections, each a
-  heading `### Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed`, or `### Security`, a blank line,
-  and bullets that start with `- ` and fit on one line. A blank line separates two sections, and the file ends with
-  one newline.
+## Name
+
+Use `<slug>.md`, where `<slug>` is the branch name after the first `/`. For example, the branch `bugfix/split-rollback` uses `changelog.d/split-rollback.md`.
+
+## Content
+
+Write the entry as it should appear under `## [Unreleased]` in `CHANGELOG.md`.
+
+1. Choose one or more headings from `### Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed`, and `### Security`.
+2. Leave a blank line after each heading. Add bullets that start with `- ` and fit on one line.
+3. Separate sections with a blank line. End the file with one newline.
 
 ```markdown
 ### Fixed
@@ -16,6 +20,6 @@ requests do not conflict over the same lines.
 - `jabara split` leaves the archive as it was when a part cannot be written.
 ```
 
-`tests/test_changelog.py` checks the form of every fragment here. A release runs `python3 scripts/changelog.py`, which
-puts the bullets of every fragment, in the order of the file names, under the same heading of `## [Unreleased]`
-after the bullets already there, and deletes the fragments (`docs/README.md`, "Releasing").
+## Validation and releases
+
+`tests/test_changelog.py` checks each fragment. During a release, `python3 scripts/changelog.py` reads fragments in filename order. It appends each bullet to the matching section under `## [Unreleased]` and deletes the fragments. See [Releasing](../docs/README.md#releasing).

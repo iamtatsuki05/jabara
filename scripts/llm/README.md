@@ -2,6 +2,15 @@
 
 English / [日本語](README_JA.md)
 
+Choose a starting point for your task.
+
+- To check the pipeline, use [the CPU smoke commands](#run-the-pipeline).
+- To reproduce the paper, read [The paper's runs](#the-papers-runs).
+- To interpret measurements, read [Reading compare.json](#reading-comparejson).
+- To update the paper or site, read [Copying the outputs](#copying-the-outputs).
+
+## Run the pipeline
+
 This pipeline has five stages, all run from the repository root. `train/run_train.py` fine-tunes a causal LM and saves checkpoints. Three downstream stages read its `train.json`:
 
 - `compare/run_compare.py` runs every codec on the saved checkpoints.
@@ -18,7 +27,11 @@ Configs live under `config/llm/<stage>/<script>/`:
 | `smollm2_135m_adamw`, `smollm2_135m_muon` | CUDA | The paper's SmolLM2-135M runs across all four stages on one lab cluster GPU (RTX 3090). |
 | `smollm2_360m_adamw`, `qwen2_5_0_5b_adamw` | CUDA | The paper's two larger models, `train` and `compare` only (no `resume` or `overhead` config), on the same GPU. |
 
-The report stage has one config per run list: `smoke_cpu` (both smoke runs and the vision smoke run), `smollm2_135m` (both SmolLM2-135M runs without a vision run, so no `vision-*` keys), and `paper` (all four paper runs plus the vision run `resnet18_cifar10_sgd`).
+Choose the report config by the runs you want to aggregate:
+
+- `smoke_cpu`: both smoke runs and the vision smoke run.
+- `smollm2_135m`: both SmolLM2-135M runs, without a vision run or `vision-*` keys.
+- `paper`: all four paper runs plus the vision run `resnet18_cifar10_sgd`.
 
 ```bash
 for v in smoke_cpu smoke_cpu_muon; do
@@ -34,7 +47,7 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/smok
 
 The git commit is not part of `run_key`. If a stage already has a valid result file, it skips re-running at a newer commit and keeps the older commit in its result. Because the report stage rejects results from mixed commits, run a full paper chain at one commit, on a clean tree, into empty output directories. To rerun at a different commit, delete the output directories or write to new ones.
 
-### The paper's runs
+## The paper's runs
 
 | model | parameters | Hub revision | license | optimizer | stages |
 |---|---|---|---|---|---|
@@ -113,6 +126,8 @@ Reproducibility depends on the device; `expected_bit_reproducible` in `train.jso
 - MPS (`--device=mps`): two runs diverge within a few steps, and so does every number computed from them. Use it only
   to try things out.
 
+### Training results
+
 `train.json` holds:
 
 - `config`, `expected_bit_reproducible`, `environment`, and `run_key`. Besides what
@@ -156,12 +171,15 @@ The first checkpoint has no delta section; the second has only `delta_prev`.
 ### One candidate per process
 
 Candidates that share a `compare` call change each other's times through the memory allocator, which no process can
-reset ([Compare codecs](https://jabara.iamtatsuki05.com/docs/how-to/compare-codecs.html)). So the stage writes
-the checkpoint's tensors (and, in a delta section, the base's) to a file in a temporary directory under `out_dir` and
-runs `repeats` rounds of processes, `python -m jabara_experiments.llm.isolation`, each with one candidate and
-`repeats=1`. A round runs each candidate once, in the section's order in even rounds and reversed in odd rounds. The
+reset ([Compare codecs](https://jabara.iamtatsuki05.com/docs/how-to/compare-codecs.html)). The stage therefore measures candidates in two steps:
+
+1. Write the checkpoint's tensors to a file in a temporary directory under `out_dir`. For a delta section, include the base's tensors.
+2. Run `repeats` rounds of `python -m jabara_experiments.llm.isolation` processes. Each process receives one candidate and uses `repeats=1`.
+
+A round runs each candidate once, in the section's order in even rounds and reversed in odd rounds. The
 stage merges the processes' reports into the section's `BenchReport`, and refuses processes that disagree on sizes,
 `bit_exact`, `max_abs_err`, `decode_error`, or `fallback_tensors`, which equal those of one call for all candidates.
+
 Each timed pass costs one process start, one read of
 the tensors, one untimed encode, and one untimed round.
 
@@ -364,6 +382,8 @@ A `Trainer` trains `train_steps` steps, then saves the same in-memory state `sav
   Lustre, GPFS, BeeGFS, CIFS, Ceph, FUSE, and the like) can still serve the pages, so there the stage refuses `cold`
   before it runs.
 
+### Timing results
+
 `overhead.json` holds every sample (`saves`, `loads`, each with its `order` and `arm`), the summaries
 (`save_blocking_seconds[arm]`, `save_durable_seconds[arm]`, `load_seconds[page_cache][arm]`: `samples`, `mean`, sample
 `stdev`, `min`, `max`), the file sizes of every saved checkpoint before and after compression (`saves[i].files`),
@@ -381,9 +401,15 @@ Run the paper's configs on the cluster node, not on a laptop, and quote `environ
 
 ### Choosing work_dir
 
-`overhead.json` goes to `out_dir`, while timed checkpoints go to `work_dir` (described by `storage`). Environment variables written as `$NAME` or `${NAME}` inside `work_dir` are expanded, and any unset or empty variable is refused. The paper configs set `work_dir` to `${JABARA_LOCAL_SCRATCH}/jabara/overhead/<config>` with no default, so they refuse to run until you set `JABARA_LOCAL_SCRATCH`.
+`overhead.json` goes to `out_dir`, while timed checkpoints go to `work_dir` (described by `storage`).
 
-On a cluster, point `JABARA_LOCAL_SCRATCH` to the job's local scratch directory on the compute node's own disk, as documented by your site. Home and project directories are usually on NFS or Lustre, and `$TMPDIR` may also sit on a network file system. Verify the mount type on the compute node with `df -T <dir>` or `findmnt -T <dir>`. Use a local file system such as `ext4` or `xfs`, never `nfs`, `lustre`, `tmpfs` (such as `/dev/shm`), or `fuse.*`. The stage refuses `cold` measurements on network file systems, and its residency check rejects `tmpfs` because pages cannot be dropped there. The smoke config writes under `data/outputs/` and measures `warm` only.
+Environment variables written as `$NAME` or `${NAME}` inside `work_dir` are expanded, and any unset or empty variable is refused. The paper configs set `work_dir` to `${JABARA_LOCAL_SCRATCH}/jabara/overhead/<config>` with no default, so they refuse to run until you set `JABARA_LOCAL_SCRATCH`.
+
+On a cluster, point `JABARA_LOCAL_SCRATCH` to the job's local scratch directory on the compute node's own disk, as documented by your site. Home and project directories are usually on NFS or Lustre, and `$TMPDIR` may also sit on a network file system. Verify the mount type on the compute node with `df -T <dir>` or `findmnt -T <dir>`. Use a local file system such as `ext4` or `xfs`, never `nfs`, `lustre`, `tmpfs` (such as `/dev/shm`), or `fuse.*`.
+
+The stage refuses `cold` measurements on network file systems, and its residency check rejects `tmpfs` because pages cannot be dropped there.
+
+The smoke config writes under `data/outputs/` and measures `warm` only.
 
 ## report/run_report.py
 
@@ -391,13 +417,20 @@ On a cluster, point `JABARA_LOCAL_SCRATCH` to the job's local scratch directory 
 uv run python scripts/llm/report/run_report.py config/llm/report/run_report/paper.json
 ```
 
-Run it after every stage of every run its config lists. It measures nothing: it validates the result files and
-writes every number the paper prints with the result fields it comes from. The config:
+Run this stage after all the runs and stages listed in its config finish. It validates their result files and writes the paper's numbers. Each number includes its source result fields.
+
+### Report configuration
+
+The config has these fields.
 
 - `runs`: per training run, the directories of its `train.json` and `compare.json`, and of `resume.json` and
-  `overhead.json` if it has those stages; a listed stage must have its result. The first run's model is the primary
+  `overhead.json` if it has those stages; a listed stage must have its result.
+
+  The first run's model is the primary
   model and needs one AdamW and one Muon run, each with all four stages. Another model has at most one run per
-  optimizer, and its runs may list `train` and `compare` only. The keys of `resume` and `overhead` (`resume-*`,
+  optimizer, and its runs may list `train` and `compare` only.
+
+  The keys of `resume` and `overhead` (`resume-*`,
   `quant-resume-*`, `save-*`, `load-*`, `overhead-*`) come from the runs with those stages; the tables and the pooled
   keys (`setup-*`, `ratio-*`, ...) cover every listed run.
 - `vision`: optional; the directories of the vision run's `train.json` and `compare.json`. They are checked like every
@@ -501,6 +534,9 @@ is `comparison`.
 
 The table below is generated from the spec; a test fails when they differ.
 
+<details>
+<summary>Show all generated key and cell definitions</summary>
+
 <!-- report-keys -->
 | key | file | scope | unit | format | definition |
 |---|---|---|---|---|---|
@@ -603,7 +639,11 @@ The table below is generated from the spec; a test fails when they differ.
 | adam_v max err | `quant8-linear/1` (quant8), `quant8-log/1` (quant8) | `max_abs_err` | adam_v | tensor units | `sci2` |
 <!-- /report-keys -->
 
+</details>
+
 ### Copying the outputs
+
+#### Paper
 
 For the paper, copy the `.tex` files into the paper's `generated/` directory and run its checker:
 
@@ -615,6 +655,8 @@ python3 <paper>/scripts/check_numbers.py
 The checker reads only `numbers.tex` and requires it to define the exact set of keys cited in `main.tex`. To cite another key, set `in_paper` in the spec and add the key to both `NUMBERS-NEEDED.md` and `main.tex` in the paper. The paper does not read `numbers-extra.tex`.
 
 The Japanese paper (`main_ja.tex`) loads `numbers-ja.tex` via `\InputIfFileExists{generated/numbers-ja.tex}{}{}` immediately after loading `numbers.tex`, overriding the four English-phrase paper keys with Japanese values. A paper that also loads `numbers-extra.tex` loads `numbers-ja.tex` after it so `train-cpu` and `overhead-cpu` appear in Japanese as well. Every other key stays identical to the English paper, including divergence markers and the codec IDs in `ratio-whole-best-codec` and `vision-ratio-whole-best-codec`.
+
+#### Site
 
 For the site, `web/scripts/publish_report.py` copies the files under `site/data/` into `web/public/data/` unchanged and deletes measured files from previous publications. It writes `web/public/data/manifest.json` with measured entries first (each tagged with its `compare.json` commit from `numbers.json`) and the synthetic report last. It then fails if any published file contains unexpected fields, absolute paths, host names, job IDs, or email addresses. `tests/web/test_site_data.py` enforces the same check in CI.
 

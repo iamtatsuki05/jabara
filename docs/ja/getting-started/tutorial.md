@@ -1,9 +1,9 @@
-% translated-from: blob b499a188ffed
-# チュートリアル: チェックポイントを圧縮して復元する
+% translated-from: blob 3c0107285a77
+# 圧縮と復元を試す
 
-このチュートリアルでは、小さなチェックポイントのディレクトリを `jabara` コマンドで圧縮し、中身を確認し、検証し、復元する。そのあと、`save_state` と `load_state` を使って同じ手順を Python から行う。
+`jabara` コマンドでサンプルのチェックポイントを圧縮する。アーカイブの中身を確認し、検証してから元のファイルを復元する。後半では Python の `save_state` と `load_state` でオプティマイザ状態を保存して読み込む。
 
-有効にした仮想環境に、`torch` extra 付きの Jabara をインストールしておく必要がある。手順は {doc}`installation` を参照。チェックポイントを作るスクリプトには `safetensors` パッケージも要るので、同じ環境にインストールする。
+{doc}`installation` の手順で仮想環境を有効にし、`torch` extra 付きの Jabara をインストールする。サンプル作成に使う `safetensors` も同じ環境に入れる。
 
 ```console
 $ pip install safetensors
@@ -13,7 +13,9 @@ uv の環境には `pip` が含まれないので、uv のプロジェクトで�
 
 ## チェックポイントのディレクトリを作る
 
-空のディレクトリで、次のスクリプトを `make_checkpoint.py` として保存する。リポジトリの `docs/_snippets/make_checkpoint.py` をコピーするか、[GitHub](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) から取得してもよい。このスクリプトは、256 × 256 の線形層二つからなるモデルを、シードを固定して AdamW で 3 ステップ学習させる。そのあと、重み、オプティマイザ状態、`Trainer` の状態を、Hugging Face の `Trainer` のチェックポイントと同じファイル名で書き出す。
+空のディレクトリで、次のスクリプトを `make_checkpoint.py` として保存する。リポジトリの `docs/_snippets/make_checkpoint.py` をコピーするか、[GitHub](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) から取得してもよい。
+
+モデルは 256 × 256 の線形層を二つ持つ。スクリプトはシードを固定し、AdamW で 3 ステップ学習させる。そのあと、重み、オプティマイザ状態、`Trainer` の状態を、Hugging Face の `Trainer` のチェックポイントと同じファイル名で書き出す。
 
 ```{literalinclude} ../../_snippets/make_checkpoint.py
 :language: python
@@ -64,7 +66,9 @@ checkpoint-1000/optimizer.pt.jbr: 13 tensors, ... -> ... bytes (...% of original
   (remainder) uint8 [...] other bytegroup-zstd/1 ... -> ... bytes (...% of original)
 ```
 
-テンソルの各行には、名前、dtype、形状、役割、コーデックが表示される。Jabara は、チェックポイントの状態におけるパスから各テンソルに役割を割り当てる。safetensors ファイルのテンソルの役割は `weight` である。FP8 など Jabara に対応する型がない dtype のテンソルは、役割 `other` の生バイト列として保存する。オプティマイザ状態では、`exp_avg` に `adam_m`、`exp_avg_sq` に `adam_v` が割り当てられる。
+テンソルの各行には、名前、dtype、形状、役割、コーデックが表示される。Jabara は、チェックポイントの状態におけるパスから各テンソルに役割を割り当てる。safetensors ファイルのテンソルの役割は `weight` である。
+
+FP8 など Jabara に対応する型がない dtype のテンソルは、役割 `other` の生バイト列として保存する。オプティマイザ状態では、`exp_avg` に `adam_m`、`exp_avg_sq` に `adam_v` が割り当てられる。
 
 各テンソルのコーデックは Assigner が選ぶ。Assigner を指定しない場合、Jabara は `DefaultAssigner` を使い、これらの `float32` テンソルには `bytegroup-zstd/1` を選ぶ。
 

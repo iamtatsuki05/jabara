@@ -1,10 +1,18 @@
 # Run from a config file
 
-When you repeat a command across many checkpoints, such as compressing every checkpoint in a sweep, storing its options in a config file makes the settings easier to review and share. Every command that accepts options supports `--config FILE`, where `FILE` is JSON (`.json`), YAML (`.yaml` or `.yml`), or TOML (`.toml`). Command-line options override the config file, and the config file overrides defaults.
+Save repeated command options in a config file to review and share them. Pass the file with `--config FILE`. Supported formats are JSON (`.json`), YAML (`.yaml` or `.yml`), and TOML (`.toml`).
+
+Command-line options override the config file. The config file overrides defaults. The supported commands and validation rules are listed at the end of this guide.
 
 ## Before you start
 
-Start in an empty directory. Save [make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) there and run it. Like the {doc}`../getting-started/tutorial`, this script requires the `torch` extra and `safetensors`, and it writes `checkpoint-1000/` for the examples below. Save these three config files in the same directory: [config-compress.toml](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-compress.toml), [config-verify.json](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-verify.json), and [config-bench.yaml](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-bench.yaml).
+Start in an empty directory. Save [make_checkpoint.py](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py) there and run it. Like the {doc}`../getting-started/tutorial`, this script requires the `torch` extra and `safetensors`, and it writes `checkpoint-1000/` for the examples below.
+
+Save these configuration files in the same directory.
+
+- [config-compress.toml](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-compress.toml)
+- [config-verify.json](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-verify.json)
+- [config-bench.yaml](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/config-bench.yaml)
 
 ```console
 $ python make_checkpoint.py
@@ -12,7 +20,7 @@ $ python make_checkpoint.py
 
 ## Write the file
 
-Config keys match the command's long option names (using underscores instead of hyphens) and its positional argument names. For `compress`, the keys include `path`, `keep`, `threads`, and `base`. Here is a TOML example.
+Use the command's long option names and positional argument names as config keys. Replace hyphens in option names with underscores. For `compress`, the keys include `path`, `keep`, `threads`, and `base`. Here is a TOML example.
 
 ```{literalinclude} ../_snippets/config-compress.toml
 :language: toml
@@ -72,7 +80,7 @@ zstd/1 weight: ... bytes (...% of original), encode ... MB/s, decode ... MB/s, e
 
 ## Override a value on the command line
 
-Any option passed on the command line replaces the matching key from the config file, regardless of where `--config` appears. Positional arguments fill from left to right. A path on the command line replaces `path`, while omitted arguments use the values from the file, so one config file can serve many runs.
+Any option passed on the command line replaces the matching key from the config file, regardless of where `--config` appears. Positional arguments fill from left to right. A path on the command line replaces `path`. Omitted arguments use the file values. This lets you reuse one config file across runs.
 
 ```console
 $ jabara compress --config config-compress.toml --threads 4 --keep=false --show-config

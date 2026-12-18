@@ -2,7 +2,9 @@
 
 English / [日本語](README_JA.md)
 
-Each script in this directory is an unmodified copy of a framework's official example with Jabara lines added inside fenced blocks. Those blocks contain every change a training script needs to compress checkpoints. Each script adds a `--jabara` flag; without it, the script trains and saves checkpoints the same way upstream does. Each script's README documents any remaining differences.
+Run any example with `--jabara` to compress checkpoints. Omit the flag to train and save as in the official example. Each README describes any other differences.
+
+The fenced blocks contain all Jabara changes. The code outside them matches the upstream file.
 
 ## Scripts
 
@@ -13,6 +15,16 @@ Each script in this directory is an unmodified copy of a framework's official ex
 | [`pytorch_lightning/imagenet.py`](pytorch_lightning/README.md) | `Lightning-AI/pytorch-lightning` `examples/pytorch/domain_templates/imagenet.py` at `2.6.6` | `jabara.lightning.JabaraCheckpointIO` |
 
 [`upstream.json`](upstream.json) records each script's upstream repository, path, release tag (`null` when the repository has no tags), commit SHA, and upstream file SHA-256. [`THIRD_PARTY.md`](THIRD_PARTY.md) summarizes the upstream licenses, and each script directory includes the full license text.
+
+## Run the scripts
+
+Install the `integrations` dependency group on top of the default `dev` group:
+
+```bash
+uv sync --group integrations
+```
+
+Each script directory's README lists the commands to train with and without Jabara and to resume from a checkpoint. Always launch a script with `uv run python <script>`. Running `uv run <script>` directly reads the upstream inline script metadata (PEP 723) and creates a separate environment without Jabara.
 
 ## Jabara blocks
 
@@ -67,13 +79,15 @@ ok pytorch_lightning/imagenet.py: Lightning-AI/pytorch-lightning@2.6.6:examples/
   line 235: run the CLI that understands --jabara
 ```
 
-This check proves that no line outside the blocks changed. It does not verify the behavior inside the blocks. The checker rejects any fence line inside a multi-line string literal because such a string would turn upstream code into text. It runs offline, and `tests/integrations/test_check_upstream.py` runs it against every script in the manifest.
+This check proves that no line outside the blocks changed. It does not verify the behavior inside the blocks.
+
+The checker rejects any fence line inside a multi-line string literal because such a string would turn upstream code into text. It runs offline, and `tests/integrations/test_check_upstream.py` runs it against every script in the manifest.
 
 With `--fetch`, the checker downloads each upstream file at the recorded commit and verifies its SHA-256. It also verifies that a recorded tag points to that commit, or that the repository has no tags when the tag is `null`. On a mismatch, `--fetch` reports the first differing line; offline mode reports only the hash mismatch.
 
-In CI, the job passes `GITHUB_TOKEN` as an environment variable, and the checker sends it only to `api.github.com` and `raw.githubusercontent.com`. Without a token, such as during a local run, requests are anonymous and limited to 60 API requests per hour per IP address. The checker rejects any `GITHUB_TOKEN` containing non-printable or non-ASCII characters without printing its value. It retries transient failures (network errors, broken connections mid-response, and HTTP 5xx responses) twice, and never retries rate limits or other 4xx responses.
+In CI, the job passes `GITHUB_TOKEN` as an environment variable, and the checker sends it only to `api.github.com` and `raw.githubusercontent.com`. Without a token, such as during a local run, requests are anonymous and limited to 60 API requests per hour per IP address.
 
-Exit statuses 3 and 4 mean the comparison did not complete.
+The checker rejects any `GITHUB_TOKEN` containing non-printable or non-ASCII characters without printing its value. It retries transient failures (network errors, broken connections mid-response, and HTTP 5xx responses) twice, and never retries rate limits or other 4xx responses.
 
 | Exit status | Meaning |
 |---|---|
@@ -83,12 +97,4 @@ Exit statuses 3 and 4 mean the comparison did not complete.
 | 3 | `--fetch` could not get a valid response from upstream: a rate limit, a network error, broken connection, or HTTP 5xx that persisted across 3 attempts, unexpected API JSON, another 4xx response (such as 401 or 403 without a rate limit), or an invalid `GITHUB_TOKEN`. Retrying later may succeed. |
 | 4 | The pinned upstream no longer exists at that address (HTTP 404 or 410 for the file at the recorded commit, the tag, or the repository). Not retried and not treated as a mismatch. Update the repository, tag, and path in `upstream.json`. |
 
-## Run the scripts
-
-Install the `integrations` dependency group on top of the default `dev` group:
-
-```bash
-uv sync --group integrations
-```
-
-Each script directory's README lists the commands to train with and without Jabara and to resume from a checkpoint. Always launch a script with `uv run python <script>`. Running `uv run <script>` directly reads the upstream inline script metadata (PEP 723) and creates a separate environment without Jabara.
+Exit statuses 3 and 4 mean the comparison did not complete.

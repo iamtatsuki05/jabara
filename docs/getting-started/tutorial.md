@@ -1,6 +1,6 @@
-# Tutorial: compress and restore a checkpoint
+# Checkpoint tutorial
 
-In this tutorial, you compress, inspect, verify, and restore a small checkpoint directory using the `jabara` command. You then run the same workflow from Python with `save_state` and `load_state`.
+Use `jabara` to compress a sample checkpoint. Inspect and verify the archives, then restore the original files. In Python, use `save_state` and `load_state` to save and load the optimizer state.
 
 You need Jabara installed with the `torch` extra in an active virtual environment. See {doc}`installation` for setup steps. The checkpoint script also requires `safetensors`. Install it into the same environment:
 
@@ -12,7 +12,9 @@ In a uv project, run `uv add safetensors` instead, because uv environments do no
 
 ## Make a checkpoint directory
 
-In an empty directory, save the script below as `make_checkpoint.py`. You can also copy `docs/_snippets/make_checkpoint.py` from the repository or download it [on GitHub](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py). The script trains a model with two 256 by 256 linear layers for three AdamW steps using a fixed seed. It then writes the weights, optimizer state, and trainer state using Hugging Face `Trainer` checkpoint file names.
+In an empty directory, save the script below as `make_checkpoint.py`. You can also copy `docs/_snippets/make_checkpoint.py` from the repository or download it [on GitHub](https://github.com/iamtatsuki05/jabara/blob/main/docs/_snippets/make_checkpoint.py).
+
+The model has two 256 by 256 linear layers. The script trains it for three AdamW steps with a fixed seed. It then writes the weights, optimizer state, and trainer state using Hugging Face `Trainer` checkpoint file names.
 
 ```{literalinclude} ../_snippets/make_checkpoint.py
 :language: python
@@ -63,7 +65,9 @@ checkpoint-1000/optimizer.pt.jbr: 13 tensors, ... -> ... bytes (...% of original
   (remainder) uint8 [...] other bytegroup-zstd/1 ... -> ... bytes (...% of original)
 ```
 
-Each tensor line prints the tensor name, dtype, shape, role, and codec. Jabara assigns each tensor a role based on its path in the checkpoint state. Tensors in a safetensors file receive the role `weight`. Tensors with a dtype that Jabara does not natively represent, such as FP8, are stored as raw bytes with the role `other`. In the optimizer state, `exp_avg` gets the role `adam_m` and `exp_avg_sq` gets the role `adam_v`.
+Each tensor line prints the tensor name, dtype, shape, role, and codec. Jabara assigns each tensor a role based on its path in the checkpoint state.
+
+Tensors in a safetensors file receive the role `weight`. Tensors with a dtype that Jabara does not natively represent, such as FP8, are stored as raw bytes with the role `other`. In the optimizer state, `exp_avg` gets the role `adam_m` and `exp_avg_sq` gets the role `adam_v`.
 
 An assigner selects the codec for each tensor. When you do not specify an assigner, Jabara uses `DefaultAssigner`, which assigns `bytegroup-zstd/1` to these `float32` tensors.
 

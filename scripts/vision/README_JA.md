@@ -2,7 +2,12 @@
 
 [English](README.md) / 日本語
 
-論文では、小規模な画像ネットワークに対する Jabara の評価結果も示す。`train/run_vision_train.py` は torchvision の `resnet18` をモーメンタム付き SGD で学習し、LLM パイプラインと同じ構成でチェックポイントを保存する。比較段階には LLM パイプラインの [`llm/compare/run_compare.py`](../llm/README_JA.md) をそのまま使い、画像用の設定を渡す。言語モデルの実行との違いは次の三点である。どちらの形式の `train.json` も読み込めること、bfloat16 キャストが float32 の重みだけを対象にすること、画像の実行ではチェックポイントごとに `weight_parameters` を記録することである。画像の数値は言語モデルと同じコードで計測する。両段階ともリポジトリのルートで実行する。
+どちらの段階もリポジトリのルートで実行する。比較には `PATH` 上の `zstd` が必要である。
+
+1. `train/run_vision_train.py` で torchvision の `resnet18` をモーメンタム付き SGD で学習する。チェックポイントの配置は言語モデルの実験と同じである。
+2. [`llm/compare/run_compare.py`](../llm/README_JA.md#comparerun_comparepy) に画像用の設定を渡して実行する。
+
+比較スクリプトはどちらの形式の `train.json` も読み込める。画像実験では float32 の重みだけを bfloat16 に変換し、チェックポイントごとに `weight_parameters` を記録する。
 
 | バリアント | デバイス | 内容 |
 |---|---|---|
@@ -21,9 +26,9 @@ uv run python scripts/vision/train/run_vision_train.py config/vision/train/run_v
 uv run python scripts/llm/compare/run_compare.py config/vision/compare/run_compare/resnet18_cifar10_sgd.json
 ```
 
-比較段階には、LLM の README と同じく `zstd` コマンドラインツールが `PATH` 上に必要である。
+言語モデルの各段階を終えた後、論文のレポートはこの画像実行を読み込み、四つの `vision-*` キー（`vision-num-checkpoints`、`vision-ratio-whole-best-codec`、`vision-ratio-whole-best`、`vision-ratio-whole-zstd`）の算出だけに使う。画像分類の実行は、どの表にも `pooled` キーにも含めない。
 
-言語モデルの各段階を終えた後、論文のレポートはこの画像実行を読み込み、四つの `vision-*` キー（`vision-num-checkpoints`、`vision-ratio-whole-best-codec`、`vision-ratio-whole-best`、`vision-ratio-whole-zstd`）の算出だけに使う。画像分類の実行は、どの表にも `pooled` キーにも含めない。画像の `compare` は言語モデルの `compare` と同じ `threads`・`repeats` で、同じマシンかつ同じコミットから実行する必要がある。レポート段階は最後に実行する（[`llm/README_JA.md`](../llm/README_JA.md#reportrun_reportpy)を参照）。
+画像の `compare` は言語モデルの `compare` と同じ `threads`・`repeats` で、同じマシンかつ同じコミットから実行する必要がある。レポート段階は最後に実行する（[`llm/README_JA.md`](../llm/README_JA.md#reportrun_reportpy)を参照）。
 
 ```bash
 uv run python scripts/llm/report/run_report.py config/llm/report/run_report/paper.json
@@ -31,7 +36,11 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/pape
 
 ## train/run_vision_train.py
 
-`torchvision.models.resnet18(weights=None, num_classes=10)` を FP32 で学習する。オプティマイザには `torch.optim.SGD`（モーメンタム `momentum`、全パラメータに L2 の `weight_decay`）を用い、学習率は一定の `lr` とする。学習率スケジュールを入れないことで、一定の学習率を使う言語モデル実行と同じく、チェックポイント間の全差分を同一条件で測定できる。論文用の設定は `lr` 0.01、モーメンタム 0.9、バッチサイズ 128 である。0.01 は三つの候補を短い確認で比べて選んだ値であり、精度向上のために調整したものではない。論文用の設定を用いて CPU 上で 300 ステップ（シード 0、`--device=cpu`）確認したところ、ステップ 91〜100、191〜200、281〜300 の平均損失は次の結果となった（初期化時の損失は 2.30、すなわち ln 10）。
+`torchvision.models.resnet18(weights=None, num_classes=10)` を FP32 で学習する。オプティマイザには `torch.optim.SGD`（モーメンタム `momentum`、全パラメータに L2 の `weight_decay`）を用い、学習率は一定の `lr` とする。
+
+学習率スケジュールを入れないことで、一定の学習率を使う言語モデル実行と同じく、チェックポイント間の全差分を同一条件で測定できる。論文用の設定は `lr` 0.01、モーメンタム 0.9、バッチサイズ 128 である。
+
+0.01 は三つの候補を短い確認で比べて選んだ値であり、精度向上のために調整したものではない。論文用の設定を用いて CPU 上で 300 ステップ（シード 0、`--device=cpu`）確認したところ、ステップ 91〜100、191〜200、281〜300 の平均損失は次の結果となった（初期化時の損失は 2.30、すなわち ln 10）。
 
 | `lr` | ステップ 91-100 | ステップ 191-200 | ステップ 281-300 | 最大の損失 |
 |---|---|---|---|---|
@@ -39,9 +48,15 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/pape
 | 0.05 | 1.76 | 1.51 | 1.52 | 3.06 |
 | 0.1 | 2.18 | 1.83 | 1.65 | 10.97 |
 
-この確認は 1 シード・0.77 エポックのみの結果であり、0.01 が設定ステップ数の範囲で安定して学習できること（損失が急騰せず低下する一方、0.1 では損失が 11 に達した。原因は未調査）を示すにとどまる。0.01 が最良であることは示さない。`train.json` は全ステップの学習率を `learning_rate` に記録する。損失関数は交差エントロピーで、データ拡張・検証・勾配クリッピングは行わない。
+学習率 0.01 では損失が急増せずに低下した。0.1 では一時 11 近くまで上がったが、原因は調べていない。確認したのは 1 シードで 0.77 エポックだけなので、0.01 が最適かどうかは判断できない。
 
-モデルには一か所だけ変更を加え、`AdaptiveAvgPool2d((1, 1))` を `AvgPool2d(1)` に置き換えている。32×32 の入力では layer 4 の出力が 1×1 となるため、どちらも恒等写像になり、`state_dict` も出力も一致する（テストが出力をビット単位で比較する）。PyTorch は決定的アルゴリズムを有効にすると CUDA 上の `AdaptiveAvgPool2d` の逆伝播を拒否するため、この置き換えが必要になる。
+`train.json` は全ステップの学習率を `learning_rate` に記録する。
+
+損失関数は交差エントロピーで、データ拡張・検証・勾配クリッピングは行わない。
+
+モデルには一か所だけ変更を加え、`AdaptiveAvgPool2d((1, 1))` を `AvgPool2d(1)` に置き換えている。32×32 の入力では layer 4 の出力が 1×1 となるため、どちらも恒等写像になり、`state_dict` も出力も一致する（テストが出力をビット単位で比較する）。
+
+PyTorch は決定的アルゴリズムを有効にすると CUDA 上の `AdaptiveAvgPool2d` の逆伝播を拒否するため、この置き換えが必要になる。
 
 `saves` 個の等間隔なステップで、LLM 段階と同じ保存コードにより `<out_dir>/step-NNNNNN/model.safetensors` と `<out_dir>/step-NNNNNN/optimizer.pt` を書き出し、最後に `<out_dir>/train.json` を書く。`jabara compress <out_dir>/step-NNNNNN` と `jabara bench` は、これらを他のチェックポイントと同様に読み込める。
 
@@ -57,15 +72,35 @@ uv run python scripts/llm/report/run_report.py config/llm/report/run_report/pape
 | 各パラメータの `momentum_buffer` | `optimizer.pt` | 62 | float32 | `momentum` |
 | それ以外（`other`） | | 0 | | |
 
-ResNet チェックポイントの役割 `weight` には三種類のテンソルが入る。学習される 62 個のパラメータ（11,181,642 要素、44,726,568 バイト）、BatchNorm の移動統計 40 テンソル（38,400 バイト）、ステップカウンタ 20 テンソル（160 バイト）で、合計 44,765,128 バイトである。非可逆セクション（`quant8` と `bf16_cast`）の `weight` 行はこれら全体の最大誤差を報告するため、画像実行の `weight` 最大誤差には移動統計が含まれる。移動統計は勾配で更新されず、多くのパラメータより値が大きい。`smoke_cpu` のステップ 3 では、`quant8-linear/1` の行が 0.0616（パラメータだけでは 0.0078）、`bf16_cast` が 0.1168（パラメータだけでは 0.0068）となる。学習パラメータだけの誤差を確認するには、比較段階の節で説明する `compare.json` 内の `weight_parameters` を読む。
+ResNet チェックポイントの役割 `weight` には三種類のテンソルが入る。学習される 62 個のパラメータ（11,181,642 要素、44,726,568 バイト）、BatchNorm の移動統計 40 テンソル（38,400 バイト）、ステップカウンタ 20 テンソル（160 バイト）で、合計 44,765,128 バイトである。
 
-`model.safetensors` の内容はすべてモデルの `state_dict` であり、読み込み時に元のモデルを再現するために必要となるため、Jabara は safetensors ファイル内の全テンソルに `weight` を割り当てる。移動統計は勾配で学習されないが、読み込み処理がビット単位で同一に復元すべき浮動小数点テンソルである。`num_batches_tracked` はステップ数を記録するカウンタ（テストで確認）で、44.8 MB のモデルファイルのうち 160 バイトを占める。浮動小数点ではないため、比較段階の全候補が `zstd/1` で符号化し（8 バイトが 17 バイトになる）、全候補の `weight` 行に 180 バイトが加算される。比較段階の bfloat16 キャストは float32 の重みだけを対象とし、`compare.json` の `dtypes` は `weight` に `float32` と `int64` を記録する。モーメンタムバッファの役割 `momentum` は `OptimizerSchema` が付与する。SGD にはステップカウンタがないため、役割 `step` は存在しない。これらの役割は `test_checkpoint_tensors_have_the_documented_roles` で検証している。
+非可逆セクション（`quant8` と `bf16_cast`）の `weight` 行はこれら全体の最大誤差を報告するため、画像実行の `weight` 最大誤差には移動統計が含まれる。移動統計は勾配で更新されず、多くのパラメータより値が大きい。
+
+`smoke_cpu` のステップ 3 では、`quant8-linear/1` の行が 0.0616（パラメータだけでは 0.0078）、`bf16_cast` が 0.1168（パラメータだけでは 0.0068）となる。学習パラメータだけの誤差を確認するには、比較段階の節で説明する `compare.json` 内の `weight_parameters` を読む。
+
+`model.safetensors` の内容はすべてモデルの `state_dict` であり、読み込み時に元のモデルを再現するために必要となるため、Jabara は safetensors ファイル内の全テンソルに `weight` を割り当てる。移動統計は勾配で学習されないが、読み込み処理がビット単位で同一に復元すべき浮動小数点テンソルである。
+
+`num_batches_tracked` はステップ数を記録するカウンタ（テストで確認）で、44.8 MB のモデルファイルのうち 160 バイトを占める。浮動小数点ではないため、比較段階の全候補が `zstd/1` で符号化し（8 バイトが 17 バイトになる）、全候補の `weight` 行に 180 バイトが加算される。
+
+比較段階の bfloat16 キャストは float32 の重みだけを対象とし、`compare.json` の `dtypes` は `weight` に `float32` と `int64` を記録する。モーメンタムバッファの役割 `momentum` は `OptimizerSchema` が付与する。
+
+SGD にはステップカウンタがないため、役割 `step` は存在しない。これらの役割は `test_checkpoint_tensors_have_the_documented_roles` で検証している。
 
 ### データ
 
-データセットには CIFAR-10（訓練画像 50,000 枚、32×32、10 クラス。Krizhevsky, "Learning Multiple Layers of Features from Tiny Images", 2009）の Python 版アーカイブを使う。URL は `https://www.cs.toronto.edu/~kriz/cifar-10-python.tar.gz`、SHA-256 は `6d958be074577803d12ecdefd02955f39262c83c16fe9348329d7fe0b5c001ce` である。データセットのページにライセンスの明記はなく、技術報告の引用を求めている。データファイルはリポジトリにコミットしない。アーカイブが未取得の場合、`run_vision_train.py` は `data/raw/cifar10/` にダウンロードし、torchvision の MD5 検査に先立って設定の `data.sha256` で SHA-256 を検査したうえで、`torchvision.datasets.CIFAR10` に展開と読み込みを任せる。検査に通らないファイルは削除する。`train.json` にはアーカイブの SHA-256 と、学習に使った画像・ラベルのバイト列の SHA-256 を記録する。`smoke_cpu` の設定ではシードから合成画像を生成する（`data.kind` は `synthetic`）。
+データセットには CIFAR-10（訓練画像 50,000 枚、32×32、10 クラス。Krizhevsky, "Learning Multiple Layers of Features from Tiny Images", 2009）の Python 版アーカイブを使う。
 
-各ステップは `(seed, step)` をシードにした乱数生成器から `batch_size` 枚を重複なく抽出するため、あるステップのバッチは先行ステップに依存しない。画像は [0, 1] にスケーリングし、コード中の定数で定義した一般的な CIFAR-10 のチャネル平均と標準偏差で正規化する。データローダのワーカは使わず、データ拡張も行わない。
+URL は `https://www.cs.toronto.edu/~kriz/cifar-10-python.tar.gz`、SHA-256 は `6d958be074577803d12ecdefd02955f39262c83c16fe9348329d7fe0b5c001ce` である。データセットのページにライセンスの明記はなく、技術報告の引用を求めている。
+
+データファイルはリポジトリにコミットしない。アーカイブが未取得の場合、`run_vision_train.py` は `data/raw/cifar10/` にダウンロードし、torchvision の MD5 検査に先立って設定の `data.sha256` で SHA-256 を検査したうえで、`torchvision.datasets.CIFAR10` に展開と読み込みを任せる。
+
+検査に通らないファイルは削除する。`train.json` にはアーカイブの SHA-256 と、学習に使った画像・ラベルのバイト列の SHA-256 を記録する。
+
+`smoke_cpu` の設定ではシードから合成画像を生成する（`data.kind` は `synthetic`）。
+
+各ステップは `(seed, step)` をシードにした乱数生成器から `batch_size` 枚を重複なく抽出するため、あるステップのバッチは先行ステップに依存しない。画像は [0, 1] にスケーリングし、コード中の定数で定義した一般的な CIFAR-10 のチャネル平均と標準偏差で正規化する。
+
+データローダのワーカは使わず、データ拡張も行わない。
 
 ### 再現性
 
@@ -82,6 +117,12 @@ for r in a b; do uv run python scripts/vision/train/run_vision_train.py config/v
 
 ## 比較段階
 
-画像専用の比較スクリプトは置かず、[LLM の比較段階](../llm/README_JA.md)を共用する。このスクリプトはどちらの形式の `train.json` も読み込み、`config/vision/compare/run_compare/` の設定は LLM 用とパスだけが異なる。各セクション、`archive_checks`、`bf16_cast`、`tar_zstd`、`dtypes` の意味は LLM の README と同じで、役割は `weight` と `momentum` になる。画像実行では各チェックポイントに `weight_parameters` を追加する。これは `quant8-linear/1`・`quant8-log/1`（`quant8`）の `weight` 行と bfloat16 キャスト（`bf16_cast`）の `max_abs_err` を、学習される 62 個のパラメータだけについて計算した値である（`tensors` と `elements` も記録する）。算出には量子化器を指定した `jabara.bench.compare` と `bf16_cast` の同じコードを使う。言語モデルの `compare.json` にこのフィールドはない。共有コード側の変更として、bfloat16 キャストの対象を全 `weight` テンソルから float32 の重みだけに絞った。
+画像専用の比較スクリプトは置かず、[LLM の比較段階](../llm/README_JA.md)を共用する。このスクリプトはどちらの形式の `train.json` も読み込み、`config/vision/compare/run_compare/` の設定は LLM 用とパスだけが異なる。
+
+各セクション、`archive_checks`、`bf16_cast`、`tar_zstd`、`dtypes` の意味は LLM の README と同じで、役割は `weight` と `momentum` になる。画像実行では各チェックポイントに `weight_parameters` を追加する。
+
+これは `quant8-linear/1`・`quant8-log/1`（`quant8`）の `weight` 行と bfloat16 キャスト（`bf16_cast`）の `max_abs_err` を、学習される 62 個のパラメータだけについて計算した値である（`tensors` と `elements` も記録する）。算出には量子化器を指定した `jabara.bench.compare` と `bf16_cast` の同じコードを使う。
+
+言語モデルの `compare.json` にこのフィールドはない。共有コード側の変更として、bfloat16 キャストの対象を全 `weight` テンソルから float32 の重みだけに絞った。
 
 `tar | zstd` のベースラインは、`model.safetensors` と `optimizer.pt` の更新時刻・所有者・グループを 0 に揃えて tar にまとめ、`zstd` コマンドでレベル 3 と 19、`-T<threads>` を指定して圧縮したものである。チェックポイントのバイト列が同じであれば、圧縮後のサイズも常に一致する。
