@@ -394,7 +394,7 @@ Sizes report tensor bytes rather than file sizes. `<raw>` is the uncompressed te
 
    Unknown flags, misspelled flags, flag prefixes (`--kee`), and flags from other commands are usage errors. Besides help flags, `jabara` itself accepts only `--version`.
 
-   Running `jabara --version` prints `jabara <version>` (such as `jabara 0.3.2`) and exits with status 0.
+   Running `jabara --version` prints `jabara <version>` (such as `jabara 0.3.3`) and exits with status 0.
 
    Combining `--version` with any other argument is a usage error, and placing `--version` after a command makes it an unknown flag.
 4. Every other argument is treated as a literal string rather than a Python literal, so `run#2`, `123`, `a,b`, and `True` are paths. An empty path, such as from an unset `"$CKPT"`, is a usage error, as are missing or extra positional arguments.

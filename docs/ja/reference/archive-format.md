@@ -1,4 +1,4 @@
-% translated-from: blob 05346e4c6950
+% translated-from: blob 204774877565
 # アーカイブ形式
 
 アーカイブは一つのファイルである。慣例として `<original name>.jbr` という名前を付ける。書き出し側は先頭から末尾まで一度で書き込む。読み出し側は末尾から読み始める。このページではアーカイブ形式のバージョン 1 と 2 を説明する。バージョン 2 の違いは、`base` に複数のベースアーカイブをリストで並べられる点だけである。
@@ -36,7 +36,7 @@ with Archive.open("w.jbr") as archive:
 ```{testoutput}
 {
   "format": 1,
-  "writer": "jabara 0.3.2",
+  "writer": "jabara 0.3.3",
   "tensors": [
     {
       "name": "w",
