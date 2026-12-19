@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://jabara.iamtatsuki05.com/demo/"><img alt="Live demo, runs in your browser" src="https://img.shields.io/badge/live%20demo-runs%20in%20your%20browser-cb3000"></a>
-  <a href="https://www.youtube.com/watch?v=McntTeEFmKM"><img alt="Demo video on YouTube" src="https://img.shields.io/badge/demo%20video-YouTube-cb3000"></a>
+  <a href="https://youtu.be/sWE13PujiFc"><img alt="Demo video on YouTube" src="https://img.shields.io/badge/demo%20video-YouTube-cb3000"></a>
   <a href="https://jabara.iamtatsuki05.com/docs/"><img alt="Documentation in English" src="https://img.shields.io/badge/docs-English-cb3000"></a>
   <a href="https://jabara.iamtatsuki05.com/docs/ja/"><img alt="Documentation in Japanese" src="https://img.shields.io/badge/docs-%E6%97%A5%E6%9C%AC%E8%AA%9E-cb3000"></a>
   <a href="https://jabara.iamtatsuki05.com/results/"><img alt="Results viewer" src="https://img.shields.io/badge/results-viewer-cb3000"></a>
@@ -25,7 +25,7 @@
 
 Jabara compresses model weights and optimizer state so you can keep checkpoints for later analysis or resume training. By default, Jabara restores files byte for byte and checks each chunk's CRC-32 checksum on read.
 
-[Try it in your browser](https://jabara.iamtatsuki05.com/demo/) without uploading files, or [watch the two-minute demo](https://www.youtube.com/watch?v=McntTeEFmKM).
+[Try it in your browser](https://jabara.iamtatsuki05.com/demo/) without uploading files, or [watch the two-minute demo](https://youtu.be/sWE13PujiFc).
 
 ## Install
 

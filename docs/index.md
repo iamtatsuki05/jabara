@@ -4,7 +4,7 @@ Jabara compresses model weights and optimizer state so you can keep more trainin
 
 ## Try Jabara
 
-[Try the demo in your browser](https://jabara.iamtatsuki05.com/demo/) or [watch the two-minute video](https://www.youtube.com/watch?v=McntTeEFmKM).
+[Try the demo in your browser](https://jabara.iamtatsuki05.com/demo/) or [watch the two-minute video](https://youtu.be/sWE13PujiFc).
 
 To work locally, [install Jabara](getting-started/installation.md). The [tutorial](getting-started/tutorial.md) walks you through compressing, verifying, and restoring a sample checkpoint.
 
