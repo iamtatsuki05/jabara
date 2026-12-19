@@ -1,11 +1,11 @@
-% translated-from: blob 0205c0eed3c6
+% translated-from: blob 0b34c9c3f1ba
 # Jabara
 
 Jabara は学習中に保存したモデルの重みとオプティマイザ状態を圧縮する。既定の設定では、元のファイルをバイト単位で同一に復元できる。読み出す際には、チャンクごとに CRC-32 チェックサムを検査する。
 
 ## まず試す
 
-[ブラウザでデモを試す](https://jabara.iamtatsuki05.com/demo/) · [2 分の動画で操作を見る](https://www.youtube.com/watch?v=McntTeEFmKM)（英語）
+[ブラウザでデモを試す](https://jabara.iamtatsuki05.com/demo/) · [2 分の動画で操作を見る](https://youtu.be/sWE13PujiFc)（英語）
 
 手元で試すには、まず [Jabara をインストールする](getting-started/installation.md)。[チュートリアル](getting-started/tutorial.md)では、サンプルのチェックポイントを圧縮し、検証してから復元する。
 

@@ -5,6 +5,15 @@ Each version is a [GitHub release](https://github.com/iamtatsuki05/jabara/releas
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-19
+
+The archive format and compression behavior are unchanged from 0.3.2.
+
+### Changed
+
+- The project site, documentation, and READMEs link to the updated [Jabara demo](https://youtu.be/sWE13PujiFc) with new narration, captions, and benchmark results.
+- The English and Japanese READMEs now start with a checkpoint example. The documentation groups guides by task and keeps detailed section headings on the individual pages.
+
 ## [0.3.2] - 2026-12-06
 
 The archive format and the library are unchanged from 0.3.1.
@@ -209,6 +218,7 @@ First release.
 - Documentation in English and Japanese: installation, a tutorial, how-to guides (Hugging Face `Trainer`, PyTorch Lightning, a plain PyTorch loop, choosing codecs, delta checkpoints, lossy codecs, exporting weights, comparing codecs, extending Jabara), explanations, and a reference for the command, the codecs, the archive format, the JSON schemas, and the Python API.
 - The official transformers `run_clm.py`, PyTorch ImageNet, and Lightning ImageNet examples with Jabara added in fenced blocks. CI checks that the rest of each file is identical to upstream.
 
+[0.3.3]: https://github.com/iamtatsuki05/jabara/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/iamtatsuki05/jabara/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/iamtatsuki05/jabara/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/iamtatsuki05/jabara/compare/v0.2.1...v0.3.0
